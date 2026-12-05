@@ -432,3 +432,18 @@ the assertion exists. That is the honest state: the ledger's value right now is 
 person can read what went wrong, not that the tree will stop it happening. The assertion, when
 it lands, changes that; until it lands, this section is a description and should be read as
 one.
+
+### Why "no current §8 expectation" and not "no §8 expectation"
+
+The word *current* is load-bearing and was added after the fact. The one-lane difference is
+harmless for the probes that exist because the lane map decides lane membership, not root
+coverage: a `ci/` path still misses every lane, a guard-bundled set still splits across lanes, and the unclaimed-path result is unchanged.
+correction: the wording is "affects no §8 expectation" only because no probe in §8 currently
+stages a `stage`-lane file. At `5e2f3a1c` a probe staging `server/stage-http.ts` alone would
+have found it unclaimed and refused it; at `ece032f8` the same probe passes. So the difference
+is provably inert against today's table and provably not inert against a table that adds a
+`stage`-lane membership probe.
+
+Stated so the caveat cannot silently expire. If someone adds an expectation that stages a
+`stage`-lane path and checks it passes standalone, this paragraph is stale and the §8 result
+it cites must be re-taken at `ece032f8`, not carried forward from `5e2f3a1c`.
