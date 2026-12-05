@@ -82,7 +82,7 @@ left billing.
 | `Set OPENAI_API_KEY in .env` (503) | key missing | set it, restart `npm run dev` |
 | "Microphone permission was denied" | browser blocked it | site settings → microphone → allow |
 | "Unsupported … missing RTCPeerConnection" | browser or insecure context | use Chrome/Firefox on localhost or https |
-| `Unexpected origin` (403) | opened via a LAN IP or a tunnel | use `localhost` / `127.0.0.1` only |
+| `Unexpected origin` (403) | the page's origin did not match the `Host` it was served from — a tunnel, a proxied hostname, or a LAN IP on a loopback bind | open `http://localhost:3000` or `http://127.0.0.1:3000` directly. In v0.1.0 this also fired for a perfectly valid `localhost` client, even though the README above allowed it; fixed in v0.1.1 |
 | Live returned 403/404 on session create | project lacks GPT-Live access | check the project's model access and billing |
 | Audio plays but no transcript | transcript events not emitted in that mode | check the browser console log pane |
 
@@ -408,6 +408,19 @@ with `session.idle_timeout_s`. The provider then returns to standby — billed a
 a lower rate than active time — after that many seconds without an input or
 output transcript. Verified against the live guide on 2026-12-05; omit the
 variable and inference stays active until the session ends.
+
+## Changelog
+
+- **0.1.1 (2026-12-05)** — Fixed `Unexpected origin` (403) on a valid client.
+  The expected origin was taken from `settings.origin`, which hardcodes
+  `127.0.0.1:port`, so a browser opened at `http://localhost:3000` was refused
+  on every POST even though this README lists that URL as correct. The expected
+  origin is now derived from the already-validated `Host` header, so both local
+  forms work. This also closed a mismatch the old code allowed: `Host:
+  localhost` with `Origin: http://127.0.0.1` used to be accepted. Reported by
+  Mark against v0.1.0.
+- **0.1.0** — First tester build: phase 1 voice bench, audience stage, Android
+  remote, version and issue link in the director header.
 
 ## Limitations, stated plainly
 
