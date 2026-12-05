@@ -112,7 +112,10 @@ Run it after staging, before committing. It fails (non-zero exit) when:
 - the staged set contains a path on a foreign-lane list (see the script);
 - the staged set spans both the `client/`+`server/pairing.ts`+`server/remote.ts`
   remote lane and the `server/http.ts` host-guard lane without the commit
-  message declaring both.
+  message declaring them;
+- a staged path sits under `server/`, `client/` or `tests/` and belongs to no
+  known lane (fail closed — an unclaimed file swept in beside a listed one is
+  the incident shape).
 
 It does not replace judgement. It catches the exact class of mistake that
 happened, which judgement demonstrably did not.
@@ -120,11 +123,15 @@ happened, which judgement demonstrably did not.
 ## Residual limits
 
 - The foreign-lane list is a snapshot of the lanes that existed on 2026-12-05.
-  A new lane starts unprotected until the list is updated. Keeping a complete
-  list is not possible in advance.
+  A new *root directory* is not tracked until someone adds it to the list.
+  Paths under the three known code roots are never excluded, though: an
+  unclaimed one fails closed rather than being ignored.
+- The `lanes:` declaration is parsed and compared set-equal against the staged
+  lanes. A negated or approximate mention does not satisfy it — that bypass was
+  found in PR #2 review and is now pinned by tests.
 - The script inspects the staged set, not intent. A writer who stages a file
-  they believe they edited, but did not, is still not caught — only the case
-  where the file belongs to a listed lane.
+  they believe they edited, but did not, is still not caught — unless the file
+  belongs to a listed lane or sits under a known code root.
 - This repository has no mandatory git hook (hooks are not cloned). The check
   is opt-in by discipline plus a line in the review checklist. Installing it as
   a shared `pre-commit` hook requires each clone to run one command; it is

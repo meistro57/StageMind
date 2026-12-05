@@ -66,9 +66,16 @@ Two failures compounding:
 
 ### Residual limits
 
-- The lane list in the script is a snapshot. A **new** lane is unprotected until
-  someone adds it. The check cannot generalise to lanes that did not exist when
-  it was written.
+- The lane list in the script is a snapshot. Unclaimed paths under `server/`,
+  `client/` and `tests/` **fail closed** — the commit is refused and the path is
+  named. They are not excluded from the count and they are not silently allowed.
+  This was corrected after PR #2 review: the first version excluded unclaimed
+  paths, so `server/http.ts` + a new `server/newfeature.ts` returned exit 0 and
+  reported only `lane(s): host-guard`. That is precisely how 945cf26 happened —
+  a new file swept in beside a listed one — so exclusion was the wrong default.
+  What the snapshot limit now means: a new *lane* (a new directory root) is not
+  tracked until someone adds it, and paths outside the three code roots are not
+  lane-checked at all.
 - The check inspects the staged set, not intent. A writer who stages a file
   believing they changed it, but did not, is not caught.
 - There is no mandatory git hook, because hooks are not cloned. The check is

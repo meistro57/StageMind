@@ -110,3 +110,67 @@ test('ACCEPTS a docs-only change', () => {
     assert.equal(runCheck(dir, null), 0);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+// --- Kepler's bypasses (PR #2 review, Finding 1b) -------------------------
+// A substring match accepted the NEGATION of the requirement, which is close
+// to the real incident: 945cf26's message honestly described what its author
+// thought they were committing. These pin the parse-and-compare fix.
+
+test('REFUSES when the message negates the requirement ("not host-guard", "lanes: nope")', () => {
+  const { dir, git } = makeRepo();
+  try {
+    stage(dir, ['server/http.ts', 'server/remote.ts']);
+    git('add', 'server/http.ts', 'server/remote.ts');
+    const msg = join(dir, 'msg.txt');
+    writeFileSync(msg, 'Do not make this a remote change; this is definitely not host-guard either. lanes: nope\n');
+    assert.equal(runCheck(dir, msg), 1);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('REFUSES a lanes: marker that is not a real declaration line', () => {
+  const { dir, git } = makeRepo();
+  try {
+    stage(dir, ['server/http.ts', 'server/remote.ts']);
+    git('add', 'server/http.ts', 'server/remote.ts');
+    const msg = join(dir, 'msg.txt');
+    writeFileSync(msg, 'unrelated remote and host-guard words / notlanes:thing\n');
+    assert.equal(runCheck(dir, msg), 1);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('REFUSES when the declared set is a superset or subset of the staged lanes', () => {
+  for (const declared of ['remote, host-guard, stage', 'remote']) {
+    const { dir, git } = makeRepo();
+    try {
+      stage(dir, ['server/http.ts', 'server/remote.ts']);
+      git('add', 'server/http.ts', 'server/remote.ts');
+      const msg = join(dir, 'msg.txt');
+      writeFileSync(msg, `lenient declaration\n\nlanes: ${declared}\n`);
+      assert.equal(runCheck(dir, msg), 1, `should refuse lanes: ${declared}`);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  }
+});
+
+// --- Kepler's Finding 3: unclaimed paths were excluded, not flagged -------
+
+test('REFUSES an unclaimed path under a code root, even beside a listed lane', () => {
+  const { dir, git } = makeRepo();
+  try {
+    writeFileSync(join(dir, 'server', 'newfeature.ts'), 'swept in\n');
+    stage(dir, ['server/http.ts']);
+    git('add', 'server/http.ts', 'server/newfeature.ts');
+    assert.equal(runCheck(dir, null), 1);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('REFUSES an unclaimed path in client/ and in tests/', () => {
+  for (const p of ['client/mystery.js', 'tests/mystery.test.ts']) {
+    const { dir, git } = makeRepo();
+    try {
+      writeFileSync(join(dir, p), 'x\n');
+      stage(dir, ['server/http.ts']);
+      git('add', 'server/http.ts', p);
+      assert.equal(runCheck(dir, null), 1, `should refuse ${p}`);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  }
+});
