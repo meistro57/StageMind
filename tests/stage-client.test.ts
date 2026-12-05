@@ -1,0 +1,241 @@
+// Does the audience client actually USE what the server sends it?
+//
+// Three defects in a row shipped with every server-side test green:
+//   1. nothing delivered the clip map at all;
+//   2. the fix fetched a director-only route, so only loopback worked;
+//   3. the map was pushed, but the client never subscribed to the event.
+// Each time the wire-level test passed, because none of them ran the client.
+//
+// This runs client/stage.js for real against a minimal DOM stub. It is not a
+// browser, but it is the actual shipped file, and it fails if the client stops
+// listening to the frames the server really writes.
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import vm from 'node:vm';
+
+type Listener = (event: { data?: string; detail?: unknown }) => void;
+
+interface StubSource {
+  addEventListener: (type: string, fn: Listener) => void;
+  emit: (type: string, data?: string) => void;
+  close: () => void;
+  types: string[];
+}
+
+/** Minimal DOM + EventSource stub, enough for stage.js to boot. */
+function bootStage() {
+  const sources: StubSource[] = [];
+  const played: string[] = [];
+  const buttons: Array<Record<string, unknown>> = [];
+
+  const makeElement = () => {
+    const handlers: Record<string, Array<() => void>> = {};
+    const el: Record<string, unknown> = {
+      style: {},
+      dataset: {},
+      textContent: '',
+      hidden: false,
+      appendChild: (child: Record<string, unknown>) => {
+        if (child && typeof child['id'] === 'string') byId.set(child['id'], child);
+      },
+      removeChild: () => undefined,
+      remove: () => undefined,
+      addEventListener: (type: string, fn: () => void) => {
+        (handlers[type] ??= []).push(fn);
+      },
+      click: () => {
+        for (const fn of handlers['click'] ?? []) fn();
+      },
+      removeEventListener: () => undefined,
+      setAttribute: () => undefined,
+      removeAttribute: () => undefined,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      classList: { add: () => undefined, remove: () => undefined, toggle: () => undefined },
+    };
+    return el;
+  };
+
+  const audio = Object.assign(makeElement(), {
+    paused: true,
+    duration: 0,
+    currentTime: 0,
+    src: '',
+    play() {
+      (audio as { paused: boolean }).paused = false;
+      played.push(String((audio as { src: string }).src));
+      return Promise.resolve();
+    },
+    pause() {
+      (audio as { paused: boolean }).paused = true;
+    },
+    load: () => undefined,
+    addEventListener: () => undefined,
+  });
+
+  class StubEventSource {
+    types: string[] = [];
+    private handlers: Record<string, Listener[]> = {};
+    url: string;
+    close(): void {}
+    constructor(url: string) {
+      this.url = url;
+      sources.push(this as unknown as StubSource);
+    }
+    addEventListener(type: string, fn: Listener): void {
+      this.types.push(type);
+      (this.handlers[type] ??= []).push(fn);
+    }
+    emit(type: string, data?: string): void {
+      for (const fn of this.handlers[type] ?? []) fn({ data });
+    }
+  }
+
+  // getElementById must return null for an element that has not been created,
+  // or code that "create if missing" never creates anything -- which is exactly
+  // how the unlock button silently never appeared here.
+  const byId = new Map<string, Record<string, unknown>>();
+  // Ids present in stage.html at load. Everything else is created by script.
+  const STATIC_IDS = new Set(['title', 'body', 'slide-no', 'badge', 'stage', 'deck']);
+  const doc = {
+    // Elements that exist in the real page's HTML. Returning null for these
+    // makes render() throw into its catch block, which looks from outside
+    // exactly like "the frame never arrived".
+    // Only the elements the real stage.html always contains. Anything else
+    // must stay null, or "create it if missing" controls never get created.
+    getElementById: (id: string) => {
+      if (byId.has(id)) return byId.get(id) ?? null;
+      // The real stage.html ships these; render() writes to them.
+      if (STATIC_IDS.has(id)) {
+        const el = makeElement();
+        byId.set(id, el);
+        return el;
+      }
+      return null;
+    },
+    querySelector: () => makeElement(),
+    querySelectorAll: () => [],
+    createElement: (tag?: string) => {
+      // stage.js builds its player with document.createElement('audio'), so the
+      // stub must hand back the real audio double rather than a blank element.
+      if (String(tag).toLowerCase() === 'audio') return audio as unknown as Record<string, unknown>;
+      const el = makeElement();
+      buttons.push(el);
+      return el;
+    },
+    addEventListener: () => undefined,
+    body: makeElement(),
+    documentElement: makeElement(),
+    hidden: false,
+  };
+
+  const win: Record<string, unknown> = {
+    document: doc,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+    location: { href: 'http://audience.local/stage', search: '', host: 'audience.local' },
+    localStorage: { getItem: () => null, setItem: () => undefined },
+    matchMedia: () => ({ matches: false, addEventListener: () => undefined }),
+    requestAnimationFrame: (fn: () => void) => setTimeout(fn, 0),
+    setTimeout,
+    setInterval,
+    clearTimeout,
+    clearInterval,
+    fetch: () => Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve({}) }),
+  };
+
+  const ctx: vm.Context = vm.createContext({
+    ...win,
+    window: win,
+    document: doc,
+    Audio: function AudioStub() {
+      return audio;
+    },
+    EventSource: StubEventSource,
+    console,
+    JSON,
+    Math,
+    Date,
+    Promise,
+    setTimeout,
+    setInterval,
+    clearTimeout,
+    clearInterval,
+  });
+
+  // stage.js imports narration-rules.js as an ES module. vm.runInContext is a
+  // classic script context, so flatten the import into one scope and drop the
+  // `export` keywords. The shipped files are otherwise run verbatim.
+  const rules = readFileSync(resolve('client/narration-rules.js'), 'utf8')
+    .replace(/^export\s+/gm, '');
+  const stage = readFileSync(resolve('client/stage.js'), 'utf8')
+    .replace(/^\s*import\s+[^;]+;\s*$/gm, '');
+  // Expose narration for assertions; otherwise it is module-private.
+  const code = rules + '\n' + stage;
+  vm.runInContext(code, ctx);
+
+  return { sources, played, audio, buttons };
+}
+
+test('the audience client subscribes to narration-available', () => {
+  const { sources } = bootStage();
+  assert.ok(sources.length > 0, 'stage.js must open an event stream');
+  const types = sources[0]!.types;
+  assert.ok(
+    types.includes('narration-available'),
+    `the client must listen for the map the server pushes. Subscribed: ${types.join(', ')}`,
+  );
+});
+
+test('a pushed clip map reaches the deck, so a clip can actually play', async () => {
+  const { sources, played, buttons, audio } = bootStage();
+  const source = sources[0]!;
+
+  // Connect, then send the exact frame shape the server writes.
+  source.emit('state', JSON.stringify({
+    type: 'state',
+    revision: 1,
+    payload: { mode: 'slides', slide: 0, stopped: false, muted: false, blackout: false },
+  }));
+
+  source.emit('narration-available', JSON.stringify({
+    type: 'narration-available',
+    payload: {
+      enabled: true,
+      count: 1,
+      slides: { '0': { url: '/api/stage/narration/0.audio', label: 'StageMind' } },
+    },
+  }));
+
+  // A browser will not start audio without a gesture. The operator presses the
+  // "Enable narration audio" button once; that is part of the real path, so the
+  // test must take it rather than bypassing it.
+  const unlock = buttons.find((b) => b['id'] === 'unlock-audio');
+  assert.ok(unlock, 'the client must offer an audio-unlock control once the map arrives');
+  (unlock as { click: () => void }).click();
+
+  source.emit('narration-command', JSON.stringify({ type: 'narration-command', payload: { action: 'play' } }));
+
+  // The observable that matters: the player's src is this slide's clip, and
+  // play() was actually invoked on it. Both are checked, because setting src
+  // alone makes no sound and play() alone has nothing to play.
+  // play() resolves asynchronously and the client re-checks permission on
+  // resolve, so give that microtask chain a chance to run before asserting.
+  await new Promise((r) => setTimeout(r, 20));
+  const finalSrc = String((audio as unknown as { src: string }).src);
+  assert.ok(
+    finalSrc.includes('/api/stage/narration/0.audio'),
+    `the player must be pointed at slide 0's clip. src: ${JSON.stringify(finalSrc)} `,
+  );
+  assert.ok(
+    played.length > 0,
+    'the client must actually call play(), not merely set src',
+  );
+  assert.ok(
+    played.some((src) => src.includes('/api/stage/narration/0.audio')),
+    `play() must be called with slide 0's clip. Played: ${JSON.stringify(played)}`,
+  );
+});

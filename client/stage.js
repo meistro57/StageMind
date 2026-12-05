@@ -198,8 +198,14 @@ function ensureUnlockButton() {
 function applyNarrationInfo(detail) {
   const info = detail ?? {};
   if (typeof info.enabled === 'boolean') narration.enabled = info.enabled;
-  if (info.clips && typeof info.clips === 'object') narration.clips = info.clips;
-  if (info.slides && typeof info.slides === 'object') narration.clips = info.slides;
+  // The manifest calls this `slides`, and that is the name on the wire
+  // (server/narration.ts, and the narration-available frame in
+  // server/stage-http.ts). Reading only `clips` here meant the map arrived,
+  // was parsed, and was dropped on the floor -- so clipFor() always returned
+  // undefined and every slide reported "missing". Accept the wire name first,
+  // and keep `clips` for the in-page API that already used it.
+  const map = info.slides ?? info.clips;
+  if (map && typeof map === 'object') narration.clips = map;
   if (typeof info.problem === 'string') narration.problem = info.problem;
   if (info.enabled && !narration.unlocked) ensureUnlockButton();
   if (!info.enabled) cancelClip();
@@ -233,6 +239,19 @@ function connect() {
       // A malformed frame is ignored; the next one will fix the screen.
     }
   });
+  // The clip map arrives here, pushed by the server to every subscriber on
+  // connect. Without this listener the map never reaches narration.clips, and
+  // however correct the server is, nothing can play. This is the third time
+  // this seam has failed while the server-side test passed.
+  source.addEventListener('narration-available', (event) => {
+    try {
+      applyNarrationInfo(JSON.parse(event.data)?.payload ?? {});
+    } catch {
+      // A malformed frame is not worth breaking the stage over; the next
+      // connect will resend the map.
+    }
+  });
+
   source.addEventListener('narration-command', (event) => {
     try {
       const action = JSON.parse(event.data)?.payload?.action;
