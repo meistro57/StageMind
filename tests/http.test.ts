@@ -188,3 +188,40 @@ test('close endpoint validates the id and calls hangup', async () => {
     await server.close();
   }
 });
+
+// ---------------------------------------------------------------------------
+// Brand asset: the canonical logo is served as a real PNG at one exact path.
+// ---------------------------------------------------------------------------
+
+test('the logo is served as a PNG with the canonical bytes', async () => {
+  const { createHash } = await import('node:crypto');
+  const { readFile } = await import('node:fs/promises');
+  const { fileURLToPath } = await import('node:url');
+  const server = await startServer();
+  try {
+    const res = await fetch(`${server.url}/logo.png`);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('content-type'), 'image/png');
+    const bytes = Buffer.from(await res.arrayBuffer());
+    const digest = createHash('sha256').update(bytes).digest('hex');
+    // The approved asset, retrieved from Drive and checksum-verified. If this
+    // hash changes, the canonical logo was replaced without saying so.
+    assert.equal(digest, 'd2d1e31f1ef1a162c700fc96406c754166049a0fc503fcec7bce5ea3fb3fc4da');
+    const onDisk = await readFile(fileURLToPath(new URL('../client/logo.png', import.meta.url)));
+    assert.ok(bytes.equals(onDisk), 'served bytes match the committed file');
+  } finally {
+    await server.close();
+  }
+});
+
+test('only the exact logo path is served, not an assets directory', async () => {
+  const server = await startServer();
+  try {
+    for (const path of ['/assets/logo.png', '/logo.png/', '/client/logo.png', '/logo.PNG']) {
+      const res = await fetch(`${server.url}${path}`);
+      assert.equal(res.status, 404, `${path} must not be served`);
+    }
+  } finally {
+    await server.close();
+  }
+});

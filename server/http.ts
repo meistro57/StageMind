@@ -7,6 +7,9 @@ import type { Settings } from './config.ts';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const indexPath = resolve(root, 'client/index.html');
 const scriptPath = resolve(root, 'client/app.js');
+// One explicitly-allowed binary asset. Not a static directory: the served
+// surface stays exactly what is listed here.
+const logoPath = resolve(root, 'client/logo.png');
 
 export interface HttpDeps {
   settings: Settings;
@@ -61,6 +64,12 @@ export function createHandler({ settings, createSession, hangupSession }: HttpDe
       const js = await readFile(scriptPath, 'utf8');
       res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' });
       res.end(js);
+      return;
+    }
+    if (req.method === 'GET' && url.pathname === '/logo.png') {
+      const png = await readFile(logoPath);
+      res.writeHead(200, { 'content-type': 'image/png', 'content-length': png.length, 'cache-control': 'no-store' });
+      res.end(png);
       return;
     }
     if (req.method === 'GET' && url.pathname === '/api/config') {

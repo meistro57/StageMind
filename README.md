@@ -1,5 +1,9 @@
 # StageMind
 
+<p align="center">
+  <img src="docs/assets/stagemind-logo.png" alt="StageMind" width="220" />
+</p>
+
 A local browser voice test bench for **OpenAI GPT-Live** (`gpt-live-1.1`), built
 as the foundation for a StageMind presentation agent: a voice assistant that can
 answer questions about the deck you are presenting.
@@ -193,6 +197,26 @@ path, not a GPT-Live setting. That is deliberately **not** built in Phase 1:
 it adds round-trip latency and makes interrupting the agent harder, which is
 the opposite of the low-latency native prototype Mark asked for. No voice
 reference audio and no private voice configuration is published here.
+
+## Brand asset
+
+The canonical StageMind logo is `docs/assets/stagemind-logo.png`, served by the
+bench at `/logo.png` and shown in the UI header and the page icon.
+
+It is the **approved original artwork**, retrieved from Google Drive and verified
+by checksum — not regenerated, redrawn, or substituted:
+
+| | |
+| --- | --- |
+| SHA-256 | `d2d1e31f1ef1a162c700fc96406c754166049a0fc503fcec7bce5ea3fb3fc4da` |
+| Dimensions | 1254 × 1254, 8-bit RGB PNG, 1,400,158 bytes |
+| Source | Drive file `1ABDCaDw2sJaOL2U86YxyYE5lZtM-_pYk` |
+| Design brief | Drive file `1V2PjRjDtE3NT64q2_pAa00sl_y2V4-1A` (design guidance, not a feature list) |
+
+The checksum is asserted by a test (`tests/http.test.ts`), so the bytes served
+by the server cannot drift from the approved file without the suite failing.
+The server exposes exactly one binary path, `/logo.png`; there is no static
+directory serving.
 
 ## Next steps
 
