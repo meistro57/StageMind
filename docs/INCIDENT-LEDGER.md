@@ -95,3 +95,182 @@ A missing commit-check is not caught by a passing test suite, because tests
 inspect behaviour and the defect was in provenance. When two agents share a
 checkout, the branch is shared state and must be verified like shared state —
 at the moment of the write, not from memory of the last read.
+
+---
+
+## 2026-12-05 14:49 CST — Pre-commit guard: authoritative classification table
+
+Status: authoritative for `scripts/precommit-check.mjs`. Any script change must be measured
+against this section; where script and section disagree, the section wins and the script is
+wrong. Drafted by Grommet, reviewed by Kepler and Ohm against measured probes, landed by Ohm.
+Draft text: `workspace-grommet/notes/2026-12-05-precommit-guard-table.md` (amended, 193 lines,
+sha256 `033d856387d1864c0b77eec7ebca051acdeb05696e38e3024a63271029171f42`).
+
+### 0. What this check is, and what it is not
+
+`scripts/precommit-check.mjs` is an npm script (`package.json:18`,
+"check:staged": "node scripts/precommit-check.mjs"`). It is **not** a git hook.
+
+Measured at `8c98d7c`: `.git/hooks/` holds only `*.sample` files, there is no
+`pre-commit`, no `.husky/`, no `core.hooksPath`, and no `husky` dependency.
+
+Consequence, stated plainly so no sentence here can be read as claiming otherwise:
+**nothing adjudicates a commit on this machine today.** The check runs when a person types
+`npm run check:staged`, and at no other time. Every "refuses" below describes a program
+exit code, not a gate. The gate does not exist until someone installs one — see section 7.
+
+The verdict of this check on any commit containing `scripts/precommit-check.mjs` itself is
+**informational**. A copy modified in the commit it is judging cannot be the authority over
+that commit, because the copy that ran may not be the copy in force. This holds regardless of
+how the check is invoked; wiring a hook would make it run automatically, not make its verdict
+on its own file authoritative. The reviewer is the control.
+
+### 1. Lane declaration shape
+
+Each entry in `LANES` declares a `root` and a list of `prefixes` **relative to that root**.
+A lane cannot carry a full path that contradicts its own `root`, and cannot exist without one.
+
+    CODE_ROOTS = new Set(LANES.map(l => l.root))
+
+Exact by construction: adding a directory that carries product code means declaring a lane
+with that root. There is no second list to remember.
+
+The previous shape derived roots from prefixes. It failed because the map stores a mixture of
+files and directories — `server/http.ts` says nothing about `server/` — so the derivation
+silently produced one root and printed a regex that looked deliberate. General lesson:
+**a derived value that looks deliberate is worse than a hand-written one that looks
+fragile.** Every derived set here is asserted against a known value before use.
+
+### 2. The four categories
+
+- **Product lane** — code that must be classified; subject to the unclaimed rule and the
+  multi-lane rule.
+- **Project-level** — `package.json`, lockfile, root config; staged alone gives `ok`, never
+  counted as a product file.
+- **Infrastructure** — `scripts/`, `docs/`; printed always, never counted as product.
+- **Unclassified** — a path neither claimed by a lane nor exempt; refused at commit time,
+  and to be refused at startup if it is a tracked top-level directory (section 5).
+
+The unclassified category is the one that changed behaviour. The startup half is not a
+stricter version of the commit-time half: it is the only check that fires on an *absent
+declaration*.
+
+### 3. The guard file itself
+
+Staged alone: `ok`, with a `NOTICE` line that cannot be confused with the lane list.
+Staged beside any product file: `1`, reason naming the guard-bundled-with-product condition,
+evaluated before the lane set is counted.
+
+Why the NOTICE exists, stated as measured: at `scripts/` + `http.ts` + `remote.ts` the
+`tooling` lane was filtered out of the reported lane list entirely (`codeLanes` excluded it),
+so the operator saw a lane list that omitted the file changing the rules. That is laundering,
+not merely dilution. The NOTICE is not there to fix invisibility — `scripts/` is visible as
+`lane(s): tooling`. It is there so the guard file cannot be read as one more lane.
+
+Neither behaviour is a control over the commit. See section 0.
+
+### 4. `client/` — wholesale claim, stated as a gap
+
+`client/` is a declared root and the remote lane claims the whole of it.
+
+1. **No path under `client/` can be refused as unclaimed.** By construction, not by bug.
+   `client/mystery.js` exits `0`, reporting `lane(s): remote`.
+2. **Every file under `client/` reports lane `remote` regardless of what it does.** That
+   attribution carries no information, and a file there that ought to be a lane of its own
+   is invisible to the multi-lane rule as well.
+
+`server/` and `tests/` are protected by file-level claim; `client/` is trusted wholesale.
+Deliberate for now, recorded rather than fixed.
+
+### 5. Assertions at startup — SPECIFIED, NOT IMPLEMENTED
+
+Measured at `8c98d7c` and again at `d78648c`, read from source with
+`git show <sha>:scripts/precommit-check.mjs` rather than from a report: line 64 is the literal
+`const CODE_ROOTS = /^(server|client|tests)\//;` and line 83 uses it as
+`if (CODE_ROOTS.test(p)) unclassified.push(p);`. The file contains no tracked-file listing
+call. There is no startup coverage assertion in the code at either SHA.
+
+Grommet probe, scratch clone at `8c98d7c`: make a `ci` directory, put a file in it,
+`git add -f ci/pipeline.ts`, then run the check: **`ok — 1 file(s) staged`, exit 0.** Kepler
+confirmed the cause against source: the pattern is anchored, `ci/pipeline.ts` never matches,
+never enters `unclassified`, and because the lane list is built from `touched`, it never enters
+the lane list either.
+
+So the accurate statement is not "exempted" but **counted and approved**: the operator gets an
+affirmative `ok` whose count includes a file that was never classified. The guard protection
+is `server`, `client`, `tests`, and whatever else someone types into that pattern — the third
+hand-maintained list in a file we spent the night removing hand-maintained lists from, and the
+largest of them.
+
+Both assertions below are **requirements on the rewrite**, not descriptions of the tree:
+
+**Count assertion.** The derived root count is compared against an expected count declared
+in the file, not against a floor. A floor passes on `[client, server]` with `tests` dropped.
+A declared number is hand-maintained, a real weakness, but a stale number fails loudly at
+startup naming the roots actually found — strictly better than a derivation that narrows
+silently and prints confidently.
+
+**Coverage assertion.** Every tracked top-level entry from `git ls-files` is a declared root
+or in the documented exempt set; anything else refuses at startup. Measured at `8c98d7c`
+with `git ls-tree --name-only`, the twelve top-level entries are `.env.example`, `.gitignore`,
+`LICENSE`, `README.md`, `client`, `docs`, `package-lock.json`, `package.json`, `scripts`,
+`server`, `tests`, `tsconfig.json`.
+
+The exempt set is stated as **classes**, not an enumeration — an enumerated list fails on the
+next added dotfile for a reason nobody will understand, and the person who hits it adds a
+name rather than thinking. Narrowed per Kepler: `package.json`, `package-lock.json`,
+`tsconfig.json`, `LICENSE*`, `*.md`, and dotfiles. Anything else at root fails closed. The
+classes cover what is there by default, not what might plausibly show up — a root-level
+`build.js` or `deploy.sh` is exactly the thing that should be a declared lane or explicitly
+exempt, not waved through by an extension class.
+
+Both assertions run at startup and in the test suite, so the failure lands on the commit that
+caused it rather than on the next person machine.
+
+### 6. Multi-lane and the `lanes:` declaration
+
+Two or more product lanes refuse unless the commit message carries a `lanes:` line whose set
+equals the staged lane set. Set equality, not substring: superset, subset, misspelling and
+duplicate all refuse; exact match passes; negation prose passes only when the declaration
+itself is exact. Verified at `8c98d7c`.
+
+### 7. Open decision: does this become a gate
+
+A fresh clone has no hooks. The version that survives cloning is a tracked
+`.githooks/pre-commit` plus `git config core.hooksPath .githooks`, or an install step that is
+itself run. That is a repository decision and is not taken by this section. Either outcome
+gets written here: "the check is advisory, run manually" or "the check is a hook, installed
+by X". Until one of those sentences exists, the honest reading of any `ok — lane(s): ...` in
+a terminal is that a person typed a command.
+
+### 8. Acceptance probes
+
+Measured at `8c98d7c` unless marked. Exact expectations:
+
+- guard alone gives `0`, NOTICE present
+- guard + `docs/` gives `0`, NOTICE present
+- guard + `package.json` gives `0`, NOTICE present
+- guard + `server/http.ts` gives `1`, reason names guard-bundled-with-product
+- `server/http.ts` alone gives `0`
+- `server/newfeature.ts` **alone** gives `1`, naming the path
+- `tests/tools.test.ts` alone gives `1`, naming the path
+- `client/app.js` alone gives `0`, lane reported as `remote`
+- `server/http.ts` + `server/remote.ts` with exact `lanes:` gives `0`
+- same set with no `lanes:` gives `1`
+- **startup, NOT YET IMPLEMENTED:** a tracked `ci/x.ts` makes the script refuse to run,
+  naming `ci`. Measured the opposite today: `ci/pipeline.ts` gives exit 0 and an `ok` line.
+  This probe must be observed firing once before the coverage assertion may be described in
+  the present tense.
+
+Note on `newfeature.ts`: bundled with `http.ts` it exits `1` either way, because two lanes
+trip the multi-lane rule whether or not the root is declared. The **standalone** probe is the
+one that tests the roots set. A list with only the bundled form can pass while `CODE_ROOTS`
+covers one root.
+
+### 9. Scope
+
+`chore/concurrent-writer-protocol` rewrites the map (section 1) and the guard-bundling rule
+(section 3). The startup coverage assertion (section 5) is **not** implemented by it unless
+stated otherwise at merge time; until then section 5 is a specification, and section 0
+"nothing adjudicates a commit" applies to every path outside the three roots as well — more
+literally than the earlier prose implied, given the `ci/` measurement.
