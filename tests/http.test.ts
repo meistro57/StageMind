@@ -49,6 +49,9 @@ test('config parses defaults and rejects a non-loopback HOST', () => {
   assert.equal(settings.liveModel, 'gpt-live-1.1');
   assert.equal(settings.maxSessionSeconds, 120);
   assert.equal(settings.origin, 'http://127.0.0.1:3031');
+  assert.equal(settings.voice, 'marin');
+  assert.equal(settingsFromEnv({ ...baseEnv, OPENAI_LIVE_VOICE: 'cedar' }).voice, 'cedar');
+  assert.throws(() => settingsFromEnv({ ...baseEnv, OPENAI_LIVE_VOICE: 'Eli Voice!' }), /built-in voice name/);
   assert.throws(() => settingsFromEnv({ ...baseEnv, HOST: '0.0.0.0' }), /only supports HOST=127\.0\.0\.1/);
   assert.throws(() => settingsFromEnv({ ...baseEnv, MAX_SESSION_SECONDS: '5' }), /30 to 600/);
 });
@@ -58,6 +61,7 @@ test('session configuration uses client delegation and the verified model', () =
   assert.equal(config.model, 'gpt-live-1.1');
   assert.deepEqual(config.delegation, { type: 'client' });
   assert.equal(config.audio.output.voice, 'marin');
+  assert.equal((sessionConfiguration({ liveModel: 'gpt-live-1.1', voice: 'cedar' }) as any).audio.output.voice, 'cedar');
 });
 
 test('responses delegation requires a backend model', () => {

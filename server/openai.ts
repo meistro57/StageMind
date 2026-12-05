@@ -31,6 +31,7 @@ export function createGateway(settings: Settings): Gateway {
       const session = sessionConfiguration(
         options ?? {
           liveModel: settings.liveModel,
+          voice: settings.voice,
           delegation: 'client',
         },
       );

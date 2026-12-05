@@ -167,6 +167,25 @@ Still to do before it is switched on:
 - **Transcript rendering is best-effort**; it depends on delta events the
   server forwards verbatim.
 
+## Voice: Eli is the target, the built-in voice is a placeholder
+
+The bench currently uses the GPT-Live built-in voice `marin`. That is a
+**temporary transport smoke test voice, not the final StageMind voice.**
+
+Mark wants the existing **Eli** voice Grommet has on file. The output voice is
+therefore treated as configurable and provider-independent:
+
+- `OPENAI_LIVE_VOICE` selects the built-in voice (default `marin`).
+- Native **custom voice** support in GPT-Live is **not yet verified**. Until it
+  is verified against the live docs/account, we do not assume a custom voice ID
+  can simply be dropped into `audio.output.voice`.
+- If native custom voice is unavailable, the fallback design is a streaming TTS
+  adapter for the output leg, and the tradeoff to measure is **latency and
+  barge-in/interruption behaviour** — a separate TTS leg adds round-trip delay
+  and makes interrupting the agent harder.
+- No voice reference audio and no private voice configuration is published in
+  this repository. The integration contract comes from Grommet.
+
 ## Next steps
 
 1. Run it once with a real key and confirm `session.started`, audio both ways,

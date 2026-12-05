@@ -22,6 +22,8 @@ Return one to three sentences that the voice model can read aloud.`;
 
 export interface SessionConfigOptions {
   liveModel: string;
+  /** Built-in voice name; defaults to 'marin' (placeholder, not Eli's voice). */
+  voice?: string;
   /** 'client' keeps the backend in our process; 'responses' lets OpenAI run it. */
   delegation?: 'client' | 'responses';
   backendModel?: string;
@@ -29,13 +31,13 @@ export interface SessionConfigOptions {
 }
 
 export function sessionConfiguration(options: SessionConfigOptions) {
-  const { liveModel, delegation = 'client', backendModel, tools } = options;
+  const { liveModel, voice = 'marin', delegation = 'client', backendModel, tools } = options;
   if (!liveModel) throw new Error('A live model ID is required.');
 
   const base = {
     model: liveModel,
     instructions: SPOKEN_INSTRUCTIONS,
-    audio: { output: { voice: 'marin' } },
+    audio: { output: { voice } },
   };
 
   if (delegation === 'responses') {
