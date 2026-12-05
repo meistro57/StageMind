@@ -163,14 +163,31 @@ test('REFUSES an unclaimed path under a code root, even beside a listed lane', (
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('REFUSES an unclaimed path in client/ and in tests/', () => {
-  for (const p of ['client/mystery.js', 'tests/mystery.test.ts']) {
+test('REFUSES an unclaimed path in tests/', () => {
+  // tests/ has no lane prefix, so a new file there is genuinely unclaimed.
+  const { dir, git } = makeRepo();
+  try {
+    writeFileSync(join(dir, 'tests/mystery.test.ts'), 'x\n');
+    stage(dir, ['server/http.ts']);
+    git('add', 'server/http.ts', 'tests/mystery.test.ts');
+    assert.equal(runCheck(dir, null), 1);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('client/ paths are CLAIMED by the remote lane, alone and when nested', () => {
+  // Kepler's correction: client/ is a prefix of the remote lane, so it has no
+  // unclaimable paths and receives NONE of the fail-closed protection. The
+  // previous version of this test staged client/ beside server/http.ts and
+  // passed only because that spanned two lanes -- it would have passed even if
+  // client/ paths were silently accepted. This asserts the real behaviour so
+  // the limitation is pinned rather than implied away.
+  for (const p of ['client/newthing.js', 'client/sub/deep.js', 'client/.hidden']) {
     const { dir, git } = makeRepo();
     try {
+      mkdirSync(join(dir, dirname(p)), { recursive: true });
       writeFileSync(join(dir, p), 'x\n');
-      stage(dir, ['server/http.ts']);
-      git('add', 'server/http.ts', p);
-      assert.equal(runCheck(dir, null), 1, `should refuse ${p}`);
+      git('add', p);
+      assert.equal(runCheck(dir, null), 0, `${p} should pass alone as remote lane`);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   }
 });

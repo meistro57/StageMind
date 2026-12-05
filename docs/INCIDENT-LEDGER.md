@@ -66,9 +66,13 @@ Two failures compounding:
 
 ### Residual limits
 
-- The lane list in the script is a snapshot. Unclaimed paths under `server/`,
-  `client/` and `tests/` **fail closed** — the commit is refused and the path is
-  named. They are not excluded from the count and they are not silently allowed.
+- The lane list in the script is a snapshot. Unclaimed paths under `server/`
+  and `tests/` **fail closed** — the commit is refused and the path is named.
+  `client/` is **not** in that set, and cannot be: `client/` is a prefix of the
+  `remote` lane, so every path under it is already claimed. Kepler caught this
+  in the PR #2 re-review, where the earlier wording listed `client/` as failing
+  closed. It does not, and the prose now says so rather than implying protection
+  it does not provide. They are not excluded from the count and they are not silently allowed.
   This was corrected after PR #2 review: the first version excluded unclaimed
   paths, so `server/http.ts` + a new `server/newfeature.ts` returned exit 0 and
   reported only `lane(s): host-guard`. That is precisely how 945cf26 happened —

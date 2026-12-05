@@ -113,9 +113,10 @@ Run it after staging, before committing. It fails (non-zero exit) when:
 - the staged set spans both the `client/`+`server/pairing.ts`+`server/remote.ts`
   remote lane and the `server/http.ts` host-guard lane without the commit
   message declaring them;
-- a staged path sits under `server/`, `client/` or `tests/` and belongs to no
-  known lane (fail closed — an unclaimed file swept in beside a listed one is
-  the incident shape).
+- a staged path sits under `server/` or `tests/` and belongs to no known lane
+  (fail closed — an unclaimed file swept in beside a listed one is the incident
+  shape). `client/` cannot appear in this case: it is a prefix of the `remote`
+  lane, so every path under it is already claimed.
 
 It does not replace judgement. It catches the exact class of mistake that
 happened, which judgement demonstrably did not.
@@ -124,8 +125,10 @@ happened, which judgement demonstrably did not.
 
 - The foreign-lane list is a snapshot of the lanes that existed on 2026-12-05.
   A new *root directory* is not tracked until someone adds it to the list.
-  Paths under the three known code roots are never excluded, though: an
-  unclaimed one fails closed rather than being ignored.
+  An unclaimed path under `server/` or `tests/` fails closed rather than being
+  ignored. `client/` is the exception by construction, not by oversight: it is a
+  prefix of the `remote` lane, so every path under it is claimed and none can be
+  unclaimed. Do not read `client/` as protected by this rule.
 - The `lanes:` declaration is parsed and compared set-equal against the staged
   lanes. A negated or approximate mention does not satisfy it — that bypass was
   found in PR #2 review and is now pinned by tests.
