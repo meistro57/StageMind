@@ -167,24 +167,32 @@ Still to do before it is switched on:
 - **Transcript rendering is best-effort**; it depends on delta events the
   server forwards verbatim.
 
-## Voice: Eli is the target, the built-in voice is a placeholder
+## Voice: `halo` is native; Eli's voice is not available here
 
-The bench currently uses the GPT-Live built-in voice `marin`. That is a
-**temporary transport smoke test voice, not the final StageMind voice.**
+**Verified 2026-12-05** against the live guide's voice table
+(<https://developers.openai.com/api/docs/guides/live-conversations>):
 
-Mark wants the existing **Eli** voice Grommet has on file. The output voice is
-therefore treated as configurable and provider-independent:
+- GPT-Live exposes a **closed set of built-in voices**. `audio.output.voice`
+  takes one of those API names; the default is `marin`.
+- **`halo` is real**: English, British, feminine, natural. It is the Phase 1
+  default, chosen because it is natively supported — no extra pipeline, no
+  added latency, no barge-in penalty.
+- **`vale` does not exist** in that voice table. ChatGPT app voices are not
+  necessarily API voices, and Vale is one of the ones that is not. It is not
+  silently substituted; it is simply absent.
+- **Eli's actual voice is Chatterbox Turbo**, a local zero-shot clone — not a
+  hosted voice. GPT-Live has no custom/cloned-voice mechanism for it. Eli's
+  voice therefore **cannot** be used in this bench, and the built-in voice is a
+  deliberate, labelled substitution rather than an accidental one.
 
-- `OPENAI_LIVE_VOICE` selects the built-in voice (default `marin`).
-- Native **custom voice** support in GPT-Live is **not yet verified**. Until it
-  is verified against the live docs/account, we do not assume a custom voice ID
-  can simply be dropped into `audio.output.voice`.
-- If native custom voice is unavailable, the fallback design is a streaming TTS
-  adapter for the output leg, and the tradeoff to measure is **latency and
-  barge-in/interruption behaviour** — a separate TTS leg adds round-trip delay
-  and makes interrupting the agent harder.
-- No voice reference audio and no private voice configuration is published in
-  this repository. The integration contract comes from Grommet.
+`OPENAI_LIVE_VOICE` selects the built-in voice (default `halo`). Changing it
+requires a **new session** — the voice is fixed at session creation.
+
+**The route to Eli's voice** is a separate streaming TTS leg on the output
+path, not a GPT-Live setting. That is deliberately **not** built in Phase 1:
+it adds round-trip latency and makes interrupting the agent harder, which is
+the opposite of the low-latency native prototype Mark asked for. No voice
+reference audio and no private voice configuration is published here.
 
 ## Next steps
 

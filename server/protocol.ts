@@ -22,7 +22,10 @@ Return one to three sentences that the voice model can read aloud.`;
 
 export interface SessionConfigOptions {
   liveModel: string;
-  /** Built-in voice name; defaults to 'marin' (placeholder, not Eli's voice). */
+  /**
+   * Native GPT-Live voice. Defaults to 'halo' (English, British, feminine) —
+   * Mark's Phase 1 pick. Still a built-in voice, not Eli's cloned voice.
+   */
   voice?: string;
   /** 'client' keeps the backend in our process; 'responses' lets OpenAI run it. */
   delegation?: 'client' | 'responses';
@@ -31,7 +34,7 @@ export interface SessionConfigOptions {
 }
 
 export function sessionConfiguration(options: SessionConfigOptions) {
-  const { liveModel, voice = 'marin', delegation = 'client', backendModel, tools } = options;
+  const { liveModel, voice = 'halo', delegation = 'client', backendModel, tools } = options;
   if (!liveModel) throw new Error('A live model ID is required.');
 
   const base = {

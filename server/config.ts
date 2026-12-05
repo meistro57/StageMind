@@ -29,7 +29,7 @@ export function settingsFromEnv(env: NodeJS.ProcessEnv = process.env): Settings 
   // Built-in voice only. A custom/Eli voice is NOT wired here on purpose: native
   // custom-voice support in GPT-Live is unverified, so this value must remain a
   // known built-in name or the session config is rejected.
-  const voice = env.OPENAI_LIVE_VOICE?.trim() || 'marin';
+  const voice = env.OPENAI_LIVE_VOICE?.trim() || 'halo';
   if (!VOICE_NAME.test(voice)) throw new Error('OPENAI_LIVE_VOICE must be a built-in voice name.');
   if (env.HOST && env.HOST !== '127.0.0.1')
     throw new Error('This local bench only supports HOST=127.0.0.1.');
