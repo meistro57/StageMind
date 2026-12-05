@@ -11,11 +11,83 @@ const scriptPath = resolve(root, 'client/app.js');
 // surface stays exactly what is listed here.
 const logoPath = resolve(root, 'client/logo.png');
 
+/**
+ * Server-side reaper: the number that the UI calls a "session guard" is now an
+ * actual guard. A browser timer cannot survive a closed lid, a dead laptop or a
+ * dropped VPN, so the deadline lives in the process that created the session.
+ *
+ * Ordering matters (Kepler's review): the explicit close path must not trade an
+ * unbilled session for a spurious error. On close we hang up first and disarm
+ * second, so a failed hangup leaves the reaper armed to retry against billing.
+ */
+export interface Reaper {
+  /** Arm a deadline for a session the server just created. */
+  arm(id: string): void;
+  /** Disarm after a successful hangup initiated by the client or shutdown. */
+  disarm(id: string): void;
+  /** Ids still armed against their deadline. */
+  pending(): string[];
+  /** Disarm everything and clear every timer (shutdown path). */
+  stopAll(): string[];
+  /** Deadline in milliseconds, for reporting and tests. */
+  readonly deadlineMs: number;
+}
+
+export function createReaper(deps: {
+  maxSessionSeconds: number;
+  hangupSession: (id: string) => Promise<void>;
+  /** Called when the reaper itself hangs up, so the caller can log it. */
+  onReap?: (id: string, outcome: 'hung-up' | 'failed') => void;
+  /** Injectable for tests; defaults to the global timer functions. */
+  setTimer?: typeof setTimeout;
+  clearTimer?: typeof clearTimeout;
+}): Reaper {
+  const timers = new Map<string, ReturnType<typeof setTimeout>>();
+  const setTimer = deps.setTimer ?? setTimeout;
+  const clearTimer = deps.clearTimer ?? clearTimeout;
+  const deadlineMs = deps.maxSessionSeconds * 1000;
+
+  const reaper: Reaper = {
+    deadlineMs,
+    arm(id) {
+      if (timers.has(id)) return; // idempotent: arming twice must not leak a timer
+      const timer = setTimer(() => {
+        timers.delete(id);
+        void deps
+          .hangupSession(id)
+          .then(() => deps.onReap?.(id, 'hung-up'))
+          .catch(() => deps.onReap?.(id, 'failed'));
+      }, deadlineMs);
+      // Never hold the process open just for a pending deadline.
+      (timer as { unref?: () => void }).unref?.();
+      timers.set(id, timer);
+    },
+    disarm(id) {
+      const timer = timers.get(id);
+      if (timer === undefined) return;
+      clearTimer(timer);
+      timers.delete(id);
+    },
+    pending() {
+      return [...timers.keys()];
+    },
+    stopAll() {
+      const ids = [...timers.keys()];
+      for (const timer of timers.values()) clearTimer(timer);
+      timers.clear();
+      return ids;
+    },
+  };
+  return reaper;
+}
+
 export interface HttpDeps {
   settings: Settings;
   /** Creates a session; injected so tests can run without any API key. */
   createSession: (sdp: string) => Promise<{ id: string; sdp: string }>;
   hangupSession: (id: string) => Promise<void>;
+  /** Optional: when present, every created session gets a server-side deadline. */
+  reaper?: Reaper;
 }
 
 function json(res: ServerResponse, status: number, body: unknown) {
@@ -28,18 +100,30 @@ function json(res: ServerResponse, status: number, body: unknown) {
   res.end(payload);
 }
 
+/**
+ * Distinct error class so the caller can answer 413 instead of blaming the
+ * client for a malformed body. Kepler's review: a 413-worthy upload used to
+ * return "A JSON body with an SDP offer is required", which is false.
+ */
+class RequestTooLargeError extends Error {
+  constructor() {
+    super('request_too_large');
+    this.name = 'RequestTooLargeError';
+  }
+}
+
 async function readBody(req: IncomingMessage, limit: number): Promise<string> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
     size += (chunk as Buffer).length;
-    if (size > limit) throw new Error('request_too_large');
+    if (size > limit) throw new RequestTooLargeError();
     chunks.push(chunk as Buffer);
   }
   return Buffer.concat(chunks).toString('utf8');
 }
 
-export function createHandler({ settings, createSession, hangupSession }: HttpDeps) {
+export function createHandler({ settings, createSession, hangupSession, reaper }: HttpDeps) {
   return async function handle(req: IncomingMessage, res: ServerResponse) {
     const url = new URL(req.url ?? '/', settings.origin);
 
@@ -89,7 +173,11 @@ export function createHandler({ settings, createSession, hangupSession }: HttpDe
       let payload: unknown;
       try {
         payload = JSON.parse(await readBody(req, 64 * 1024));
-      } catch {
+      } catch (error) {
+        if (error instanceof RequestTooLargeError) {
+          json(res, 413, { error: 'Request body exceeds the 64 KiB limit.' });
+          return;
+        }
         json(res, 400, { error: 'A JSON body with an SDP offer is required.' });
         return;
       }
@@ -100,6 +188,9 @@ export function createHandler({ settings, createSession, hangupSession }: HttpDe
       }
       try {
         const created = await createSession(sdp);
+        // Arm only after the provider confirmed the session, so a failed create
+        // cannot leave a timer pointing at a session that never existed.
+        reaper?.arm(created.id);
         json(res, 201, created);
       } catch (error) {
         const status = (error as { status?: number }).status ?? 502;
@@ -112,7 +203,11 @@ export function createHandler({ settings, createSession, hangupSession }: HttpDe
       let payload: unknown;
       try {
         payload = JSON.parse(await readBody(req, 4096));
-      } catch {
+      } catch (error) {
+        if (error instanceof RequestTooLargeError) {
+          json(res, 413, { error: 'Request body exceeds the 4 KiB limit.' });
+          return;
+        }
         json(res, 400, { error: 'A session id is required.' });
         return;
       }
@@ -122,11 +217,17 @@ export function createHandler({ settings, createSession, hangupSession }: HttpDe
         return;
       }
       try {
+        // Hang up FIRST, disarm SECOND. If the hangup throws we return 502 with
+        // the reaper still armed, so billing is bounded by the deadline rather
+        // than by a disarmed timer nobody will retry. A cancelled timer is an
+        // open session; an un-cancelled timer is a cheap extra request.
         await hangupSession(id);
-        json(res, 200, { closed: true });
       } catch {
         json(res, 502, { closed: false });
+        return;
       }
+      reaper?.disarm(id);
+      json(res, 200, { closed: true });
       return;
     }
 

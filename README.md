@@ -126,7 +126,7 @@ hang-up.
 | `server/config.ts` | env parsing, loopback-only guard, range checks |
 | `server/protocol.ts` | session config (client/responses delegation), event names, bounded commentary appends |
 | `server/openai.ts` | `POST /live/sessions`, hang-up, response validation |
-| `server/http.ts` | routing, Origin/Host checks, SDP validation, key redaction |
+| `server/http.ts` | routing, Origin/Host checks, SDP validation, key redaction, the session reaper (413/400 split) |
 | `server/tools.ts` | **Phase 2 design**: the single allowlisted `read_deck_state` tool |
 | `client/index.html`, `client/app.js` | UI, WebRTC, mic permission, transcript log |
 | `tests/*.test.ts` | offline tests |
@@ -159,10 +159,37 @@ Still to do before it is switched on:
 
 ---
 
+## Session limit: enforced, not advertised
+
+`MAX_SESSION_SECONDS` (default 120) is a **server-side deadline**. When a session
+is created, the server arms a timer; when it fires, the server calls the hangup
+endpoint itself. The browser does not have to be alive, networked, or honest.
+
+What this does and does not guarantee:
+
+| Claim | Status |
+| --- | --- |
+| The server hangs up at the deadline | **Tested offline** (`tests/http.test.ts`) |
+| The reaper survives a failed client close | **Tested**: a failed hangup returns 502 and leaves the deadline armed, so billing is still bounded |
+| Live sessions are hung up on SIGTERM/SIGINT | **Tested offline**; the in-memory registry dies with the process, so a `kill -9` still orphans a session |
+| A hung-up session stops billing | **Not verified.** No live key has been used. `hangup` returns 200 against the documented surface; whether that ends provider billing is unproven until a real session is opened |
+
+There is **no claimed hard billing cap**. The reaper bounds how long *our*
+process will hold a session open; it cannot promise what the provider bills
+after a network partition. That sentence is here instead of in a footnote.
+
+Optional standby: set `IDLE_TIMEOUT_SECONDS` (5–60) and the session is created
+with `session.idle_timeout_s`. The provider then returns to standby — billed at
+a lower rate than active time — after that many seconds without an input or
+output transcript. Verified against the live guide on 2026-12-05; omit the
+variable and inference stays active until the session ends.
+
 ## Limitations, stated plainly
 
 - **Never live-verified.** No real GPT-Live session has been opened from this
   repo. Treat "it connects" as unproven until you run it with your own key.
+- **The reaper is a process-local timer.** It cannot survive `SIGKILL` or a
+  crash. A restart drains armed sessions first; a hard kill cannot.
 - **Single user, no auth.** It trusts anything on loopback. Do not expose it.
 - **No reconnect logic.** A dropped session stays dropped — reconnecting costs
   another initialization charge.

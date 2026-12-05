@@ -46,7 +46,7 @@ async function loadConfig() {
     const response = await fetch('/api/config', { headers: { accept: 'application/json' } });
     const config = await response.json();
     configEl.textContent = config.keyConfigured
-      ? `Model ${config.liveModel} · ${config.maxSessionSeconds}s session guard`
+      ? `Model ${config.liveModel} · ${config.maxSessionSeconds}s limit enforced by the server`
       : `Model ${config.liveModel} · no API key on the server — set OPENAI_API_KEY in .env`;
     return config;
   } catch {
@@ -229,7 +229,10 @@ function appendTranscript(kind, who, event) {
 startButton.addEventListener('click', () => void connect());
 stopButton.addEventListener('click', () => void disconnect('Disconnected by user.'));
 
-// Never leave a billable session open because someone closed the tab.
+// Best-effort only. This beacon does NOT bound billing: a closed lid, a killed
+// browser or a dropped VPN never reaches this handler. The real cap is the
+// server-side reaper, which hangs up at the same deadline regardless of what
+// happens in this tab.
 window.addEventListener('pagehide', () => {
   if (sessionId) navigator.sendBeacon?.(
     '/api/sessions/close',

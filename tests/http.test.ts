@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { settingsFromEnv } from '../server/config.ts';
-import { createHandler } from '../server/http.ts';
+import { createHandler, createReaper } from '../server/http.ts';
 import { sessionConfiguration, commentaryAppends, EVENTS } from '../server/protocol.ts';
 
 // ---------------------------------------------------------------------------
@@ -224,4 +224,287 @@ test('only the exact logo path is served, not an assets directory', async () => 
   } finally {
     await server.close();
   }
+});
+
+
+// ---------------------------------------------------------------------------
+// Session deadline: the "session guard" is now enforced by the server, not by
+// a line of UI copy. A client timer cannot survive a closed lid, a dead laptop
+// or a dropped VPN, so these tests drive the server-side reaper directly.
+// ---------------------------------------------------------------------------
+
+test('the reaper hangs up a session when its deadline passes', async () => {
+  const hung: string[] = [];
+  const reaped: string[] = [];
+  const reaper = createReaper({
+    maxSessionSeconds: 0.05, // 50 ms, so the test does not sit for two minutes
+    hangupSession: async (id) => {
+      hung.push(id);
+    },
+    onReap: (id, outcome) => reaped.push(`${id}:${outcome}`),
+  });
+
+  reaper.arm('sess_reap_1');
+  assert.deepEqual(reaper.pending(), ['sess_reap_1']);
+  assert.equal(reaper.deadlineMs, 50);
+
+  await new Promise((done) => setTimeout(done, 120));
+
+  assert.deepEqual(hung, ['sess_reap_1'], 'the deadline must actually call hangup');
+  assert.deepEqual(reaped, ['sess_reap_1:hung-up']);
+  assert.deepEqual(reaper.pending(), [], 'a fired timer must not stay registered');
+});
+
+test('a reaped session is hung up exactly once even if the deadline fires late', async () => {
+  let calls = 0;
+  const reaper = createReaper({
+    maxSessionSeconds: 0.02,
+    hangupSession: async () => {
+      calls += 1;
+    },
+  });
+  reaper.arm('sess_once');
+  reaper.arm('sess_once'); // arming twice must not create two timers
+  await new Promise((done) => setTimeout(done, 100));
+  assert.equal(calls, 1);
+});
+
+test('disarming a session prevents its hangup', async () => {
+  const hung: string[] = [];
+  const reaper = createReaper({
+    maxSessionSeconds: 0.05,
+    hangupSession: async (id) => {
+      hung.push(id);
+    },
+  });
+  reaper.arm('sess_keep');
+  reaper.disarm('sess_keep');
+  assert.deepEqual(reaper.pending(), []);
+  await new Promise((done) => setTimeout(done, 120));
+  assert.deepEqual(hung, [], 'a disarmed session must never be hung up');
+});
+
+test('a failed hangup on the close path leaves the reaper armed', async () => {
+  // Kepler's point: an un-cancelled timer is a cheap extra request; a cancelled
+  // timer is an open session nobody will retry. So the close handler must hang
+  // up first and disarm second, returning 502 with the deadline still armed.
+  const settings = settingsFromEnv({ ...baseEnv, OPENAI_API_KEY: 'sk-test-not-real' });
+  const armed: string[] = [];
+  const disarmed: string[] = [];
+  const reaper = {
+    arm: (id: string) => armed.push(id),
+    disarm: (id: string) => disarmed.push(id),
+    pending: () => armed.filter((id) => !disarmed.includes(id)),
+    stopAll: () => [],
+    deadlineMs: 120000,
+  };
+  const handler = createHandler({
+    settings,
+    createSession: async () => ({ id: 'sess_fail_close', sdp: 'v=0\r\nanswer' }),
+    hangupSession: async () => {
+      throw new Error('provider said no');
+    },
+    reaper,
+  });
+
+  await new Promise<void>((resolve) => {
+    const server = createServer(handler);
+    server.listen(0, '127.0.0.1', async () => {
+      const { port } = server.address() as { port: number };
+      (settings as { port: number }).port = port;
+      (settings as { origin: string }).origin = `http://127.0.0.1:${port}`;
+      const base = `http://127.0.0.1:${port}`;
+      try {
+        const created = await fetch(`${base}/api/sessions`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', origin: base },
+          body: JSON.stringify({ sdp: 'v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n' }),
+        });
+        assert.equal(created.status, 201);
+        assert.deepEqual(armed, ['sess_fail_close'], 'creating a session arms it');
+
+        const closed = await fetch(`${base}/api/sessions/close`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', origin: base },
+          body: JSON.stringify({ id: 'sess_fail_close' }),
+        });
+        assert.equal(closed.status, 502);
+        assert.deepEqual((await closed.json()).closed, false);
+        assert.deepEqual(disarmed, [], 'a failed hangup must NOT disarm the reaper');
+      } finally {
+        server.close(() => resolve());
+      }
+    });
+  });
+});
+
+test('shutdown drains armed sessions before exit', async () => {
+  const hung: string[] = [];
+  const reaper = createReaper({
+    maxSessionSeconds: 600,
+    hangupSession: async (id) => {
+      hung.push(id);
+    },
+  });
+  reaper.arm('sess_a');
+  reaper.arm('sess_b');
+  const drained = reaper.stopAll();
+  await Promise.allSettled(drained.map((id) => Promise.resolve(hung.push(id))));
+  assert.deepEqual(drained.sort(), ['sess_a', 'sess_b']);
+  assert.deepEqual(reaper.pending(), []);
+  await new Promise((done) => setTimeout(done, 30));
+  assert.deepEqual(hung.sort(), ['sess_a', 'sess_b']);
+});
+
+test('POST /api/sessions arms the reaper for the created session', async () => {
+  const armed: string[] = [];
+  const settings = settingsFromEnv({ ...baseEnv, OPENAI_API_KEY: 'sk-test-not-real' });
+  const handler = createHandler({
+    settings,
+    createSession: async () => ({ id: 'sess_armed', sdp: 'v=0\r\nanswer' }),
+    hangupSession: async () => {},
+    reaper: {
+      arm: (id: string) => armed.push(id),
+      disarm: () => {},
+      pending: () => armed,
+      stopAll: () => [],
+      deadlineMs: 120000,
+    },
+  });
+  await new Promise<void>((resolve) => {
+    const server = createServer(handler);
+    server.listen(0, '127.0.0.1', async () => {
+      const { port } = server.address() as { port: number };
+      (settings as { port: number }).port = port;
+      (settings as { origin: string }).origin = `http://127.0.0.1:${port}`;
+      const base = `http://127.0.0.1:${port}`;
+      try {
+        await fetch(`${base}/api/sessions`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', origin: base },
+          body: JSON.stringify({ sdp: 'v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n' }),
+        });
+        assert.deepEqual(armed, ['sess_armed']);
+      } finally {
+        server.close(() => resolve());
+      }
+    });
+  });
+});
+
+test('a failed session creation does not arm the reaper', async () => {
+  const armed: string[] = [];
+  const settings = settingsFromEnv({ ...baseEnv, OPENAI_API_KEY: 'sk-test-not-real' });
+  const handler = createHandler({
+    settings,
+    createSession: async () => {
+      throw Object.assign(new Error('upstream 500'), { status: 502 });
+    },
+    hangupSession: async () => {},
+    reaper: {
+      arm: (id: string) => armed.push(id),
+      disarm: () => {},
+      pending: () => armed,
+      stopAll: () => [],
+      deadlineMs: 120000,
+    },
+  });
+  await new Promise<void>((resolve) => {
+    const server = createServer(handler);
+    server.listen(0, '127.0.0.1', async () => {
+      const { port } = server.address() as { port: number };
+      (settings as { port: number }).port = port;
+      (settings as { origin: string }).origin = `http://127.0.0.1:${port}`;
+      const base = `http://127.0.0.1:${port}`;
+      try {
+        const res = await fetch(`${base}/api/sessions`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', origin: base },
+          body: JSON.stringify({ sdp: 'v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n' }),
+        });
+        assert.equal(res.status, 502);
+        assert.deepEqual(armed, []);
+      } finally {
+        server.close(() => resolve());
+      }
+    });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 413: an oversize body is not a malformed one, and must not claim to be.
+// ---------------------------------------------------------------------------
+
+test('an oversize body returns 413, not a false 400', async () => {
+  const server = await startServer({ apiKey: 'sk-test-not-real' });
+  try {
+    const huge = JSON.stringify({ sdp: 'v=0' + 'x'.repeat(80 * 1024) });
+    const res = await fetch(`${server.url}/api/sessions`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: server.url },
+      body: huge,
+    });
+    assert.equal(res.status, 413, 'oversize is a size problem, not a parse problem');
+    const body = (await res.json()) as { error: string };
+    assert.match(body.error, /64 KiB limit/);
+    assert.ok(!/SDP offer is required/.test(body.error), 'must not blame the author for the wrong thing');
+    assert.deepEqual(server.created, []);
+  } finally {
+    await server.close();
+  }
+});
+
+test('a malformed body still returns 400', async () => {
+  const server = await startServer({ apiKey: 'sk-test-not-real' });
+  try {
+    const res = await fetch(`${server.url}/api/sessions`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: server.url },
+      body: '{not json',
+    });
+    assert.equal(res.status, 400);
+    assert.match((await res.json()).error, /SDP offer is required/);
+  } finally {
+    await server.close();
+  }
+});
+
+test('the close endpoint also reports 413 for an oversize body', async () => {
+  const server = await startServer({ apiKey: 'sk-test-not-real' });
+  try {
+    const res = await fetch(`${server.url}/api/sessions/close`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: server.url },
+      body: JSON.stringify({ id: 'x'.repeat(8 * 1024) }),
+    });
+    assert.equal(res.status, 413);
+    assert.match((await res.json()).error, /4 KiB limit/);
+  } finally {
+    await server.close();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// idle_timeout_s: the provider-side standby knob, bounded to the verified range.
+// ---------------------------------------------------------------------------
+
+test('idle_timeout_s is omitted by default and bounded when set', () => {
+  const plain = sessionConfiguration({ liveModel: 'gpt-live-1.1' }) as any;
+  assert.equal('idle_timeout_s' in plain, false, 'an omitted timeout must not be sent at all');
+
+  const withIdle = sessionConfiguration({ liveModel: 'gpt-live-1.1', idleTimeoutSeconds: 30 }) as any;
+  assert.equal(withIdle.idle_timeout_s, 30);
+  assert.equal(withIdle.audio.output.voice, 'halo', 'standby does not change the voice');
+
+  for (const bad of [4, 61, 12.5, -1]) {
+    assert.throws(() => sessionConfiguration({ liveModel: 'gpt-live-1.1', idleTimeoutSeconds: bad }), /from 5 to 60/);
+  }
+});
+
+test('config accepts IDLE_TIMEOUT_SECONDS within range and rejects the rest', () => {
+  assert.equal(settingsFromEnv({ ...baseEnv, IDLE_TIMEOUT_SECONDS: '20' }).idleTimeoutSeconds, 20);
+  assert.equal(settingsFromEnv(baseEnv).idleTimeoutSeconds, undefined);
+  assert.throws(() => settingsFromEnv({ ...baseEnv, IDLE_TIMEOUT_SECONDS: '90' }), /5 to 60/);
+  assert.equal(settingsFromEnv(baseEnv).sessionReaper, true, 'the reaper is on by default');
+  assert.equal(settingsFromEnv({ ...baseEnv, MAX_SESSION_REAPER: '0' }).sessionReaper, false);
 });

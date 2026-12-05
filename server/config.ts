@@ -7,6 +7,20 @@ export interface Settings {
   port: number;
   origin: string;
   maxSessionSeconds: number;
+  /**
+   * Server-enforced session reaper. When true (default) the server hangs up
+   * every session this many seconds after creation, regardless of what the
+   * browser does. A client timer cannot survive a closed lid, a dead laptop or
+   * a dropped VPN, so the cap has to live here to mean anything.
+   */
+  sessionReaper: boolean;
+  /**
+   * Sent as session.idle_timeout_s (provider-verified 5..60 whole seconds).
+   * When set, the provider returns the session to standby -- billed at a lower
+   * rate than active time -- after that many seconds with no input or output
+   * transcript. Omitted by default so Phase 1 behaviour is unchanged.
+   */
+  idleTimeoutSeconds?: number;
 }
 
 const MODEL_ID = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
@@ -15,6 +29,15 @@ const VOICE_NAME = /^[a-z][a-z0-9_-]{0,31}$/;
 function integer(env: NodeJS.ProcessEnv, key: string, fallback: number, min: number, max: number) {
   const raw = env[key];
   const value = raw ? Number(raw) : fallback;
+  if (!Number.isInteger(value) || value < min || value > max)
+    throw new Error(`${key} must be an integer from ${min} to ${max}.`);
+  return value;
+}
+
+function optionalInteger(env: NodeJS.ProcessEnv, key: string, min: number, max: number): number | undefined {
+  const raw = env[key];
+  if (raw === undefined || raw.trim() === '') return undefined;
+  const value = Number(raw);
   if (!Number.isInteger(value) || value < min || value > max)
     throw new Error(`${key} must be an integer from ${min} to ${max}.`);
   return value;
@@ -33,6 +56,10 @@ export function settingsFromEnv(env: NodeJS.ProcessEnv = process.env): Settings 
   if (!VOICE_NAME.test(voice)) throw new Error('OPENAI_LIVE_VOICE must be a built-in voice name.');
   if (env.HOST && env.HOST !== '127.0.0.1')
     throw new Error('This local bench only supports HOST=127.0.0.1.');
+  // On by default. Only an explicit 0/false turns the reaper off.
+  const reaperRaw = env.MAX_SESSION_REAPER?.trim().toLowerCase();
+  const sessionReaper = !(reaperRaw === '0' || reaperRaw === 'false');
+  const idleTimeoutSeconds = optionalInteger(env, 'IDLE_TIMEOUT_SECONDS', 5, 60);
   return {
     apiKey: env.OPENAI_API_KEY?.trim() || '',
     liveModel,
@@ -41,5 +68,7 @@ export function settingsFromEnv(env: NodeJS.ProcessEnv = process.env): Settings 
     port,
     origin: `http://127.0.0.1:${port}`,
     maxSessionSeconds: integer(env, 'MAX_SESSION_SECONDS', 120, 30, 600),
+    sessionReaper,
+    ...(idleTimeoutSeconds === undefined ? {} : { idleTimeoutSeconds }),
   };
 }

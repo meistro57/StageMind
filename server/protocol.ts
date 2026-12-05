@@ -31,17 +31,34 @@ export interface SessionConfigOptions {
   delegation?: 'client' | 'responses';
   backendModel?: string;
   tools?: unknown[];
+  /**
+   * session.idle_timeout_s -- provider-verified whole seconds, 5..60. When set,
+   * the session returns to standby (lower billing rate) after that many seconds
+   * without an input or output transcript, instead of inference staying active
+   * until the session ends. Omitted entirely when undefined, because sending a
+   * partial or out-of-range value is a session-creation error.
+   */
+  idleTimeoutSeconds?: number;
 }
 
-export function sessionConfiguration(options: SessionConfigOptions) {
-  const { liveModel, voice = 'halo', delegation = 'client', backendModel, tools } = options;
-  if (!liveModel) throw new Error('A live model ID is required.');
+/** Provider-verified bounds for session.idle_timeout_s. */
+export const IDLE_TIMEOUT_BOUNDS = { min: 5, max: 60 } as const;
 
-  const base = {
+export function sessionConfiguration(options: SessionConfigOptions) {
+  const { liveModel, voice = 'halo', delegation = 'client', backendModel, tools, idleTimeoutSeconds } = options;
+  if (!liveModel) throw new Error('A live model ID is required.');
+  if (idleTimeoutSeconds !== undefined) {
+    const { min, max } = IDLE_TIMEOUT_BOUNDS;
+    if (!Number.isInteger(idleTimeoutSeconds) || idleTimeoutSeconds < min || idleTimeoutSeconds > max)
+      throw new Error(`idleTimeoutSeconds must be a whole number from ${min} to ${max}.`);
+  }
+
+  const base: Record<string, unknown> = {
     model: liveModel,
     instructions: SPOKEN_INSTRUCTIONS,
     audio: { output: { voice } },
   };
+  if (idleTimeoutSeconds !== undefined) base.idle_timeout_s = idleTimeoutSeconds;
 
   if (delegation === 'responses') {
     if (!backendModel) throw new Error('Responses delegation needs a backend model.');
