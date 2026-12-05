@@ -416,9 +416,9 @@ variable and inference stays active until the session ends.
 
 - **0.1.3 (2026-12-05)** — Scripted narration rehearsal. Per-slide audio clips
   from a local, gitignored pack (`NARRATION_DIR`, default `narration/`), played
-  on the audience laptop only. Director panel with Enable/Play/Pause; a clip
-  plays once on slide change and the previous clip is cancelled first, so audio
-  never overlaps. STOP, mute and blackout silence immediately and refuse a Play
+  on the audience laptop only. Director panel with Enable/Play/Pause/Stop audio;
+  Play starts the current slide's clip, Pause resumes it, and a slide change
+  cancels the old clip before the next one starts, so audio never overlaps. STOP, mute and blackout silence immediately and refuse a Play
   command (409); nothing auto-resumes and nothing auto-advances. Manifests are
   treated as untrusted: allowlisted audio extensions only, no absolute paths,
   URLs or traversal, and the browser asks for a slide index rather than a
@@ -496,10 +496,15 @@ to slides, not a conversation.
 
 ### What it does
 
-- The director console gets a narration panel with **Enable / Play / Pause**.
-- When a slide changes *and* narration is enabled, the clip for that new slide
-  plays **once**. Previous/Next/Continue cancel the old clip before the new one
-  starts, so two clips never overlap.
+- The director console gets a narration panel with **Enable / Play / Pause /
+  Stop audio**.
+- **Play starts the current slide's clip.** Narration is operator-driven: moving
+  to a slide does not by itself make the room hear anything. Once a clip is
+  playing, Previous/Next/Continue cancel it before the next slide's clip would
+  start, so two clips never overlap.
+- **Pause resumes where it left off.** Pressing Play after a Pause continues the
+  clip mid-sentence; it does not restart it. **Stop audio** abandons the clip and
+  rewinds, so the next Play starts that slide from the beginning.
 - **STOP, mute and blackout silence audio immediately** and refuse a Play
   command while they are in force (HTTP 409). Unmuting or clearing does not
   resume playback — the operator presses Play again deliberately.
@@ -563,10 +568,17 @@ cp <delivery>/audio/s*.wav narration/pack/
 # then write narration/narration.json as shown above, indexing s1..s8 to slides 0..7
 ```
 
-The eight slides map to `s1..s8` in deck order. Verified here: all 8 files,
+The eight slides map to `s1..s8` in deck order, i.e. `"0"` → `s1_stagemind.wav`
+(`s1` is slide 0, not slide 1). Verified against the local pack, not from this
+repository: all 8 files,
 24000 Hz mono 16-bit, 103.76 s total, sha256 matching the delivery manifest, and
 all 8 serve through `/api/stage/narration/<n>.audio` with the expected byte
 counts.
+
+That last verification was done on the bench against the installed pack, so it
+**cannot be re-checked from this repository** — the clips are deliberately
+absent. Anyone holding the pack should confirm it themselves; the numbers above
+are a claim about one specific local install, not a property of the code.
 
 **Caveats carried over from the recording, not discovered by this code:**
 

@@ -1104,3 +1104,44 @@ test('narration never changes the slide: a clip cannot advance the deck', async 
     pack.cleanup();
   }
 });
+
+test('the clip map the audience client fetches matches the shape it indexes by', async () => {
+  // This is the defect that shipped past the first suite: the server served
+  // clips correctly, but nothing delivered the map to the audience page, so
+  // clipFor() always returned undefined and narration could never start.
+  // Every server-side test passed while the feature was silently dead.
+  //
+  // The contract under test is the seam between the two: the map keyed by slide
+  // index, the URL the client will set as AUDIO.src, and no token required
+  // (the audience laptop has none).
+  const pack = narrationPack();
+  const app = await startNarrated(3787, pack.dir);
+  try {
+    const res = await nodeRequest(app.port, '/api/stage/narration'); // NO token
+    assert.equal(res.status, 200, 'the audience display has no token and must still read the map');
+
+    const info = JSON.parse(res.body);
+    assert.equal(info.enabled, true);
+    assert.equal(typeof info.slides, 'object');
+
+    const keys = Object.keys(info.slides);
+    assert.ok(keys.length > 0, 'a populated pack must yield at least one clip, or playback is dead');
+
+    // The client does narration.clips[String(slide)]; slide 0 must be findable
+    // by that exact key form.
+    const entry = info.slides['0'];
+    assert.ok(entry, 'slide 0 must be keyed by the string form the client uses');
+    assert.equal(typeof entry.url, 'string');
+    assert.match(entry.url, /^\/api\/stage\/narration\/0\.audio$/, 'the URL must be the route the client sets as src');
+
+    // And that URL must actually return audio, with no token: the whole chain,
+    // not just that a URL-shaped string exists.
+    const clip = await nodeRequest(app.port, entry.url);
+    assert.equal(clip.status, 200, 'the URL in the map must really serve the clip');
+    assert.match(String(clip.headers['content-type']), /audio\//);
+    assert.ok(clip.body.length > 0, 'the served clip must not be empty');
+  } finally {
+    await app.close();
+    pack.cleanup();
+  }
+});

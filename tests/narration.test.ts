@@ -58,6 +58,8 @@ test('path confinement: traversal, absolute paths and URLs are all refused', () 
     'http://example.com/a.wav',
     'file:///etc/passwd',
     'data:audio/wav;base64,AAAA',
+    'pack\\..\\..\\etc\\passwd.wav',
+    '..\\escape.wav',
   ]) {
     const result = resolveTrack(dir, file);
     assert.equal(result.ok, false, `${file} must not resolve`);

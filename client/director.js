@@ -269,6 +269,7 @@ clearPairTimer();
 const narrEnableBtn = document.getElementById('narration-enable');
 const narrPlayBtn = document.getElementById('narration-play');
 const narrPauseBtn = document.getElementById('narration-pause');
+const narrStopBtn = document.getElementById('narration-stop');
 const narrStatusEl = document.getElementById('narration-status');
 const narrHintEl = document.getElementById('narration-hint');
 
@@ -284,6 +285,7 @@ function narrButtons() {
   const playable = narration.enabled && !stopped && !current?.muted && (current?.mode ?? 'slides') === 'slides';
   if (narrPlayBtn) narrPlayBtn.disabled = !playable;
   if (narrPauseBtn) narrPauseBtn.disabled = !narration.enabled || !narration.playing;
+  if (narrStopBtn) narrStopBtn.disabled = !narration.enabled;
 }
 
 async function narrationCommand(action) {
@@ -352,6 +354,7 @@ narrEnableBtn?.addEventListener('click', () => {
 });
 narrPlayBtn?.addEventListener('click', () => void narrationCommand('play'));
 narrPauseBtn?.addEventListener('click', () => void narrationCommand('pause'));
+narrStopBtn?.addEventListener('click', () => void narrationCommand('stop'));
 
 // STOP, mute and blackout must silence immediately: the server already refused
 // a play command in those states, and the audience client cuts sound on state.

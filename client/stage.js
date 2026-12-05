@@ -195,14 +195,40 @@ function ensureUnlockButton() {
   }
 }
 
+function applyNarrationInfo(detail) {
+  const info = detail ?? {};
+  if (typeof info.enabled === 'boolean') narration.enabled = info.enabled;
+  if (info.clips && typeof info.clips === 'object') narration.clips = info.clips;
+  if (typeof info.problem === 'string') narration.problem = info.problem;
+  if (info.enabled && !narration.unlocked) ensureUnlockButton();
+  if (!info.enabled) cancelClip();
+}
+
 window.addEventListener('stagemind:narration', (event) => {
-  const detail = event.detail ?? {};
-  if (typeof detail.enabled === 'boolean') narration.enabled = detail.enabled;
-  if (detail.clips && typeof detail.clips === 'object') narration.clips = detail.clips;
-  if (typeof detail.problem === 'string') narration.problem = detail.problem;
-  if (detail.enabled && !narration.unlocked) ensureUnlockButton();
-  if (!detail.enabled) cancelClip();
+  applyNarrationInfo(event.detail);
 });
+
+// The audience laptop has to learn WHICH clips exist, or it can never play one:
+// the clip map is what clipFor() indexes. The director console asks the server,
+// but the audience page runs on a different device with no director token, so it
+// asks the read-only clip route itself. Failure here is not fatal -- the deck
+// works without narration, and the panel simply stays silent.
+async function loadNarrationClips() {
+  try {
+    const response = await fetch('/api/stage/narration');
+    if (!response.ok) return;
+    const data = await response.json();
+    applyNarrationInfo({
+      enabled: Boolean(data.enabled),
+      clips: data.slides ?? {},
+      problem: typeof data.problem === 'string' ? data.problem : '',
+    });
+  } catch {
+    // No narration on this deployment; slides are unaffected.
+  }
+}
+
+void loadNarrationClips();
 
 // Expose the engine for the director console when it shares this page. The
 // director usually talks over the event stream instead; this is the same state.
@@ -226,10 +252,21 @@ function connect() {
       const action = JSON.parse(event.data)?.payload?.action;
       // Maybe: play is still gated by mayPlay() inside playSlide(), so a stale
       // or hostile play command during a stop cannot make sound.
-      if (action === 'play') playSlide(narration.slide);
-      else if (action === 'pause') {
+      if (action === 'play') {
+        // Resume the paused clip if it is still this slide's; pause keeps
+        // playingSlide set precisely so that play() continues mid-sentence
+        // instead of restarting from the top, which reads as a fault.
+        if (narration.playingSlide === narration.slide && AUDIO.src) {
+          const resumed = AUDIO.play();
+          if (resumed && typeof resumed.catch === 'function') resumed.catch(() => {});
+          body.dataset.narrating = 'true';
+        } else {
+          playSlide(narration.slide);
+        }
+      } else if (action === 'pause') {
         if (!AUDIO.paused) AUDIO.pause();
-        narration.playingSlide = -1;
+        // Keep playingSlide: this clip is paused, not abandoned. Clearing it
+        // would make the next Play start the slide again from the beginning.
         body.dataset.narrating = 'false';
       } else if (action === 'stop') cancelClip();
     } catch {

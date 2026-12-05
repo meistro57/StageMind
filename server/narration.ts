@@ -86,6 +86,13 @@ export function resolveTrack(
   file: string,
 ): { ok: true; path: string } | { ok: false; reason: 'traversal' | 'extension' | 'absolute' } {
   if (file.includes('\0')) return { ok: false, reason: 'traversal' };
+  // A backslash is a path separator on Windows and a legal filename character
+  // on POSIX. Refusing it outright keeps the rule the same on every serving
+  // host instead of silently depending on which OS is running -- a pack that
+  // is safe on Linux must not become an escape when served from Windows.
+  if (file.includes('\\')) {
+    return { ok: false, reason: 'traversal' };
+  }
   if (file.startsWith('/') || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(file)) {
     // Absolute path, or anything that looks like a URL scheme (http:, data:).
     return { ok: false, reason: 'absolute' };
