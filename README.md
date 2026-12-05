@@ -90,7 +90,7 @@ left billing.
 
 ```sh
 npm run dev        # start the bench (no build step)
-npm test           # 16 offline tests; no network calls, no API spend
+npm test           # 67 offline tests; no network calls, no API spend
 npm run typecheck  # tsc --noEmit
 npm run check      # typecheck + tests
 ```
@@ -220,6 +220,50 @@ npm test
 ```
 
 Open `/stage` on the projector and `/director` on the laptop driving it.
+
+### Projector and iPad (no key required)
+
+The stage is a plain web page with no provider dependency, so it works before you
+ever add a key. Two supported layouts.
+
+**One machine (simplest, most reliable).** Start `npm run stage`, then open
+`/stage` on the laptop, drag the browser window onto the projector, and press
+`F11` for fullscreen. Drive it with the keyboard or a Stream Deck. Nothing crosses
+the network, so nothing can be blocked.
+
+**iPad as the second screen.** The iPad cannot reach `127.0.0.1` on another
+machine, so the server must listen on the LAN, and a LAN bind *requires* a token:
+
+```sh
+cd ~/StageMind
+openssl rand -hex 24                  # note the value
+DIRECTOR_TOKEN=<that value> npm run stage:lan
+hostname -I | awk '{print $1}'        # the laptop's LAN address, e.g. 192.168.1.42
+```
+
+On the **iPad, Safari**: `http://192.168.1.42:3000/stage` — audience view, no token,
+no notes. Add to Home Screen to drop the browser chrome.
+
+On the **laptop**: `http://127.0.0.1:3000/director` — loopback is trusted, so the
+director needs no token there. If you instead open the director *from another
+machine*, append `?token=<the value>`.
+
+Caveats that will otherwise waste an evening:
+
+- Safari on iOS may refuse a plain-HTTP origin it considers insecure for some
+  APIs. The stage page is static HTML/JS and needs no camera or microphone, so it
+  renders fine; if a future feature needs those, it needs HTTPS.
+- The iPad and laptop must be on the same subnet. Guest Wi-Fi often isolates
+  clients and will silently fail to connect.
+- Anyone on that LAN who can reach port 3000 gets the audience view. That is
+  intended. `/director` also serves its HTML shell to them, because the page is a
+  static file with no notes in it; everything that matters is behind the token —
+  `/api/stage/notes` and `/api/stage/command` both return **401** without it. So a
+  stranger sees an empty console that cannot do anything, not your speaker notes.
+  If you would rather not even show the shell, put the server behind a proxy.
+- `Unexpected origin` on a command means the request did not come from a page the
+  server is willing to trust. Use `localhost`/`127.0.0.1` on the laptop, or the
+  LAN address you actually bound.
 
 ### The deck tool (Phase 1 design, still the plan)
 

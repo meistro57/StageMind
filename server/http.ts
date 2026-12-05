@@ -158,17 +158,61 @@ async function readBody(req: IncomingMessage, limit: number): Promise<string> {
   return Buffer.concat(chunks).toString('utf8');
 }
 
+/**
+ * Accept a Host header that is plausibly this machine on a LAN: a private or
+ * link-local IPv4 literal, or a plain hostname, always with the bound port.
+ * Deliberately not a general-purpose check — it exists so that binding a LAN
+ * address actually works, without accepting an arbitrary Host header.
+ */
+function isLanHost(host: string, port: number): boolean {
+  const m = /^([^:/]+):(\d+)$/.exec(host);
+  if (!m || Number(m[2]) !== port) return false;
+  const name = m[1].toLowerCase();
+  if (name === '' || name === '0.0.0.0') return false;
+  // IPv4 literal: accept private ranges and link-local only.
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(name);
+  if (v4) {
+    const [a, b] = [Number(v4[1]), Number(v4[2])];
+    const priv =
+      a === 10 ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 169 && b === 254) ||
+      a === 127;
+    return priv;
+  }
+  // Plain hostname. Accept single-label names (mDNS-style: `stagemind`) and
+  // `.local` names, which is how a LAN device is normally reached. Deliberately
+  // NOT arbitrary dotted domains: `example.com` pointed at this server is not a
+  // presentation setup, it is a misconfiguration or an attack, and the loopback
+  // default already refuses it.
+  if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])*(\.[a-z0-9]([a-z0-9-]*[a-z0-9])*)*$/.test(name)) return false;
+  return !name.includes('.') || name.endsWith('.local');
+}
+
 export function createHandler({ settings, createSession, hangupSession, reaper, stage }: HttpDeps) {
   return async function handle(req: IncomingMessage, res: ServerResponse) {
     const url = new URL(req.url ?? '/', settings.origin);
 
-    // Exact-origin and exact-host checks: the bench is loopback-only.
+    // Exact-origin and exact-host checks. On loopback these are strict: only
+    // 127.0.0.1 and localhost are accepted. When the operator deliberately binds
+    // a non-loopback address (HOST=0.0.0.0, npm run stage:lan), the point is to
+    // be reachable by LAN hostname or IP, so those forms are accepted too — the
+    // director route still requires the token in that case, which is where the
+    // actual authorisation lives. Rejecting every non-loopback Host here made
+    // `stage:lan` unreachable before routing even began.
     const host = req.headers.host ?? '';
-    if (host !== `127.0.0.1:${settings.port}` && host !== `localhost:${settings.port}`) {
+    const lanBound = settings.host !== '127.0.0.1' && settings.host !== 'localhost';
+    const allowedHosts = [`127.0.0.1:${settings.port}`, `localhost:${settings.port}`];
+    const hostOk = allowedHosts.includes(host) || (lanBound && isLanHost(host, settings.port));
+    if (!hostOk) {
       json(res, 403, { error: 'Unexpected host.' });
       return;
     }
-    if (req.method === 'POST' && req.headers.origin !== settings.origin) {
+    // Origin must match the host actually used, so a cross-site page cannot POST
+    // to a LAN-bound server by claiming the loopback origin.
+    const expectedOrigin = lanBound ? `http://${host}` : settings.origin;
+    if (req.method === 'POST' && req.headers.origin !== expectedOrigin) {
       json(res, 403, { error: 'Unexpected origin.' });
       return;
     }

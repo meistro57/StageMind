@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
+import { connect } from 'node:net';
 import { settingsFromEnv } from '../server/config.ts';
 import { createHandler } from '../server/http.ts';
 import { createBus } from '../server/events.ts';
@@ -362,6 +363,132 @@ test('empty, malformed and oversized bodies get three different answers', async 
       ((await (await post('{oops')).json()) as { error: string }).error,
     ];
     assert.notEqual(messages[0], messages[1], 'empty and malformed must not share one message');
+  } finally {
+    await app.close();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// LAN binding: `npm run stage:lan` exists so a phone or iPad can open /stage.
+// A previous version accepted only 127.0.0.1- and localhost-form Host headers
+// regardless of HOST, so every LAN request was rejected with "Unexpected host"
+// before routing. These tests fail on that version.
+// ---------------------------------------------------------------------------
+
+async function startLan(overrides: Record<string, string> = {}) {
+  const settings = settingsFromEnv({
+    PORT: '3033',
+    HOST: '0.0.0.0',
+    DIRECTOR_TOKEN: 'b'.repeat(24),
+    ...overrides,
+  } as NodeJS.ProcessEnv);
+  const bus = createBus();
+  const stage = createStage({ settings, bus, deck });
+  const handler = createHandler({
+    settings,
+    createSession: async () => ({ id: 'sess_x', sdp: 'v=0\r\nanswer' }),
+    hangupSession: async () => {},
+    stage: (req, res) => handleStageRoute(req, res, { stage, bus, settings }),
+  });
+  const server = createServer(handler);
+  const port = await new Promise<number>((ok) =>
+    server.listen(0, '127.0.0.1', () => ok((server.address() as { port: number }).port)),
+  );
+  (settings as { port: number }).port = port;
+  return {
+    port,
+    close: () =>
+      new Promise<void>((done) => {
+        server.close(() => done());
+        server.closeAllConnections?.();
+        setTimeout(done, 500).unref();
+      }),
+  };
+}
+
+/**
+ * fetch() SILENTLY DISCARDS a custom Host header: it always sends the URL's own
+ * host. Every "LAN host" test written with fetch therefore tested 127.0.0.1 and
+ * proved nothing. These helpers speak HTTP over a raw socket so the Host header
+ * is exactly what the test says it is.
+ */
+function rawRequest(port: number, host: string, path: string, opts: { method?: string; origin?: string; token?: string } = {}) {
+  const { method = 'GET', origin, token } = opts;
+  let head = `${method} ${path} HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n`;
+  if (origin) head += `Origin: ${origin}\r\n`;
+  if (token) head += `Authorization: Bearer ${token}\r\n`;
+  const body = method === 'POST' ? JSON.stringify({ type: 'next' }) : '';
+  if (method === 'POST') head += 'Content-Type: application/json\r\n' + `Content-Length: ${Buffer.byteLength(body)}\r\n`;
+  head += '\r\n' + body;
+  return new Promise<number>((ok, fail) => {
+    const sock = connect({ port, host: '127.0.0.1' }, () => sock.write(head));
+    let buf = '';
+    sock.on('data', (d) => { buf += d.toString('utf8'); });
+    sock.on('end', () => { const m = /^HTTP\/1\.1 (\d{3})/.exec(buf); m ? ok(Number(m[1])) : fail(new Error('no status: ' + buf.slice(0, 80))); });
+    sock.on('error', fail);
+    setTimeout(() => { sock.destroy(); if (buf) { const m = /^HTTP\/1\.1 (\d{3})/.exec(buf); if (m) ok(Number(m[1])); } }, 3000).unref();
+  });
+}
+
+test('a LAN-bound server serves the audience stage to a LAN address', async () => {
+  const app = await startLan();
+  try {
+    for (const host of [
+      `192.168.1.42:${app.port}`,
+      `10.0.0.40:${app.port}`,
+      `172.16.5.9:${app.port}`,
+      `stagemind.local:${app.port}`,
+    ]) {
+      assert.equal(await rawRequest(app.port, host, '/stage'), 200, `${host} must reach the stage`);
+    }
+  } finally {
+    await app.close();
+  }
+});
+
+test('a LAN-bound server still rejects a public or mismatched host header', async () => {
+  const app = await startLan();
+  try {
+    for (const host of [
+      `example.com:${app.port}`,
+      `8.8.8.8:${app.port}`,
+      `192.168.1.42:9999`, // wrong port
+      `0.0.0.0:${app.port}`,
+    ]) {
+      assert.equal(await rawRequest(app.port, host, '/stage'), 403, `${host} must be refused`);
+    }
+  } finally {
+    await app.close();
+  }
+});
+
+test('a LAN-bound server refuses a POST whose origin is not the host it was sent to', async () => {
+  const app = await startLan();
+  try {
+    const lanHost = `192.168.1.42:${app.port}`;
+    const token = 'b'.repeat(24);
+    // Correct host, wrong origin: a cross-site page must not drive the stage.
+    assert.equal(
+      await rawRequest(app.port, lanHost, '/api/stage/command', { method: 'POST', origin: 'http://evil.example', token }),
+      403,
+    );
+    // Correct host and matching origin: accepted.
+    assert.equal(
+      await rawRequest(app.port, lanHost, '/api/stage/command', { method: 'POST', origin: `http://${lanHost}`, token }),
+      200,
+    );
+  } finally {
+    await app.close();
+  }
+});
+
+test('a loopback-bound server still refuses a LAN host header', async () => {
+  const app = await start();
+  try {
+    const port = Number(app.base.split(':')[2]);
+    assert.equal(await rawRequest(port, `192.168.1.42:${port}`, '/stage'), 403, 'default loopback config must not accept a LAN host');
+    // And it still serves its own loopback host.
+    assert.equal(await rawRequest(port, `127.0.0.1:${port}`, '/stage'), 200);
   } finally {
     await app.close();
   }
