@@ -28,8 +28,16 @@ export type StageEvent =
  * variant now fails to compile until it is classified here.
  */
 const AUDIENCE_VISIBLE: Record<StageEvent['type'], boolean> = {
+  // Structurally safe: the state event carries audienceView()'s enumeration.
   state: true,
   halted: true,
+  // NOT structurally safe. `commentary` is { text: string }, and nothing
+  // constrains what produced that text. It is visible because its producer is
+  // trusted to write presenter-facing copy, not because its payload is
+  // incapable of carrying notes. If a producer ever echoes slide notes into a
+  // commentary line, this map will happily broadcast it and no test will go
+  // red. The map guarantees the default for NEW event types; it cannot
+  // guarantee a correct value assigned to an existing one.
   commentary: true,
   notes: false, // speaker notes are director-only
 };

@@ -104,15 +104,29 @@ function json(res: ServerResponse, status: number, body: unknown) {
   res.end(payload);
 }
 
+type ReadJsonFailure = 'too_large' | 'empty' | 'malformed';
+
+/**
+ * Body reading distinguishes its failures instead of collapsing them into one
+ * 400. 'You sent nothing', 'you sent something that is not JSON' and 'you sent
+ * too much' need three different messages: a client that is told 'a JSON
+ * command is required' when it did send JSON learns nothing it can act on.
+ */
 async function readJson(req: IncomingMessage, limit: number): Promise<unknown> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
     size += (chunk as Buffer).length;
-    if (size > limit) throw new Error('too_large');
+    if (size > limit) throw new Error('too_large' satisfies ReadJsonFailure);
     chunks.push(chunk as Buffer);
   }
-  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  const text = Buffer.concat(chunks).toString('utf8');
+  if (text.trim() === '') throw new Error('empty' satisfies ReadJsonFailure);
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error('malformed' satisfies ReadJsonFailure);
+  }
 }
 
 const DIRECTORS = ['/director', '/director.html'];
@@ -145,8 +159,10 @@ export async function handleStageRoute(
     try {
       payload = await readJson(req, 4096);
     } catch (error) {
-      const tooLarge = (error as Error).message === 'too_large';
-      json(res, tooLarge ? 413 : 400, { error: tooLarge ? 'Command exceeds the 4 KiB limit.' : 'A JSON command is required.' });
+      const failure = (error as Error).message as ReadJsonFailure;
+      if (failure === 'too_large') json(res, 413, { error: 'Command exceeds the 4 KiB limit.' });
+      else if (failure === 'empty') json(res, 400, { error: 'A JSON command body is required.' });
+      else json(res, 400, { error: 'The request body is not valid JSON.' });
       return { handled: true };
     }
     const result = stage.apply(payload, { privileged: true });

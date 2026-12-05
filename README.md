@@ -188,6 +188,14 @@ a trusted LAN; it is not TLS. Do not put this on the open internet.
 browser re-syncs on focus, but the *position* is not durable.
 - **No presenter view on a second device yet.** Both views work in two tabs or
 two machines on the LAN, but there is no pairing UI.
+- **Director privilege is granted by loopback IP, and a local proxy defeats that.**
+The director console is trusted because the connection comes from `127.0.0.1` or
+`::1`. That is correct when the browser and the server share a machine. It is
+*not* correct if a reverse proxy or TLS terminator runs on the same host: every
+request it forwards arrives from loopback and is trusted as a director. In a
+conference-room setup, put the proxy on a different host, or front the director
+routes with a token, or accept that anything reaching the proxy is a director.
+The audience routes are unaffected; the risk is speaker notes and remote control.
 - **Voice and stage do not share a session.** The Phase 1 bench and the Phase 2
 stage run in the same process but the voice model cannot drive the stage.
 Wiring `read_deck_state` to the real stage is the next step.

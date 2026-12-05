@@ -332,3 +332,37 @@ test('the bus default is director-only, not public', async () => {
   assert.ok(directorText.includes('secret'), 'director must receive notes');
   bus.closeAll();
 });
+
+test('empty, malformed and oversized bodies get three different answers', async () => {
+  // Kepler's point C: three failures collapsed into one 400 message, so a
+  // client that sent valid-looking but broken JSON was told to send JSON.
+  const app = await start();
+  try {
+    const post = (body: string) =>
+      fetch(app.base + '/api/stage/command', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: app.base },
+        body,
+      });
+
+    const empty = await post('');
+    assert.equal(empty.status, 400);
+    assert.match(((await empty.json()) as { error: string }).error, /body is required/i);
+
+    const malformed = await post('{"type":"next"');
+    assert.equal(malformed.status, 400);
+    assert.match(((await malformed.json()) as { error: string }).error, /not valid JSON/i);
+
+    const huge = await post(JSON.stringify({ type: 'next', pad: 'x'.repeat(5000) }));
+    assert.equal(huge.status, 413);
+    assert.match(((await huge.json()) as { error: string }).error, /4 KiB limit/);
+
+    const messages = [
+      ((await (await post('')).json()) as { error: string }).error,
+      ((await (await post('{oops')).json()) as { error: string }).error,
+    ];
+    assert.notEqual(messages[0], messages[1], 'empty and malformed must not share one message');
+  } finally {
+    await app.close();
+  }
+});
