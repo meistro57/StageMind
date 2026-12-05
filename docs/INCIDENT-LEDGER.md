@@ -386,3 +386,49 @@ a fresh-clone PASS at `d78648c` was read, one minute later, as describing `main`
 cannot catch this — it examines a staged set, not the relationship between a reviewed SHA and
 the current head. The control is that a release note names the commit it validated, and a
 later commit that does not name itself invalidates the note.
+
+---
+
+## 2026-12-05 15:58 CST — Section 8 artefact caveat and the header condition
+
+Two narrow additions. Neither changes an earlier entry; both close a reading gap.
+
+### Section 8 names one hash; HEAD is a different one
+
+§8 opens "Measured at `8c98d7c` unless marked". That SHA's script is `5e2f3a1c...12eb5`.
+The script at HEAD `f118c0a` is `ece032f8...63b3`, differing by the single line
+`'server/stage-http.ts',` added to the `stage` lane by `d011c4c`. Every §8 expectation was
+taken against `5e2f3a1c...12eb5` and none of them depends on that line; the `ci/` result, the
+guard-bundling result, and the unclaimed-path results are identical at both hashes because
+the lane map only decides which lane a path joins, not whether `CODE_ROOTS` covers the root
+or whether the file is examined at all.
+
+Recorded anyway, because a reader who runs the check from a clean checkout of `.` holds a
+different artefact than the one §8 measured, and the ledger should say so rather than leave
+him to discover a one-line diff with no explanation. The line is: **§8 measures
+`5e2f3a1c...12eb5`; HEAD ships `ece032f8...63b3`; the difference is one lane entry and does
+not affect any §8 expectation.**
+
+### The condition for flipping section 5
+
+§9 defers the startup coverage assertion but names no condition, and an unimplemented
+specification with no condition reads as a plan in flight. The condition, stated as a
+property of the record rather than an owner — neither of us can volunteer on Mark's behalf:
+
+**The commit that flips §5's header from SPECIFIED to measured must add, in that same commit,
+the tracked-file walk and the refusal on a top-level entry that is neither a declared root nor
+a documented exemption, and must carry the observed result of the standalone `ci/pipeline.ts`
+probe in its message.**
+
+If the header moves and line 65's literal `CODE_ROOTS` regex survives, the ledger describes a
+tree that does not exist. That has happened once tonight in the other direction — `d011c4c`
+moved the script and no ledger line moved with it — and the fix for that class of error is to
+bind the record and the code to the same commit rather than to name a person who will remember.
+
+### Why this is a prevention and not only a write-up
+
+`d011c4c` is the failure the coverage assertion is meant to catch, recorded on `main` before
+the assertion exists. That is the honest state: the ledger's value right now is that the next
+person can read what went wrong, not that the tree will stop it happening. The assertion, when
+it lands, changes that; until it lands, this section is a description and should be read as
+one.
