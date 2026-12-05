@@ -33,6 +33,9 @@
       kbd { font:inherit; font-size:.78rem; padding:.1rem .35rem; border:1px solid var(--line); border-radius:.25rem; background:#0b0d12; }
       #status { font-size:.8rem; color:var(--dim); min-height:1.2em; }
       #status[data-error="true"] { color:#ff9a9d; }
+      #app-version { font-variant-numeric:tabular-nums; font-size:.72rem; letter-spacing:.08em; color:var(--dim); border:1px solid var(--line); border-radius:.3rem; padding:.15rem .45rem; }
+      #issues-link { font-size:.72rem; letter-spacing:.06em; color:var(--dim); text-decoration:none; border:1px solid var(--line); border-radius:.3rem; padding:.15rem .5rem; }
+      #issues-link:hover, #issues-link:focus-visible { color:var(--ink); border-color:var(--accent); }
       #stopped-banner { display:none; background:var(--danger); color:#fff; padding:.5rem .9rem; border-radius:.4rem; font-weight:600; }
       body[data-stopped="true"] #stopped-banner { display:block; }
     </style>
@@ -40,7 +43,7 @@
   <body data-stopped="false">
     <header>
       <h1>StageMind · director</h1>
-      <span id="link" data-live="false">connecting</span>
+      <!-- operator-chrome --><span id="link" data-live="false">connecting</span>
     </header>
     <main>
       <div class="stack">

@@ -5,8 +5,9 @@ import { connect } from 'node:net';
 import { settingsFromEnv } from '../server/config.ts';
 import { createHandler } from '../server/http.ts';
 import { createBus } from '../server/events.ts';
-import { createStage, handleStageRoute, loadDeck } from '../server/stage-http.ts';
+import { createStage, decorateOperatorHtml, handleStageRoute, loadDeck } from '../server/stage-http.ts';
 import { resolve } from 'node:path';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 // ---------------------------------------------------------------------------
@@ -73,6 +74,65 @@ test('the stage index serves both views without a key', async () => {
     // The audience page must not ship a command-sending script.
     const audience = await (await fetch(app.base + '/stage')).text();
     assert.ok(!audience.includes('director.js'), 'the audience view must never load the director script');
+  } finally {
+    await app.close();
+  }
+});
+
+test('the director header shows the version from package.json, not a hardcoded label', async () => {
+  const { version } = JSON.parse(readFileSync(resolve('package.json'), 'utf8')) as { version: string };
+  const app = await start();
+  try {
+    const html = await (await fetch(app.base + '/director')).text();
+    assert.match(
+      html,
+      new RegExp(`id="app-version"[^>]*>v${version.replace(/\./g, '\\.')}<`),
+      'the rendered director page must show the version read from package.json',
+    );
+    // The marker must be consumed. A leftover marker means the injection did
+    // not run, which would leave a page that looks fine but shows no version.
+    assert.ok(!html.includes('<!-- operator-chrome -->'), 'injected chrome must replace the marker');
+  } finally {
+    await app.close();
+  }
+});
+
+test('the version badge tracks package.json rather than a template literal', async () => {
+  // The real defect this guards: a hardcoded "v0.1.0" in the HTML keeps saying
+  // 0.1.0 after the package is bumped, and testers file bugs against a version
+  // that no longer exists. Prove the value is derived by re-running the pure
+  // function with a different version and checking the output follows.
+  const html = '<header><!-- operator-chrome --></header>';
+  const a = decorateOperatorHtml(html, '1.2.3');
+  const b = decorateOperatorHtml(html, '9.9.9');
+  assert.match(a, />v1\.2\.3</);
+  assert.match(b, />v9\.9\.9</);
+  assert.ok(!a.includes('v9.9.9'));
+  assert.throws(() => decorateOperatorHtml('<header></header>', '1.2.3'),
+    /operator-chrome/, 'a page without the marker must fail loudly, not silently skip chrome');
+});
+
+test('the director header links the real issues URL in a new tab', async () => {
+  const app = await start();
+  try {
+    const html = await (await fetch(app.base + '/director')).text();
+    assert.match(html, /id="issues-link"/);
+    assert.ok(html.includes('href="https://github.com/meistro57/StageMind/issues"'),
+      'the issues link must point at the repository issues page');
+    assert.match(html, /id="issues-link"[^>]*target="_blank"/, 'issues must open in a separate tab');
+    assert.match(html, /rel="noopener noreferrer"/, 'a target=_blank link needs rel=noopener');
+  } finally {
+    await app.close();
+  }
+});
+
+test('the audience projection stays clean: no version badge, no issues link', async () => {
+  const app = await start();
+  try {
+    const html = await (await fetch(app.base + '/stage')).text();
+    assert.ok(!html.includes('app-version'), 'the audience view must not show a version badge');
+    assert.ok(!html.includes('issues-link'), 'the audience view must not show an issues link');
+    assert.ok(!html.includes('<!-- operator-chrome -->'), 'the audience view is served as-is from disk');
   } finally {
     await app.close();
   }

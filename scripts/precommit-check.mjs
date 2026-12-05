@@ -49,6 +49,7 @@ const LANES = {
   ],
   'stage': [
     'server/stage.ts',
+    'server/stage-http.ts',
     'tests/stage.test.ts',
   ],
   'docs': ['docs/', 'README.md'],

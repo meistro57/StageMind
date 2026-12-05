@@ -3,6 +3,7 @@
 // routes on the same server, not a second server.
 
 import { readFile } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -12,6 +13,46 @@ import { authorizeDirector, isLoopback } from './auth.ts';
 import type { Bus } from './events.ts';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
+
+/**
+ * The app version, read once from package.json -- the single source of truth.
+ *
+ * Deliberately NOT a hardcoded string in the HTML. A version label duplicated
+ * in a template drifts silently the first time someone bumps the package, and
+ * a tester reporting a bug against a stale version number wastes everyone's
+ * time. If this read fails the build is broken anyway; we surface that rather
+ * than inventing a plausible version.
+ */
+export function readAppVersion(): string {
+  const pkg = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')) as { version?: unknown };
+  if (typeof pkg.version !== 'string' || pkg.version.trim() === '') {
+    throw new Error('package.json has no usable "version" field');
+  }
+  return pkg.version.trim();
+}
+
+/** The issue tracker a tester reports against. Fixed, and identical everywhere. */
+export const ISSUES_URL = 'https://github.com/meistro57/StageMind/issues';
+
+/**
+ * Inject the version and issues link into an operator-facing page.
+ *
+ * Operator pages only. The audience projection gets no chrome, so this is never
+ * applied to stage.html: a version badge on the projector would be noise in
+ * front of an audience.
+ */
+export function decorateOperatorHtml(html: string, version: string): string {
+  const badge =
+    `<span id="app-version" title="StageMind version">v${version}</span>` +
+    `<a id="issues-link" href="${ISSUES_URL}" target="_blank" rel="noopener noreferrer"` +
+    ` title="Report a problem">Issues &#8599;</a>`;
+  // Marker chosen so a missing replacement is loud rather than silent: if the
+  // template loses this anchor the tests fail instead of the badge vanishing.
+  if (!html.includes('<!-- operator-chrome -->')) {
+    throw new Error('director.html is missing the operator-chrome marker');
+  }
+  return html.replace('<!-- operator-chrome -->', badge);
+}
 
 export interface StageDeps {
   settings: Settings;
@@ -226,8 +267,12 @@ export async function handleStageRoute(
 
   // --- the two views ---------------------------------------------------------
   if (req.method === 'GET' && (AUDIENCE.includes(path) || DIRECTORS.includes(path))) {
-    const file = DIRECTORS.includes(path) ? 'director.html' : 'stage.html';
-    const html = await readFile(resolve(root, 'client', file), 'utf8');
+    const isDirector = DIRECTORS.includes(path);
+    const file = isDirector ? 'director.html' : 'stage.html';
+    let html = await readFile(resolve(root, 'client', file), 'utf8');
+    // Operator chrome goes on the director page only. The audience page is
+    // returned byte-identical to what is on disk, by design.
+    if (isDirector) html = decorateOperatorHtml(html, readAppVersion());
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
     res.end(html);
     return { handled: true };
