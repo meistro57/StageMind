@@ -301,6 +301,30 @@ export async function handleStageRoute(
     // of showing a blank stage until the next command.
     const now = stage.state();
     res.write(`event: state\ndata: ${JSON.stringify({ type: 'state', revision: now.revision, payload: audienceView(now) })}\n\n`);
+    // Then tell THIS subscriber which clips exist. The audience laptop needs the
+    // map to play anything, and /api/stage/narration is director-only, so a LAN
+    // peer cannot fetch it over HTTP -- it would get 401. Delivering it on the
+    // stream keeps the map director-gated while still reaching the room, and
+    // doing it per-subscriber means a laptop that joins late still learns it.
+    if (narrationDir) {
+      try {
+        const info = await narrateInfo(narrationDir, (slide) => `/api/stage/narration/${slide}.audio`);
+        res.write(
+          `event: narration-available\ndata: ${JSON.stringify({
+            type: 'narration-available',
+            payload: { enabled: info.enabled, count: Object.keys(info.slides ?? {}).length, problem: info.problem, slides: info.slides ?? {} },
+          })}\n\n`,
+        );
+      } catch {
+        // A broken pack must not break the stage stream.
+        res.write(
+          `event: narration-available\ndata: ${JSON.stringify({
+            type: 'narration-available',
+            payload: { enabled: false, count: 0, problem: 'Narration could not be read.' },
+          })}\n\n`,
+        );
+      }
+    }
     return { handled: true };
   }
 

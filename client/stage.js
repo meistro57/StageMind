@@ -199,6 +199,7 @@ function applyNarrationInfo(detail) {
   const info = detail ?? {};
   if (typeof info.enabled === 'boolean') narration.enabled = info.enabled;
   if (info.clips && typeof info.clips === 'object') narration.clips = info.clips;
+  if (info.slides && typeof info.slides === 'object') narration.clips = info.slides;
   if (typeof info.problem === 'string') narration.problem = info.problem;
   if (info.enabled && !narration.unlocked) ensureUnlockButton();
   if (!info.enabled) cancelClip();
@@ -208,27 +209,12 @@ window.addEventListener('stagemind:narration', (event) => {
   applyNarrationInfo(event.detail);
 });
 
-// The audience laptop has to learn WHICH clips exist, or it can never play one:
-// the clip map is what clipFor() indexes. The director console asks the server,
-// but the audience page runs on a different device with no director token, so it
-// asks the read-only clip route itself. Failure here is not fatal -- the deck
-// works without narration, and the panel simply stays silent.
-async function loadNarrationClips() {
-  try {
-    const response = await fetch('/api/stage/narration');
-    if (!response.ok) return;
-    const data = await response.json();
-    applyNarrationInfo({
-      enabled: Boolean(data.enabled),
-      clips: data.slides ?? {},
-      problem: typeof data.problem === 'string' ? data.problem : '',
-    });
-  } catch {
-    // No narration on this deployment; slides are unaffected.
-  }
-}
-
-void loadNarrationClips();
+// The clip map arrives on the stage event stream, as a narration-available
+// event sent to each subscriber when it connects. It is NOT fetched over HTTP:
+// /api/stage/narration is director-only, so a real audience laptop on the LAN
+// would get 401 and narration would be permanently silent -- which is exactly
+// what happened when this page tried to fetch it. The stream is open to the
+// room, so the map reaches the room.
 
 // Expose the engine for the director console when it shares this page. The
 // director usually talks over the event stream instead; this is the same state.

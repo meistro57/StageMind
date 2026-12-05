@@ -1105,41 +1105,146 @@ test('narration never changes the slide: a clip cannot advance the deck', async 
   }
 });
 
-test('the clip map the audience client fetches matches the shape it indexes by', async () => {
-  // This is the defect that shipped past the first suite: the server served
-  // clips correctly, but nothing delivered the map to the audience page, so
-  // clipFor() always returned undefined and narration could never start.
-  // Every server-side test passed while the feature was silently dead.
+/**
+ * Status only, originated from a real non-loopback address.
+ * A loopback client is the director by design, so testing authority from
+ * loopback proves nothing -- that is precisely how the first clip-map fix
+ * appeared to work while being broken for every actual audience laptop.
+ */
+function fromLanStatus(app: { port: number }, path: string): Promise<number> {
+  const lan = lanAddress();
+  if (!lan) return Promise.resolve(0);
+  return new Promise<number>((ok) => {
+    const req = request(
+      { host: lan, port: app.port, path, method: 'GET', setHost: false, headers: { host: `${lan}:${app.port}` } },
+      (res) => {
+        res.resume();
+        res.on('end', () => ok(res.statusCode ?? 0));
+        res.on('error', () => ok(0));
+      },
+    );
+    req.on('error', () => ok(0));
+    req.end();
+  });
+}
+
+/** GET a path from a real LAN peer, returning body size and content type. */
+function fromLanGet(app: { port: number }, path: string): Promise<{ status: number; bytes: number; headers: Record<string, unknown> }> {
+  const lan = lanAddress();
+  if (!lan) return Promise.resolve({ status: 0, bytes: 0, headers: {} });
+  return new Promise((ok) => {
+    const req = request(
+      { host: lan, port: app.port, path, method: 'GET', setHost: false, headers: { host: `${lan}:${app.port}` } },
+      (res) => {
+        let bytes = 0;
+        res.on('data', (c: Buffer) => { bytes += c.length; });
+        res.on('end', () => ok({ status: res.statusCode ?? 0, bytes, headers: res.headers as Record<string, unknown> }));
+        res.on('error', () => ok({ status: 0, bytes: 0, headers: {} }));
+      },
+    );
+    req.on('error', () => ok({ status: 0, bytes: 0, headers: {} }));
+    req.end();
+  });
+}
+
+/**
+ * Open the stage event stream from a real LAN peer and return the first event
+ * of the requested type. Times out rather than hanging the suite.
+ */
+function readStreamEvent(
+  app: { port: number },
+  path: string,
+  type: string,
+  timeoutMs = 4000,
+): Promise<Record<string, unknown> | null> {
+  const lan = lanAddress();
+  if (!lan) return Promise.resolve(null);
+  return new Promise((ok) => {
+    let settled = false;
+    const finish = (v: Record<string, unknown> | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      req.destroy();
+      ok(v);
+    };
+    const timer = setTimeout(() => finish(null), timeoutMs);
+    const req = request(
+      { host: lan, port: app.port, path, method: 'GET', setHost: false, headers: { host: `${lan}:${app.port}`, accept: 'text/event-stream' } },
+      (res) => {
+        let buf = '';
+        let currentType = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk: string) => {
+          buf += chunk;
+          let idx: number;
+          while ((idx = buf.indexOf('\n\n')) !== -1) {
+            const frame = buf.slice(0, idx);
+            buf = buf.slice(idx + 2);
+            for (const line of frame.split('\n')) {
+              if (line.startsWith('event: ')) currentType = line.slice(7).trim();
+              else if (line.startsWith('data: ') && currentType === type) {
+                try {
+                  const parsed = JSON.parse(line.slice(6)) as { payload?: Record<string, unknown> };
+                  finish((parsed.payload ?? {}) as Record<string, unknown>);
+                  return;
+                } catch { /* keep waiting for a well-formed frame */ }
+              }
+            }
+          }
+        });
+        res.on('error', () => finish(null));
+        res.on('end', () => finish(null));
+      },
+    );
+    req.on('error', () => finish(null));
+    req.end();
+  });
+}
+
+test('a LAN audience laptop learns the clip map from the stream, not over HTTP', async () => {
+  // This is the defect that shipped past the first suite, and then my first fix
+  // made it worse. The original bug: nothing ever delivered the clip map, so
+  // clipFor() returned undefined and narration could never play. My first fix
+  // had the audience page fetch /api/stage/narration -- which is director-only,
+  // so it worked on the director's own machine (loopback is trusted) and got
+  // 401 on a real LAN audience laptop. The feature "worked" only where it was
+  // not needed.
   //
-  // The contract under test is the seam between the two: the map keyed by slide
-  // index, the URL the client will set as AUDIO.src, and no token required
-  // (the audience laptop has none).
+  // The correct contract, asserted here over a real LAN peer:
+  //   1. HTTP /api/stage/narration  -> 401  (map stays director-gated)
+  //   2. the clip URL in that map   -> 200  (audio is NOT gated)
+  //   3. /api/stage/events          -> delivers narration-available WITH the map
+  // Test 2 and 3 are the ones that matter: the audience needs both, and neither
+  // is reachable by the route the first fix used.
   const pack = narrationPack();
-  const app = await startNarrated(3787, pack.dir);
+  const app = await startNarrated(3788, pack.dir, 'd'.repeat(24), '0.0.0.0');
+  const token = 'd'.repeat(24);
   try {
-    const res = await nodeRequest(app.port, '/api/stage/narration'); // NO token
-    assert.equal(res.status, 200, 'the audience display has no token and must still read the map');
+    // 1. The map is still director-only over HTTP. This must NOT regress while
+    //    making the audience work.
+    assert.equal(await fromLanStatus(app, '/api/stage/narration'), 401, 'the clip map must stay director-gated');
 
-    const info = JSON.parse(res.body);
-    assert.equal(info.enabled, true);
-    assert.equal(typeof info.slides, 'object');
+    // 2. An audience peer can READ the map from the stream.
+    const streamed = await readStreamEvent(app, '/api/stage/events', 'narration-available');
+    assert.ok(streamed, 'a LAN audience peer must receive a narration-available event');
 
-    const keys = Object.keys(info.slides);
-    assert.ok(keys.length > 0, 'a populated pack must yield at least one clip, or playback is dead');
+    const map = (streamed.slides ?? {}) as Record<string, { url: string; label?: string }>;
+    const keys = Object.keys(map);
+    assert.ok(keys.length > 0, 'the delivered map must not be empty, or playback is dead on the audience laptop');
 
-    // The client does narration.clips[String(slide)]; slide 0 must be findable
-    // by that exact key form.
-    const entry = info.slides['0'];
-    assert.ok(entry, 'slide 0 must be keyed by the string form the client uses');
-    assert.equal(typeof entry.url, 'string');
-    assert.match(entry.url, /^\/api\/stage\/narration\/0\.audio$/, 'the URL must be the route the client sets as src');
+    // The client does narration.clips[String(slide)]; slide 0 must be findable.
+    const entry = map['0'];
+    assert.ok(entry, 'slide 0 must be keyed by the string form the client indexes by');
+    assert.match(entry.url, /^\/api\/stage\/narration\/0\.audio$/);
 
-    // And that URL must actually return audio, with no token: the whole chain,
-    // not just that a URL-shaped string exists.
-    const clip = await nodeRequest(app.port, entry.url);
-    assert.equal(clip.status, 200, 'the URL in the map must really serve the clip');
+    // 3. And that clip must really serve to the same LAN peer, with no token.
+    const clip = await fromLanGet(app, entry.url);
+    assert.equal(clip.status, 200, 'the clip the map points at must serve to the audience');
     assert.match(String(clip.headers['content-type']), /audio\//);
-    assert.ok(clip.body.length > 0, 'the served clip must not be empty');
+    // The fixture writes a tiny fake WAV on purpose; the assertion that matters
+    // is that the bytes arrive at all over LAN, not that they are a real clip.
+    assert.ok(clip.bytes > 0, 'the clip must actually reach the audience peer, not just 200 with no body');
   } finally {
     await app.close();
     pack.cleanup();

@@ -69,7 +69,7 @@ token is needed there.
 | Panel says "No narration clips installed" | `narration.json` missing or `NARRATION_DIR` wrong | check the file exists next to the app; or `export NARRATION_DIR=/abs/path` |
 | Panel says "N problems" | a manifest entry points at a missing/refused file | read the problem text — it names the slide and reason |
 | Play button greyed out | stopped, muted, or in blackout mode | clear the state first |
-| Panel says "8 narrated slides" but no sound | the audience page did not load its clip map (browser console) | reload the audience page; check `/api/stage/narration` responds |
+| Panel says "8 narrated slides" but no sound on the audience laptop | the audience page never received its clip map on the stage stream | confirm the audience page is served by the same host and the stream connects; reload it. The map arrives on `/api/stage/events`, NOT `/api/stage/narration` (that route is director-only and returns 401 to a remote laptop by design) |
 | Play returns 409 | same as above | that is the guard working, not a bug |
 | No sound, panel looks fine | laptop volume / output device | check the OS output device on the audience laptop |
 

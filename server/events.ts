@@ -22,8 +22,21 @@ export type StageEvent =
    * which clip belongs to the current slide; this only says whether to play it.
    */
   | { type: 'narration-command'; payload: { action: 'play' | 'pause' | 'stop' } }
-  /** Whether narration exists at all, so the director UI can say why not. */
-  | { type: 'narration-available'; payload: { enabled: boolean; problem?: string; count: number } }
+  /**
+   * Whether narration exists, plus the clip map the audience display needs.
+   * The map travels on this channel rather than over HTTP because
+   * /api/stage/narration is deliberately director-only: a LAN audience peer has
+   * no director token and would get 401. The clips themselves stay ungated.
+   */
+  | {
+      type: 'narration-available';
+      payload: {
+        enabled: boolean;
+        problem?: string;
+        count: number;
+        slides?: Record<string, { url: string; label?: string }>;
+      };
+    }
   | { type: 'halted'; payload: { reason: string } };
 
 /**
