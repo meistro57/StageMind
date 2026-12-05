@@ -128,3 +128,33 @@ test('a non-numeric slide key is ignored rather than guessed at', async () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('a pack laid out as slide -> pack/file.json works end to end', async () => {
+  // Mirrors the real local install: clips in narration/pack/, a JSON sidecar
+  // keyed by slide index. This is the shape the README documents, so it is
+  // worth pinning: if the documented layout ever stops working, the docs are
+  // lies and this test says so.
+  const dir = scratch();
+  try {
+    mkdirSync(join(dir, 'pack'), { recursive: true });
+    const clips = ['s1_a.wav', 's2_b.wav'];
+    for (const clip of clips) writeFileSync(join(dir, 'pack', clip), 'RIFFfake');
+    writeFileSync(
+      join(dir, 'narration.json'),
+      JSON.stringify({
+        slides: {
+          0: { file: 'pack/s1_a.wav', label: 'StageMind' },
+          1: { file: 'pack/s2_b.wav', label: 'The problem with slides' },
+        },
+      }),
+    );
+    const info = await narrateInfo(dir, (s) => `/api/stage/narration/${s}.audio`);
+    assert.equal(info.enabled, true);
+    assert.equal(Object.keys(info.slides).length, 2);
+    assert.equal(info.problem, undefined, 'a complete, valid pack reports no problem');
+    assert.equal(info.slides['0']?.label, 'StageMind');
+    assert.deepEqual(info.slides['0']?.url, '/api/stage/narration/0.audio');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

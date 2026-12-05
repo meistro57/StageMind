@@ -422,9 +422,9 @@ variable and inference stays active until the session ends.
   command (409); nothing auto-resumes and nothing auto-advances. Manifests are
   treated as untrusted: allowlisted audio extensions only, no absolute paths,
   URLs or traversal, and the browser asks for a slide index rather than a
-  filename. **No Eli clips are included and none are claimed** — Eli's voice is
-  a local Chatterbox clone that is not running on this host, and registering it
-  is Grommet's task, not this repository's.
+  filename. **No voice audio is included in this repository:** the eight Eli
+  clips rendered for the rehearsal are local only and gitignored, because
+  publication was never authorised.
 - **0.1.2 (2026-12-05)** — Fixed `Unexpected host` (403) on a LAN bind for the
   operator's own desktop. `npm run stage:lan` serves a phone correctly, but
   `http://127.0.0.1:3000/director` and `/stage` were refused, because any
@@ -544,16 +544,43 @@ untrusted input (`tests/narration.test.ts`):
   and the server resolves the manifest entry itself.
 - Reading the clip map requires director authentication; a remote peer gets 401.
 
-### Eli's voice: not available
+### The actual clips: rendered locally, not published
 
-Same finding as the section above. Eli's voice is a **local Chatterbox clone**,
-and `chatterbox-tts.service` is not running on this host, with no
-`eli_voice_ref.wav` in `voices/`. Registering that voice is a service and
-configuration change that belongs with Grommet, not this repository.
+Eight clips in Eli's cloned voice exist and play through this feature. They were
+rendered **locally** by Grommet with Chatterbox — no provider calls, no spend,
+nothing sent off-machine — from a single 8.56 s reference clip.
 
-So the feature is **tested playback capability with no Eli clips supplied**.
-Everything above is proven by the test suite; "Eli narrates the deck" is not,
-and this README will not claim it until the clips exist.
+They are **not in this repository, and will not be.** This is Eli's cloned
+voice; Mark authorised the rehearsal, not publication. The pack lives in
+`narration/`, which is gitignored. `git ls-files` shows no `.wav` and nothing
+under `narration/`.
+
+Install them where the server runs:
+
+```bash
+mkdir -p narration/pack
+cp <delivery>/audio/s*.wav narration/pack/
+# then write narration/narration.json as shown above, indexing s1..s8 to slides 0..7
+```
+
+The eight slides map to `s1..s8` in deck order. Verified here: all 8 files,
+24000 Hz mono 16-bit, 103.76 s total, sha256 matching the delivery manifest, and
+all 8 serve through `/api/stage/narration/<n>.audio` with the expected byte
+counts.
+
+**Caveats carried over from the recording, not discovered by this code:**
+
+- "StageMind" is spoken as two words ("Stage Mind") in s1.
+- Chunk joins use 220 ms silence, so breath rhythm is slightly regular.
+- The clone comes from one 8.56 s reference, so emotional range is narrow.
+- **Hashes are not stable across re-renders** — Chatterbox sampling is
+  stochastic. Verify by duration, level and transcript rather than hash after
+  any re-render.
+- The deck's `notes` field is untouched. Narration is separate scripted text,
+  never spoken from speaker notes.
+
+A scripted rehearsal recording is not a live voice conversation: it proves
+nothing about live speech recognition or AI slide control.
 
 ## Brand asset
 
