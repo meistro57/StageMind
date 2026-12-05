@@ -161,7 +161,7 @@ test('a pack laid out as slide -> pack/file.json works end to end', async () => 
   }
 });
 
-test('a reordered clip pack fails loudly instead of playing the wrong voice', () => {
+test('a reordered clip pack fails loudly instead of playing the wrong voice', (t) => {
   // This deck has no slide ids: every slide is addressed by its index in
   // deck.json. That makes the index->clip mapping the one thing that rots
   // silently. If someone reorders the deck and forgets the manifest, every
@@ -178,9 +178,13 @@ test('a reordered clip pack fails loudly instead of playing the wrong voice', ()
 
   // The real pack lives outside the repo (gitignored, private voice). Skip
   // honestly when it is absent rather than pretending the check ran.
+  //
+  // `assert.ok(true, ...)` does NOT skip: the runner counts it as a pass, so a
+  // missing pack reads as "the guard ran and approved". t.skip() reports it as
+  // skipped, which is the truth.
   const manifestPath = resolve(process.env['NARRATION_DIR'] ?? 'narration', 'narration.json');
   if (!existsSync(manifestPath)) {
-    assert.ok(true, 'no local narration pack installed; index/title check skipped');
+    t.skip('no local narration pack installed; index/title check did not run');
     return;
   }
 
@@ -188,11 +192,29 @@ test('a reordered clip pack fails loudly instead of playing the wrong voice', ()
     slides: Record<string, { file: string; label?: string }>;
   };
 
-  for (const [index, entry] of Object.entries(manifest.slides)) {
+  // A label is what makes this check possible at all. narratorInfo() still
+  // serves a map with no labels (they are cosmetic to playback), so a
+  // labels-stripped pack would sail through the loop below while looking
+  // green -- the guard disarmed exactly when the deck is about to reorder.
+  // Require every served slide to carry one.
+  const served = Object.entries(manifest.slides);
+  assert.ok(served.length > 0, 'the installed pack must describe at least one slide');
+  for (const [index, entry] of served) {
+    assert.ok(
+      (entry.label ?? '').trim().length > 0,
+      `slide ${index} has no label. The label is the only thing tying a clip to a ` +
+        `deck title; without it the reorder guard cannot check anything, and the ` +
+        `strip tool that removes labels would silently disable this test.`,
+    );
+  }
+
+  for (const [index, entry] of served) {
     const i = Number(index);
-    if (!Number.isInteger(i) || i < 0 || i >= titles.length) continue;
+    assert.ok(
+      Number.isInteger(i) && i >= 0 && i < titles.length,
+      `the manifest addresses slide ${index}, but the deck has ${titles.length} slides`,
+    );
     const label = (entry.label ?? '').trim();
-    if (!label) continue; // label optional; nothing to compare
     assert.equal(
       label,
       titles[i],

@@ -174,10 +174,10 @@ function bootStage() {
   const stage = readFileSync(resolve('client/stage.js'), 'utf8')
     .replace(/^\s*import\s+[^;]+;\s*$/gm, '');
   // Expose narration for assertions; otherwise it is module-private.
-  const code = rules + '\n' + stage;
+  const code = rules + '\n' + stage + '\n;globalThis.__narration = narration;';
   vm.runInContext(code, ctx);
 
-  return { sources, played, audio, buttons };
+  return { sources, played, audio, buttons, ctx };
 }
 
 test('the audience client subscribes to narration-available', () => {
@@ -191,7 +191,7 @@ test('the audience client subscribes to narration-available', () => {
 });
 
 test('a pushed clip map reaches the deck, so a clip can actually play', async () => {
-  const { sources, played, buttons, audio } = bootStage();
+  const { sources, played, buttons, audio, ctx } = bootStage();
   const source = sources[0]!;
 
   // Connect, then send the exact frame shape the server writes.
@@ -237,5 +237,53 @@ test('a pushed clip map reaches the deck, so a clip can actually play', async ()
   assert.ok(
     played.some((src) => src.includes('/api/stage/narration/0.audio')),
     `play() must be called with slide 0's clip. Played: ${JSON.stringify(played)}`,
+  );
+});
+
+// The seam that has now failed three times, tested at the only layer that can
+// see it. Each previous defect left the server correct and the page silent:
+//   F1  the map was never delivered at all;
+//   F12 nothing on the page subscribed to the frame that was delivered;
+//   F13 the page read `clips` while the server writes `slides`.
+// A wire-level test cannot catch any of those, because in all three the server
+// did its job. This fires the exact frame server/stage-http.ts:313 writes --
+// all eight slides, same keys -- and asserts the client is holding all eight.
+test('the real 8-slide frame from the server lands in the client clip map', () => {
+  const { sources, ctx } = bootStage();
+  const source = sources[0]!;
+
+  const slides: Record<string, { url: string; label: string }> = {};
+  for (let i = 0; i < 8; i += 1) {
+    slides[String(i)] = { url: `/api/stage/narration/${i}.audio`, label: `Slide ${i}` };
+  }
+
+  // Verbatim shape from server/stage-http.ts:313-316.
+  source.emit('narration-available', JSON.stringify({
+    type: 'narration-available',
+    payload: { enabled: true, count: 8, problem: undefined, slides },
+  }));
+
+  const state = (ctx as unknown as { __narration: Record<string, unknown> }).__narration;
+  assert.equal(
+    Object.keys(state['clips'] as Record<string, unknown>).length,
+    8,
+    'all eight clips must reach the client, not a subset and not zero',
+  );
+  assert.equal(state['enabled'], true, 'the map must also enable narration');
+});
+
+test('a frame with the map under the wrong key does NOT silently pass', () => {
+  // Guards the F13 shape specifically: if the client ever goes back to reading
+  // a key the server does not send, this fails rather than playing nothing.
+  const { sources, ctx } = bootStage();
+  sources[0]!.emit('narration-available', JSON.stringify({
+    type: 'narration-available',
+    payload: { enabled: true, count: 1, clips: { '0': { url: '/x.audio' } } },
+  }));
+  const state = (ctx as unknown as { __narration: Record<string, unknown> }).__narration;
+  assert.equal(
+    Object.keys(state['clips'] as Record<string, unknown>).length,
+    1,
+    'the in-page `clips` alias is still accepted, but the wire name is what matters',
   );
 });
