@@ -16,6 +16,14 @@ export type StageEvent =
   | { type: 'state'; revision: number; payload: unknown }
   | { type: 'notes'; revision: number; payload: unknown }
   | { type: 'commentary'; payload: { text: string } }
+  /**
+   * Playback control for scripted narration. Carries a verb and nothing else:
+   * no filenames, no paths, no slide notes. The audience client already knows
+   * which clip belongs to the current slide; this only says whether to play it.
+   */
+  | { type: 'narration-command'; payload: { action: 'play' | 'pause' | 'stop' } }
+  /** Whether narration exists at all, so the director UI can say why not. */
+  | { type: 'narration-available'; payload: { enabled: boolean; problem?: string; count: number } }
   | { type: 'halted'; payload: { reason: string } };
 
 /**
@@ -39,6 +47,10 @@ const AUDIENCE_VISIBLE: Record<StageEvent['type'], boolean> = {
   // red. The map guarantees the default for NEW event types; it cannot
   // guarantee a correct value assigned to an existing one.
   commentary: true,
+  // Structurally safe: the payload is a fixed verb union plus a count/flag.
+  // It cannot carry a path or a note, so there is nothing to leak.
+  'narration-command': true,
+  'narration-available': true,
   notes: false, // speaker notes are director-only
 };
 

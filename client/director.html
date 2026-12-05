@@ -109,6 +109,19 @@
           <h2>Speaker notes</h2>
           <div id="notes" aria-live="polite"></div>
         </div>
+        <div class="panel" id="narration-panel">
+          <h2>Narration</h2>
+          <p class="pair-hint" id="narration-hint">
+            Scripted slide narration, played on the audience laptop. Not the
+            live voice conversation, and it never advances a slide.
+          </p>
+          <div class="row">
+            <button id="narration-enable" type="button" aria-pressed="false">Enable narration</button>
+            <button id="narration-play" type="button" disabled>Play</button>
+            <button id="narration-pause" type="button" disabled>Pause</button>
+          </div>
+          <div id="narration-status" class="pair-ttl"></div>
+        </div>
         <div class="panel">
           <h2>Pair a phone</h2>
           <p class="pair-hint" id="pair-hint">

@@ -7,7 +7,9 @@ import { createHandler } from '../server/http.ts';
 import { createBus } from '../server/events.ts';
 import { createStage, decorateOperatorHtml, handleStageRoute, loadDeck } from '../server/stage-http.ts';
 import { resolve } from 'node:path';
-import { readFileSync } from 'node:fs';
+import { readFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 
@@ -867,3 +869,238 @@ function postSessionsFrom(port: number, dest: string, host: string, origin: stri
     req.end('{}');
   });
 }
+
+// --- scripted narration over HTTP ------------------------------------------
+
+async function startNarrated(
+  port: number,
+  narrationDir: string | undefined,
+  token = 'd'.repeat(24),
+  host = '127.0.0.1',
+) {
+  // HOST must match the interface the test really listens on. Leaving it at the
+  // loopback default while listening on 0.0.0.0 makes the host guard refuse a
+  // genuine LAN peer with 403 "Unexpected host" -- correct behaviour, wrong
+  // fixture. Remote-auth tests bind and configure the LAN address together.
+  const settings = settingsFromEnv({ PORT: String(port), DIRECTOR_TOKEN: token, HOST: host } as NodeJS.ProcessEnv);
+  const bus = createBus();
+  const stage = createStage({ settings, bus, deck });
+  const handler = createHandler({
+    settings,
+    createSession: async () => ({ id: 'sess_n', sdp: 'v=0' }),
+    hangupSession: async () => {},
+    stage: (req, res) => handleStageRoute(req, res, { stage, bus, settings, ...(narrationDir ? { narrationDir } : {}) }),
+  });
+  const server = createServer(handler);
+  await new Promise<void>((ok, fail) => {
+    // Bind exactly the interface the settings describe, so the host guard and
+    // the listener agree. A LAN-configured server on a loopback-only listener
+    // would be unreachable, and a loopback-configured server reached over LAN
+    // is refused by the guard -- both are fixture errors, not product bugs.
+    server.listen(port, host === '0.0.0.0' ? '0.0.0.0' : '127.0.0.1', () => ok());
+    server.once('error', fail);
+  });
+  return {
+    port,
+    bus,
+    close: () => new Promise<void>((done) => {
+      server.close(() => done());
+      server.closeAllConnections?.();
+      setTimeout(done, 500).unref();
+    }),
+  };
+}
+
+function nodeRequest(port: number, path: string, opts: { method?: string; body?: string; token?: string } = {}) {
+  return new Promise<{ status: number; body: string; headers: Record<string, unknown> }>((ok) => {
+    const method = opts.method ?? 'GET';
+    const headers: Record<string, string> = { host: `127.0.0.1:${port}` };
+    let body = opts.body;
+    if (method !== 'GET') {
+      headers.origin = `http://127.0.0.1:${port}`;
+      if (body !== undefined) {
+        headers['content-type'] = 'application/json';
+        headers['content-length'] = String(Buffer.byteLength(body));
+      }
+    }
+    if (opts.token) headers.authorization = `Bearer ${opts.token}`;
+    const req = request({ host: '127.0.0.1', port, path, method, setHost: false, headers }, (res) => {
+      let data = '';
+      res.setEncoding('utf8');
+      res.on('data', (c) => { data += c; });
+      res.on('end', () => ok({ status: res.statusCode ?? 0, body: data, headers: res.headers }));
+    });
+    req.on('error', () => ok({ status: 0, body: 'error', headers: {} }));
+    req.end(body);
+  });
+}
+
+function narrationPack(): { dir: string; cleanup: () => void } {
+  const dir = mkdtempSync(join(tmpdir(), 'stagemind-http-narr-'));
+  writeFileSync(join(dir, 's0.wav'), 'RIFFfakewave');
+  writeFileSync(join(dir, 'narration.json'), JSON.stringify({ slides: { 0: { file: 's0.wav', label: 'Opening' } } }));
+  return { dir, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
+}
+
+test('with no narration directory, the endpoint says so and slides still work', async () => {
+  const app = await startNarrated(3781, undefined);
+  try {
+    const info = await nodeRequest(app.port, '/api/stage/narration', { token: 'd'.repeat(24) });
+    assert.equal(info.status, 200);
+    const parsed = JSON.parse(info.body);
+    assert.equal(parsed.enabled, false);
+    assert.deepEqual(parsed.slides, {});
+    // The deck is unaffected by missing audio.
+    const state = await nodeRequest(app.port, '/api/stage/state');
+    assert.equal(state.status, 200);
+    assert.equal(JSON.parse(state.body).slide, 0);
+  } finally {
+    await app.close();
+  }
+});
+
+test('narration control requires director authentication over a real remote socket', async () => {
+  // Loopback is the director by design (authorizeDirector returns 'director'
+  // for a loopback peer), so a local request proves nothing about authority.
+  // The question that matters is a NON-loopback peer: there, the token is the
+  // only thing standing between the room and the operator's audio.
+  const lan = (() => {
+    for (const [, addrs] of Object.entries(os.networkInterfaces())) {
+      for (const a of addrs ?? []) if (a.family === 'IPv4' && !a.internal) return a.address;
+    }
+    return null;
+  })();
+  if (!lan) {
+    assert.ok(true, 'no non-loopback IPv4; remote auth case skipped');
+    return;
+  }
+  const pack = narrationPack();
+  const app = await startNarrated(3782, pack.dir, 'd'.repeat(24), '0.0.0.0');
+  const token = 'd'.repeat(24);
+  const fromLan = (path: string, body?: string, auth?: string) =>
+    new Promise<number>((ok) => {
+      const headers: Record<string, string> = { host: `${lan}:${app.port}` };
+      if (body !== undefined) {
+        headers.origin = `http://${lan}:${app.port}`;
+        headers['content-type'] = 'application/json';
+        headers['content-length'] = String(Buffer.byteLength(body));
+      }
+      if (auth) headers.authorization = auth;
+      const req = request({ host: lan, port: app.port, path, method: body === undefined ? 'GET' : 'POST', setHost: false, headers }, (res) => {
+        res.resume();
+        res.on('end', () => ok(res.statusCode ?? 0));
+      });
+      req.on('error', () => ok(0));
+      req.end(body);
+    });
+  try {
+    for (const action of ['play', 'pause', 'stop']) {
+      assert.equal(
+        await fromLan('/api/stage/narration/control', JSON.stringify({ action })),
+        401,
+        `${action} without a token must be refused for a remote peer`,
+      );
+    }
+    assert.equal(await fromLan('/api/stage/narration'), 401, 'the clip map is director-only');
+
+    // With the right token the same remote caller is allowed.
+    assert.equal(
+      await fromLan('/api/stage/narration/control', '{"action":"play"}', `Bearer ${token}`),
+      200,
+      'a director token must work from a paired phone',
+    );
+    // A wrong token is still refused.
+    assert.equal(
+      await fromLan('/api/stage/narration/control', '{"action":"play"}', `Bearer ${'x'.repeat(24)}`),
+      401,
+      'a wrong token must not grant control',
+    );
+  } finally {
+    await app.close();
+    pack.cleanup();
+  }
+});
+
+test('a narration control command cannot start audio while stopped, muted or blank', async () => {
+  const pack = narrationPack();
+  const app = await startNarrated(3783, pack.dir);
+  const token = 'd'.repeat(24);
+  try {
+    const drive = (body: string) => nodeRequest(app.port, '/api/stage/command', { method: 'POST', body, token });
+
+    await drive(JSON.stringify({ type: 'emergency-stop' }));
+    let play = await nodeRequest(app.port, '/api/stage/narration/control', { method: 'POST', body: '{"action":"play"}', token });
+    assert.equal(play.status, 409, 'play must be refused after an emergency stop');
+
+    await drive(JSON.stringify({ type: 'clear-emergency' }));
+    await drive(JSON.stringify({ type: 'mute', muted: true }));
+    play = await nodeRequest(app.port, '/api/stage/narration/control', { method: 'POST', body: '{"action":"play"}', token });
+    assert.equal(play.status, 409, 'play must be refused while muted');
+
+    await drive(JSON.stringify({ type: 'mute', muted: false }));
+    await drive(JSON.stringify({ type: 'mode', mode: 'blackout' }));
+    play = await nodeRequest(app.port, '/api/stage/narration/control', { method: 'POST', body: '{"action":"play"}', token });
+    assert.equal(play.status, 409, 'play must be refused during a blackout');
+
+    // Back to a sane state: play is allowed again.
+    await drive(JSON.stringify({ type: 'mode', mode: 'slides' }));
+    play = await nodeRequest(app.port, '/api/stage/narration/control', { method: 'POST', body: '{"action":"play"}', token });
+    assert.equal(play.status, 200, 'play is allowed once the deck is presentable');
+  } finally {
+    await app.close();
+    pack.cleanup();
+  }
+});
+
+test('narration control rejects an unknown action rather than broadcasting it', async () => {
+  const pack = narrationPack();
+  const app = await startNarrated(3784, pack.dir);
+  try {
+    const res = await nodeRequest(app.port, '/api/stage/narration/control', {
+      method: 'POST',
+      body: '{"action":"advance-forever"}',
+      token: 'd'.repeat(24),
+    });
+    assert.equal(res.status, 400);
+  } finally {
+    await app.close();
+    pack.cleanup();
+  }
+});
+
+test('the audience can fetch a listed clip, and only a listed clip', async () => {
+  const pack = narrationPack();
+  const app = await startNarrated(3785, pack.dir);
+  try {
+    const clip = await nodeRequest(app.port, '/api/stage/narration/0.audio');
+    assert.equal(clip.status, 200);
+    assert.equal(clip.body, 'RIFFfakewave');
+    assert.match(String(clip.headers['content-type']), /audio\/wav/);
+
+    // Slide 1 has no manifest entry: 404, not a guess.
+    assert.equal((await nodeRequest(app.port, '/api/stage/narration/1.audio')).status, 404);
+    // A path smuggled into the index position is not a filename.
+    assert.equal((await nodeRequest(app.port, '/api/stage/narration/..%2F..%2Fetc%2Fpasswd')).status, 404);
+    assert.equal((await nodeRequest(app.port, '/api/stage/narration/0.wav')).status, 404);
+  } finally {
+    await app.close();
+    pack.cleanup();
+  }
+});
+
+test('narration never changes the slide: a clip cannot advance the deck', async () => {
+  const pack = narrationPack();
+  const app = await startNarrated(3786, pack.dir);
+  const token = 'd'.repeat(24);
+  try {
+    const before = JSON.parse((await nodeRequest(app.port, '/api/stage/state')).body);
+    await nodeRequest(app.port, '/api/stage/narration/control', { method: 'POST', body: '{"action":"play"}', token });
+    await nodeRequest(app.port, '/api/stage/narration/0.audio');
+    const after = JSON.parse((await nodeRequest(app.port, '/api/stage/state')).body);
+    assert.equal(after.slide, before.slide, 'playing narration must not move the deck');
+    assert.equal(after.revision, before.revision, 'and must not bump the revision');
+  } finally {
+    await app.close();
+    pack.cleanup();
+  }
+});

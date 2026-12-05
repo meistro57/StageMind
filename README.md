@@ -414,6 +414,17 @@ variable and inference stays active until the session ends.
 
 ## Changelog
 
+- **0.1.3 (2026-12-05)** — Scripted narration rehearsal. Per-slide audio clips
+  from a local, gitignored pack (`NARRATION_DIR`, default `narration/`), played
+  on the audience laptop only. Director panel with Enable/Play/Pause; a clip
+  plays once on slide change and the previous clip is cancelled first, so audio
+  never overlaps. STOP, mute and blackout silence immediately and refuse a Play
+  command (409); nothing auto-resumes and nothing auto-advances. Manifests are
+  treated as untrusted: allowlisted audio extensions only, no absolute paths,
+  URLs or traversal, and the browser asks for a slide index rather than a
+  filename. **No Eli clips are included and none are claimed** — Eli's voice is
+  a local Chatterbox clone that is not running on this host, and registering it
+  is Grommet's task, not this repository's.
 - **0.1.2 (2026-12-05)** — Fixed `Unexpected host` (403) on a LAN bind for the
   operator's own desktop. `npm run stage:lan` serves a phone correctly, but
   `http://127.0.0.1:3000/director` and `/stage` were refused, because any
@@ -476,6 +487,73 @@ path, not a GPT-Live setting. That is deliberately **not** built in Phase 1:
 it adds round-trip latency and makes interrupting the agent harder, which is
 the opposite of the low-latency native prototype Mark asked for. No voice
 reference audio and no private voice configuration is published here.
+
+## Scripted narration (rehearsal)
+
+Per-slide narration clips, played **on the audience laptop only** — not on the
+director console and not through GPT-Live. This is pre-recorded audio attached
+to slides, not a conversation.
+
+### What it does
+
+- The director console gets a narration panel with **Enable / Play / Pause**.
+- When a slide changes *and* narration is enabled, the clip for that new slide
+  plays **once**. Previous/Next/Continue cancel the old clip before the new one
+  starts, so two clips never overlap.
+- **STOP, mute and blackout silence audio immediately** and refuse a Play
+  command while they are in force (HTTP 409). Unmuting or clearing does not
+  resume playback — the operator presses Play again deliberately.
+- Narration never advances the deck. There is no automatic advance.
+- If no clips are installed, the panel says so and **every slide still works**.
+
+### Installing a local audio pack
+
+Private voice clips are not published in this repository. Install them on the
+machine that runs the server:
+
+```bash
+mkdir -p narration/pack
+cp /path/to/your/clips/*.wav narration/pack/
+$EDITOR narration/narration.json
+```
+
+`narration/narration.json` maps a slide index to a file **inside**
+`narration/`:
+
+```json
+{
+  "slides": {
+    "0": { "file": "pack/s0.wav", "label": "Opening" },
+    "3": { "file": "pack/s3.wav" }
+  }
+}
+```
+
+Set `NARRATION_DIR` to install the pack somewhere else; the default is
+`narration/` beside the app.
+
+### What is enforced
+
+A manifest is a file that names other files, so the server treats it as
+untrusted input (`tests/narration.test.ts`):
+
+- Only `.wav .mp3 .m4a .ogg .opus` are served. Anything else is refused.
+- Absolute paths, URLs, `file:` and `data:` schemes, and any `..` traversal are
+  refused — including a sibling directory that merely shares a name prefix.
+- The browser never sends a filename. It asks for `/api/stage/narration/<n>.audio`
+  and the server resolves the manifest entry itself.
+- Reading the clip map requires director authentication; a remote peer gets 401.
+
+### Eli's voice: not available
+
+Same finding as the section above. Eli's voice is a **local Chatterbox clone**,
+and `chatterbox-tts.service` is not running on this host, with no
+`eli_voice_ref.wav` in `voices/`. Registering that voice is a service and
+configuration change that belongs with Grommet, not this repository.
+
+So the feature is **tested playback capability with no Eli clips supplied**.
+Everything above is proven by the test suite; "Eli narrates the deck" is not,
+and this README will not claim it until the clips exist.
 
 ## Brand asset
 

@@ -23,6 +23,11 @@ if (problems.length > 0) {
 const gateway = createGateway(settings);
 const bus = createBus();
 const deckPath = settings.deckPath ?? resolve(fileURLToPath(new URL('../', import.meta.url)), 'client/deck.json');
+// Scripted narration clips live in a directory that is NOT in the repo (see
+// .gitignore: *.wav/*.mp3). Private voice assets are not published. Point
+// NARRATION_DIR at a rendered pack; without one, narration simply reports as
+// unavailable and the slides keep working.
+const narrationDir = process.env.NARRATION_DIR?.trim() || resolve(fileURLToPath(new URL('../', import.meta.url)), 'narration');
 const deck = await loadDeck(deckPath);
 const stage = createStage({ settings, bus, deck });
 // Pairing state lives in this process. A restart invalidates every paired phone,
@@ -69,7 +74,7 @@ const server = createServer(
       // field, not the object.
       const remote = await handleRemoteRoute(req, res, { stage, bus, settings, pairing });
       if (remote.handled) return remote;
-      return handleStageRoute(req, res, { stage, bus, settings });
+      return handleStageRoute(req, res, { stage, bus, settings, narrationDir });
     },
   }),
 );

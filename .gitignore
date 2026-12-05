@@ -9,3 +9,7 @@ coverage/
 *.wav
 *.mp3
 *.jsonl
+
+# Local narration audio pack. Private voice clips are never published:
+# install them on the operator machine, not in this repository.
+narration/

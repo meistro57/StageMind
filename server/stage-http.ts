@@ -10,6 +10,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Settings } from './config.ts';
 import { audienceView, initialStage, parseCommand, transition, type Deck, type StageState } from './stage.ts';
 import { authorizeDirector, isLoopback } from './auth.ts';
+import { narrateInfo, resolveTrack, loadNarration, servedName } from './narration.ts';
 import type { Bus } from './events.ts';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -180,7 +181,7 @@ const AUDIENCE = ['/stage', '/stage.html'];
 export async function handleStageRoute(
   req: IncomingMessage,
   res: ServerResponse,
-  { stage, bus, settings }: { stage: Stage; bus: Bus; settings: Settings },
+  { stage, bus, settings, narrationDir }: { stage: Stage; bus: Bus; settings: Settings; narrationDir?: string },
 ): Promise<StageRouteResult> {
   const url = new URL(req.url ?? '/', 'http://127.0.0.1');
   const path = url.pathname;
@@ -213,6 +214,44 @@ export async function handleStageRoute(
     }
     const result = stage.apply(payload, { privileged: true });
     json(res, result.status, result.body);
+    return { handled: true };
+  }
+
+  // --- narration playback control: director only ----------------------------
+  //
+  // This broadcasts a verb to the audience client, which owns the <audio>
+  // element. It cannot navigate, cannot start a second clip, and cannot reach a
+  // file: the slide and the clip were already decided by the state.
+  if (path === '/api/stage/narration/control') {
+    if (req.method !== 'POST') {
+      json(res, 405, { error: 'POST only.' });
+      return { handled: true };
+    }
+    if (authorizeDirector({ token: settings.directorToken, loopback, authorization: req.headers.authorization }) !== 'director') {
+      json(res, 401, { error: 'Director authentication required.' });
+      return { handled: true };
+    }
+    let payload: unknown;
+    try {
+      payload = await readJson(req, 1024);
+    } catch {
+      json(res, 400, { error: 'A JSON body is required.' });
+      return { handled: true };
+    }
+    const action = (payload as { action?: unknown })?.action;
+    if (action !== 'play' && action !== 'pause' && action !== 'stop') {
+      json(res, 400, { error: 'action must be play, pause or stop.' });
+      return { handled: true };
+    }
+    // A paused or stopped deck does not accept a play command that would make
+    // sound during a blackout or after an emergency stop. Refuse, and say so.
+    const now = stage.state();
+    if (action === 'play' && (now.stopped || now.muted || now.mode !== 'slides')) {
+      json(res, 409, { error: 'Cannot start narration while stopped, muted or off-slides.' });
+      return { handled: true };
+    }
+    bus.publish({ type: 'narration-command', payload: { action } });
+    json(res, 200, { ok: true, action });
     return { handled: true };
   }
 
@@ -262,6 +301,87 @@ export async function handleStageRoute(
     // of showing a blank stage until the next command.
     const now = stage.state();
     res.write(`event: state\ndata: ${JSON.stringify({ type: 'state', revision: now.revision, payload: audienceView(now) })}\n\n`);
+    return { handled: true };
+  }
+
+  // --- scripted narration ----------------------------------------------------
+  //
+  // Deliberately separate from GPT-Live conversation and from autonomous
+  // control: this serves pre-rendered clips for a slide index, and nothing it
+  // returns can move the deck.
+  if (path === '/api/stage/narration') {
+    if (req.method !== 'GET') {
+      json(res, 405, { error: 'GET only.' });
+      return { handled: true };
+    }
+    // Director-only: the manifest describes what is available, and the director
+    // is who decides whether narration runs. The clips themselves are not gated
+    // (the audience laptop must fetch them) but the map of them is.
+    const who = authorizeDirector({ token: settings.directorToken, loopback, authorization: req.headers.authorization });
+    if (settings.directorToken && who !== 'director') {
+      json(res, 401, { error: 'Director authentication required.' });
+      return { handled: true };
+    }
+    if (!narrationDir) {
+      json(res, 200, { enabled: false, slides: {}, problem: 'Narration is not configured on this server.' });
+      return { handled: true };
+    }
+    const info = await narrateInfo(narrationDir, (slide) => `/api/stage/narration/${slide}.audio`);
+    json(res, 200, info);
+    return { handled: true };
+  }
+
+  if (path.startsWith('/api/stage/narration/')) {
+    if (req.method !== 'GET') {
+      json(res, 405, { error: 'GET only.' });
+      return { handled: true };
+    }
+    const name = path.slice('/api/stage/narration/'.length);
+    // Accept "<index>.audio" and map it through the manifest. The client never
+    // supplies a filename, so there is no traversal surface from this URL at
+    // all: the index selects an entry, and the entry was already validated.
+    const match = /^(\d+)\.audio$/.exec(name);
+    if (!match || !narrationDir) {
+      json(res, 404, { error: 'No such narration clip.' });
+      return { handled: true };
+    }
+    const loaded = await loadNarration(narrationDir);
+    if (!loaded.ok) {
+      json(res, 404, { error: 'No such narration clip.' });
+      return { handled: true };
+    }
+    const track = loaded.manifest.slides[match[1] ?? ''];
+    if (!track) {
+      json(res, 404, { error: 'No narration for that slide.' });
+      return { handled: true };
+    }
+    const safe = resolveTrack(loaded.dir, track.file);
+    if (!safe.ok) {
+      // Listed but not servable: report, never widen the path.
+      json(res, 404, { error: 'That narration clip is not available.' });
+      return { handled: true };
+    }
+    let audio: Buffer;
+    try {
+      audio = await readFile(safe.path);
+    } catch {
+      json(res, 404, { error: 'That narration clip is missing from disk.' });
+      return { handled: true };
+    }
+    const ext = servedName(safe.path).toLowerCase();
+    const type = ext.endsWith('.wav') ? 'audio/wav'
+      : ext.endsWith('.mp3') ? 'audio/mpeg'
+      : ext.endsWith('.m4a') ? 'audio/mp4'
+      : ext.endsWith('.ogg') ? 'audio/ogg'
+      : 'audio/opus';
+    res.writeHead(200, {
+      'content-type': type,
+      'content-length': audio.length,
+      // Clips are local files on the operator's own machine; no-store keeps a
+      // re-rendered clip from being served stale after a repack.
+      'cache-control': 'no-store',
+    });
+    res.end(audio);
     return { handled: true };
   }
 

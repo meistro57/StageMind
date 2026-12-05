@@ -24,7 +24,179 @@ function render(state) {
   body.dataset.muted = String(Boolean(state.muted));
   body.dataset.stopped = String(Boolean(state.stopped));
   badge.textContent = state.stopped ? 'Stopped' : state.muted ? 'Muted' : '';
+
+  applyNarrationState(state);
 }
+
+// Narration reacts to the authoritative state, it does not keep its own idea of
+// it. Every render re-derives: if the state says mute, audio is cut now.
+function applyNarrationState(state) {
+  const wasSlide = narration.slide;
+  narration.muted = Boolean(state.muted);
+  narration.stopped = Boolean(state.stopped);
+  narration.mode = state.mode ?? 'slides';
+  narration.slide = typeof state.slide === 'number' ? state.slide : -1;
+
+  // STOP, blackout and mute cut sound immediately and unconditionally.
+  if (!mayPlay()) {
+    if (narration.playingSlide !== -1) cancelClip();
+    return;
+  }
+
+  // The slide changed: the old clip must not continue under a new slide.
+  if (narration.slide !== wasSlide) {
+    cancelClip();
+    if (narration.enabled && narration.unlocked) playSlide(narration.slide);
+    return;
+  }
+
+  // Same slide, narration just became allowed (unmute does NOT reach here --
+  // mayPlay() is false while muted, and clearing mute only re-enables the
+  // ABILITY to play; we do not start a clip that was cancelled by a mute).
+}
+
+// --- scripted narration playback ------------------------------------------
+//
+// This laptop is the ONE playback owner. Paired phones drive the deck but never
+// play audio: two devices playing the same clip is a round, not a presentation.
+//
+// The rules this enforces, in the order they matter:
+//   - one <audio> element, ever. Starting a clip cancels the previous one, so
+//     overlap is structurally impossible rather than merely discouraged.
+//   - narration NEVER advances a slide. It plays and stops. The director moves
+//     the deck; a runaway or corrupted clip must not be able to hijack a talk.
+//   - stop/blackout/mute silence immediately, and unmute or clear does NOT
+//     resume: audio coming back on its own during a recovery is worse than
+//     silence, because the room hears it before the operator does.
+//   - playback starts only after the operator explicitly unlocks audio, since
+//     browsers refuse to play without a gesture anyway.
+
+const AUDIO = document.createElement('audio');
+AUDIO.preload = 'none';
+
+const narration = {
+  enabled: false,
+  unlocked: false,
+  muted: false,
+  stopped: false,
+  mode: 'slides',
+  slide: -1,
+  playingSlide: -1,
+  clips: {},      // slide index (string) -> { url, label? }
+  problem: '',
+};
+
+function cancelClip() {
+  if (!AUDIO.paused) AUDIO.pause();
+  // Rewind so a re-play of the same slide starts at the beginning rather than
+  // resuming mid-sentence, which reads as a glitch to the room.
+  try {
+    AUDIO.currentTime = 0;
+  } catch {
+    // Some browsers refuse to seek before metadata; harmless.
+  }
+  AUDIO.removeAttribute('src');
+  AUDIO.load();
+  narration.playingSlide = -1;
+  body.dataset.narrating = 'false';
+}
+
+function clipFor(slide) {
+  return narration.clips[String(slide)];
+}
+
+// Whether audio is ALLOWED right now. Deliberately conservative: any of these
+// being wrong in the permissive direction means unexpected sound in a room.
+function mayPlay() {
+  return narration.enabled
+    && narration.unlocked
+    && !narration.muted
+    && !narration.stopped
+    && narration.mode === 'slides';
+}
+
+function playSlide(slide) {
+  if (!mayPlay()) {
+    cancelClip();
+    return;
+  }
+  const clip = clipFor(slide);
+  if (!clip) {
+    cancelClip();
+    // Absence is reported, not silently ignored: a slide that is supposed to
+    // have narration and does not is a defect the operator wants to know about.
+    reportNarration('missing', slide);
+    return;
+  }
+  if (narration.playingSlide === slide && !AUDIO.paused) return; // already playing this one
+
+  cancelClip(); // one owner: kill anything else before starting
+  AUDIO.src = clip.url;
+  narration.playingSlide = slide;
+  body.dataset.narrating = 'true';
+
+  const started = AUDIO.play();
+  if (started && typeof started.catch === 'function') {
+    started.catch(() => {
+      // Autoplay was refused: the operator never unlocked, or the gesture was
+      // too far back. Report it rather than looping attempts that will also fail.
+      narration.playingSlide = -1;
+      body.dataset.narrating = 'false';
+      reportNarration('blocked', slide);
+    });
+  }
+  // Stops at the end of the clip. It does not ask for the next slide.
+  AUDIO.onended = () => {
+    narration.playingSlide = -1;
+    body.dataset.narrating = 'false';
+    reportNarration('ended', slide);
+  };
+}
+
+function reportNarration(kind, slide) {
+  body.dataset.narrationEvent = kind;
+  body.dataset.narrationSlide = String(slide);
+}
+
+// --- the unlock control ---------------------------------------------------
+//
+// A browser will not play audio without a user gesture, so the operator presses
+// this once on the audience machine. It is the only way audio ever starts.
+
+function ensureUnlockButton() {
+  let btn = document.getElementById('unlock-audio');
+  if (!btn) {
+    btn = document.createElement('button');
+    btn.id = 'unlock-audio';
+    btn.type = 'button';
+    btn.textContent = 'Enable narration audio';
+    Object.assign(btn.style, {
+      position: 'fixed', left: '50%', bottom: '2rem', transform: 'translateX(-50%)',
+      padding: '.7rem 1.2rem', font: '600 16px/1 ui-sans-serif, system-ui, sans-serif',
+      color: '#08101f', background: '#5b8cff', border: '0', borderRadius: '.5rem',
+      cursor: 'pointer', zIndex: '10',
+    });
+    btn.addEventListener('click', () => {
+      narration.unlocked = true;
+      btn.remove();
+      playSlide(narration.slide);
+    });
+    document.body.appendChild(btn);
+  }
+}
+
+window.addEventListener('stagemind:narration', (event) => {
+  const detail = event.detail ?? {};
+  if (typeof detail.enabled === 'boolean') narration.enabled = detail.enabled;
+  if (detail.clips && typeof detail.clips === 'object') narration.clips = detail.clips;
+  if (typeof detail.problem === 'string') narration.problem = detail.problem;
+  if (detail.enabled && !narration.unlocked) ensureUnlockButton();
+  if (!detail.enabled) cancelClip();
+});
+
+// Expose the engine for the director console when it shares this page. The
+// director usually talks over the event stream instead; this is the same state.
+window.__narration = { state: narration, cancel: cancelClip, play: playSlide };
 
 function connect() {
   const source = new EventSource('/api/stage/events');
@@ -37,6 +209,21 @@ function connect() {
       render(parsed.payload ?? {});
     } catch {
       // A malformed frame is ignored; the next one will fix the screen.
+    }
+  });
+  source.addEventListener('narration-command', (event) => {
+    try {
+      const action = JSON.parse(event.data)?.payload?.action;
+      // Maybe: play is still gated by mayPlay() inside playSlide(), so a stale
+      // or hostile play command during a stop cannot make sound.
+      if (action === 'play') playSlide(narration.slide);
+      else if (action === 'pause') {
+        if (!AUDIO.paused) AUDIO.pause();
+        narration.playingSlide = -1;
+        body.dataset.narrating = 'false';
+      } else if (action === 'stop') cancelClip();
+    } catch {
+      // A malformed frame is ignored; state frames keep the stage correct.
     }
   });
   source.addEventListener('error', () => {

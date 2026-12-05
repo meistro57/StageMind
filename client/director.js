@@ -54,6 +54,11 @@ function render(state) {
   clearBtn.disabled = !state.stopped;
 
   if (notesFor !== state.slide) void loadNotes(state.slide);
+
+  // Let the narration panel re-evaluate its buttons: a stop, mute or blackout
+  // makes Play unavailable, and the console should show that rather than
+  // letting the operator press something the server will refuse.
+  window.dispatchEvent(new CustomEvent('stagemind:state-changed', { detail: state }));
 }
 
 async function loadNotes(slide) {
@@ -254,3 +259,104 @@ async function pairPhone() {
 
 pairBtn.addEventListener('click', () => { void pairPhone(); });
 clearPairTimer();
+
+// --- scripted narration controls -------------------------------------------
+//
+// The director commands playback; the audience laptop performs it. This console
+// never plays audio itself: if it did, the room and the operator's desk would
+// both make sound, which is exactly the double-playback defect to avoid.
+
+const narrEnableBtn = document.getElementById('narration-enable');
+const narrPlayBtn = document.getElementById('narration-play');
+const narrPauseBtn = document.getElementById('narration-pause');
+const narrStatusEl = document.getElementById('narration-status');
+const narrHintEl = document.getElementById('narration-hint');
+
+const narration = { enabled: false, playing: false, problem: '', count: 0 };
+
+function narrStatus(text, error = false) {
+  narrStatusEl.textContent = text;
+  narrStatusEl.dataset.error = String(error);
+}
+
+function narrButtons() {
+  const stopped = Boolean(current?.stopped);
+  const playable = narration.enabled && !stopped && !current?.muted && (current?.mode ?? 'slides') === 'slides';
+  if (narrPlayBtn) narrPlayBtn.disabled = !playable;
+  if (narrPauseBtn) narrPauseBtn.disabled = !narration.enabled || !narration.playing;
+}
+
+async function narrationCommand(action) {
+  try {
+    const response = await fetch('/api/stage/narration/control', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action }),
+    });
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      narrStatus(data.error ?? `Narration ${action} refused (HTTP ${response.status}).`, true);
+      return;
+    }
+    narration.playing = action === 'play';
+    narrStatus(action === 'play' ? 'Playing on the audience laptop.' : action === 'pause' ? 'Paused.' : 'Stopped.');
+    narrButtons();
+  } catch {
+    narrStatus('Could not reach the server.', true);
+  }
+}
+
+// Ask the server what narration exists. Missing clips are reported plainly --
+// a slide that should be narrated and is not is information, not a crash.
+async function loadNarration() {
+  try {
+    const response = await fetch('/api/stage/narration');
+    if (response.status === 401) {
+      narrHintEl.textContent = 'Director authentication required to read narration.';
+      return;
+    }
+    if (!response.ok) {
+      narrHintEl.textContent = `Narration unavailable (HTTP ${response.status}).`;
+      return;
+    }
+    const data = await response.json();
+    narration.enabled = Boolean(data.enabled);
+    narration.count = Object.keys(data.slides ?? {}).length;
+    narration.problem = typeof data.problem === 'string' ? data.problem : '';
+
+    if (narration.enabled) {
+      narrEnableBtn.setAttribute('aria-pressed', 'true');
+      narrEnableBtn.textContent = 'Narration enabled';
+      narrHintEl.textContent = `${narration.count} narrated slide${narration.count === 1 ? '' : 's'}. Played on the audience laptop only.`;
+      narrStatus(narration.problem ? `Note: ${narration.problem}` : '', Boolean(narration.problem));
+    } else {
+      narrEnableBtn.setAttribute('aria-pressed', 'false');
+      narrEnableBtn.textContent = 'Enable narration';
+      // Absent audio is the normal state until clips are rendered. Say so, and
+      // keep every slide control working.
+      narrHintEl.textContent = 'No narration clips installed. Slides work normally without them.';
+      narrStatus(narration.problem ?? 'No narration.json found in the narration directory.', Boolean(narration.problem));
+    }
+    narrButtons();
+  } catch {
+    narrHintEl.textContent = 'Could not read narration status.';
+  }
+}
+
+narrEnableBtn?.addEventListener('click', () => {
+  if (narration.enabled) {
+    narrStatus('Narration is already available. Use Play.');
+    return;
+  }
+  void loadNarration();
+});
+narrPlayBtn?.addEventListener('click', () => void narrationCommand('play'));
+narrPauseBtn?.addEventListener('click', () => void narrationCommand('pause'));
+
+// STOP, mute and blackout must silence immediately: the server already refused
+// a play command in those states, and the audience client cuts sound on state.
+// Here we only reflect it so the console cannot offer a control that will fail.
+const narrSyncOnState = () => narrButtons();
+window.addEventListener('stagemind:state-changed', narrSyncOnState);
+
+void loadNarration();
