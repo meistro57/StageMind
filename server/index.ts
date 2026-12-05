@@ -54,10 +54,24 @@ server.listen(settings.port, '127.0.0.1', () => {
 });
 
 let stopping = false;
+const DRAIN_TIMEOUT_MS = 5000;
+
 async function shutdown(signal: string) {
   if (stopping) return;
   stopping = true;
   console.log(`\n${signal} received; closing listener.`);
+
+  // Stop accepting new connections first, then drain. New sessions are already
+  // refused by the handler because stopAll() sets the reaper's stopped flag,
+  // so anything created from here on is hung up inline and never armed.
+  server.close(() => {
+    // Exit only after the drain below has had its chance. server.close's
+    // callback fires when connections close, which is not the same event; the
+    // drain owns the exit.
+  });
+  server.closeIdleConnections();
+  setTimeout(() => server.closeAllConnections(), 1000).unref();
+
   // Drain live sessions BEFORE exiting. A restart is exactly when an open
   // session is most likely to be orphaned and left billing; the in-memory
   // reaper dies with the process, so it cannot protect us across a restart.
@@ -65,12 +79,29 @@ async function shutdown(signal: string) {
     const armed = reaper.stopAll();
     if (armed.length > 0) {
       console.log(`Hanging up ${armed.length} live session(s) before exit.`);
-      await Promise.allSettled(armed.map((id) => gateway.hangup(id)));
+      // Bounded wait: a hung provider call must not block the restart forever,
+      // but the hangup POSTs must be given a real chance to complete.
+      const settled = await Promise.race([
+        Promise.allSettled(armed.map((id) => gateway.hangup(id))),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), DRAIN_TIMEOUT_MS).unref()),
+      ]);
+      if (settled === null) {
+        console.error(
+          `Drain timed out after ${DRAIN_TIMEOUT_MS}ms; ${armed.length} session(s) may still bill: ` +
+            armed.map((id) => id.slice(0, 12) + '...').join(', '),
+        );
+      } else {
+        settled.forEach((result, index) => {
+          if (result.status === 'rejected') {
+            console.error(
+              `Shutdown drain FAILED to hang up session ${armed[index]!.slice(0, 12)}...; it may still bill.`,
+            );
+          }
+        });
+      }
     }
   }
-  server.close(() => process.exit(0));
-  server.closeIdleConnections();
-  setTimeout(() => server.closeAllConnections(), 1000).unref();
+  process.exit(0);
 }
 process.on('SIGINT', () => void shutdown('SIGINT'));
 process.on('SIGTERM', () => void shutdown('SIGTERM'));

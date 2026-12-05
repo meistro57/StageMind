@@ -292,7 +292,7 @@ test('a failed hangup on the close path leaves the reaper armed', async () => {
   const armed: string[] = [];
   const disarmed: string[] = [];
   const reaper = {
-    arm: (id: string) => armed.push(id),
+    arm: (id: string) => { armed.push(id); return true; },
     disarm: (id: string) => disarmed.push(id),
     pending: () => armed.filter((id) => !disarmed.includes(id)),
     stopAll: () => [],
@@ -356,6 +356,58 @@ test('shutdown drains armed sessions before exit', async () => {
   assert.deepEqual(hung.sort(), ['sess_a', 'sess_b']);
 });
 
+test('a stopped reaper refuses to arm, and the create path hangs up the session itself', async () => {
+  const armed: string[] = [];
+  const hung: string[] = [];
+  const settings = settingsFromEnv({ ...baseEnv, OPENAI_API_KEY: 'sk-test-not-real' });
+  const handler = createHandler({
+    settings,
+    createSession: async () => ({ id: 'sess_leaked', sdp: 'v=0\r\nanswer' }),
+    hangupSession: async (id) => { hung.push(id); },
+    // Mirrors a reaper that has already run stopAll(): arm() reports failure.
+    reaper: {
+      arm: (id: string) => { armed.push(id); return false; },
+      disarm: () => {},
+      pending: () => [],
+      stopAll: () => [],
+      deadlineMs: 120000,
+    },
+  });
+  await new Promise<void>((resolve) => {
+    const server = createServer(handler);
+    server.listen(0, '127.0.0.1', async () => {
+      const { port } = server.address() as { port: number };
+      (settings as { port: number }).port = port;
+      (settings as { origin: string }).origin = `http://127.0.0.1:${port}`;
+      try {
+        const res = await fetch(`http://127.0.0.1:${port}/api/sessions`, {
+          method: 'POST',
+          headers: { origin: `http://127.0.0.1:${port}`, 'content-type': 'application/json' },
+          body: JSON.stringify({ sdp: 'v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=mid:0' }),
+        });
+        assert.equal(res.status, 503);
+        assert.deepEqual(armed, ['sess_leaked'], 'the create path must still offer the session to the reaper');
+        assert.deepEqual(hung, ['sess_leaked'], 'a refused arm must be hung up inline, not leaked');
+      } finally {
+        server.close();
+        resolve();
+      }
+    });
+  });
+});
+
+test('stopAll makes arm() return false, so nothing can be armed after shutdown', () => {
+  const reaper = createReaper({
+    maxSessionSeconds: 600,
+    hangupSession: async () => {},
+  });
+  assert.equal(reaper.arm('before'), true);
+  assert.deepEqual(reaper.stopAll(), ['before']);
+  assert.equal(reaper.arm('after'), false);
+  assert.deepEqual(reaper.pending(), [], 'a refused arm must not be stored');
+  assert.equal(reaper.arm('after-again'), false);
+});
+
 test('POST /api/sessions arms the reaper for the created session', async () => {
   const armed: string[] = [];
   const settings = settingsFromEnv({ ...baseEnv, OPENAI_API_KEY: 'sk-test-not-real' });
@@ -364,7 +416,7 @@ test('POST /api/sessions arms the reaper for the created session', async () => {
     createSession: async () => ({ id: 'sess_armed', sdp: 'v=0\r\nanswer' }),
     hangupSession: async () => {},
     reaper: {
-      arm: (id: string) => armed.push(id),
+      arm: (id: string) => { armed.push(id); return true; },
       disarm: () => {},
       pending: () => armed,
       stopAll: () => [],
@@ -402,7 +454,7 @@ test('a failed session creation does not arm the reaper', async () => {
     },
     hangupSession: async () => {},
     reaper: {
-      arm: (id: string) => armed.push(id),
+      arm: (id: string) => { armed.push(id); return true; },
       disarm: () => {},
       pending: () => armed,
       stopAll: () => [],

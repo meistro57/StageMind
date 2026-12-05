@@ -21,13 +21,21 @@ const logoPath = resolve(root, 'client/logo.png');
  * second, so a failed hangup leaves the reaper armed to retry against billing.
  */
 export interface Reaper {
-  /** Arm a deadline for a session the server just created. */
-  arm(id: string): void;
+  /**
+   * Arm a deadline for a session the server just created.
+   * Returns false when the reaper has already stopped (shutdown): the caller
+   * must then treat the session as leaked and hang it up itself.
+   */
+  arm(id: string): boolean;
   /** Disarm after a successful hangup initiated by the client or shutdown. */
   disarm(id: string): void;
   /** Ids still armed against their deadline. */
   pending(): string[];
-  /** Disarm everything and clear every timer (shutdown path). */
+  /**
+   * Stop the reaper: disarm everything, clear every timer, and refuse all
+   * future arming. A session created after this point cannot be reaped, so
+   * arm() tells the caller rather than silently accepting it.
+   */
   stopAll(): string[];
   /** Deadline in milliseconds, for reporting and tests. */
   readonly deadlineMs: number;
@@ -47,10 +55,12 @@ export function createReaper(deps: {
   const clearTimer = deps.clearTimer ?? clearTimeout;
   const deadlineMs = deps.maxSessionSeconds * 1000;
 
+  let stopped = false;
   const reaper: Reaper = {
     deadlineMs,
     arm(id) {
-      if (timers.has(id)) return; // idempotent: arming twice must not leak a timer
+      if (stopped) return false; // shutdown: caller must hang up immediately
+      if (timers.has(id)) return true; // idempotent: arming twice must not leak a timer
       const timer = setTimer(() => {
         timers.delete(id);
         void deps
@@ -61,6 +71,7 @@ export function createReaper(deps: {
       // Never hold the process open just for a pending deadline.
       (timer as { unref?: () => void }).unref?.();
       timers.set(id, timer);
+      return true;
     },
     disarm(id) {
       const timer = timers.get(id);
@@ -72,6 +83,7 @@ export function createReaper(deps: {
       return [...timers.keys()];
     },
     stopAll() {
+      stopped = true;
       const ids = [...timers.keys()];
       for (const timer of timers.values()) clearTimer(timer);
       timers.clear();
@@ -190,7 +202,13 @@ export function createHandler({ settings, createSession, hangupSession, reaper }
         const created = await createSession(sdp);
         // Arm only after the provider confirmed the session, so a failed create
         // cannot leave a timer pointing at a session that never existed.
-        reaper?.arm(created.id);
+        // arm() returns false once shutdown has begun: the reaper will not
+        // watch this session, so hang it up inline instead of leaking it.
+        if (reaper && !reaper.arm(created.id)) {
+          await hangupSession(created.id).catch(() => {});
+          json(res, 503, { error: 'The server is shutting down.' });
+          return;
+        }
         json(res, 201, created);
       } catch (error) {
         const status = (error as { status?: number }).status ?? 502;
