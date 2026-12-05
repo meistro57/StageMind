@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createServer } from 'node:http';
+import { createServer, request } from 'node:http';
 import { connect } from 'node:net';
 import { settingsFromEnv } from '../server/config.ts';
 import { createHandler } from '../server/http.ts';
@@ -489,6 +489,143 @@ function rawRequest(port: number, host: string, path: string, opts: { method?: s
     setTimeout(() => { sock.destroy(); if (buf) { const m = /^HTTP\/1\.1 (\d{3})/.exec(buf); if (m) ok(Number(m[1])); } }, 3000).unref();
   });
 }
+
+// ---------------------------------------------------------------------------
+// BETA REGRESSION 2026-12-05: Mark installed v0.1.0, clicked Connect, and got
+// "Unexpected origin" with the microphone already open. The cause:
+// expectedOrigin was `settings.origin`, built from the configured PORT with a
+// HARDCODED 127.0.0.1. A browser opened at http://localhost:PORT sends
+// `Origin: http://localhost:PORT`, which never equals the 127.0.0.1 form, so
+// every POST was refused on a perfectly valid client.
+//
+// Why the existing suite missed it: start() rewrites settings.origin after
+// listening to match whatever it just bound, so the mismatch could not occur in
+// tests. These tests deliberately do NOT fix up settings.origin -- the harness
+// mirrors the real server, where config is built once from PORT.
+// ---------------------------------------------------------------------------
+
+async function startFaithful(port: number) {
+  // Same port in config and in listen(), exactly as index.ts does it. No
+  // post-listen mutation of settings.origin.
+  const settings = settingsFromEnv({ PORT: String(port) } as NodeJS.ProcessEnv);
+  const bus = createBus();
+  const stage = createStage({ settings, bus, deck });
+  const handler = createHandler({
+    settings,
+    createSession: async () => ({ id: 'sess_x', sdp: 'v=0\r\nanswer' }),
+    hangupSession: async () => {},
+    stage: (req, res) => handleStageRoute(req, res, { stage, bus, settings }),
+  });
+  const server = createServer(handler);
+  await new Promise<void>((ok, fail) => {
+    server.listen(port, '127.0.0.1', () => ok());
+    server.once('error', fail);
+  });
+  return {
+    port,
+    configOrigin: settings.origin,
+    close: () => new Promise<void>((done) => {
+      server.close(() => done());
+      server.closeAllConnections?.();
+      setTimeout(done, 500).unref();
+    }),
+  };
+}
+
+/** POST /api/sessions with an exact Host and Origin, over a real socket. */
+function postSessions(port: number, host: string, origin: string | null) {
+  return new Promise<{ status: number; body: string }>((ok, fail) => {
+    const body = JSON.stringify({ sdp: 'v=0\r\noffer' });
+    const headers: Record<string, string | number> = {
+      'content-type': 'application/json',
+      'content-length': Buffer.byteLength(body),
+      host,
+    };
+    if (origin !== null) headers.origin = origin;
+    const req = request(
+      { host: '127.0.0.1', port, path: '/api/sessions', method: 'POST', headers, setHost: false },
+      (res) => {
+        let b = '';
+        res.on('data', (d) => (b += d));
+        res.on('end', () => ok({ status: res.statusCode ?? 0, body: b }));
+      },
+    );
+    req.on('error', fail);
+    req.end(body);
+  });
+}
+
+test('BETA: a browser opened via localhost can POST, though config.origin says 127.0.0.1', async () => {
+  const app = await startFaithful(3765);
+  try {
+    // Precondition: this really is the failing shape. If config.origin ever
+    // starts matching localhost, this test is no longer testing the bug.
+    assert.match(app.configOrigin, /^http:\/\/127\.0\.0\.1:/, 'config origin is the 127 form, as in production');
+
+    const res = await postSessions(app.port, `localhost:${app.port}`, `http://localhost:${app.port}`);
+    // 503 = past host AND origin checks, stopping only at the absent API key.
+    // Any 403 here is the regression: a valid client refused before routing.
+    assert.notEqual(res.status, 403, `localhost client was refused: ${res.body}`);
+    assert.equal(res.status, 503, 'a valid localhost origin must reach the session handler');
+  } finally {
+    await app.close();
+  }
+});
+
+test('BETA: the 127.0.0.1 origin still works (the documented default)', async () => {
+  const app = await startFaithful(3766);
+  try {
+    const res = await postSessions(app.port, `127.0.0.1:${app.port}`, `http://127.0.0.1:${app.port}`);
+    assert.equal(res.status, 503, 'a valid 127.0.0.1 origin must reach the session handler');
+  } finally {
+    await app.close();
+  }
+});
+
+test('BETA: the origin fix is not a wildcard -- hostile and mismatched origins still refuse', async () => {
+  const app = await startFaithful(3767);
+  try {
+    const cases: Array<[string, string, string | null]> = [
+      ['a foreign site cannot POST', `127.0.0.1:${app.port}`, 'http://evil.example'],
+      ['no Origin is refused', `127.0.0.1:${app.port}`, null],
+      ['Origin must match its own Host', `localhost:${app.port}`, `http://127.0.0.1:${app.port}`],
+      ['null origin is refused', `127.0.0.1:${app.port}`, 'null'],
+      ['a forged evil Host never reaches origin check', `evil.example:${app.port}`, `http://evil.example:${app.port}`],
+      ['a wrong port in Host is refused', `localhost:1`, `http://localhost:1`],
+    ];
+    for (const [label, host, origin] of cases) {
+      const res = await postSessions(app.port, host, origin);
+      assert.equal(res.status, 403, `${label}: expected 403, got ${res.status} ${res.body}`);
+    }
+  } finally {
+    await app.close();
+  }
+});
+
+test('BETA: every POST route enforces the origin rule, not just /api/sessions', async () => {
+  const app = await startFaithful(3768);
+  try {
+    // A route that forgot the check would answer with something other than 403
+    // to a hostile origin. Routing happens after the guard, so all of them must
+    // refuse identically.
+    for (const path of ['/api/sessions', '/api/sessions/close', '/api/stage/command']) {
+      const status = await new Promise<number>((ok, fail) => {
+        const body = JSON.stringify({ sdp: 'v=0', id: 'x', type: 'next' });
+        const req = request(
+          { host: '127.0.0.1', port: app.port, path, method: 'POST', setHost: false,
+            headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body),
+                       host: `127.0.0.1:${app.port}`, origin: 'http://evil.example' } },
+          (res) => { res.resume(); res.on('end', () => ok(res.statusCode ?? 0)); },
+        );
+        req.on('error', fail);
+        req.end(body);
+      });
+      assert.equal(status, 403, `${path} must refuse a hostile origin`);
+    }
+  } finally {
+    await app.close();
+  }
+});
 
 test('a LAN-bound server serves the audience stage to a LAN address', async () => {
   const app = await startLan();
