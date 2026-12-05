@@ -90,7 +90,7 @@ left billing.
 
 ```sh
 npm run dev        # start the bench (no build step)
-npm test           # 67 offline tests; no network calls, no API spend
+npm test           # offline tests; no network calls, no API spend
 npm run typecheck  # tsc --noEmit
 npm run check      # typecheck + tests
 ```
