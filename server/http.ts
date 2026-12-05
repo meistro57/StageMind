@@ -28,7 +28,7 @@ export interface Reaper {
    */
   arm(id: string): boolean;
   /** Called when the create path cleans up a session the reaper refused. */
-  onCleanupFailed?: (id: string, cleaned: boolean) => void;
+  onCleanupFailed(id: string, cleaned: boolean): void;
   /** Disarm after a successful hangup initiated by the client or shutdown. */
   disarm(id: string): void;
   /** Ids still armed against their deadline. */
@@ -86,7 +86,19 @@ export function createReaper(deps: {
     pending() {
       return [...timers.keys()];
     },
-    onCleanupFailed: (id: string, cleaned: boolean) => deps.onCleanupFailed?.(id, cleaned),
+    onCleanupFailed: (id: string, cleaned: boolean) => {
+      if (cleaned) {
+        deps.onCleanupFailed?.(id, cleaned);
+        return;
+      }
+      // A failed cleanup with no logger wired is still a failed cleanup. Never
+      // let the absence of a callback turn it back into silence.
+      if (deps.onCleanupFailed) deps.onCleanupFailed(id, cleaned);
+      else
+        console.error(
+          `Shutdown cleanup FAILED to hang up session ${id.slice(0, 12)}… and no onCleanupFailed hook is wired; it may still bill.`,
+        );
+    },
     stopAll() {
       stopped = true;
       const ids = [...timers.keys()];
@@ -219,7 +231,7 @@ export function createHandler({ settings, createSession, hangupSession, reaper }
           } catch {
             cleaned = false;
           }
-          reaper.onCleanupFailed?.(created.id, cleaned);
+          reaper.onCleanupFailed(created.id, cleaned);
           json(res, 503, {
             error: cleaned
               ? 'The server is shutting down.'

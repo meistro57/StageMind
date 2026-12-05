@@ -297,6 +297,7 @@ test('a failed hangup on the close path leaves the reaper armed', async () => {
     pending: () => armed.filter((id) => !disarmed.includes(id)),
     stopAll: () => [],
     deadlineMs: 120000,
+    onCleanupFailed: () => {},
   };
   const handler = createHandler({
     settings,
@@ -371,6 +372,7 @@ test('a stopped reaper refuses to arm, and the create path hangs up the session 
       pending: () => [],
       stopAll: () => [],
       deadlineMs: 120000,
+      onCleanupFailed: () => {},
     },
   });
   await new Promise<void>((resolve) => {
@@ -461,6 +463,7 @@ test('POST /api/sessions arms the reaper for the created session', async () => {
       pending: () => armed,
       stopAll: () => [],
       deadlineMs: 120000,
+      onCleanupFailed: () => {},
     },
   });
   await new Promise<void>((resolve) => {
@@ -499,6 +502,7 @@ test('a failed session creation does not arm the reaper', async () => {
       pending: () => armed,
       stopAll: () => [],
       deadlineMs: 120000,
+      onCleanupFailed: () => {},
     },
   });
   await new Promise<void>((resolve) => {
