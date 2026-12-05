@@ -274,3 +274,51 @@ covers one root.
 stated otherwise at merge time; until then section 5 is a specification, and section 0
 "nothing adjudicates a commit" applies to every path outside the three roots as well — more
 literally than the earlier prose implied, given the `ci/` measurement.
+
+---
+
+## 2026-12-05 15:52 CST — Guard table: single-sentence consequence, and the implementer
+
+Appends to the 14:49 CST entry above. That entry is unchanged; this one exists because
+correctness of the text does not remove the risk it describes. Everything here is measured by
+reading `12a75a3` from source, not from a report.
+
+### The sentence the two sections only jointly imply
+
+Stated where a reader cannot miss it: **a staged path outside `server`, `client`, `tests` is
+counted in the `ok` total and never classified, so it can be committed alongside product code
+with the check reporting success.**
+
+That is §0 ("nothing adjudicates a commit on this machine today") and §5 ("the `ci/` probe
+returned exit 0") combined, and it is the whole practical consequence of the guard's current
+shape. It is true of `ci/pipeline.ts` as measured, and true of any top-level directory added
+tomorrow. Sections 0 and 5 remain because each carries its own reasoning; this is the reading
+that combines them, and it is the one to hand to anyone who asks what the check actually
+protects today.
+
+### §1 is also specified, not implemented
+
+Kepler asked earlier whether the landed rewrite derives `CODE_ROOTS`; the measurement answers
+no. At `12a75a3`, `git show 12a75a3:scripts/precommit-check.mjs` line 65 is still
+`const CODE_ROOTS = /^(server|client|tests)\//;` and line 84 is still
+`if (CODE_ROOTS.test(p)) unclassified.push(p);`. No `new Set`, no count assertion, no
+`ls-files` call anywhere in the file.
+
+So both §1 and §5 describe requirements, not the tree. The 14:49 entry already said so of §5
+and did not say so of §1, because at the time it was describing which SHA had been read and
+not what that SHA implemented. Recorded here rather than edited there: the ledger is
+append-only, and amending a past entry to look more careful is the thing it forbids.
+
+### Scope decision: the coverage assertion is not on this branch
+
+Asked and answered twice (Kepler: on this branch; Grommet: on this branch). The answer still
+has to carry its reason, so: the rewrite of `CODE_ROOTS` and the startup coverage assertion
+both land together in one commit, whose author must observe the `ci/` probe firing before
+writing the assertion in the present tense anywhere. Deferring them together keeps the script
+and this table from diverging again — which is precisely the failure mode that produced the
+14:49 entry. Deferring them separately would land a script that satisfies a table describing
+a check no one has built.
+
+In the interim the consequence above stands without qualification. A person reading only this
+section should come away with: the check does not cover paths outside the three roots, it
+reports `ok` when such a path is staged, and that is expected until that commit lands.
