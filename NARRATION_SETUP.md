@@ -51,9 +51,14 @@ token is needed there.
 1. The panel reads **"8 narrated slides"** when the pack is installed.
 2. Press **Enable narration**.
 3. Press **Play** — audio comes out of the **audience laptop only**, never the
-   director console.
-4. Next / Previous / Continue: the old clip is cancelled, the new one plays once.
-5. **STOP / mute / blackout** silence audio immediately. Play is refused while
+   director console. **A slide change on its own makes no sound**; narration is
+   operator-driven.
+4. While a clip is playing, Next / Previous / Continue cancel it, so two clips
+   never overlap.
+5. **Pause** stops audio where it is; **Play** resumes mid-sentence.
+   **Stop audio** abandons the clip and rewinds, so the next Play starts that
+   slide from the beginning.
+6. **STOP / mute / blackout** silence audio immediately. Play is refused while
    any of those is active (HTTP 409). Clearing them does **not** resume; press
    Play again.
 
@@ -64,6 +69,7 @@ token is needed there.
 | Panel says "No narration clips installed" | `narration.json` missing or `NARRATION_DIR` wrong | check the file exists next to the app; or `export NARRATION_DIR=/abs/path` |
 | Panel says "N problems" | a manifest entry points at a missing/refused file | read the problem text — it names the slide and reason |
 | Play button greyed out | stopped, muted, or in blackout mode | clear the state first |
+| Panel says "8 narrated slides" but no sound | the audience page did not load its clip map (browser console) | reload the audience page; check `/api/stage/narration` responds |
 | Play returns 409 | same as above | that is the guard working, not a bug |
 | No sound, panel looks fine | laptop volume / output device | check the OS output device on the audience laptop |
 
