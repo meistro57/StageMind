@@ -1,0 +1,520 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { connect } from 'node:net';
+import { settingsFromEnv } from '../server/config.ts';
+import { createHandler } from '../server/http.ts';
+import { createBus } from '../server/events.ts';
+import { createStage, handleStageRoute, loadDeck } from '../server/stage-http.ts';
+import { createPairing } from '../server/pairing.ts';
+import { handleRemoteRoute } from '../server/remote.ts';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+
+function freePort(): Promise<number> {
+  return new Promise((ok, fail) => {
+    const probe = createServer();
+    probe.listen(0, '127.0.0.1', () => {
+      const p = (probe.address() as { port: number }).port;
+      probe.close(() => ok(p));
+    });
+    probe.on('error', fail);
+  });
+}
+const deck = await loadDeck(resolve(root, 'client/deck.json'));
+
+async function start(overrides: Record<string, string> = {}) {
+  // settings.port is the port the host guard validates against, so the server
+  // must bind the SAME port. Binding 0 and validating against 3034 was the
+  // harness bug that made every LAN request look like a forged Host.
+  const port = await freePort();
+  const settings = settingsFromEnv({
+    PORT: String(port),
+    HOST: '0.0.0.0',
+    DIRECTOR_TOKEN: 'c'.repeat(24),
+    ...overrides,
+  } as NodeJS.ProcessEnv);
+  const bus = createBus();
+  const stage = createStage({ settings, bus, deck });
+  const pairing = createPairing();
+  const handler = createHandler({
+    settings,
+    createSession: async () => ({ id: 'sess_x', sdp: 'v=0\r\nanswer' }),
+    hangupSession: async () => {},
+    stage: async (req, res) => {
+      const remote = await handleRemoteRoute(req, res, { stage, bus, settings, pairing });
+      if (remote.handled) return remote;
+      return handleStageRoute(req, res, { stage, bus, settings });
+    },
+  });
+  const server = createServer(handler);
+  // Bind the LAN address so test traffic genuinely arrives from off-loopback.
+  // Testing the remote over 127.0.0.1 proved nothing: loopback is trusted as a
+  // director by design, so every "must be refused" case silently passed as 200.
+  await new Promise<void>((ok) => server.listen(port, '0.0.0.0', () => ok()));
+  return {
+    port,
+    stage,
+    pairing,
+    settings,
+    close: () =>
+      new Promise<void>((done) => {
+        server.close(() => done());
+        server.closeAllConnections?.();
+        setTimeout(done, 500).unref();
+      }),
+  };
+}
+
+/** Raw socket: fetch() silently discards a custom Host header. */
+function raw(
+  port: number,
+  host: string,
+  path: string,
+  opts: { method?: string; origin?: string; body?: unknown; token?: string; cookie?: string } = {},
+): Promise<{ status: number; headers: string; body: string }> {
+  const { method = 'GET', origin, body, token, cookie } = opts;
+  let head = `${method} ${path} HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n`;
+  if (origin) head += `Origin: ${origin}\r\n`;
+  if (token) head += `Authorization: Bearer ${token}\r\n`;
+  if (cookie) head += `Cookie: ${cookie}\r\n`;
+  const payload = body === undefined ? '' : JSON.stringify(body);
+  if (body !== undefined) head += `Content-Type: application/json\r\nContent-Length: ${Buffer.byteLength(payload)}\r\n`;
+  head += '\r\n' + payload;
+  return new Promise((ok, fail) => {
+    const sock = connect({ port, host: LAN_IP }, () => sock.write(head));
+    let buf = '';
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      const m = /^HTTP\/1\.1 (\d{3})/.exec(buf);
+      if (!m) return; // nothing usable yet; let the hard timer report it
+      settled = true;
+      clearTimeout(hard);
+      sock.destroy();
+      const split = buf.indexOf('\r\n\r\n');
+      ok({ status: Number(m[1]), headers: buf.slice(0, split), body: buf.slice(split + 4) });
+    };
+    // Not unref'd: a request that never answers must FAIL the test, not quietly
+    // leave the process waiting until the test runner's own timeout fires.
+    const hard = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      sock.destroy();
+      fail(new Error(`request hung: ${method} ${path} on ${host} (${buf.length} bytes received)`));
+    }, 5000);
+    sock.on('data', (d) => {
+      buf += d.toString('utf8');
+      if (buf.includes('\r\n\r\n')) finish();
+    });
+    sock.on('end', finish);
+    sock.on('error', (e) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(hard);
+      fail(e);
+    });
+  });
+}
+
+// The Host header the phone would send, and the address the tests actually
+// connect to. Kept separate so a wrong Host cannot silently be the reason a
+// test passes.
+const LAN_HOST = (port: number) => `stagemind.local:${port}`;
+const LAN_IP = process.env.STAGEMIND_TEST_LAN_IP ?? '10.0.0.40';
+const LAN = LAN_HOST;
+const TOKEN = 'c'.repeat(24);
+
+function cookieFrom(headers: string): string | undefined {
+  const m = /set-cookie:\s*([^=]+)=([^;\r\n]+)/i.exec(headers);
+  return m ? `${m[1]}=${m[2]}` : undefined;
+}
+
+// ---------------------------------------------------------------------------
+// The page and the PWA assets
+// ---------------------------------------------------------------------------
+
+test('the remote page and its PWA assets are served over LAN without a token', async () => {
+  const app = await start();
+  try {
+    for (const path of ['/remote', '/remote.js', '/remote.css', '/manifest.webmanifest', '/sw.js', '/icon-192.png', '/icon-512.png']) {
+      const res = await raw(app.port, LAN(app.port), path);
+      assert.equal(res.status, 200, `${path} must load on a phone`);
+    }
+  } finally {
+    await app.close();
+  }
+});
+
+test('the manifest parses as JSON and declares standalone display', async () => {
+  const app = await start();
+  try {
+    const res = await raw(app.port, LAN(app.port), '/manifest.webmanifest');
+    const manifest = JSON.parse(res.body);
+    assert.equal(manifest.display, 'standalone');
+    assert.equal(manifest.start_url, '/remote');
+    assert.ok(manifest.icons.length >= 2);
+  } finally {
+    await app.close();
+  }
+});
+
+test('the remote page never asks for microphone or camera', async () => {
+  const app = await start();
+  try {
+    const res = await raw(app.port, LAN(app.port), '/remote');
+    assert.doesNotMatch(res.body, /getUserMedia|getDisplayMedia|mediaDevices/);
+    const js = await raw(app.port, LAN(app.port), '/remote.js');
+    assert.doesNotMatch(js.body, /getUserMedia|getDisplayMedia|mediaDevices/);
+  } finally {
+    await app.close();
+  }
+});
+
+test('the remote carries exactly the fifteen specified controls', async () => {
+  const app = await start();
+  try {
+    const res = await raw(app.port, LAN(app.port), '/remote');
+    const expected = [
+      'Welcome', 'Present', 'Discuss', 'Explore', 'Private',
+      'Previous', 'Continue', 'Eli takeover', 'Demo', 'Next',
+      'Mute', 'Pause', 'Break', 'Blackout', 'STOP',
+    ];
+    const found = [...res.body.matchAll(/<button class="key[^"]*"[^>]*>([^<]+)<\/button>/g)].map((m) => m[1].trim());
+    assert.equal(found.length, 15, `expected 15 keys, found ${found.length}: ${found.join(', ')}`);
+    for (const label of expected) assert.ok(found.includes(label), `missing control: ${label}`);
+  } finally {
+    await app.close();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Pairing
+// ---------------------------------------------------------------------------
+
+test('pairing requires director authentication: a stranger cannot mint a code', async () => {
+  const app = await start();
+  try {
+    const anon = await raw(app.port, LAN(app.port), '/api/remote/pair-code', { method: 'POST', origin: `http://${LAN(app.port)}` });
+    assert.equal(anon.status, 401);
+    const withToken = await raw(app.port, LAN(app.port), '/api/remote/pair-code', {
+      method: 'POST',
+      origin: `http://${LAN(app.port)}`,
+      token: TOKEN,
+    });
+    assert.equal(withToken.status, 200);
+  } finally {
+    await app.close();
+  }
+});
+
+test('a pairing code is single use', async () => {
+  const app = await start();
+  try {
+    const minted = await raw(app.port, LAN(app.port), '/api/remote/pair-code', {
+      method: 'POST', origin: `http://${LAN(app.port)}`, token: TOKEN,
+    });
+    const { code } = JSON.parse(minted.body);
+    const first = await raw(app.port, LAN(app.port), '/api/remote/pair', {
+      method: 'POST', origin: `http://${LAN(app.port)}`, body: { code },
+    });
+    assert.equal(first.status, 200);
+    const replay = await raw(app.port, LAN(app.port), '/api/remote/pair', {
+      method: 'POST', origin: `http://${LAN(app.port)}`, body: { code },
+    });
+    assert.equal(replay.status, 401, 'a replayed code must fail');
+  } finally {
+    await app.close();
+  }
+});
+
+test('an expired code is refused', async () => {
+  const settings = settingsFromEnv({ PORT: '3034', HOST: '0.0.0.0', DIRECTOR_TOKEN: TOKEN } as NodeJS.ProcessEnv);
+  let t = 1_000_000;
+  const pairing = createPairing({ codeTtlMs: 120_000, now: () => t });
+  const { code } = pairing.issueCode();
+  t += 120_001;
+  const outcome = pairing.redeem(code);
+  assert.equal(outcome.ok, false);
+  // An expired code is swept before it can be found, so it reports as unknown.
+  // The property that matters is that it grants nothing; 'expired' vs
+  // 'unknown_code' is a message detail, not an authority difference.
+  assert.ok(outcome.reason === 'expired' || outcome.reason === 'unknown_code');
+  assert.equal(pairing.validate(undefined), null);
+  void settings;
+});
+
+test('ten wrong guesses destroy the live codes', async () => {
+  const app = await start();
+  try {
+    const minted = await raw(app.port, LAN(app.port), '/api/remote/pair-code', {
+      method: 'POST', origin: `http://${LAN(app.port)}`, token: TOKEN,
+    });
+    const { code } = JSON.parse(minted.body);
+    for (let i = 0; i < 10; i++) {
+      await raw(app.port, LAN(app.port), '/api/remote/pair', {
+        method: 'POST', origin: `http://${LAN(app.port)}`, body: { code: 'WRONGCOD' },
+      });
+    }
+    // The real code is now dead too, because the attempt budget is global per code.
+    const real = await raw(app.port, LAN(app.port), '/api/remote/pair', {
+      method: 'POST', origin: `http://${LAN(app.port)}`, body: { code },
+    });
+    assert.equal(real.status, 401, 'brute force must burn the code, not just the guesses');
+  } finally {
+    await app.close();
+  }
+});
+
+test('a paired phone carries a cookie that is single-origin and not script-readable', async () => {
+  const app = await start();
+  try {
+    const minted = await raw(app.port, LAN(app.port), '/api/remote/pair-code', {
+      method: 'POST', origin: `http://${LAN(app.port)}`, token: TOKEN,
+    });
+    const { code } = JSON.parse(minted.body);
+    const paired = await raw(app.port, LAN(app.port), '/api/remote/pair', {
+      method: 'POST', origin: `http://${LAN(app.port)}`, body: { code },
+    });
+    const setCookie = /set-cookie:\s*([^\r\n]+)/i.exec(paired.headers)?.[1] ?? '';
+    assert.match(setCookie, /HttpOnly/i, 'the token must not be readable by script');
+    assert.match(setCookie, /SameSite=Strict/i, 'a cross-site page must not send it');
+    assert.match(setCookie, /Path=\//);
+    assert.doesNotMatch(setCookie, /Secure/i, 'Secure must follow the real connection, not be faked on plain HTTP');
+  } finally {
+    await app.close();
+  }
+});
+
+test('pairing is refused without a matching origin', async () => {
+  const app = await start();
+  try {
+    const res = await raw(app.port, LAN(app.port), '/api/remote/pair', {
+      method: 'POST', origin: 'http://evil.example', body: { code: 'ABCD2345' },
+    });
+    assert.equal(res.status, 403);
+  } finally {
+    await app.close();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Authority and state sharing
+// ---------------------------------------------------------------------------
+
+test('an unpaired remote cannot read state or send commands', async () => {
+  const app = await start();
+  try {
+    assert.equal((await raw(app.port, LAN(app.port), '/api/remote/state')).status, 401);
+    assert.equal(
+      (await raw(app.port, LAN(app.port), '/api/remote/command', {
+        method: 'POST', origin: `http://${LAN(app.port)}`, body: { type: 'next' },
+      })).status,
+      401,
+    );
+  } finally {
+    await app.close();
+  }
+});
+
+test('a paired phone drives the SAME state the desktop console reads', async () => {
+  const app = await start();
+  try {
+    const minted = await raw(app.port, LAN(app.port), '/api/remote/pair-code', {
+      method: 'POST', origin: `http://${LAN(app.port)}`, token: TOKEN,
+    });
+    const { code } = JSON.parse(minted.body);
+    const paired = await raw(app.port, LAN(app.port), '/api/remote/pair', {
+      method: 'POST', origin: `http://${LAN(app.port)}`, body: { code },
+    });
+    const cookie = cookieFrom(paired.headers);
+    assert.ok(cookie, 'pairing must set a cookie');
+
+    const next = await raw(app.port, LAN(app.port), '/api/remote/command', {
+      method: 'POST', origin: `http://${LAN(app.port)}`, cookie, body: { type: 'next' },
+    });
+    assert.equal(next.status, 200);
+    assert.equal(JSON.parse(next.body).state.slide, 1);
+
+    // Read back through the DESKTOP route: one state, two clients. The desktop
+    // console is a token-authenticated client off-loopback, exactly as it would
+    // be from a laptop on the same network.
+    const desk = await raw(app.port, LAN(app.port), '/api/stage/state', { token: TOKEN });
+    assert.equal(desk.status, 200, `desktop state read failed: ${desk.body}`);
+    assert.equal(JSON.parse(desk.body).slide, 1, 'the desktop must see the phone\'s move');
+  } finally {
+    await app.close();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Reconnect and stale commands
+// ---------------------------------------------------------------------------
+
+test('a stale command is refused with the current state, so a reconnected phone cannot jump the deck', async () => {
+  const app = await start();
+  try {
+    const minted = await raw(app.port, LAN(app.port), '/api/remote/pair-code', {
+      method: 'POST', origin: `http://${LAN(app.port)}`, token: TOKEN,
+    });
+    const { code } = JSON.parse(minted.body);
+    const paired = await raw(app.port, LAN(app.port), '/api/remote/pair', {
+      method: 'POST', origin: `http://${LAN(app.port)}`, body: { code },
+    });
+    const cookie = cookieFrom(paired.headers);
+
+    // Someone else moves the stage twice.
+    app.stage.apply({ type: 'next' }, { privileged: true });
+    app.stage.apply({ type: 'next' }, { privileged: true });
+    const truth = app.stage.state().revision;
+
+    // The phone still believes revision 0.
+    const stale = await raw(app.port, LAN(app.port), '/api/remote/command', {
+      method: 'POST', origin: `http://${LAN(app.port)}`, cookie,
+      body: { type: 'next', expectedRevision: 0 },
+    });
+    assert.equal(stale.status, 409);
+    const body = JSON.parse(stale.body);
+    assert.equal(body.stale, true);
+    assert.equal(body.revision, truth);
+    assert.equal(body.state.slide, app.stage.state().slide);
+  } finally {
+    await app.close();
+  }
+});
+
+test('a safety command is never refused for being stale', async () => {
+  const app = await start();
+  try {
+    const minted = await raw(app.port, LAN(app.port), '/api/remote/pair-code', {
+      method: 'POST', origin: `http://${LAN(app.port)}`, token: TOKEN,
+    });
+    const { code } = JSON.parse(minted.body);
+    const paired = await raw(app.port, LAN(app.port), '/api/remote/pair', {
+      method: 'POST', origin: `http://${LAN(app.port)}`, body: { code },
+    });
+    const cookie = cookieFrom(paired.headers);
+    app.stage.apply({ type: 'next' }, { privileged: true });
+
+    const stop = await raw(app.port, LAN(app.port), '/api/remote/command', {
+      method: 'POST', origin: `http://${LAN(app.port)}`, cookie,
+      body: { type: 'emergency-stop', expectedRevision: 0 },
+    });
+    assert.equal(stop.status, 200, 'STOP must apply even from a stale screen');
+    assert.equal(JSON.parse(stop.body).state.stopped, true);
+  } finally {
+    await app.close();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// The stop contract
+// ---------------------------------------------------------------------------
+
+test('STOP over the remote latches the same way it does at the desk', async () => {
+  const app = await start();
+  try {
+    const minted = await raw(app.port, LAN(app.port), '/api/remote/pair-code', {
+      method: 'POST', origin: `http://${LAN(app.port)}`, token: TOKEN,
+    });
+    const { code } = JSON.parse(minted.body);
+    const paired = await raw(app.port, LAN(app.port), '/api/remote/pair', {
+      method: 'POST', origin: `http://${LAN(app.port)}`, body: { code },
+    });
+    const cookie = cookieFrom(paired.headers);
+
+    const stop = await raw(app.port, LAN(app.port), '/api/remote/command', {
+      method: 'POST', origin: `http://${LAN(app.port)}`, cookie, body: { type: 'emergency-stop' },
+    });
+    const s = JSON.parse(stop.body).state;
+    assert.equal(s.stopped, true);
+    assert.equal(s.muted, true);
+    assert.equal(s.mode, 'blackout');
+
+    const after = await raw(app.port, LAN(app.port), '/api/remote/command', {
+      method: 'POST', origin: `http://${LAN(app.port)}`, cookie, body: { type: 'next' },
+    });
+    assert.equal(JSON.parse(after.body).changed, false);
+    assert.match(JSON.parse(after.body).refused, /latched/);
+  } finally {
+    await app.close();
+  }
+});
+
+test('revoking sessions locks out a paired phone immediately', async () => {
+  const app = await start();
+  try {
+    const minted = await raw(app.port, LAN(app.port), '/api/remote/pair-code', {
+      method: 'POST', origin: `http://${LAN(app.port)}`, token: TOKEN,
+    });
+    const { code } = JSON.parse(minted.body);
+    const paired = await raw(app.port, LAN(app.port), '/api/remote/pair', {
+      method: 'POST', origin: `http://${LAN(app.port)}`, body: { code },
+    });
+    const cookie = cookieFrom(paired.headers);
+    assert.equal((await raw(app.port, LAN(app.port), '/api/remote/state', { cookie })).status, 200);
+
+    const revoke = await raw(app.port, LAN(app.port), '/api/remote/sessions', {
+      method: 'DELETE', origin: `http://${LAN(app.port)}`, token: TOKEN,
+    });
+    assert.equal(revoke.status, 200);
+    assert.equal((await raw(app.port, LAN(app.port), '/api/remote/state', { cookie })).status, 401);
+  } finally {
+    await app.close();
+  }
+});
+
+test('the remote API is not a way round director auth with no token configured', async () => {
+  const app = await start({ HOST: '0.0.0.0', DIRECTOR_TOKEN: '' });
+  try {
+    // No token configured and the request is off-loopback: refused, not open.
+    // 401 specifically: the host guard accepts HEADER_FOR_THIS_TEST, so the
+    // refusal here is authorisation, not the Host check.
+    const state = await raw(app.port, LAN(app.port), '/api/remote/state');
+    assert.equal(state.status, 401, 'an unconfigured token must refuse, never degrade to open');
+    const cmd = await raw(app.port, LAN(app.port), '/api/remote/command', {
+      method: 'POST', origin: `http://${LAN(app.port)}`, body: { type: 'next' },
+    });
+    assert.equal(cmd.status, 401);
+    // And the stage did not move.
+    assert.equal(app.stage.state().slide, 0);
+  } finally {
+    await app.close();
+  }
+});
+
+test('a loopback-only bind refuses LAN clients outright', async () => {
+  const app = await start({ HOST: '127.0.0.1', DIRECTOR_TOKEN: TOKEN });
+  try {
+    // The host guard fires before routing on a loopback bind, so the status is
+    // 403 rather than 401. The property is refusal, not the specific code.
+    const res = await raw(app.port, LAN(app.port), '/api/remote/state');
+    assert.ok(res.status === 403 || res.status === 401, `expected refusal, got ${res.status}`);
+  } finally {
+    await app.close();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Wiring regression: the remote must decline, not swallow
+// ---------------------------------------------------------------------------
+
+test('a route the remote does not own still reaches the stage, and is not 404', async () => {
+  // This is a regression test for a real defect: handleRemoteRoute returns an
+  // `{ handled }` OBJECT, which is always truthy. Wiring it as
+  //   if (await handleRemoteRoute(...)) return { handled: true };
+  // made every non-remote request "handled" and turned the stage into 404s.
+  const app = await start();
+  try {
+    const state = await raw(app.port, LAN(app.port), '/api/stage/state');
+    assert.equal(state.status, 200, 'the stage route must still be reachable through the remote gate');
+    const deck = await raw(app.port, LAN(app.port), '/api/stage/notes', { token: TOKEN });
+    assert.notEqual(deck.status, 404);
+    const remoteOwned = await raw(app.port, LAN(app.port), '/api/remote/state');
+    assert.equal(remoteOwned.status, 401, 'a remote-owned route must still be intercepted by the remote');
+  } finally {
+    await app.close();
+  }
+});

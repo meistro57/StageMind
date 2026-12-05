@@ -1,0 +1,333 @@
+/* StageMind remote — touch first.
+ *
+ * Layout contract:
+ *   landscape  -> 5 columns x 3 rows, fills the screen, no scrolling
+ *   portrait   -> 3 columns, rows wrap naturally, readable and thumb-reachable
+ *   very small -> 2 columns rather than unreadable slivers
+ *
+ * Every target is >= 56px tall (portrait wider), which clears the 44px/48dp
+ * guidance with margin for a thumb arriving at speed in a dark room.
+ */
+
+:root {
+  --bg: #0b0d10;
+  --panel: #161a20;
+  --panel-hi: #1e242c;
+  --line: #2a323c;
+  --ink: #eef2f7;
+  --ink-dim: #9aa7b6;
+  --accent: #4aa8ff;
+  --go: #37c26a;
+  --warn: #f0b429;
+  --stop: #e5484d;
+  --radius: 14px;
+  --gap: 10px;
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--ink);
+  font: 16px/1.35 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  overscroll-behavior: none;
+}
+
+body {
+  padding: env(safe-area-inset-top) env(safe-area-inset-right)
+    env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ---- gate ---------------------------------------------------------------- */
+.gate {
+  max-width: 26rem;
+  margin: 0 auto;
+  padding: 2.5rem 1.25rem;
+  text-align: center;
+}
+
+.gate h1 {
+  font-size: 1.6rem;
+  margin: 0 0 0.35rem;
+}
+
+.gate-sub,
+.gate-hint {
+  color: var(--ink-dim);
+  font-size: 0.92rem;
+}
+
+.gate form {
+  display: grid;
+  gap: 0.75rem;
+  margin: 1.5rem 0 0.75rem;
+}
+
+#code {
+  width: 100%;
+  padding: 1.1rem 1rem;
+  font: 700 1.6rem/1 ui-monospace, 'SF Mono', Menlo, monospace;
+  letter-spacing: 0.22em;
+  text-align: center;
+  text-transform: uppercase;
+  color: var(--ink);
+  background: var(--panel);
+  border: 2px solid var(--line);
+  border-radius: var(--radius);
+}
+
+#code:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.gate-msg {
+  min-height: 1.4em;
+  margin: 0.5rem 0 0;
+  color: var(--warn);
+  font-size: 0.95rem;
+}
+
+/* ---- remote -------------------------------------------------------------- */
+.remote {
+  display: grid;
+  grid-template-rows: auto auto 1fr auto;
+  gap: var(--gap);
+  height: 100%;
+  padding: var(--gap);
+}
+
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.state-line {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--ink-dim);
+}
+
+.dot.live {
+  background: var(--go);
+}
+
+.dot.connecting {
+  background: var(--warn);
+}
+
+.dot.down {
+  background: var(--stop);
+}
+
+.slide-info {
+  font: 600 0.95rem/1 ui-monospace, monospace;
+  color: var(--ink-dim);
+}
+
+.badges {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.badge {
+  padding: 0.25rem 0.5rem;
+  border-radius: 6px;
+  font: 700 0.72rem/1 system-ui, sans-serif;
+  letter-spacing: 0.06em;
+  background: var(--line);
+  color: var(--ink);
+}
+
+.badge.mute {
+  background: var(--warn);
+  color: #1a1200;
+}
+
+.badge.stop {
+  background: var(--stop);
+  color: #fff;
+}
+
+.status {
+  min-height: 1.3em;
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--ink-dim);
+}
+
+.status[data-tone='warn'] {
+  color: var(--warn);
+}
+
+.status[data-tone='error'] {
+  color: var(--stop);
+}
+
+.status[data-tone='pending'] {
+  color: var(--accent);
+}
+
+/* ---- the pad ------------------------------------------------------------- */
+.pad {
+  display: grid;
+  gap: var(--gap);
+  min-height: 0;
+}
+
+/* Landscape / wide screens: the 5x3 board. */
+@media (orientation: landscape) and (min-width: 34rem) {
+  .pad {
+    grid-template-columns: repeat(5, 1fr);
+    grid-template-rows: repeat(3, 1fr);
+  }
+}
+
+/* Portrait and narrow: three columns, rows flow. */
+@media (orientation: portrait), (max-width: 33.99rem) {
+  .pad {
+    grid-template-columns: repeat(3, 1fr);
+    grid-auto-rows: minmax(4.25rem, 1fr);
+  }
+}
+
+/* Very narrow phones: two columns beats three unreadable ones. */
+@media (max-width: 22rem) {
+  .pad {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+.key {
+  min-height: 3.5rem;
+  padding: 0.6rem 0.4rem;
+  font: 600 1rem/1.15 system-ui, sans-serif;
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  cursor: pointer;
+  user-select: none;
+  touch-action: manipulation;
+  transition: background 90ms ease, border-color 90ms ease, transform 60ms ease;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+.key:active {
+  transform: scale(0.97);
+  background: var(--panel-hi);
+}
+
+.key.active {
+  background: #10314d;
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  color: #cfe6ff;
+}
+
+.key.go {
+  border-color: #24603c;
+}
+
+.key.go.active {
+  background: #0f3a22;
+  border-color: var(--go);
+  color: #b9f5d0;
+}
+
+.key:disabled,
+.key.disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.key.pending-build {
+  animation: pulse 900ms ease;
+}
+
+@keyframes pulse {
+  0% {
+    background: var(--panel-hi);
+  }
+  50% {
+    background: #3a2f12;
+  }
+  100% {
+    background: var(--panel);
+  }
+}
+
+/* STOP is deliberately the loudest object on the screen. */
+.key.stop {
+  background: #3a1416;
+  border: 2px solid var(--stop);
+  color: #ffd9da;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
+.key.stop:active,
+.key.stop.latched {
+  background: var(--stop);
+  color: #fff;
+}
+
+.key.stop.latched {
+  animation: none;
+  box-shadow: 0 0 0 3px rgba(229, 72, 77, 0.35);
+}
+
+.unpair {
+  justify-self: center;
+  padding: 0.5rem 0.9rem;
+  font-size: 0.82rem;
+  color: var(--ink-dim);
+  background: none;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+/* A dark room is not a reason to lose the focus ring. */
+:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

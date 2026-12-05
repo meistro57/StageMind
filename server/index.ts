@@ -6,6 +6,8 @@ import { createGateway } from './openai.ts';
 import { createHandler, createReaper } from './http.ts';
 import { createBus } from './events.ts';
 import { createStage, handleStageRoute, loadDeck } from './stage-http.ts';
+import { createPairing } from './pairing.ts';
+import { handleRemoteRoute } from './remote.ts';
 
 const settings = settingsFromEnv();
 
@@ -23,6 +25,9 @@ const bus = createBus();
 const deckPath = settings.deckPath ?? resolve(fileURLToPath(new URL('../', import.meta.url)), 'client/deck.json');
 const deck = await loadDeck(deckPath);
 const stage = createStage({ settings, bus, deck });
+// Pairing state lives in this process. A restart invalidates every paired phone,
+// which is the correct default: a restart is not a reason to trust a device.
+const pairing = createPairing();
 
 const reaper = settings.sessionReaper
   ? createReaper({
@@ -56,7 +61,16 @@ const server = createServer(
     },
     hangupSession: (id) => gateway.hangup(id),
     reaper,
-    stage: (req, res) => handleStageRoute(req, res, { stage, bus, settings }),
+    stage: async (req, res) => {
+      // Remote routes first: /api/remote/* and the PWA assets are its own.
+      // NOTE: handleRemoteRoute returns an { handled } object, which is ALWAYS
+      // truthy. Testing the object directly would swallow every request that
+      // the remote does not own and turn the whole stage into 404s. Test the
+      // field, not the object.
+      const remote = await handleRemoteRoute(req, res, { stage, bus, settings, pairing });
+      if (remote.handled) return remote;
+      return handleStageRoute(req, res, { stage, bus, settings });
+    },
   }),
 );
 

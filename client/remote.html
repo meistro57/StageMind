@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="theme-color" content="#0b0d10" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/icon-192.png" sizes="192x192" />
+    <link rel="apple-touch-icon" href="/icon-192.png" />
+    <link rel="stylesheet" href="/remote.css" />
+    <title>StageMind — remote</title>
+  </head>
+  <body>
+    <!-- Pairing gate ------------------------------------------------------ -->
+    <section id="gate" class="gate" aria-labelledby="gate-title">
+      <h1 id="gate-title">StageMind remote</h1>
+      <p class="gate-sub">Enter the code shown on the director console.</p>
+      <form id="pair-form" autocomplete="off">
+        <label for="code" class="sr-only">Pairing code</label>
+        <input
+          id="code"
+          name="code"
+          type="text"
+          inputmode="latin"
+          autocapitalize="characters"
+          autocorrect="off"
+          spellcheck="false"
+          maxlength="12"
+          placeholder="A2B3 C4D5"
+          required
+        />
+        <button type="submit" class="btn primary">Pair</button>
+      </form>
+      <p id="gate-msg" class="gate-msg" role="status" aria-live="polite"></p>
+      <p class="gate-hint">
+        Codes are single-use and expire in two minutes. Ask for a new one if this
+        fails.
+      </p>
+    </section>
+
+    <!-- The remote ------------------------------------------------------- -->
+    <main id="remote" class="remote" hidden>
+      <header class="topbar">
+        <div class="state-line">
+          <span id="conn" class="dot" aria-label="connection"></span>
+          <span id="slide-info" class="slide-info">—</span>
+        </div>
+        <div class="badges" id="badges">
+          <span class="badge" id="badge-mode" hidden></span>
+          <span class="badge mute" id="badge-muted" hidden>MUTED</span>
+          <span class="badge stop" id="badge-stopped" hidden>STOPPED</span>
+        </div>
+      </header>
+
+      <p id="status" class="status" role="status" aria-live="polite"></p>
+
+      <nav class="pad" aria-label="Stage controls">
+        <!-- Row 1: modes -->
+        <button class="key" data-cmd='{"type":"mode","mode":"slides"}' data-mode="slides" data-row="1">Welcome</button>
+        <button class="key" data-cmd='{"type":"mode","mode":"blank"}' data-mode="blank" data-row="1">Present</button>
+        <button class="key" data-action="discuss" data-row="1">Discuss</button>
+        <button class="key" data-action="explore" data-row="1">Explore</button>
+        <button class="key" data-action="private" data-row="1">Private</button>
+
+        <!-- Row 2: navigation and voice -->
+        <button class="key" data-cmd='{"type":"previous"}' data-row="2">Previous</button>
+        <button class="key go" data-cmd='{"type":"next"}' data-row="2">Continue</button>
+        <button class="key" data-action="eli" data-row="2">Eli takeover</button>
+        <button class="key" data-action="demo" data-row="2">Demo</button>
+        <button class="key" data-cmd='{"type":"next"}' data-row="2" data-alias="next">Next</button>
+
+        <!-- Row 3: safety -->
+        <button class="key" data-cmd='{"type":"toggle-mute"}' data-row="3">Mute</button>
+        <button class="key" data-action="pause" data-row="3">Pause</button>
+        <button class="key" data-action="break" data-row="3">Break</button>
+        <button class="key" data-cmd='{"type":"mode","mode":"blackout"}' data-mode="blackout" data-row="3">Blackout</button>
+        <button class="key stop" data-stop="1" data-row="3">STOP</button>
+      </nav>
+
+      <button id="unpair" class="unpair" type="button">Unpair this device</button>
+    </main>
+
+    <script src="/remote.js" type="module"></script>
+  </body>
+</html>

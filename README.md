@@ -297,6 +297,86 @@ Still to do before the voice model can drive the stage:
 
 ---
 
+## Phase 3 — the handheld remote (Android/iPad)
+
+The phone is a **director**, not a companion app. It renders the same server-held
+state as the desktop console, sends the same commands through the same transition
+table, and gets nothing else. No microphone, no camera, no notes.
+
+### Why pairing instead of a password
+
+A director token pasted into a phone browser ends up in history and in the
+autocomplete store. Instead:
+
+1. On the desktop console, press **Pair a phone** (POST `/api/remote/pair-code`).
+   The server returns a short code and an expiry; the code is a one-time,
+   attempt-limited credential.
+2. On the phone, open `http://<host>:<port>/remote` and type the code
+   (POST `/api/remote/pair`). The phone receives a scoped session cookie and
+   the code is destroyed.
+3. The session lives 12 h and can be revoked on the spot
+   (`DELETE /api/remote/sessions`, or restarting the server).
+
+The pairing code is 8 characters from a 31-symbol alphabet with `0/O/1/I/L`
+removed, so it can be read off a laptop screen and thumb-typed without ambiguity.
+
+### Connecting an Android phone
+
+On the laptop running StageMind:
+
+```bash
+# The stage must be LAN-bound for a phone to reach it.
+npm run stage:lan        # or: PORT=3000 HOST=0.0.0.0 node server/index.ts
+```
+
+Find the laptop's LAN address (on Pop!_OS: `hostname -I`), then on the Android
+device:
+
+1. Open Chrome and navigate to `http://<LAN-IP>:3000/remote`
+   (for example `http://10.0.0.40:3000/remote`). Use the IP if mDNS
+   (`stagemind.local`) does not resolve on your phone - Android's mDNS support
+   is inconsistent.
+2. Enter the pairing code shown on the director console.
+3. Use the menu -> **Add to Home screen** to install it as a standalone PWA.
+4. The phone now shows 15 controls: Welcome, Present, Discuss, Explore, Private,
+   Previous, Continue, Eli takeover, Demo, Next, Mute, Pause, Break, Blackout, STOP.
+
+The iPad works the same way through Safari; the layout is responsive and works in
+portrait and landscape.
+
+### Security properties (asserted in `tests/remote.test.ts`)
+
+| Property | How |
+| --- | --- |
+| A stranger cannot mint a code | `/api/remote/pair-code` requires director auth |
+| Codes are single-use | destroyed on first successful redeem |
+| Codes expire | 120 s TTL; expired codes grant nothing |
+| Brute force burns the code | 10 failed attempts destroys every live code |
+| Token is not script-readable | `HttpOnly` cookie |
+| Cross-site pages cannot act | `SameSite=Strict` + origin check |
+| A stale screen cannot jump the deck | commands carry `expectedRevision`; a stale command gets **409** with fresh state |
+| STOP is never refused for being stale | safety commands bypass the revision check |
+| Revocation is immediate | sessions are server-side; `DELETE` locks the phone out at once |
+
+**Transport.** The remote speaks plain HTTP over the LAN unless the server is
+placed behind TLS. That is a real limitation, not a hidden one: on a trusted home
+network it is acceptable, and the pairing response says so explicitly. On venue
+Wi-Fi, terminate TLS in front of the server (a reverse proxy) or do not pair.
+
+### Known limitations
+
+- The pairing code is typed by a human, so it is rate-limited but not
+  challenge-response.
+- Sessions live in process memory: a restart un-pairs every phone. This is
+  deliberate - a restart is not a reason to trust a device.
+- Discuss, Explore, Private, Eli takeover, Demo, Pause and Break are UI-present
+  but **not wired to stage actions yet**; the client labels them `NOT_WIRED`
+  rather than pretending they do something.
+- **The phone path has been verified in tests, not yet on a physical phone.**
+  Mark's own Android hardware test is pending. Everything below the web layer
+  is covered by the 90-test suite; the remaining unknown is real-device browser
+  behaviour (mDNS resolution, PWA install prompt, screen wake).
+
 ## Session limit: enforced, not advertised
 
 `MAX_SESSION_SECONDS` (default 120) is a **server-side deadline**. When a session
