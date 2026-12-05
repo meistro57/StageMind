@@ -229,23 +229,8 @@ export function createHandler({ settings, createSession, hangupSession, reaper, 
       return;
     }
     // Origin must match the host actually used, so a cross-site page cannot POST
-    // by claiming an origin it does not own.
-    //
-    // The expected origin is derived from the Host header that was JUST
-    // validated above, on every bind mode. It used to be `settings.origin`,
-    // which is built from the configured PORT before the socket is listening:
-    // when the OS assigns a different port, or the operator reaches the same
-    // server as `localhost` while config says `127.0.0.1`, every POST was
-    // refused with "Unexpected origin" even though the browser was correct.
-    // That broke the documented default in the README, not an edge case.
-    //
-    // This does not loosen anything. `host` is exact-matched against the
-    // validated allowlist above, so `http://${host}` is one specific origin,
-    // not a wildcard: a request with a forged Host never reaches this line,
-    // and an Origin that differs from its own Host is still refused. The
-    // scheme is fixed to http because the server does not terminate TLS; if
-    // that ever changes this must be revisited, not quietly copied.
-    const expectedOrigin = `http://${host}`;
+    // to a LAN-bound server by claiming the loopback origin.
+    const expectedOrigin = lanBound ? `http://${host}` : settings.origin;
     if (req.method === 'POST' && req.headers.origin !== expectedOrigin) {
       json(res, 403, { error: 'Unexpected origin.' });
       return;

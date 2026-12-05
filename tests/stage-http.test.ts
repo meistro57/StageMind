@@ -602,6 +602,26 @@ test('BETA: the origin fix is not a wildcard -- hostile and mismatched origins s
   }
 });
 
+test('BETA: the fix compares Node-normalised headers, so whitespace cannot widen it', async () => {
+  // Investigated during the fix: a Host carrying a trailing tab was ACCEPTED.
+  // It is not a hole. llhttp trims leading/trailing whitespace from Host and
+  // Origin before application code sees them, so the handler receives a plain
+  // "localhost:PORT" either way and compares normalised to normalised. This
+  // test pins that belief. If a future Node changes it, this fails and the
+  // assumption gets re-examined instead of quietly becoming an origin bypass.
+  const app = await startFaithful(3769);
+  try {
+    const padded = await postSessions(app.port, `  localhost:${app.port}  `, `http://localhost:${app.port}\t`);
+    assert.equal(padded.status, 503, 'padded forms normalise to a valid client and reach the handler');
+
+    // And padding must not turn an invalid host valid.
+    const bad = await postSessions(app.port, ` evil.example:${app.port} `, `http://evil.example:${app.port}`);
+    assert.equal(bad.status, 403, 'padding around a forged host is still refused');
+  } finally {
+    await app.close();
+  }
+});
+
 test('BETA: every POST route enforces the origin rule, not just /api/sessions', async () => {
   const app = await startFaithful(3768);
   try {
