@@ -162,7 +162,12 @@ export async function handleStageRoute(
       const failure = (error as Error).message as ReadJsonFailure;
       if (failure === 'too_large') json(res, 413, { error: 'Command exceeds the 4 KiB limit.' });
       else if (failure === 'empty') json(res, 400, { error: 'A JSON command body is required.' });
-      else json(res, 400, { error: 'The request body is not valid JSON.' });
+      else if (failure === 'malformed') json(res, 400, { error: 'The request body is not valid JSON.' });
+      // Anything else is not the client's fault -- an aborted request, a stream
+      // failure mid-iteration. Saying 'not valid JSON' about a body that was
+      // never fully read is a false statement, and worse, it hides an internal
+      // fault behind a 400. Rethrow so it surfaces as a 500.
+      else throw error;
       return { handled: true };
     }
     const result = stage.apply(payload, { privileged: true });

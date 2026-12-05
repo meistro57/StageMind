@@ -169,6 +169,10 @@ export function transition(state: StageState, deck: Deck, command: Command): Tra
       return { state: { ...state, muted: !state.muted, revision: state.revision + 1 }, changed: true };
     }
     case 'emergency-stop': {
+      // Unreachable through transition(): the latch guard above refuses every
+      // command but clear-emergency while stopped. Kept because this case must
+      // be safe to call if the guard is ever restructured, and a silent no-op
+      // here would be the worst outcome.
       if (state.stopped) return { state, changed: false, refused: 'already stopped' };
       // Stopping forces blackout and mute in one atomic move: a presenter who
       // hits it wants the room quiet and blank, not quiet over their slide.

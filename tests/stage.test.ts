@@ -103,17 +103,37 @@ test('every changed:false carries a reason, across the whole command set', () =>
   const last = transition(s, deck, { type: 'goto', slide: deck.slides.length - 1 }).state;
   const stopped = transition(s, deck, { type: 'emergency-stop' }).state;
   const muted = transition(s, deck, { type: 'mute', muted: true }).state;
-  const cases: Array<[string, ReturnType<typeof transition>]> = [
-    ['next on last slide', transition(last, deck, { type: 'next' })],
-    ['previous on first slide', transition(s, deck, { type: 'previous' })],
-    ['goto current slide', transition(s, deck, { type: 'goto', slide: 0 })],
-    ['goto out of range', transition(s, deck, { type: 'goto', slide: 99 })],
-    ['mode to current', transition(s, deck, { type: 'mode', mode: s.mode })],
-    ['mute to current', transition(muted, deck, { type: 'mute', muted: true })],
-    ['emergency-stop when stopped', transition(stopped, deck, { type: 'emergency-stop' })],
-    ['clear-emergency when not stopped', transition(s, deck, { type: 'clear-emergency' })],
+  // Kepler's point on the first version of this test was correct and worth
+  // acting on: asserting that a reason EXISTS proves no unlabelled refusal
+  // survives, but not that each label is attached to the right branch. Swap
+  // 'already muted that way' onto the mode branch and a presence-only test
+  // stays green. So each case pins its expected reason literally. That
+  // couples to copy -- which is the tradeoff, and it is the easier one to
+  // live with: a copy change here is a one-word test edit, whereas a
+  // misattributed reason is a client bug that no other test would see.
+  const cases: Array<[string, ReturnType<typeof transition>, RegExp]> = [
+    ['next on last slide', transition(last, deck, { type: 'next' }), /last slide/],
+    ['previous on first slide', transition(s, deck, { type: 'previous' }), /first slide/],
+    ['goto current slide', transition(s, deck, { type: 'goto', slide: 0 }), /already on that slide/],
+    ['goto out of range', transition(s, deck, { type: 'goto', slide: 99 }), /slide out of range/],
+    ['mode to current', transition(s, deck, { type: 'mode', mode: s.mode }), /already in that mode/],
+    ['mute to current', transition(muted, deck, { type: 'mute', muted: true }), /already muted that way/],
+    // Note: this reports the LATCH, not 'already stopped'. The latch guard at
+    // the top of transition() catches it before the emergency-stop case is
+    // reached, so the case-level 'already stopped' is unreachable. Pinning the
+    // real string here is what surfaced that.
+    [
+      'emergency-stop when stopped',
+      transition(stopped, deck, { type: 'emergency-stop' }),
+      /emergency stop is latched/,
+    ],
+    [
+      'clear-emergency when not stopped',
+      transition(s, deck, { type: 'clear-emergency' }),
+      /not stopped/,
+    ],
   ];
-  for (const [label, result] of cases) {
+  for (const [label, result, expected] of cases) {
     assert.equal(result.changed, false, `${label}: expected no change`);
     assert.equal(
       typeof result.refused,
@@ -121,6 +141,11 @@ test('every changed:false carries a reason, across the whole command set', () =>
       `${label}: a changed:false must carry a reason, or the client cannot tell refusal from no-op`,
     );
     assert.ok((result.refused ?? '').length > 0, `${label}: the reason must not be empty`);
+    assert.match(
+      result.refused ?? '',
+      expected,
+      `${label}: the reason must describe THIS refusal, not merely exist`,
+    );
   }
 });
 
