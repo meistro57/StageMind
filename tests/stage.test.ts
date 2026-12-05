@@ -85,9 +85,43 @@ test('goto jumps directly, refuses out-of-range, and no-ops on the current slide
     assert.match(r.refused ?? '', /out of range/);
   }
 
+  // Staying put is reported, not silently accepted. The client must never have
+  // to guess whether the server ignored it or agreed with it -- every
+  // changed:false carries a reason, the same way `next` on the last slide does.
   const same = transition(s, deck, { type: 'goto', slide: 0 });
   assert.equal(same.changed, false);
-  assert.equal(same.refused, undefined, 'staying put is not a refusal');
+  assert.equal(same.refused, 'already on that slide');
+  assert.equal(same.state, s, 'a refusal returns the identical state object');
+});
+
+test('every changed:false carries a reason, across the whole command set', () => {
+  // This is the invariant the 409-vs-200 split depends on. A changed:false
+  // with no refused string tells the client nothing: it cannot distinguish
+  // 'already true' from 'the server ignored you'. Walk every command into a
+  // state where it cannot change anything and demand the reason.
+  const s = initialStage(deck);
+  const last = transition(s, deck, { type: 'goto', slide: deck.slides.length - 1 }).state;
+  const stopped = transition(s, deck, { type: 'emergency-stop' }).state;
+  const muted = transition(s, deck, { type: 'mute', muted: true }).state;
+  const cases: Array<[string, ReturnType<typeof transition>]> = [
+    ['next on last slide', transition(last, deck, { type: 'next' })],
+    ['previous on first slide', transition(s, deck, { type: 'previous' })],
+    ['goto current slide', transition(s, deck, { type: 'goto', slide: 0 })],
+    ['goto out of range', transition(s, deck, { type: 'goto', slide: 99 })],
+    ['mode to current', transition(s, deck, { type: 'mode', mode: s.mode })],
+    ['mute to current', transition(muted, deck, { type: 'mute', muted: true })],
+    ['emergency-stop when stopped', transition(stopped, deck, { type: 'emergency-stop' })],
+    ['clear-emergency when not stopped', transition(s, deck, { type: 'clear-emergency' })],
+  ];
+  for (const [label, result] of cases) {
+    assert.equal(result.changed, false, `${label}: expected no change`);
+    assert.equal(
+      typeof result.refused,
+      'string',
+      `${label}: a changed:false must carry a reason, or the client cannot tell refusal from no-op`,
+    );
+    assert.ok((result.refused ?? '').length > 0, `${label}: the reason must not be empty`);
+  }
 });
 
 test('mode changes only on a real change, and rejects unknown modes', () => {

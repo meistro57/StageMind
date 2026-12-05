@@ -152,24 +152,24 @@ export function transition(state: StageState, deck: Deck, command: Command): Tra
     case 'goto': {
       if (!Number.isInteger(command.slide) || command.slide < 0 || command.slide >= state.total)
         return { state, changed: false, refused: 'slide out of range' };
-      if (command.slide === state.slide) return { state, changed: false };
+      if (command.slide === state.slide) return { state, changed: false, refused: 'already on that slide' };
       const next = materialise({ ...state, revision: state.revision + 1 }, deck, command.slide);
       return { state: next, changed: !same(state, next) };
     }
     case 'mode': {
       if (!MODES.includes(command.mode)) return { state, changed: false, refused: 'unknown mode' };
-      if (command.mode === state.mode) return { state, changed: false };
+      if (command.mode === state.mode) return { state, changed: false, refused: 'already in that mode' };
       return { state: { ...state, mode: command.mode, revision: state.revision + 1 }, changed: true };
     }
     case 'mute': {
-      if (command.muted === state.muted) return { state, changed: false };
+      if (command.muted === state.muted) return { state, changed: false, refused: 'already muted that way' };
       return { state: { ...state, muted: command.muted, revision: state.revision + 1 }, changed: true };
     }
     case 'toggle-mute': {
       return { state: { ...state, muted: !state.muted, revision: state.revision + 1 }, changed: true };
     }
     case 'emergency-stop': {
-      if (state.stopped) return { state, changed: false };
+      if (state.stopped) return { state, changed: false, refused: 'already stopped' };
       // Stopping forces blackout and mute in one atomic move: a presenter who
       // hits it wants the room quiet and blank, not quiet over their slide.
       return {
@@ -178,7 +178,7 @@ export function transition(state: StageState, deck: Deck, command: Command): Tra
       };
     }
     case 'clear-emergency': {
-      if (!state.stopped) return { state, changed: false };
+      if (!state.stopped) return { state, changed: false, refused: 'not stopped' };
       // Clearing returns to a known-good state rather than restoring the
       // pre-stop picture: "we do not know where we were" is worse than a
       // predictable 'slides' at the same index.

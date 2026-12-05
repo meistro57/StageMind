@@ -18,6 +18,22 @@ export type StageEvent =
   | { type: 'commentary'; payload: { text: string } }
   | { type: 'halted'; payload: { reason: string } };
 
+/**
+ * Which event types may reach an unprivileged (audience) connection.
+ *
+ * This is an ALLOW list on purpose, and an exhaustive Record on purpose: the
+ * previous version filtered with `if (event.type === 'notes')`, which meant any
+ * event type added later was public by default -- the next thing written would
+ * have leaked to the audience unless someone remembered. Adding a StageEvent
+ * variant now fails to compile until it is classified here.
+ */
+const AUDIENCE_VISIBLE: Record<StageEvent['type'], boolean> = {
+  state: true,
+  halted: true,
+  commentary: true,
+  notes: false, // speaker notes are director-only
+};
+
 interface Subscriber {
   id: number;
   res: ServerResponse;
@@ -72,9 +88,9 @@ export function createBus(): Bus {
     publish(event) {
       const data = frame(event);
       for (const sub of [...subs.values()]) {
-        // Speaker notes are director-only. This is the one place that decides
-        // it, so a new event type cannot leak notes by accident.
-        if (event.type === 'notes' && !sub.privileged) continue;
+        // One place decides visibility. A type missing from AUDIENCE_VISIBLE
+        // cannot compile, so the default is 'director only', never 'public'.
+        if (!sub.privileged && !AUDIENCE_VISIBLE[event.type]) continue;
         try {
           sub.res.write(data);
         } catch {

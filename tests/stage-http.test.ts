@@ -298,3 +298,37 @@ test('loadDeck rejects a malformed deck instead of trusting it', async () => {
   assert.equal(loaded.slides.length, 1);
   assert.ok(!('extra' in loaded.slides[0]!), 'unknown keys are stripped, not passed through');
 });
+
+test('the bus default is director-only, not public', async () => {
+  // Guards the allow-list itself. An event type that is not classified for
+  // audiences must never reach an unprivileged subscriber -- the failure mode
+  // this test exists to prevent is a *future* event type silently defaulting
+  // to broadcast, which is exactly what the old `=== 'notes'` filter allowed.
+  const bus = createBus();
+  const audience: string[] = [];
+  const director: string[] = [];
+
+  const fakeRes = (sink: string[]) => {
+    const r = {
+      writeHead: () => r,
+      write: (chunk: string) => { sink.push(chunk); return true; },
+      end: () => {},
+      on: () => r,
+    };
+    return r as unknown as Parameters<typeof bus.subscribe>[0];
+  };
+
+  bus.subscribe(fakeRes(audience), { privileged: false });
+  bus.subscribe(fakeRes(director), { privileged: true });
+
+  bus.publish({ type: 'notes', revision: 1, payload: { text: 'secret' } });
+  bus.publish({ type: 'state', revision: 1, payload: { slide: 0 } });
+
+  const audienceText = audience.join('');
+  const directorText = director.join('');
+
+  assert.ok(!audienceText.includes('secret'), 'audience must not receive notes');
+  assert.ok(audienceText.includes('"slide":0'), 'audience must receive ordinary state');
+  assert.ok(directorText.includes('secret'), 'director must receive notes');
+  bus.closeAll();
+});
