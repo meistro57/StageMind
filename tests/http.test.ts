@@ -438,6 +438,41 @@ test('a failed inline cleanup during shutdown is reported, not swallowed', async
   });
 });
 
+test('a reaper built without the hook still logs a failed cleanup', () => {
+  // The required interface makes this branch unreachable from normal wiring.
+  // It exists for a hand-built reaper, so it needs its own test - otherwise
+  // the one guard against silence is the one thing nothing exercises.
+  const reaper = createReaper({
+    maxSessionSeconds: 60,
+    hangupSession: async () => {},
+  });
+  const errors: string[] = [];
+  const original = console.error;
+  console.error = (...args: unknown[]) => { errors.push(args.join(' ')); };
+  try {
+    reaper.onCleanupFailed('sess_abcdefghijkl', false);
+  } finally {
+    console.error = original;
+  }
+  assert.equal(errors.length, 1, 'a failed cleanup with no hook must still produce exactly one log line');
+  assert.match(errors[0], /no onCleanupFailed hook is wired/);
+  assert.match(errors[0], /may still bill/);
+  assert.match(errors[0], /sess_abcdefg/, 'the log must carry enough of the id to identify the session');
+});
+
+test('a successful cleanup with no hook stays silent', () => {
+  const reaper = createReaper({ maxSessionSeconds: 60, hangupSession: async () => {} });
+  const errors: string[] = [];
+  const original = console.error;
+  console.error = (...args: unknown[]) => { errors.push(args.join(' ')); };
+  try {
+    reaper.onCleanupFailed('sess_abcdefghijkl', true);
+  } finally {
+    console.error = original;
+  }
+  assert.deepEqual(errors, [], 'success has no news and must not log');
+});
+
 test('stopAll makes arm() return false, so nothing can be armed after shutdown', () => {
   const reaper = createReaper({
     maxSessionSeconds: 600,
