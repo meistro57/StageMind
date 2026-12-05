@@ -403,6 +403,14 @@ export async function handleStageRoute(
     res.end(js);
     return { handled: true };
   }
+  // The narration rule set, imported by stage.js as a module. Served by exact
+  // name only -- no directory walk, no user-supplied path segment.
+  if (req.method === 'GET' && path === '/narration-rules.js') {
+    const js = await readFile(resolve(root, 'client/narration-rules.js'), 'utf8');
+    res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' });
+    res.end(js);
+    return { handled: true };
+  }
   if (req.method === 'GET' && path === '/director.js') {
     const js = await readFile(resolve(root, 'client/director.js'), 'utf8');
     res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' });

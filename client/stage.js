@@ -4,6 +4,8 @@
 // server is unreachable it says so rather than showing a stale slide that looks
 // live. The revision is tracked so a late or out-of-order render is ignored.
 
+import { mayPlayNarration, onPlayResolved } from './narration-rules.js';
+
 const body = document.body;
 const titleEl = document.getElementById('title');
 const bodyEl = document.getElementById('body');
@@ -105,14 +107,11 @@ function clipFor(slide) {
   return narration.clips[String(slide)];
 }
 
-// Whether audio is ALLOWED right now. Deliberately conservative: any of these
-// being wrong in the permissive direction means unexpected sound in a room.
+// Whether audio is ALLOWED right now. The rule itself lives in
+// narration-rules.js so it can be tested without a browser; this is just the
+// binding to current state.
 function mayPlay() {
-  return narration.enabled
-    && narration.unlocked
-    && !narration.muted
-    && !narration.stopped
-    && narration.mode === 'slides';
+  return mayPlayNarration(narration);
 }
 
 function playSlide(slide) {
@@ -135,15 +134,26 @@ function playSlide(slide) {
   narration.playingSlide = slide;
   body.dataset.narrating = 'true';
 
+  // play() is asynchronous, so a STOP can land between calling it and the
+  // browser actually starting. Re-check on BOTH outcomes: a resolve that
+  // arrives after cancelClip() must not be treated as "audio is running", and
+  // if it somehow is running, cut it. The catch alone left that window open.
   const started = AUDIO.play();
-  if (started && typeof started.catch === 'function') {
-    started.catch(() => {
-      // Autoplay was refused: the operator never unlocked, or the gesture was
-      // too far back. Report it rather than looping attempts that will also fail.
-      narration.playingSlide = -1;
-      body.dataset.narrating = 'false';
-      reportNarration('blocked', slide);
-    });
+  if (started && typeof started.then === 'function') {
+    started.then(
+      () => {
+        // A resolve arriving after a cancel is not permission to be audible.
+        const verdict = onPlayResolved({ allowed: mayPlay(), playingSlide: narration.playingSlide, slide });
+        if (verdict === 'silence') cancelClip();
+      },
+      () => {
+        // Autoplay was refused: the operator never unlocked, or the gesture was
+        // too far back. Report it rather than looping attempts that will also fail.
+        narration.playingSlide = -1;
+        body.dataset.narrating = 'false';
+        reportNarration('blocked', slide);
+      },
+    );
   }
   // Stops at the end of the clip. It does not ask for the next slide.
   AUDIO.onended = () => {
