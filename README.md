@@ -231,17 +231,17 @@ npm test
 
 Open `/stage` on the projector and `/director` on the laptop driving it.
 
-### Projector and iPad (no key required)
+### Projector and handheld devices (no key required)
 
 The stage is a plain web page with no provider dependency, so it works before you
 ever add a key. Two supported layouts.
 
 **One machine (simplest, most reliable).** Start `npm run stage`, then open
 `/stage` on the laptop, drag the browser window onto the projector, and press
-`F11` for fullscreen. Drive it with the keyboard or a Stream Deck. Nothing crosses
+`F11` for fullscreen. Drive it with the keyboard, or from a phone using the built-in remote (see Phase 3). Nothing crosses
 the network, so nothing can be blocked.
 
-**iPad as the second screen.** The iPad cannot reach `127.0.0.1` on another
+**A second screen on the LAN.** No phone or tablet can reach `127.0.0.1` on
 machine, so the server must listen on the LAN, and a LAN bind *requires* a token:
 
 ```sh
@@ -251,8 +251,9 @@ DIRECTOR_TOKEN=<that value> npm run stage:lan
 hostname -I | awk '{print $1}'        # the laptop's LAN address, e.g. 192.168.1.42
 ```
 
-On the **iPad, Safari**: `http://192.168.1.42:3000/stage` — audience view, no token,
-no notes. Add to Home Screen to drop the browser chrome.
+On the **tablet or phone**: `http://192.168.1.42:3000/stage` — audience view, no token,
+no notes. Add to Home Screen to drop the browser chrome. That is the AUDIENCE
+view. To DRIVE the show from a phone, pair it and use `/remote`; see Phase 3.
 
 On the **laptop**: `http://127.0.0.1:3000/director` — loopback is trusted, so the
 director needs no token there. If you instead open the director *from another
@@ -260,9 +261,12 @@ machine*, append `?token=<the value>`.
 
 Caveats that will otherwise waste an evening:
 
-- Safari on iOS may refuse a plain-HTTP origin it considers insecure for some
-  APIs. The stage page is static HTML/JS and needs no camera or microphone, so it
-  renders fine; if a future feature needs those, it needs HTTPS.
+- Mobile browsers may refuse some APIs on a plain-HTTP origin they consider
+  insecure. The stage page and the remote are static HTML/JS and need no camera or
+  microphone, so they render fine; if a future feature needs those, it needs HTTPS.
+- PWA installation (Add to Home screen) requires a secure context: HTTPS, or
+  `localhost`. Over plain HTTP on a LAN IP, Chrome still runs `/remote` as an
+  ordinary web page. Installation is an enhancement, never a requirement.
 - The iPad and laptop must be on the same subnet. Guest Wi-Fi often isolates
   clients and will silently fail to connect.
 - Anyone on that LAN who can reach port 3000 gets the audience view. That is
@@ -297,7 +301,7 @@ Still to do before the voice model can drive the stage:
 
 ---
 
-## Phase 3 — the handheld remote (Android/iPad)
+## Phase 3 — the Pocket Remote (Android)
 
 The phone is a **director**, not a companion app. It renders the same server-held
 state as the desktop console, sends the same commands through the same transition
@@ -341,8 +345,11 @@ device:
 4. The phone now shows 15 controls: Welcome, Present, Discuss, Explore, Private,
    Previous, Continue, Eli takeover, Demo, Next, Mute, Pause, Break, Blackout, STOP.
 
-The iPad works the same way through Safari; the layout is responsive and works in
-portrait and landscape.
+Other devices follow from the same web app: an iPad through Safari, or a second
+browser window on the laptop. The layout is responsive and works in portrait and
+landscape. Android is the primary target and the one this is written around.
+No third-party controller software (Elgato/Stream Deck Mobile or similar) is
+required or supported.
 
 ### Security properties (asserted in `tests/remote.test.ts`)
 
