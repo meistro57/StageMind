@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>StageMind voice bench</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body { font: 15px/1.5 system-ui, sans-serif; max-width: 46rem; margin: 3rem auto; padding: 0 1.25rem; }
+      h1 { font-size: 1.35rem; margin-bottom: .25rem; }
+      .sub { opacity: .7; margin-top: 0; }
+      .row { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; margin: 1.25rem 0; }
+      button { font: inherit; padding: .5rem 1rem; border-radius: .4rem; border: 1px solid currentColor; background: transparent; cursor: pointer; }
+      button:disabled { opacity: .4; cursor: not-allowed; }
+      #status { font-weight: 600; }
+      #status[data-state="live"] { color: #1a7f37; }
+      #status[data-state="error"] { color: #b42318; }
+      #status[data-state="connecting"] { color: #9a6700; }
+      #log { border-top: 1px solid #8884; padding-top: .75rem; max-height: 22rem; overflow-y: auto; }
+      .line { padding: .15rem 0; }
+      .who { font-weight: 600; opacity: .75; }
+      .agent { color: #1a7f37; }
+      .user { color: #0969da; }
+      .sys { opacity: .6; font-size: .9em; }
+      .err { color: #b42318; }
+      .muted { opacity: .7; }
+      audio { width: 100%; margin-top: .75rem; }
+    </style>
+  </head>
+  <body>
+    <h1>StageMind voice bench</h1>
+    <p class="sub">Local-only GPT-Live test bench. Microphone audio goes to OpenAI; the API key stays in this server process.</p>
+
+    <div class="row">
+      <button id="start" type="button">Connect</button>
+      <button id="stop" type="button" disabled>Disconnect</button>
+      <span id="status" data-state="idle">Idle</span>
+    </div>
+    <p class="muted" id="config">Loading configuration…</p>
+    <audio id="player" autoplay playsinline></audio>
+
+    <div id="log" aria-live="polite"></div>
+
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

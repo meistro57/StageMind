@@ -1,0 +1,181 @@
+# StageMind
+
+A local browser voice test bench for **OpenAI GPT-Live** (`gpt-live-1.1`), built
+as the foundation for a StageMind presentation agent: a voice assistant that can
+answer questions about the deck you are presenting.
+
+**Status: Phase 1 bootstrap.** The bench connects, talks, and disconnects
+cleanly. API usage is gated on your own key — nothing in this repo has ever
+opened a billable session. Phase 2 (the deck tool) is designed and unit-tested,
+but not wired into a live session.
+
+---
+
+## What is actually verified
+
+Everything below was checked against live sources on **2026-12-05**, not assumed.
+
+| Claim | Source | Result |
+| --- | --- | --- |
+| Official sample repo exists at `openai/openai-live-console` | `git clone` | ✅ cloned at commit `5f64ecb` (2026-09-11) |
+| Model ID is `gpt-live-1.1` | <https://developers.openai.com/api/docs/models/gpt-live-1.1> | ✅ "Model ID: `gpt-live-1.1`", default snapshot |
+| Session creation endpoint | same model page + live guide | ✅ `POST v1/live/sessions`, WebRTC supported |
+| `v1/realtime` is NOT the GPT-Live endpoint | model page "Endpoints" | ✅ marked *Not supported* |
+| WebRTC needs a server-held key and `POST` of the SDP offer | <https://developers.openai.com/api/docs/guides/voice-webrtc> | ✅ documented flow |
+| Sideband = extra server WebSocket on the same session | live guide "Choose a connection" | ✅ named "sideband" |
+| Client delegation exists and sends `session.delegation.created` | <https://developers.openai.com/api/docs/guides/live-delegation> | ✅ with `target: "client"` |
+| Results return via `session.commentary.append` | same page, "Receive a client delegation" | ✅ `delegation_id` + `content` |
+| Billing is per minute (active **$0.05/min**, standby $0.02/min) | model page "Pricing" | ✅ |
+| Creating a WebRTC session bills 15 s of initialization | <https://developers.openai.com/api/docs/guides/voice-webrtc> | ✅ credited back once running |
+
+**Not verified:** end-to-end compatibility with a real account and a real
+microphone. No session was created. The official sample itself states
+"End-to-end compatibility with `gpt-live-1` still needs verification".
+
+> Note on model naming: the official sample's `server/protocol.ts` still sends
+> `MODEL = 'gpt-live-1'`, while the documentation and model page specify
+> `gpt-live-1.1` as the current snapshot. This repo defaults to `gpt-live-1.1`
+> and makes it configurable via `OPENAI_LIVE_MODEL`.
+
+---
+
+## Requirements
+
+- **Pop!_OS / Ubuntu** (tested: Pop!_OS, kernel 7.1.5, Node **v24.23.0**).
+  Node ≥ 24.15 is required — this repo runs TypeScript directly with
+  `node --env-file-if-exists`, no build step.
+- A modern Chromium or Firefox desktop browser with WebRTC + microphone.
+- An OpenAI **project API key** with GPT-Live access and billing/credits.
+  ChatGPT Plus alone is not sufficient; API usage is billed separately.
+
+## Local setup (Pop!_OS)
+
+```sh
+sudo apt install -y nodejs npm git        # or use nvm; nvm is preferred
+nvm install 24.15.0 && nvm use 24.15.0    # if using nvm
+git clone git@github.com:meistro57/StageMind.git
+cd StageMind
+npm ci
+cp .env.example .env
+$EDITOR .env                              # paste OPENAI_API_KEY
+npm run dev
+```
+
+Open **<http://localhost:3000>** or **<http://127.0.0.1:3000>** — both work,
+and both matter: the server rejects any other `Host` header.
+
+Press **Connect**, allow the microphone when the browser asks, and wait for the
+status to read **Live**. Press **Disconnect** (or close the tab) when finished.
+Closing the tab fires a `pagehide` beacon so the session is closed rather than
+left billing.
+
+### If something does not work
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| `Set OPENAI_API_KEY in .env` (503) | key missing | set it, restart `npm run dev` |
+| "Microphone permission was denied" | browser blocked it | site settings → microphone → allow |
+| "Unsupported … missing RTCPeerConnection" | browser or insecure context | use Chrome/Firefox on localhost or https |
+| `Unexpected origin` (403) | opened via a LAN IP or a tunnel | use `localhost` / `127.0.0.1` only |
+| Live returned 403/404 on session create | project lacks GPT-Live access | check the project's model access and billing |
+| Audio plays but no transcript | transcript events not emitted in that mode | check the browser console log pane |
+
+## Commands
+
+```sh
+npm run dev        # start the bench (no build step)
+npm test           # 16 offline tests; no network calls, no API spend
+npm run typecheck  # tsc --noEmit
+npm run check      # typecheck + tests
+```
+
+`npm test` runs the HTTP surface against an injected session creator and the
+deck tool against an injected `fetch`. **No test can spend money.**
+
+## Architecture
+
+```
+browser (client/app.js)
+  │  getUserMedia -> RTCPeerConnection -> SDP offer
+  │  POST /api/sessions { sdp }         (exact Origin required)
+  ▼
+local server (server/index.ts)          ← holds OPENAI_API_KEY
+  │  POST https://api.openai.com/v1/live/sessions
+  │    { session: {model, instructions, audio, delegation},
+  │      transport: { type: "webrtc", sdp } }
+  │  -> { session.id, transport.sdp (answer) }
+  ▼
+browser: setRemoteDescription(answer)
+  │  audio tracks ⇄ OpenAI        data channel ("oai-events")
+  ▼
+session.started → speak → transcript deltas → session.close
+```
+
+The browser never sees the API key, and cannot ask the server to run arbitrary
+commands — the only outbound call the server makes is session creation and
+hang-up.
+
+### Files
+
+| Path | Purpose |
+| --- | --- |
+| `server/config.ts` | env parsing, loopback-only guard, range checks |
+| `server/protocol.ts` | session config (client/responses delegation), event names, bounded commentary appends |
+| `server/openai.ts` | `POST /live/sessions`, hang-up, response validation |
+| `server/http.ts` | routing, Origin/Host checks, SDP validation, key redaction |
+| `server/tools.ts` | **Phase 2 design**: the single allowlisted `read_deck_state` tool |
+| `client/index.html`, `client/app.js` | UI, WebRTC, mic permission, transcript log |
+| `tests/*.test.ts` | offline tests |
+
+---
+
+## Phase 2 — designed, not wired
+
+`server/tools.ts` defines exactly one tool, `read_deck_state`, and the design
+deliberately excludes everything else:
+
+- **One tool, named allowlist.** Any other name is rejected *before* any I/O.
+- **Closed argument schema** (`include: "position" | "position_and_note"`),
+  `additionalProperties: false` — no free-text argument can be used as a
+  prompt-injection or path channel.
+- **Loopback-only data source**, 2.5 s timeout so a hung bridge cannot stall
+  the voice session.
+- **Speaker notes withheld** unless explicitly requested.
+
+Still to do before it is switched on:
+
+1. Front the deck state from the presentation process (not a mock bridge).
+2. Decide whether it uses client delegation (our code runs the tool) or
+   Responses delegation (OpenAI runs it) — client delegation gives us the
+   allowlist enforcement point, so that is the current choice.
+3. Session continuity: persist `transcript` + deck position across reconnects
+   so a dropped session does not lose context.
+4. **Still out of scope by design:** agent dispatch, exposing private memory to
+   an audience, and any public tunnel. The server refuses non-loopback hosts.
+
+---
+
+## Limitations, stated plainly
+
+- **Never live-verified.** No real GPT-Live session has been opened from this
+  repo. Treat "it connects" as unproven until you run it with your own key.
+- **Single user, no auth.** It trusts anything on loopback. Do not expose it.
+- **No reconnect logic.** A dropped session stays dropped — reconnecting costs
+  another initialization charge.
+- **`gpt-live-1.1` access is project-specific.** A 404/403 on session creation
+  is an entitlement problem, not a code problem.
+- **Transcript rendering is best-effort**; it depends on delta events the
+  server forwards verbatim.
+
+## Next steps
+
+1. Run it once with a real key and confirm `session.started`, audio both ways,
+   and a clean `session.close` (this is the outstanding verification).
+2. Wire `read_deck_state` behind client delegation and test with the mock
+   bridge replaced by a real deck.
+3. Add session continuity and a "pause billing" indicator.
+4. Only then consider audience-facing features.
+
+## License
+
+MIT.
