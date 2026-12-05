@@ -396,6 +396,46 @@ test('a stopped reaper refuses to arm, and the create path hangs up the session 
   });
 });
 
+test('a failed inline cleanup during shutdown is reported, not swallowed', async () => {
+  const settings = settingsFromEnv({ ...baseEnv, OPENAI_API_KEY: 'sk-test-not-real' });
+  const failures: Array<[string, boolean]> = [];
+  const handler = createHandler({
+    settings,
+    createSession: async () => ({ id: 'sess_orphan', sdp: 'v=0\r\nanswer' }),
+    hangupSession: async () => { throw new Error('provider unreachable'); },
+    reaper: {
+      arm: () => false,
+      disarm: () => {},
+      pending: () => [],
+      stopAll: () => [],
+      deadlineMs: 120000,
+      onCleanupFailed: (id: string, cleaned: boolean) => { failures.push([id, cleaned]); },
+    },
+  });
+  await new Promise<void>((resolve) => {
+    const server = createServer(handler);
+    server.listen(0, '127.0.0.1', async () => {
+      const { port } = server.address() as { port: number };
+      (settings as { port: number }).port = port;
+      (settings as { origin: string }).origin = `http://127.0.0.1:${port}`;
+      try {
+        const res = await fetch(`http://127.0.0.1:${port}/api/sessions`, {
+          method: 'POST',
+          headers: { origin: `http://127.0.0.1:${port}`, 'content-type': 'application/json' },
+          body: JSON.stringify({ sdp: 'v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=mid:0' }),
+        });
+        assert.equal(res.status, 503);
+        const body = (await res.json()) as { error: string };
+        assert.match(body.error, /could not be confirmed/, 'the 503 must say the cleanup failed, not that it succeeded');
+        assert.deepEqual(failures, [['sess_orphan', false]], 'the failed cleanup must be reported to the reaper hook');
+      } finally {
+        server.close();
+        resolve();
+      }
+    });
+  });
+});
+
 test('stopAll makes arm() return false, so nothing can be armed after shutdown', () => {
   const reaper = createReaper({
     maxSessionSeconds: 600,

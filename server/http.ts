@@ -27,6 +27,8 @@ export interface Reaper {
    * must then treat the session as leaked and hang it up itself.
    */
   arm(id: string): boolean;
+  /** Called when the create path cleans up a session the reaper refused. */
+  onCleanupFailed?: (id: string, cleaned: boolean) => void;
   /** Disarm after a successful hangup initiated by the client or shutdown. */
   disarm(id: string): void;
   /** Ids still armed against their deadline. */
@@ -46,6 +48,8 @@ export function createReaper(deps: {
   hangupSession: (id: string) => Promise<void>;
   /** Called when the reaper itself hangs up, so the caller can log it. */
   onReap?: (id: string, outcome: 'hung-up' | 'failed') => void;
+  /** Called when the create path cleans up a session the reaper refused. */
+  onCleanupFailed?: (id: string, cleaned: boolean) => void;
   /** Injectable for tests; defaults to the global timer functions. */
   setTimer?: typeof setTimeout;
   clearTimer?: typeof clearTimeout;
@@ -82,6 +86,7 @@ export function createReaper(deps: {
     pending() {
       return [...timers.keys()];
     },
+    onCleanupFailed: (id: string, cleaned: boolean) => deps.onCleanupFailed?.(id, cleaned),
     stopAll() {
       stopped = true;
       const ids = [...timers.keys()];
@@ -205,8 +210,21 @@ export function createHandler({ settings, createSession, hangupSession, reaper }
         // arm() returns false once shutdown has begun: the reaper will not
         // watch this session, so hang it up inline instead of leaking it.
         if (reaper && !reaper.arm(created.id)) {
-          await hangupSession(created.id).catch(() => {});
-          json(res, 503, { error: 'The server is shutting down.' });
+          // Shutdown: no timer will ever watch this session. Hang it up inline.
+          // A rejected cleanup is the one case that must not be swallowed: the
+          // client holds no id, so the log is the only record it may still bill.
+          let cleaned = true;
+          try {
+            await hangupSession(created.id);
+          } catch {
+            cleaned = false;
+          }
+          reaper.onCleanupFailed?.(created.id, cleaned);
+          json(res, 503, {
+            error: cleaned
+              ? 'The server is shutting down.'
+              : 'The server is shutting down and the session cleanup could not be confirmed.',
+          });
           return;
         }
         json(res, 201, created);

@@ -17,6 +17,11 @@ const reaper = settings.sessionReaper
         if (outcome === 'hung-up') console.log(`Reaper closed session ${short}… at ${settings.maxSessionSeconds}s.`);
         else console.error(`Reaper FAILED to close session ${short}… at ${settings.maxSessionSeconds}s; it may still bill.`);
       },
+      onCleanupFailed: (id, cleaned) => {
+        if (!cleaned) {
+          console.error(`Shutdown cleanup could not confirm hangup for ${id.slice(0, 12)}…; it may still bill.`);
+        }
+      },
     })
   : undefined;
 
