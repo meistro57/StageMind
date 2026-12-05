@@ -169,6 +169,10 @@ function isLanHost(host: string, port: number): boolean {
   if (!m || Number(m[2]) !== port) return false;
   const name = m[1].toLowerCase();
   if (name === '' || name === '0.0.0.0') return false;
+  // 127.x is refused explicitly, not folded into the private ranges. This
+  // function is only reached when the server is LAN-bound, so a loopback
+  // Host here arrives from a client that forged it -- the case the guard
+  // exists to reject. 0.0.0.0 is refused above for the same reason.
   // IPv4 literal: accept private ranges and link-local only.
   const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(name);
   if (v4) {
@@ -177,8 +181,7 @@ function isLanHost(host: string, port: number): boolean {
       a === 10 ||
       (a === 172 && b >= 16 && b <= 31) ||
       (a === 192 && b === 168) ||
-      (a === 169 && b === 254) ||
-      a === 127;
+      (a === 169 && b === 254);
     return priv;
   }
   // Plain hostname. Accept single-label names (mDNS-style: `stagemind`) and
@@ -187,7 +190,15 @@ function isLanHost(host: string, port: number): boolean {
   // presentation setup, it is a misconfiguration or an attack, and the loopback
   // default already refuses it.
   if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])*(\.[a-z0-9]([a-z0-9-]*[a-z0-9])*)*$/.test(name)) return false;
-  return !name.includes('.') || name.endsWith('.local');
+  // Accepted forms, and only these:
+  //   stagemind        single label (mDNS / /etc/hosts shorthand)
+  //   stagemind.local  mDNS, the Apple path
+  //   stagemind.lan    dnsmasq on many home routers
+  //   x.home.arpa      the reserved local-resolution namespace
+  // A dotted name outside these suffixes is refused: example.com pointed at
+  // this server is a misconfiguration or an attack, not a presentation setup.
+  if (!name.includes('.')) return true;
+  return name.endsWith('.local') || name.endsWith('.lan') || name.endsWith('.home.arpa');
 }
 
 export function createHandler({ settings, createSession, hangupSession, reaper, stage }: HttpDeps) {
@@ -204,7 +215,15 @@ export function createHandler({ settings, createSession, hangupSession, reaper, 
     const host = req.headers.host ?? '';
     const lanBound = settings.host !== '127.0.0.1' && settings.host !== 'localhost';
     const allowedHosts = [`127.0.0.1:${settings.port}`, `localhost:${settings.port}`];
-    const hostOk = allowedHosts.includes(host) || (lanBound && isLanHost(host, settings.port));
+    // On a LAN bind a loopback Host is a forgery: the point of binding a LAN
+    // address is that clients arrive over it, so 127.0.0.1:port can only come
+    // from something rewriting Host. Accepted on the loopback bind, refused on
+    // the LAN bind -- the two cases are genuinely different. Note this also
+    // means the exact-loopback fast path is NOT consulted on a LAN bind; it
+    // was, and it let every 127.x Host through without reaching isLanHost.
+    const hostOk = lanBound
+      ? isLanHost(host, settings.port)
+      : allowedHosts.includes(host);
     if (!hostOk) {
       json(res, 403, { error: 'Unexpected host.' });
       return;

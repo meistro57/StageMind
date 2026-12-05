@@ -196,6 +196,16 @@ request it forwards arrives from loopback and is trusted as a director. In a
 conference-room setup, put the proxy on a different host, or front the director
 routes with a token, or accept that anything reaching the proxy is a director.
 The audience routes are unaffected; the risk is speaker notes and remote control.
+- **On `stage:lan`, the director token is the only authentication.** The host
+check accepts `IP:port`, `single-label:port`, `*.local:port`, `*.lan:port` and
+`*.home.arpa:port`. Anything else gets a 403. But on a LAN bind the expected
+`Origin` is derived from the `Host` the request itself carried, so origin
+matching there compares two values the same client supplied. A browser cannot
+forge `Host`, so this is not browser-exploitable; it does mean that on a LAN
+bind the origin check is not the authorisation, and the bearer token is. Treat
+the token as the only thing between a LAN peer and the director routes.
+`127.x` hosts are refused on a LAN bind, because a loopback Host can only
+arrive from something rewriting the header.
 - **Voice and stage do not share a session.** The Phase 1 bench and the Phase 2
 stage run in the same process but the voice model cannot drive the stage.
 Wiring `read_deck_state` to the real stage is the next step.

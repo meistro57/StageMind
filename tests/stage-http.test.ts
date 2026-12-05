@@ -438,6 +438,12 @@ test('a LAN-bound server serves the audience stage to a LAN address', async () =
       `10.0.0.40:${app.port}`,
       `172.16.5.9:${app.port}`,
       `stagemind.local:${app.port}`,
+      // Kepler residual 3: .local is the Apple path, but a dnsmasq router
+      // serves .lan and the reserved local namespace is .home.arpa. A 403
+      // on either is a setup dead-end, not a security win.
+      `stagemind.lan:${app.port}`,
+      `stagemind.home.arpa:${app.port}`,
+      `stagemind:${app.port}`,
     ]) {
       assert.equal(await rawRequest(app.port, host, '/stage'), 200, `${host} must reach the stage`);
     }
@@ -454,6 +460,10 @@ test('a LAN-bound server still rejects a public or mismatched host header', asyn
       `8.8.8.8:${app.port}`,
       `192.168.1.42:9999`, // wrong port
       `0.0.0.0:${app.port}`,
+      // Residual 1: a loopback Host on a LAN bind is a forgery, not a
+      // convenience. This case is what caught the allowedHosts fast path.
+      `127.0.0.1:${app.port}`,
+      `127.1.2.3:${app.port}`,
     ]) {
       assert.equal(await rawRequest(app.port, host, '/stage'), 403, `${host} must be refused`);
     }
