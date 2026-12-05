@@ -82,6 +82,7 @@ left billing.
 | `Set OPENAI_API_KEY in .env` (503) | key missing | set it, restart `npm run dev` |
 | "Microphone permission was denied" | browser blocked it | site settings → microphone → allow |
 | "Unsupported … missing RTCPeerConnection" | browser or insecure context | use Chrome/Firefox on localhost or https |
+| `Unexpected host` (403) on a LAN bind, from the machine itself | a loopback `Host` was judged forgeable before v0.1.2 | fixed in v0.1.2; update if you are on 0.1.1 or older |
 | `Unexpected origin` (403) | the page's origin did not match the `Host` it was served from — a tunnel, a proxied hostname, or a LAN IP on a loopback bind | open `http://localhost:3000` or `http://127.0.0.1:3000` directly. In v0.1.0 this also fired for a perfectly valid `localhost` client, even though the README above allowed it; fixed in v0.1.1 |
 | Live returned 403/404 on session create | project lacks GPT-Live access | check the project's model access and billing |
 | Audio plays but no transcript | transcript events not emitted in that mode | check the browser console log pane |
@@ -186,8 +187,10 @@ enforced in the bus, not by convention, and asserted over a real socket.
 a trusted LAN; it is not TLS. Do not put this on the open internet.
 - **No reconnect state persistence.** A restarted server begins at slide 0. The
 browser re-syncs on focus, but the *position* is not durable.
-- **No presenter view on a second device yet.** Both views work in two tabs or
-two machines on the LAN, but there is no pairing UI.
+- **Presenter view on a second device is limited to pairing a phone.** Both
+views work in two tabs or two machines on the LAN, and the director console now
+has a **Pair a phone** panel that mints the one-time code. There is no full
+presenter view with its own layout.
 - **Director privilege is granted by loopback IP, and a local proxy defeats that.**
 The director console is trusted because the connection comes from `127.0.0.1` or
 `::1`. That is correct when the browser and the server share a machine. It is
@@ -411,6 +414,17 @@ variable and inference stays active until the session ends.
 
 ## Changelog
 
+- **0.1.2 (2026-12-05)** — Fixed `Unexpected host` (403) on a LAN bind for the
+  operator's own desktop. `npm run stage:lan` serves a phone correctly, but
+  `http://127.0.0.1:3000/director` and `/stage` were refused, because any
+  loopback `Host` on a LAN bind was assumed to be forged. A loopback `Host` is
+  now accepted exactly when the socket peer is genuinely loopback
+  (`req.socket.remoteAddress`); a remote peer forging one is still refused, and
+  the same fix closes a pre-existing hole where a remote peer sending
+  `Host: localhost` slipped through the single-label LAN name check. Added the
+  missing **Pair a phone** panel to the director console (the README documented
+  pressing it, but it did not exist), themed the remote's default-white `Pair`
+  button, and made the director layout single-column on a phone.
 - **0.1.1 (2026-12-05)** — Fixed `Unexpected origin` (403) on a valid client.
   The expected origin was taken from `settings.origin`, which hardcodes
   `127.0.0.1:port`, so a browser opened at `http://localhost:3000` was refused

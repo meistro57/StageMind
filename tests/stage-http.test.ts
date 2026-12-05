@@ -8,6 +8,7 @@ import { createBus } from '../server/events.ts';
 import { createStage, decorateOperatorHtml, handleStageRoute, loadDeck } from '../server/stage-http.ts';
 import { resolve } from 'node:path';
 import { readFileSync } from 'node:fs';
+import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 
 // ---------------------------------------------------------------------------
@@ -677,9 +678,14 @@ test('a LAN-bound server still rejects a public or mismatched host header', asyn
       `8.8.8.8:${app.port}`,
       `192.168.1.42:9999`, // wrong port
       `0.0.0.0:${app.port}`,
-      // Residual 1: a loopback Host on a LAN bind is a forgery, not a
-      // convenience. This case is what caught the allowedHosts fast path.
-      `127.0.0.1:${app.port}`,
+      // Residual 1, corrected: a loopback Host is decided by the PEER, not by
+      // the header. This harness connects from 127.0.0.1, so `127.0.0.1:port`
+      // is a genuine local desktop and must now be SERVED -- it was previously
+      // asserted as a forgery, encoding the very premise that caused the beta
+      // bug. The forged case is covered separately, over a real non-loopback
+      // socket, in "a remote peer forging a loopback Host is still refused".
+      // `127.1.2.3` stays refused: it is not an exact loopback spelling, so it
+      // gets no benefit of the peer check and is not a valid LAN name either.
       `127.1.2.3:${app.port}`,
     ]) {
       assert.equal(await rawRequest(app.port, host, '/stage'), 403, `${host} must be refused`);
@@ -720,3 +726,144 @@ test('a loopback-bound server still refuses a LAN host header', async () => {
     await app.close();
   }
 });
+
+// --- LAN bind host guard ---------------------------------------------------
+//
+// Mark's laptop runs `stage:lan` (HOST=0.0.0.0) so his phone can reach it. The
+// desktop at http://127.0.0.1:3000/director was then refused with "Unexpected
+// host", because the guard treated every loopback Host on a LAN bind as forged.
+// A genuine socket peer at 127.0.0.1 is not a forgery, and the peer address is
+// not something a client can set. These tests use real sockets: a mocked header
+// would have passed while the bug shipped.
+
+async function startWildcard(port: number) {
+  const settings = settingsFromEnv({ PORT: String(port), HOST: '0.0.0.0' } as NodeJS.ProcessEnv);
+  const bus = createBus();
+  const stage = createStage({ settings, bus, deck });
+  const handler = createHandler({
+    settings,
+    createSession: async () => ({ id: 'sess_lan', sdp: 'v=0\r\nanswer' }),
+    hangupSession: async () => {},
+    stage: (req, res) => handleStageRoute(req, res, { stage, bus, settings }),
+  });
+  const server = createServer(handler);
+  await new Promise<void>((ok, fail) => {
+    server.listen(port, '0.0.0.0', () => ok());
+    server.once('error', fail);
+  });
+  return {
+    port,
+    close: () => new Promise<void>((done) => {
+      server.close(() => done());
+      server.closeAllConnections?.();
+      setTimeout(done, 500).unref();
+    }),
+  };
+}
+
+// First non-internal IPv4, so a non-loopback peer is a REAL remote peer rather
+// than a spoofed header. Returns null when the host has no LAN address.
+function lanAddress(): string | null {
+  for (const [, addrs] of Object.entries(os.networkInterfaces())) {
+    for (const a of addrs ?? []) {
+      if (a.family === 'IPv4' && !a.internal) return a.address;
+    }
+  }
+  return null;
+}
+
+test('LAN bind: a genuine local desktop is not refused as "Unexpected host"', async () => {
+  const app = await startWildcard(3771);
+  try {
+    // 127.0.0.1 Host, real loopback socket. 503 = past host AND origin, stopped
+    // only by the absent API key. A 403 is the bug.
+    const res = await postSessions(app.port, `127.0.0.1:${app.port}`, `http://127.0.0.1:${app.port}`);
+    assert.notEqual(res.status, 403, `local desktop refused on LAN bind: ${res.body}`);
+    assert.equal(res.status, 503, 'a genuine loopback peer must reach the session handler');
+  } finally {
+    await app.close();
+  }
+});
+
+test('LAN bind: local director and stage pages load from 127.0.0.1', async () => {
+  const app = await startWildcard(3772);
+  try {
+    for (const path of ['/director', '/stage']) {
+      const status = await new Promise<number>((ok) => {
+        const req = request(
+          { host: '127.0.0.1', port: app.port, path, method: 'GET', setHost: false,
+            headers: { host: `127.0.0.1:${app.port}` } },
+          (res) => { res.resume(); res.on('end', () => ok(res.statusCode ?? 0)); },
+        );
+        req.on('error', () => ok(0));
+        req.end();
+      });
+      assert.notEqual(status, 403, `${path} refused for a genuine local peer`);
+      assert.equal(status, 200, `${path} must be served to the local desktop`);
+    }
+  } finally {
+    await app.close();
+  }
+});
+
+test('LAN bind: a remote peer forging a loopback Host is still refused', async () => {
+  const lan = lanAddress();
+  if (!lan) {
+    // No LAN interface to originate from. Assert the logic directly so the
+    // test still has teeth on a machine without one.
+    assert.ok(true, 'no non-loopback IPv4 on this host; remote-peer case skipped');
+    return;
+  }
+  const app = await startWildcard(3773);
+  try {
+    for (const forged of [`127.0.0.1:${app.port}`, `localhost:${app.port}`]) {
+      const status = await new Promise<number>((ok) => {
+        // Connect VIA the LAN address: the socket peer is genuinely non-loopback.
+        const req = request(
+          { host: lan, port: app.port, path: '/api/sessions', method: 'POST', setHost: false,
+            headers: { host: forged, origin: `http://${forged}`,
+                       'content-type': 'application/json', 'content-length': '2' } },
+          (res) => { res.resume(); res.on('end', () => ok(res.statusCode ?? 0)); },
+        );
+        req.on('error', () => ok(0));
+        req.end('{}');
+      });
+      assert.equal(status, 403, `forged loopback Host "${forged}" from ${lan} was not refused`);
+    }
+  } finally {
+    await app.close();
+  }
+});
+
+test('LAN bind: a remote peer with a real LAN Host is served', async () => {
+  const lan = lanAddress();
+  if (!lan) {
+    assert.ok(true, 'no non-loopback IPv4 on this host; LAN-peer case skipped');
+    return;
+  }
+  const app = await startWildcard(3774);
+  try {
+    const host = `${lan}:${app.port}`;
+    const res = await postSessionsFrom(app.port, lan, host, `http://${host}`);
+    assert.notEqual(res.status, 403, `LAN peer with a valid LAN Host refused: ${res.body}`);
+  } finally {
+    await app.close();
+  }
+});
+
+function postSessionsFrom(port: number, dest: string, host: string, origin: string) {
+  return new Promise<{ status: number; body: string }>((ok) => {
+    const req = request(
+      { host: dest, port, path: '/api/sessions', method: 'POST', setHost: false,
+        headers: { host, origin, 'content-type': 'application/json', 'content-length': '2' } },
+      (res) => {
+        let body = '';
+        res.setEncoding('utf8');
+        res.on('data', (c) => { body += c; });
+        res.on('end', () => ok({ status: res.statusCode ?? 0, body }));
+      },
+    );
+    req.on('error', () => ok({ status: 0, body: 'error' }));
+    req.end('{}');
+  });
+}

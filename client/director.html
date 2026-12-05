@@ -37,6 +37,18 @@
       #issues-link { font-size:.72rem; letter-spacing:.06em; color:var(--dim); text-decoration:none; border:1px solid var(--line); border-radius:.3rem; padding:.15rem .5rem; }
       #issues-link:hover, #issues-link:focus-visible { color:var(--ink); border-color:var(--accent); }
       #stopped-banner { display:none; background:var(--danger); color:#fff; padding:.5rem .9rem; border-radius:.4rem; font-weight:600; }
+      .pair-hint { margin:0 0 .6rem; font-size:.8rem; color:var(--dim); }
+      .pair-code { margin-top:.6rem; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:1.6rem; letter-spacing:.32em; font-weight:700; color:var(--ink); text-align:center; padding:.55rem .5rem; border:1px solid var(--accent); border-radius:.4rem; background:#0b0d12; word-break:break-all; }
+      .pair-ttl { margin-top:.4rem; font-size:.78rem; color:var(--dim); font-variant-numeric:tabular-nums; }
+      /* The director is a two-column console on a laptop and a single column on
+         a phone. Without this the aside overflowed the viewport on mobile. */
+      @media (max-width:720px) {
+        main { grid-template-columns:1fr !important; }
+        aside { padding:.6rem; gap:.6rem; }
+        header { flex-wrap:wrap; gap:.5rem; }
+        #link { margin-left:0; }
+        .pair-code { font-size:1.3rem; letter-spacing:.22em; }
+      }
       body[data-stopped="true"] #stopped-banner { display:block; }
     </style>
   </head>
@@ -96,6 +108,16 @@
         <div class="panel">
           <h2>Speaker notes</h2>
           <div id="notes" aria-live="polite"></div>
+        </div>
+        <div class="panel">
+          <h2>Pair a phone</h2>
+          <p class="pair-hint" id="pair-hint">
+            Issues a one-time code for a handheld remote. The code expires and
+            stops working once used.
+          </p>
+          <button id="pair" type="button">Pair a phone</button>
+          <div id="pair-code" class="pair-code" hidden aria-live="polite"></div>
+          <div id="pair-ttl" class="pair-ttl"></div>
         </div>
         <div class="panel">
           <h2>Director status</h2>

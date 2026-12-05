@@ -175,3 +175,82 @@ void fetch('/api/stage/state')
     if (state) render(state);
   })
   .catch(() => setStatus('Could not read the initial stage state.', true));
+
+// --- pairing --------------------------------------------------------------
+//
+// The code is fetched only on demand and never auto-refreshed: minting codes
+// without a human present is how you end up with a pile of live codes. The
+// endpoint is director-authenticated server-side, so an unauthenticated caller
+// gets a 401 printed here rather than a code.
+
+const pairBtn = document.getElementById('pair');
+const pairCodeEl = document.getElementById('pair-code');
+const pairTtlEl = document.getElementById('pair-ttl');
+const pairHintEl = document.getElementById('pair-hint');
+
+let pairTimer = null;
+
+function clearPairTimer() {
+  if (pairTimer !== null) {
+    clearInterval(pairTimer);
+    pairTimer = null;
+  }
+}
+
+function expirePair() {
+  clearPairTimer();
+  pairCodeEl.hidden = true;
+  pairCodeEl.textContent = '';
+  pairTtlEl.textContent = 'Code expired — ask for a new one.';
+  pairBtn.disabled = false;
+  pairBtn.textContent = 'Pair a phone';
+}
+
+async function pairPhone() {
+  clearPairTimer();
+  pairBtn.disabled = true;
+  pairBtn.textContent = 'Getting a code…';
+  pairTtlEl.textContent = '';
+  try {
+    const response = await fetch('/api/remote/pair-code', { method: 'POST' });
+    if (response.status === 401) {
+      pairTtlEl.textContent = 'Director authentication required to mint a code.';
+      pairBtn.textContent = 'Pair a phone';
+      pairBtn.disabled = false;
+      return;
+    }
+    if (!response.ok) {
+      pairTtlEl.textContent = `Could not issue a code (HTTP ${response.status}).`;
+      pairBtn.textContent = 'Pair a phone';
+      pairBtn.disabled = false;
+      return;
+    }
+    const data = await response.json();
+    pairCodeEl.textContent = data.code ?? '';
+    pairCodeEl.hidden = false;
+    pairHintEl.textContent = 'Enter this on the phone:';
+    pairBtn.textContent = 'Pair a phone';
+    pairBtn.disabled = false;
+
+    // Derive the remaining time from the server's own expiry, not from the
+    // TTL alone, so a slow clock on this laptop cannot drift the countdown.
+    const deadline = Number(data.expiresAt) || Date.now() + Number(data.ttlMs || 0);
+    const tick = () => {
+      const left = Math.max(0, Math.round((deadline - Date.now()) / 1000));
+      if (left <= 0) {
+        expirePair();
+        return;
+      }
+      pairTtlEl.textContent = `Works once · expires in ${left}s`;
+    };
+    tick();
+    pairTimer = setInterval(tick, 1000);
+  } catch {
+    pairTtlEl.textContent = 'Could not reach the server.';
+    pairBtn.textContent = 'Pair a phone';
+    pairBtn.disabled = false;
+  }
+}
+
+pairBtn.addEventListener('click', () => { void pairPhone(); });
+clearPairTimer();

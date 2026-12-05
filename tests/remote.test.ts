@@ -10,6 +10,7 @@ import { createPairing } from '../server/pairing.ts';
 import { handleRemoteRoute } from '../server/remote.ts';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readFileSync } from 'node:fs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 
@@ -517,4 +518,34 @@ test('a route the remote does not own still reaches the stage, and is not 404', 
   } finally {
     await app.close();
   }
+});
+
+// --- desktop pairing UI ----------------------------------------------------
+//
+// The README told the operator to "press Pair a phone", but director.html had
+// no such control, so the documented flow was impossible. These tests pin the
+// UI element AND the lifecycle the UI drives.
+
+test('the director console serves a usable Pair a phone control', async () => {
+  const html = readFileSync(resolve(root, 'client/director.html'), 'utf8');
+  assert.match(html, /id="pair"/, 'the Pair a phone button must exist for the README flow');
+  assert.match(html, /id="pair-code"/, 'the minted code must have a place to be displayed');
+  assert.match(html, /Pair a phone/, 'the button must be labelled as the README describes');
+
+  const js = readFileSync(resolve(root, 'client/director.js'), 'utf8');
+  assert.match(js, /\/api\/remote\/pair-code/, 'the button must call the documented endpoint');
+  assert.match(js, /method:\s*'POST'/, 'minting is a POST, not a GET');
+});
+
+test('the minted code is single-use and displays an expiry', async () => {
+  const pairing = createPairing();
+  const issued = pairing.issueCode('remote');
+  assert.match(issued.code, /^[A-Z0-9]{8}$/, 'code shape the UI letter-spaces');
+  assert.ok(issued.ttlMs > 0, 'the UI counts down a real TTL');
+  assert.ok(issued.expiresAt > Date.now(), 'expiry is in the future when issued');
+
+  const first = pairing.redeem(issued.code, 'phone');
+  assert.equal(first.ok, true, 'a fresh code must redeem');
+  const second = pairing.redeem(issued.code, 'phone-again');
+  assert.equal(second.ok, false, 'the same code must not work twice');
 });

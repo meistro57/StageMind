@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Settings } from './config.ts';
+import { isLoopback } from './auth.ts';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const indexPath = resolve(root, 'client/index.html');
@@ -215,15 +216,35 @@ export function createHandler({ settings, createSession, hangupSession, reaper, 
     const host = req.headers.host ?? '';
     const lanBound = settings.host !== '127.0.0.1' && settings.host !== 'localhost';
     const allowedHosts = [`127.0.0.1:${settings.port}`, `localhost:${settings.port}`];
-    // On a LAN bind a loopback Host is a forgery: the point of binding a LAN
-    // address is that clients arrive over it, so 127.0.0.1:port can only come
-    // from something rewriting Host. Accepted on the loopback bind, refused on
-    // the LAN bind -- the two cases are genuinely different. Note this also
-    // means the exact-loopback fast path is NOT consulted on a LAN bind; it
-    // was, and it let every 127.x Host through without reaching isLanHost.
+    // This block previously asserted that on a LAN bind a loopback Host "can
+    // only come from something rewriting Host". That premise was wrong, and it
+    // caused the beta bug: `stage:lan` serves the phone, while the operator's
+    // own desktop at http://127.0.0.1:3000/director was refused. A loopback
+    // Host is legitimate exactly when the socket peer is loopback, which is
+    // not a value the client can choose. See the hostOk decision below.
+    // A loopback Host is legitimate on a LAN bind when -- and only when -- the
+    // connection really came from this machine. Mark hit this: `stage:lan`
+    // serves the phone fine, but the desktop at http://127.0.0.1:3000/director
+    // got "Unexpected host", because the guard assumed any loopback Host on a
+    // LAN bind must be forged. That premise was wrong. The socket peer is not
+    // forgeable the way a header is: if remoteAddress is 127.0.0.1/::1, the
+    // request genuinely originated on this host, whatever the Host header says.
+    const peerIsLoopback = isLoopback(req.socket.remoteAddress);
+    // A loopback-form Host is decided SOLELY by whether the peer is loopback.
+    // It must not fall through to isLanHost, which accepts any single-label
+    // name -- and `localhost` is single-label, so a remote peer forging
+    // `Host: localhost` was accepted on a LAN bind. That was true before this
+    // change; routing it through isLanHost would have preserved the hole. So
+    // the loopback spellings are settled first, in both directions:
+    //   loopback peer + loopback Host -> allowed (the local desktop)
+    //   remote peer   + loopback Host -> refused (a forgery)
+    // Only a non-loopback spelling reaches the general LAN check.
+    const isLoopbackHost = allowedHosts.includes(host);
     const hostOk = lanBound
-      ? isLanHost(host, settings.port)
-      : allowedHosts.includes(host);
+      ? isLoopbackHost
+        ? peerIsLoopback
+        : isLanHost(host, settings.port)
+      : isLoopbackHost;
     if (!hostOk) {
       json(res, 403, { error: 'Unexpected host.' });
       return;

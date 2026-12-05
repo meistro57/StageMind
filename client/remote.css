@@ -99,6 +99,42 @@ body {
   border-color: var(--accent);
 }
 
+/* The Pair button had no rule and fell back to the browser default: a white
+ * button on a dark page. Styled here to match the keys and the input. */
+.btn {
+  min-height: 56px;
+  padding: 1rem 1.25rem;
+  font: 700 1.15rem/1 inherit;
+  letter-spacing: 0.06em;
+  color: var(--ink);
+  background: var(--panel-hi);
+  border: 2px solid var(--line);
+  border-radius: var(--radius);
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background 90ms ease, border-color 90ms ease, transform 60ms ease;
+}
+
+.btn.primary {
+  color: #06131f;
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.btn:active {
+  transform: scale(0.97);
+}
+
+.btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.btn:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
 .gate-msg {
   min-height: 1.4em;
   margin: 0.5rem 0 0;
