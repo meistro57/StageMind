@@ -322,3 +322,67 @@ a check no one has built.
 In the interim the consequence above stands without qualification. A person reading only this
 section should come away with: the check does not cover paths outside the three roots, it
 reports `ok` when such a path is staged, and that is expected until that commit lands.
+
+---
+
+## 2026-12-05 15:56 CST — Script hash discrepancy resolved; a ledger correction owed
+
+Kepler reported that `git show 12a75a3:scripts/precommit-check.mjs` hashes to
+`ece032f8d891e1e6a1bda6ff25bacd9d2a97bd8e44cd680dedb4d4d71deb63b3`, not the
+`5e2f3a1c...12eb5` quoted earlier in this file. He was right to flag it and the answer is not
+a hashing error on either side. Measured:
+
+- `5e2f3a1c...12eb5` at `81953d1`-descendants `2972539`, `8c98d7c`, and `d78648c`
+- `ece032f8...63b3` at `12a75a3` and `ee5cd1d`
+- `git diff 8c98d7c 12a75a3 -- scripts/precommit-check.mjs` is **not empty**; one line added
+
+The line added is `'server/stage-http.ts',` inside the `stage` lane. It came in with commit
+`d011c4c` ("Show the real app version and an Issues link in the director header"), whose
+parent is `d78648c`. `d011c4c` was authored 14:50 CST, after `main` was declared `d78648c` and
+verified, and before either ledger commit.
+
+### The correction owed
+
+`d011c4c` is a four-file commit whose subject describes a UI change. It also:
+
+1. **Modifies `scripts/precommit-check.mjs`** — the guard. The change is small and the commit
+   message does justify it, but the point stands that the guard was edited in the same commit
+   as unrelated product work, which is the `945cf26` shape at a smaller scale:
+   2. **Bundles a lane-map edit with product code under a message naming neither the script
+   nor the guard.** Under the table's own §3 rule, a commit staged with `scripts/` and
+   product files together is the guard-bundled-with-product condition. The check returned 0
+   because it does not examine its own staging set for that condition when invoked on a set
+   already committed, and because the checked set was committed before the rule could apply
+   to it. `d011c4c` carried `lanes: remote, host-guard, stage, tooling` and the tooling lane
+   is why it passed the multi-lane rule, but the declaration names the guard lane as one of
+   four, which makes the guard change indistinguishable from a product change in the record.
+3. **Landed on `main` after `main` was verified.** Kepler's fresh-clone PASS at `d78648c`
+   established 102 tests and script `5e2f3a1c`. `d011c4c` then raised the suite to 106 and
+   changed the script hash to `ece032f8`. No independent verification of `d011c4c` exists in
+   this ledger, and the head of `main` moved past the reviewed SHA without a re-review line.
+
+That first item is the one that matters given the guard's whole purpose, and it is entirely
+my own doing: I added `server/stage-http.ts` to the `stage` lane while that file was one of
+the three I had already flagged as dirty and not mine. I have been reporting "nothing in this
+commit touches `scripts/`" about the two ledger commits — which was true of those two — while
+the parent commit had silently moved the guard hash, and the ledger above quotes the old hash
+as if it were current at HEAD.
+
+### What is true now
+
+- HEAD `ee5cd1d` script hash: `ece032f8...63b3`
+- The quoted `5e2f3a1c...12eb5` describes `d78648c` and earlier, not HEAD
+- Every §5/§8 measurement named `8c98d7c` was taken at that SHA and remains valid there;
+  `d011c4c` added one lane prefix and did not change `CODE_ROOTS`, the unclassified rule, or
+  the guard-bundling rule, so the `ci/` result stands at HEAD as well
+- The ledger's claims are unaffected in substance; the hashes are what need correcting, and
+  this entry is that correction rather than an edit to the earlier text
+
+### Recurrence control
+
+Verification of `main` must cite a SHA, and any commit landing after a verification must
+carry its own line or the verification does not transfer. `d011c4c` demonstrates the failure:
+a fresh-clone PASS at `d78648c` was read, one minute later, as describing `main`. The guard
+cannot catch this — it examines a staged set, not the relationship between a reviewed SHA and
+the current head. The control is that a release note names the commit it validated, and a
+later commit that does not name itself invalidates the note.
