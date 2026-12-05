@@ -1,7 +1,9 @@
 # Narrated rehearsal — operator setup
 
-Tested SHA: `96693eceaf90d248ca11e53c699b0fbe7ecabceb`
-(branch `feat/scripted-narration`). Verified in a clean clone: 132/132 tests,
+Tested SHA: the branch tip at the time of writing. Run `git rev-parse HEAD` and
+compare it to the test count below rather than trusting a pinned SHA — a pin
+rots the moment the branch moves, and a clean clone will not check it out.
+(branch `feat/scripted-narration`). Verified in a clean clone: 139/139 tests,
 typecheck clean.
 
 ## On the laptop

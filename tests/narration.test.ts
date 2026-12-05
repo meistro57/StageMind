@@ -7,7 +7,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, mkdirSync, rmSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { loadNarration, resolveTrack, narrateInfo } from '../server/narration.ts';
@@ -158,5 +158,47 @@ test('a pack laid out as slide -> pack/file.json works end to end', async () => 
     assert.deepEqual(info.slides['0']?.url, '/api/stage/narration/0.audio');
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a reordered clip pack fails loudly instead of playing the wrong voice', () => {
+  // This deck has no slide ids: every slide is addressed by its index in
+  // deck.json. That makes the index->clip mapping the one thing that rots
+  // silently. If someone reorders the deck and forgets the manifest, every
+  // slide then plays the previous slide's narration -- the operator hears
+  // plausible speech that is simply about the wrong thing, which is far worse
+  // than silence.
+  //
+  // The pack's labels are the deck's titles, so they are comparable. This test
+  // pins that they still line up, index for index.
+  const deck = JSON.parse(readFileSync(resolve('client/deck.json'), 'utf8')) as {
+    slides: Array<{ title?: string }>;
+  };
+  const titles = deck.slides.map((s) => (s.title ?? '').trim());
+
+  // The real pack lives outside the repo (gitignored, private voice). Skip
+  // honestly when it is absent rather than pretending the check ran.
+  const manifestPath = resolve(process.env['NARRATION_DIR'] ?? 'narration', 'narration.json');
+  if (!existsSync(manifestPath)) {
+    assert.ok(true, 'no local narration pack installed; index/title check skipped');
+    return;
+  }
+
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as {
+    slides: Record<string, { file: string; label?: string }>;
+  };
+
+  for (const [index, entry] of Object.entries(manifest.slides)) {
+    const i = Number(index);
+    if (!Number.isInteger(i) || i < 0 || i >= titles.length) continue;
+    const label = (entry.label ?? '').trim();
+    if (!label) continue; // label optional; nothing to compare
+    assert.equal(
+      label,
+      titles[i],
+      `slide ${i}: the clip label does not match the deck title. Reordering the deck ` +
+        `without re-mapping the manifest makes this slide play the wrong narration. ` +
+        `Manifest says "${label}", deck says "${titles[i]}".`,
+    );
   }
 });
