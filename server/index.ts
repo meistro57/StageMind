@@ -1,10 +1,28 @@
 import { createServer } from 'node:http';
-import { settingsFromEnv } from './config.ts';
+import { fileURLToPath } from 'node:url';
+import { resolve } from 'node:path';
+import { settingsFromEnv, stageProblems } from './config.ts';
 import { createGateway } from './openai.ts';
 import { createHandler, createReaper } from './http.ts';
+import { createBus } from './events.ts';
+import { createStage, handleStageRoute, loadDeck } from './stage-http.ts';
 
 const settings = settingsFromEnv();
+
+// Refuse to start with a stage configuration that would expose director
+// controls to the room. This is a startup error, not a warning: a stage that
+// runs with remote control open is worse than a stage that does not run.
+const problems = stageProblems(settings);
+if (problems.length > 0) {
+  console.error('Refusing to start:\n  ' + problems.join('\n  '));
+  process.exit(1);
+}
+
 const gateway = createGateway(settings);
+const bus = createBus();
+const deckPath = settings.deckPath ?? resolve(fileURLToPath(new URL('../', import.meta.url)), 'client/deck.json');
+const deck = await loadDeck(deckPath);
+const stage = createStage({ settings, bus, deck });
 
 const reaper = settings.sessionReaper
   ? createReaper({
@@ -38,21 +56,30 @@ const server = createServer(
     },
     hangupSession: (id) => gateway.hangup(id),
     reaper,
+    stage: (req, res) => handleStageRoute(req, res, { stage, bus, settings }),
   }),
 );
 
-server.listen(settings.port, '127.0.0.1', () => {
+server.listen(settings.port, settings.host, () => {
   console.log(
     [
       '',
       `StageMind voice bench -> ${settings.origin}`,
-      `Loopback only · ${settings.maxSessionSeconds}s server-enforced session limit` +
+      `Audience stage      -> http://${settings.host}:${settings.port}/stage`,
+      `Director console   -> http://${settings.host}:${settings.port}/director` +
+        (settings.host === '127.0.0.1' || settings.host === 'localhost'
+          ? '  (loopback: no token needed)'
+          : settings.directorToken
+            ? '  (remote: bearer token required)'
+            : '  (REMOTE WITH NO TOKEN — refusing)'),
+      `Bound to ${settings.host} · deck ${deck.slides.length} slides from ${deckPath}`,
+      `${settings.maxSessionSeconds}s server-enforced session limit` +
         (settings.sessionReaper ? '' : ' (REAPER DISABLED)') +
         ` · idle timeout ${settings.idleTimeoutSeconds === undefined ? 'off' : `${settings.idleTimeoutSeconds}s`}` +
         ` · model ${settings.liveModel}`,
       settings.apiKey
         ? 'Server API key configured.'
-        : 'Set OPENAI_API_KEY in .env and restart to connect. The UI will still load.',
+        : 'Set OPENAI_API_KEY in .env and restart to connect. The voice panel will load; the stage works without a key.',
       '',
     ].join('\n'),
   );
@@ -76,6 +103,10 @@ async function shutdown(signal: string) {
   });
   server.closeIdleConnections();
   setTimeout(() => server.closeAllConnections(), 1000).unref();
+
+  // Close the audience and director streams: an open SSE connection is not an
+  // idle connection, so the server would otherwise wait for it forever.
+  bus.closeAll();
 
   // Drain live sessions BEFORE exiting. A restart is exactly when an open
   // session is most likely to be orphaned and left billing; the in-memory

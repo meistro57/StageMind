@@ -1,0 +1,220 @@
+// StageMind Phase 2 -- presentation state.
+//
+// One source of truth, held by the server. The audience display and the director
+// console are both pure renderers of this state; neither can change it except by
+// sending a command the server validates and applies. That is what makes the
+// stage deterministic: the transition table below is the whole set of legal
+// moves, and every move is a pure function of (state, command) -> state.
+//
+// Nothing here touches the network, the deck, or the voice model. It is pure
+// state so it can be tested offline, completely, without a key or a browser.
+
+export type Mode = 'slides' | 'blank' | 'blackout';
+
+/** Everything the audience screen is allowed to know. Never includes notes. */
+export interface StageState {
+  /** Monotonic revision. Increments on every accepted command; clients ignore stale renders. */
+  revision: number;
+  /** Index into the deck. 0-based, always in range. */
+  slide: number;
+  /** How many slides exist. 1 minimum -- a deck is never empty. */
+  total: number;
+  mode: Mode;
+  /** Voice/mic output is cut. Audio stops; the picture is unaffected. */
+  muted: boolean;
+  /** Emergency stop latched. Outranks every other flag until explicitly cleared. */
+  stopped: boolean;
+  /** Title of the current slide, as shown on stage. No speaker notes, ever. */
+  title: string;
+  /**
+   * Audience-facing body text for the current slide. Deliberately separate from
+   * notes, so a reader of the audience state cannot reach speaker notes by any
+   * field name.
+   */
+  body: string;
+}
+
+export interface Slide {
+  title: string;
+  body: string;
+  /** Director-only. Never leaves the server unless a director asks for it. */
+  notes?: string;
+}
+
+export interface Deck {
+  slides: Slide[];
+}
+
+export type Command =
+  | { type: 'next' }
+  | { type: 'previous' }
+  | { type: 'goto'; slide: number }
+  | { type: 'mode'; mode: Mode }
+  | { type: 'mute'; muted: boolean }
+  | { type: 'toggle-mute' }
+  | { type: 'emergency-stop' }
+  | { type: 'clear-emergency' };
+
+export interface TransitionResult {
+  /** The new state. Equal to the input state when the command was refused. */
+  state: StageState;
+  /** True when the state actually changed. */
+  changed: boolean;
+  /** Why it was refused, when it was. Empty when applied. */
+  refused?: string;
+}
+
+export const MODES: readonly Mode[] = ['slides', 'blank', 'blackout'];
+
+export function initialStage(deck: Deck): StageState {
+  if (!Array.isArray(deck.slides) || deck.slides.length === 0)
+    throw new Error('A deck needs at least one slide.');
+  const first = deck.slides[0];
+  return {
+    revision: 0,
+    slide: 0,
+    total: deck.slides.length,
+    mode: 'slides',
+    muted: false,
+    stopped: false,
+    title: typeof first.title === 'string' ? first.title : '',
+    body: typeof first.body === 'string' ? first.body : '',
+  };
+}
+
+/** Audience-safe projection: no notes field exists on this type, by design. */
+export function audienceView(state: StageState): {
+  revision: number;
+  slide: number;
+  total: number;
+  mode: Mode;
+  muted: boolean;
+  stopped: boolean;
+  title: string;
+  body: string;
+} {
+  return {
+    revision: state.revision,
+    slide: state.slide,
+    total: state.total,
+    mode: state.mode,
+    muted: state.muted,
+    stopped: state.stopped,
+    title: state.title,
+    body: state.body,
+  };
+}
+
+function materialise(base: StageState, deck: Deck, slideIndex: number): StageState {
+  const slide = deck.slides[slideIndex];
+  return { ...base, slide: slideIndex, title: slide.title ?? '', body: slide.body ?? '' };
+}
+
+function same(a: StageState, b: StageState): boolean {
+  return (
+    a.slide === b.slide &&
+    a.mode === b.mode &&
+    a.muted === b.muted &&
+    a.stopped === b.stopped &&
+    a.title === b.title &&
+    a.body === b.body &&
+    a.total === b.total
+  );
+}
+
+/**
+ * The transition table. Pure: same inputs, same output, no I/O, no clock.
+ *
+ * Rules, in the order they are applied:
+ *  1. Emergency stop outranks everything. While latched, slide/mode/mute moves
+ *     are refused with a reason -- refusing loudly beats silently ignoring.
+ *  2. Only 'clear-emergency' unlatches it.
+ *  3. Slide bounds are clamped, not wrapped: a refused move returns unchanged.
+ *  4. next/previous are no-ops at the ends rather than wrapping round, because a
+ *     wrap during a talk is a surprise the presenter did not ask for.
+ */
+export function transition(state: StageState, deck: Deck, command: Command): TransitionResult {
+  if (state.stopped && command.type !== 'clear-emergency') {
+    return { state, changed: false, refused: 'emergency stop is latched' };
+  }
+
+  switch (command.type) {
+    case 'next': {
+      if (state.slide >= state.total - 1) return { state, changed: false, refused: 'already on the last slide' };
+      const next = materialise({ ...state, revision: state.revision + 1 }, deck, state.slide + 1);
+      return { state: next, changed: !same(state, next) };
+    }
+    case 'previous': {
+      if (state.slide <= 0) return { state, changed: false, refused: 'already on the first slide' };
+      const next = materialise({ ...state, revision: state.revision + 1 }, deck, state.slide - 1);
+      return { state: next, changed: !same(state, next) };
+    }
+    case 'goto': {
+      if (!Number.isInteger(command.slide) || command.slide < 0 || command.slide >= state.total)
+        return { state, changed: false, refused: 'slide out of range' };
+      if (command.slide === state.slide) return { state, changed: false };
+      const next = materialise({ ...state, revision: state.revision + 1 }, deck, command.slide);
+      return { state: next, changed: !same(state, next) };
+    }
+    case 'mode': {
+      if (!MODES.includes(command.mode)) return { state, changed: false, refused: 'unknown mode' };
+      if (command.mode === state.mode) return { state, changed: false };
+      return { state: { ...state, mode: command.mode, revision: state.revision + 1 }, changed: true };
+    }
+    case 'mute': {
+      if (command.muted === state.muted) return { state, changed: false };
+      return { state: { ...state, muted: command.muted, revision: state.revision + 1 }, changed: true };
+    }
+    case 'toggle-mute': {
+      return { state: { ...state, muted: !state.muted, revision: state.revision + 1 }, changed: true };
+    }
+    case 'emergency-stop': {
+      if (state.stopped) return { state, changed: false };
+      // Stopping forces blackout and mute in one atomic move: a presenter who
+      // hits it wants the room quiet and blank, not quiet over their slide.
+      return {
+        state: { ...state, stopped: true, mode: 'blackout', muted: true, revision: state.revision + 1 },
+        changed: true,
+      };
+    }
+    case 'clear-emergency': {
+      if (!state.stopped) return { state, changed: false };
+      // Clearing returns to a known-good state rather than restoring the
+      // pre-stop picture: "we do not know where we were" is worse than a
+      // predictable 'slides' at the same index.
+      return { state: { ...state, stopped: false, mode: 'slides', muted: false, revision: state.revision + 1 }, changed: true };
+    }
+    default: {
+      const exhaustive: never = command;
+      return { state, changed: false, refused: `unknown command ${(exhaustive as Command).type}` };
+    }
+  }
+}
+
+/** Parse an untrusted command payload. Returns null when it is not a command. */
+export function parseCommand(payload: unknown): Command | null {
+  if (typeof payload !== 'object' || payload === null) return null;
+  const raw = payload as Record<string, unknown>;
+  switch (raw.type) {
+    case 'next':
+      return { type: 'next' };
+    case 'previous':
+      return { type: 'previous' };
+    case 'goto':
+      return Number.isInteger(raw.slide) ? { type: 'goto', slide: raw.slide as number } : null;
+    case 'mode':
+      return typeof raw.mode === 'string' && MODES.includes(raw.mode as Mode)
+        ? { type: 'mode', mode: raw.mode as Mode }
+        : null;
+    case 'mute':
+      return typeof raw.muted === 'boolean' ? { type: 'mute', muted: raw.muted } : null;
+    case 'toggle-mute':
+      return { type: 'toggle-mute' };
+    case 'emergency-stop':
+      return { type: 'emergency-stop' };
+    case 'clear-emergency':
+      return { type: 'clear-emergency' };
+    default:
+      return null;
+  }
+}

@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>StageMind — director</title>
+    <link rel="icon" href="/logo.png" type="image/png" />
+    <style>
+      :root { color-scheme: dark; --ink:#f4f4f6; --dim:#9aa0ab; --bg:#0e1016; --panel:#171a22; --line:#2a2f3a; --accent:#5b8cff; --danger:#e5484d; --ok:#2f9e44; }
+      * { box-sizing: border-box; }
+      body { margin:0; background:var(--bg); color:var(--ink); font:14px/1.45 ui-sans-serif, system-ui, sans-serif; min-height:100vh; }
+      header { display:flex; align-items:center; gap:.75rem; padding:.75rem 1rem; border-bottom:1px solid var(--line); }
+      header h1 { font-size:.95rem; margin:0; font-weight:600; letter-spacing:.02em; }
+      #link { margin-left:auto; font-size:.75rem; text-transform:uppercase; letter-spacing:.12em; color:var(--dim); }
+      #link[data-live="true"] { color:var(--ok); }
+      main { display:grid; grid-template-columns: 1fr 22rem; gap:1rem; padding:1rem; align-items:start; }
+      .panel { background:var(--panel); border:1px solid var(--line); border-radius:.5rem; padding:.9rem; }
+      .row { display:flex; gap:.5rem; flex-wrap:wrap; align-items:center; }
+      button { font:inherit; padding:.45rem .9rem; border-radius:.4rem; border:1px solid var(--line); background:#1e222c; color:var(--ink); cursor:pointer; }
+      button:hover:not(:disabled) { border-color:var(--accent); }
+      button:disabled { opacity:.4; cursor:not-allowed; }
+      button.primary { background:var(--accent); border-color:var(--accent); color:#08101f; font-weight:600; }
+      button.danger { background:transparent; border-color:var(--danger); color:#ff9a9d; }
+      button.danger[data-armed="true"] { background:var(--danger); border-color:var(--danger); color:#fff; font-weight:700; }
+      button[aria-pressed="true"] { border-color:var(--accent); background:#22305a; }
+      h2 { font-size:.72rem; text-transform:uppercase; letter-spacing:.14em; color:var(--dim); margin:0 0 .6rem; font-weight:600; }
+      .stack > * + * { margin-top:1rem; }
+      #preview { font-size:1.6rem; font-weight:600; line-height:1.2; margin:.2rem 0 .4rem; }
+      #preview-body { color:#c6cbd6; white-space:pre-line; }
+      #notes { color:#ffd8a8; white-space:pre-line; font-size:.92rem; }
+      #notes:empty::before { content:'No notes for this slide.'; color:var(--dim); font-style:italic; }
+      kbd { font:inherit; font-size:.78rem; padding:.1rem .35rem; border:1px solid var(--line); border-radius:.25rem; background:#0b0d12; }
+      #status { font-size:.8rem; color:var(--dim); min-height:1.2em; }
+      #status[data-error="true"] { color:#ff9a9d; }
+      #stopped-banner { display:none; background:var(--danger); color:#fff; padding:.5rem .9rem; border-radius:.4rem; font-weight:600; }
+      body[data-stopped="true"] #stopped-banner { display:block; }
+    </style>
+  </head>
+  <body data-stopped="false">
+    <header>
+      <h1>StageMind · director</h1>
+      <span id="link" data-live="false">connecting</span>
+    </header>
+    <main>
+      <div class="stack">
+        <div class="panel">
+          <div id="stopped-banner">EMERGENCY STOP ENGAGED — the room sees blackout and hears nothing.</div>
+          <h2>Now showing</h2>
+          <div id="preview"></div>
+          <div id="preview-body"></div>
+        </div>
+
+        <div class="panel">
+          <h2>Slide</h2>
+          <div class="row">
+            <button id="prev" type="button">◀ Previous</button>
+            <button id="next" type="button">Next ▶</button>
+            <span id="counter" style="color:var(--dim)"></span>
+          </div>
+        </div>
+
+        <div class="panel">
+          <h2>Mode</h2>
+          <div class="row" role="group" aria-label="Stage mode">
+            <button id="mode-slides" type="button" aria-pressed="true">Slides</button>
+            <button id="mode-blank" type="button" aria-pressed="false">Blank</button>
+            <button id="mode-blackout" type="button" aria-pressed="false">Blackout</button>
+          </div>
+          <div class="row" style="margin-top:.6rem">
+            <button id="mute" type="button" aria-pressed="false">Mute voice</button>
+          </div>
+        </div>
+
+        <div class="panel">
+          <h2>Stop</h2>
+          <div class="row">
+            <button id="stop" class="danger" data-armed="false" type="button">Emergency stop</button>
+            <button id="clear" type="button" disabled>Clear stop</button>
+          </div>
+          <p style="color:var(--dim);font-size:.8rem;margin:.6rem 0 0">
+            One click latches. Nothing moves until a human clears it, and clearing returns to a visible slide — not to where you were.
+          </p>
+        </div>
+
+        <div class="panel" style="color:var(--dim);font-size:.8rem">
+          <h2>Keys</h2>
+          <kbd>→</kbd> next · <kbd>←</kbd> previous · <kbd>B</kbd> blank · <kbd>K</kbd> blackout · <kbd>M</kbd> mute · <kbd>S</kbd> stop
+        </div>
+      </div>
+
+      <aside class="stack">
+        <div class="panel">
+          <h2>Speaker notes</h2>
+          <div id="notes" aria-live="polite"></div>
+        </div>
+        <div class="panel">
+          <h2>Director status</h2>
+          <div id="status"></div>
+        </div>
+      </aside>
+    </main>
+    <script type="module" src="/director.js"></script>
+  </body>
+</html>

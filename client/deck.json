@@ -1,0 +1,44 @@
+{
+  "slides": [
+    {
+      "title": "StageMind",
+      "body": "A voice-driven presentation stage.\nYou talk. The room follows.",
+      "notes": "Open by standing still for two full seconds. Let them look at it. Do NOT say the tagline yet."
+    },
+    {
+      "title": "The problem with slides",
+      "body": "The presenter is the only person in the room\nwho cannot see the screen.",
+      "notes": "This is the whole thesis. If they laugh, wait for it to die down before continuing."
+    },
+    {
+      "title": "What if the deck could hear you?",
+      "body": "\"Next.\"\n\"Go back.\"\n\"What's on screen right now?\"",
+      "notes": "Say these as if you are talking to a colleague, not demoing. The casualness is the point."
+    },
+    {
+      "title": "Two views, one truth",
+      "body": "The audience sees the stage.\nThe director sees the controls.\nThe server holds the only copy of what is real.",
+      "notes": "Point at the audience display, then at the console. The gap between them is the engineering."
+    },
+    {
+      "title": "Nothing is unrehearsable",
+      "body": "Every transition is a pure function.\nEvery refusal has a reason.\nYou can rehearse the show without a single API call.",
+      "notes": "This is the part the technical crowd will remember. Slow down here."
+    },
+    {
+      "title": "The stop button wins",
+      "body": "Blackout, mute, and latch -- one command.\nNothing moves until a human clears it.",
+      "notes": "Hit it live. Let the room go dark. Then clear it. Do not explain before the demo."
+    },
+    {
+      "title": "What we did not verify",
+      "body": "No live voice session has ever been opened.\nThe panel is available for backup, not for saving it.",
+      "notes": "If asked: say plainly that the voice tier is unproven and the fallback is a human holding a clicker."
+    },
+    {
+      "title": "Thank you",
+      "body": "Questions, until the Q&A slide.\nAfter that, the room is yours.",
+      "notes": "Kill the voice here. Mute is not enough -- actually disconnect."
+    }
+  ]
+}

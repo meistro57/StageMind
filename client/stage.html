@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>StageMind</title>
+    <link rel="icon" href="/logo.png" type="image/png" />
+    <style>
+      :root { color-scheme: dark; --ink: #f4f4f6; --dim: #9aa0ab; --bg: #0b0d12; }
+      * { box-sizing: border-box; }
+      html, body { height: 100%; margin: 0; }
+      body {
+        background: var(--bg); color: var(--ink);
+        font: 500 clamp(16px, 1.6vw, 30px)/1.35 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+        overflow: hidden;
+      }
+      /* The stage fills the screen. No chrome, no cursor, no scrollbars: this is
+         a display, not an application. */
+      #stage { height: 100%; display: flex; flex-direction: column; justify-content: center; padding: 6vw 8vw; }
+      #slide-no { font-size: .5em; letter-spacing: .18em; color: var(--dim); text-transform: uppercase; margin-bottom: 1.2em; }
+      #title { font-size: clamp(28px, 4.6vw, 84px); line-height: 1.08; margin: 0 0 .7em; letter-spacing: -.02em; font-weight: 650; }
+      #body { font-size: clamp(16px, 2.1vw, 38px); line-height: 1.42; color: #d3d7df; white-space: pre-line; max-width: 32ch; }
+      /* Modes. Blackout and blank differ on purpose: blackout is silence and
+         dark, blank is dark-but-alive so the operator can see it responded. */
+      body[data-mode="blackout"] #stage { display: none; }
+      body[data-mode="blackout"] { background: #000; }
+      body[data-mode="blank"] #stage { opacity: 0; }
+      /* A muted stage says so, but only in the corner, where the audience will
+         not read it as content. */
+      #badge {
+        position: fixed; right: 1.2vw; bottom: 1.2vh; font-size: 12px; letter-spacing: .14em;
+        text-transform: uppercase; color: #ffb4a2; opacity: 0; transition: opacity .25s;
+      }
+      body[data-muted="true"] #badge, body[data-stopped="true"] #badge { opacity: .85; }
+      /* Connection loss is visible: a frozen slide that looks live is worse than
+         an honest warning. */
+      #offline {
+        position: fixed; inset: 0; display: none; place-items: center; background: #0b0d12f2;
+        text-align: center; padding: 2rem; font-size: 1.1rem; color: #ffd8a8;
+      }
+      body[data-link="lost"] #offline { display: grid; }
+      @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+    </style>
+  </head>
+  <body data-mode="slides" data-muted="false" data-stopped="false" data-link="live">
+    <main id="stage" aria-live="polite">
+      <div id="slide-no">1 / 1</div>
+      <h1 id="title"></h1>
+      <p id="body"></p>
+    </main>
+    <div id="badge">Muted</div>
+    <div id="offline">Waiting for the stage…</div>
+    <script type="module" src="/stage.js"></script>
+  </body>
+</html>

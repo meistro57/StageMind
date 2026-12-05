@@ -117,6 +117,12 @@ export interface HttpDeps {
   hangupSession: (id: string) => Promise<void>;
   /** Optional: when present, every created session gets a server-side deadline. */
   reaper?: Reaper;
+  /**
+   * Phase 2. When present, the stage routes are served before the Phase 1
+   * 404. Phase 1 routes are unchanged and still take precedence, so adding a
+   * stage cannot alter voice-bench behaviour.
+   */
+  stage?: (req: IncomingMessage, res: ServerResponse) => Promise<{ handled: boolean }>;
 }
 
 function json(res: ServerResponse, status: number, body: unknown) {
@@ -152,7 +158,7 @@ async function readBody(req: IncomingMessage, limit: number): Promise<string> {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-export function createHandler({ settings, createSession, hangupSession, reaper }: HttpDeps) {
+export function createHandler({ settings, createSession, hangupSession, reaper, stage }: HttpDeps) {
   return async function handle(req: IncomingMessage, res: ServerResponse) {
     const url = new URL(req.url ?? '/', settings.origin);
 
@@ -277,6 +283,13 @@ export function createHandler({ settings, createSession, hangupSession, reaper }
       reaper?.disarm(id);
       json(res, 200, { closed: true });
       return;
+    }
+
+    if (stage) {
+      // Phase 2 routes are consulted only after Phase 1 has declined them, so
+      // the voice bench's behaviour cannot change by adding a stage.
+      const result = await stage(req, res);
+      if (result.handled) return;
     }
 
     json(res, 404, { error: 'Not found.' });

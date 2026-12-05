@@ -8,10 +8,12 @@ A local browser voice test bench for **OpenAI GPT-Live** (`gpt-live-1.1`), built
 as the foundation for a StageMind presentation agent: a voice assistant that can
 answer questions about the deck you are presenting.
 
-**Status: Phase 1 bootstrap.** The bench connects, talks, and disconnects
-cleanly. API usage is gated on your own key — nothing in this repo has ever
-opened a billable session. Phase 2 (the deck tool) is designed and unit-tested,
-but not wired into a live session.
+**Status: Phase 1 complete; Phase 2 stage built (offline).** The voice bench
+connects, talks, and disconnects cleanly. API usage is gated on your own key —
+nothing in this repo has ever opened a billable session. Phase 2 adds the
+audience stage, the director console, and a deterministic presentation state
+machine. The state machine and every stage route are tested offline; the voice
+tier is still unverified against a live account.
 
 ---
 
@@ -127,13 +129,91 @@ hang-up.
 | `server/protocol.ts` | session config (client/responses delegation), event names, bounded commentary appends |
 | `server/openai.ts` | `POST /live/sessions`, hang-up, response validation |
 | `server/http.ts` | routing, Origin/Host checks, SDP validation, key redaction, the session reaper (413/400 split) |
-| `server/tools.ts` | **Phase 2 design**: the single allowlisted `read_deck_state` tool |
-| `client/index.html`, `client/app.js` | UI, WebRTC, mic permission, transcript log |
+| `server/tools.ts` | The single allowlisted `read_deck_state` tool (Phase 1 design, unchanged) |
+| `client/index.html`, `client/app.js` | Voice bench UI, WebRTC, mic permission, transcript log |
+| `server/stage.ts` | **Phase 2**: presentation state machine. Pure, no I/O |
+| `server/events.ts` | SSE fan-out; the one place that decides notes are director-only |
+| `server/auth.ts` | Director authorisation (loopback trusted, remote needs a token) |
+| `server/stage-http.ts` | Phase 2 routes and deck loading |
+| `client/stage.html`, `client/stage.js` | Fullscreen audience display |
+| `client/director.html`, `client/director.js` | Private director console |
+| `client/deck.json` | The deck (titles, bodies, speaker notes) |
 | `tests/*.test.ts` | offline tests |
 
 ---
 
-## Phase 2 — designed, not wired
+## Phase 2 — the stage is built
+
+Two views, one truth. The **audience display** (`/stage`) is a public fullscreen
+renderer with no controls. The **director console** (`/director`) is the only
+client that sends commands, and it shows speaker notes. Both render the same
+server-held state, pushed over one SSE stream (`/api/stage/events`).
+
+### The state machine is the design
+
+`server/stage.ts` holds `transition(state, deck, command)`, a pure function.
+Every rule the stage claims is in that function and asserted in
+`tests/stage.test.ts`:
+
+| Rule | Behaviour |
+| --- | --- |
+| Slide bounds | `next` on the last slide and `previous` on the first are **refused with a reason**, not wrapped |
+| Refusals | Return the *identical* state object and do **not** bump the revision |
+| Emergency stop | Atomic: sets `stopped`, `blackout`, and `muted` in **one** revision |
+| While stopped | Every other command is refused with `emergency stop is latched` |
+| Clearing | Returns to a visible `slides` mode at the same index — a predictable state, not a restored one |
+| Notes | `audienceView()` has no notes field; the SSE bus drops note events for non-directors |
+| Determinism | Replaying a command script yields byte-identical state traces |
+
+One command produces one revision. That is what makes the stage rehearsable and
+testable without a browser, a key, or a network.
+
+### Security posture
+
+- **Loopback only by default.** `HOST` defaults to `127.0.0.1`.
+- **Remote director control requires a token.** Set `HOST` to anything else and
+the server demands `DIRECTOR_TOKEN` (≥16 chars, constant-time compared) and
+**refuses to start** without it. An unset token degrades to refusal, never to
+open access.
+- **No public tunnel, no static directory.** The stage serves exactly the files
+listed in `server/stage-http.ts`.
+- **Speaker notes never reach the audience view or the audience stream** —
+enforced in the bus, not by convention, and asserted over a real socket.
+
+### Known limits, stated plainly
+
+- **The director token is a bearer token over plain HTTP.** Safe on loopback or
+a trusted LAN; it is not TLS. Do not put this on the open internet.
+- **No reconnect state persistence.** A restarted server begins at slide 0. The
+browser re-syncs on focus, but the *position* is not durable.
+- **No presenter view on a second device yet.** Both views work in two tabs or
+two machines on the LAN, but there is no pairing UI.
+- **Voice and stage do not share a session.** The Phase 1 bench and the Phase 2
+stage run in the same process but the voice model cannot drive the stage.
+Wiring `read_deck_state` to the real stage is the next step.
+
+### Launch commands (Pop!_OS)
+
+```sh
+cd ~/StageMind
+npm install                      # once
+
+# Stage only (no key needed, nothing billable)
+npm run stage                    # → http://127.0.0.1:3000/stage
+
+# Stage on the LAN with a required director token
+DIRECTOR_TOKEN=$(openssl rand -hex 24) npm run stage:lan
+
+# Voice bench + stage together (needs a key; this is the billable one)
+npm run dev
+
+# Rehearse with no provider contact at all
+npm test
+```
+
+Open `/stage` on the projector and `/director` on the laptop driving it.
+
+### The deck tool (Phase 1 design, still the plan)
 
 `server/tools.ts` defines exactly one tool, `read_deck_state`, and the design
 deliberately excludes everything else:
@@ -146,16 +226,12 @@ deliberately excludes everything else:
   the voice session.
 - **Speaker notes withheld** unless explicitly requested.
 
-Still to do before it is switched on:
+Still to do before the voice model can drive the stage:
 
-1. Front the deck state from the presentation process (not a mock bridge).
-2. Decide whether it uses client delegation (our code runs the tool) or
-   Responses delegation (OpenAI runs it) — client delegation gives us the
-   allowlist enforcement point, so that is the current choice.
-3. Session continuity: persist `transcript` + deck position across reconnects
-   so a dropped session does not lose context.
-4. **Still out of scope by design:** agent dispatch, exposing private memory to
-   an audience, and any public tunnel. The server refuses non-loopback hosts.
+1. Front `read_deck_state` from the real stage state (not a mock bridge).
+2. Session continuity: persist position across reconnects.
+3. **Still out of scope by design:** agent dispatch, exposing private memory to
+   an audience, and any public tunnel.
 
 ---
 

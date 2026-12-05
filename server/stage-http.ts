@@ -1,0 +1,230 @@
+// Phase 2 HTTP routes, kept separate from the Phase 1 voice routes so neither
+// has to know about the other. Phase 1 behaviour is untouched: these are added
+// routes on the same server, not a second server.
+
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { resolve } from 'node:path';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { Settings } from './config.ts';
+import { audienceView, initialStage, parseCommand, transition, type Deck, type StageState } from './stage.ts';
+import { authorizeDirector, isLoopback } from './auth.ts';
+import type { Bus } from './events.ts';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+
+export interface StageDeps {
+  settings: Settings;
+  bus: Bus;
+  deck: Deck;
+  /** Overridable so tests can drive the clock-free path without a socket. */
+  ready?: () => boolean;
+}
+
+export interface Stage {
+  state(): StageState;
+  apply(command: unknown, opts: { privileged: boolean }): { ok: boolean; status: number; body: unknown };
+  /** Notes for a slide. Director-only; the caller must have checked auth. */
+  notes(slide: number): { title: string; notes: string } | null;
+}
+
+export function createStage({ settings, bus, deck }: StageDeps): Stage {
+  let current = initialStage(deck);
+
+  const broadcastState = () =>
+    bus.publish({ type: 'state', revision: current.revision, payload: audienceView(current) });
+
+  const stage: Stage = {
+    state: () => current,
+    apply(raw, { privileged }) {
+      const command = parseCommand(raw);
+      if (!command) return { ok: false, status: 400, body: { error: 'Not a stage command.' } };
+      const result = transition(current, deck, command);
+      if (!result.changed) {
+        // A refusal is reported with the state that was kept, so a client can
+        // re-sync instead of guessing why nothing happened.
+        return {
+          ok: false,
+          status: result.refused ? 409 : 200,
+          body: { changed: false, refused: result.refused, state: audienceView(result.state) },
+        };
+      }
+      current = result.state;
+      broadcastState();
+      return { ok: true, status: 200, body: { changed: true, state: audienceView(current) } };
+    },
+    notes(slide) {
+      if (!Number.isInteger(slide) || slide < 0 || slide >= deck.slides.length) return null;
+      const s = deck.slides[slide]!;
+      return { title: s.title ?? '', notes: typeof s.notes === 'string' ? s.notes : '' };
+    },
+  };
+  return stage;
+}
+
+/** Load a deck from disk. Validates the shape rather than trusting the file. */
+export async function loadDeck(path: string): Promise<Deck> {
+  const raw = await readFile(path, 'utf8');
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error(`Deck at ${path} is not valid JSON.`);
+  }
+  const slides = (parsed as { slides?: unknown })?.slides;
+  if (!Array.isArray(slides) || slides.length === 0) throw new Error(`Deck at ${path} needs a non-empty "slides" array.`);
+  slides.forEach((slide, index) => {
+    if (typeof slide !== 'object' || slide === null) throw new Error(`Slide ${index} is not an object.`);
+    const s = slide as { title?: unknown; body?: unknown; notes?: unknown };
+    if (typeof s.title !== 'string') throw new Error(`Slide ${index} needs a string title.`);
+    if (typeof s.body !== 'string') throw new Error(`Slide ${index} needs a string body.`);
+    if (s.notes !== undefined && typeof s.notes !== 'string') throw new Error(`Slide ${index} notes must be a string.`);
+  });
+  // Strip anything the schema does not name, so an unexpected key cannot ride
+  // along into a response later.
+  return {
+    slides: slides.map((slide) => {
+      const s = slide as { title: string; body: string; notes?: string };
+      return { title: s.title, body: s.body, ...(s.notes === undefined ? {} : { notes: s.notes }) };
+    }),
+  };
+}
+
+export interface StageRouteResult {
+  handled: boolean;
+}
+
+function json(res: ServerResponse, status: number, body: unknown) {
+  const payload = JSON.stringify(body);
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+    'content-length': Buffer.byteLength(payload),
+  });
+  res.end(payload);
+}
+
+async function readJson(req: IncomingMessage, limit: number): Promise<unknown> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += (chunk as Buffer).length;
+    if (size > limit) throw new Error('too_large');
+    chunks.push(chunk as Buffer);
+  }
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+}
+
+const DIRECTORS = ['/director', '/director.html'];
+const AUDIENCE = ['/stage', '/stage.html'];
+
+/**
+ * Serve the Phase 2 routes. Returns { handled: false } for anything it does not
+ * own, so the Phase 1 handler keeps its existing routing untouched.
+ */
+export async function handleStageRoute(
+  req: IncomingMessage,
+  res: ServerResponse,
+  { stage, bus, settings }: { stage: Stage; bus: Bus; settings: Settings },
+): Promise<StageRouteResult> {
+  const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+  const path = url.pathname;
+  const loopback = isLoopback(req.socket.remoteAddress);
+
+  // --- the command surface: director only -----------------------------------
+  if (path === '/api/stage/command') {
+    if (req.method !== 'POST') {
+      json(res, 405, { error: 'POST only.' });
+      return { handled: true };
+    }
+    if (authorizeDirector({ token: settings.directorToken, loopback, authorization: req.headers.authorization }) !== 'director') {
+      json(res, 401, { error: 'Director authentication required.' });
+      return { handled: true };
+    }
+    let payload: unknown;
+    try {
+      payload = await readJson(req, 4096);
+    } catch (error) {
+      const tooLarge = (error as Error).message === 'too_large';
+      json(res, tooLarge ? 413 : 400, { error: tooLarge ? 'Command exceeds the 4 KiB limit.' : 'A JSON command is required.' });
+      return { handled: true };
+    }
+    const result = stage.apply(payload, { privileged: true });
+    json(res, result.status, result.body);
+    return { handled: true };
+  }
+
+  // --- state reads -----------------------------------------------------------
+  if (path === '/api/stage/state') {
+    if (req.method !== 'GET') {
+      json(res, 405, { error: 'GET only.' });
+      return { handled: true };
+    }
+    json(res, 200, audienceView(stage.state()));
+    return { handled: true };
+  }
+
+  if (path === '/api/stage/notes') {
+    if (req.method !== 'GET') {
+      json(res, 405, { error: 'GET only.' });
+      return { handled: true };
+    }
+    // Notes are director-only: same gate as the command surface.
+    if (authorizeDirector({ token: settings.directorToken, loopback, authorization: req.headers.authorization }) !== 'director') {
+      json(res, 401, { error: 'Director authentication required.' });
+      return { handled: true };
+    }
+    const slideRaw = url.searchParams.get('slide');
+    const slide = slideRaw === null ? stage.state().slide : Number(slideRaw);
+    const found = stage.notes(slide);
+    if (!found) {
+      json(res, 404, { error: 'No such slide.' });
+      return { handled: true };
+    }
+    json(res, 200, { slide, ...found });
+    return { handled: true };
+  }
+
+  // --- the live stream -------------------------------------------------------
+  if (path === '/api/stage/events') {
+    if (req.method !== 'GET') {
+      json(res, 405, { error: 'GET only.' });
+      return { handled: true };
+    }
+    // Anyone may watch the audience stream. Only a director may ask for notes
+    // on the stream, and the bus drops note events for everyone else anyway.
+    const privileged =
+      authorizeDirector({ token: settings.directorToken, loopback, authorization: req.headers.authorization }) === 'director';
+    bus.subscribe(res, { privileged });
+    // Send the current state first so a late joiner renders immediately instead
+    // of showing a blank stage until the next command.
+    const now = stage.state();
+    res.write(`event: state\ndata: ${JSON.stringify({ type: 'state', revision: now.revision, payload: audienceView(now) })}\n\n`);
+    return { handled: true };
+  }
+
+  // --- the two views ---------------------------------------------------------
+  if (req.method === 'GET' && (AUDIENCE.includes(path) || DIRECTORS.includes(path))) {
+    const file = DIRECTORS.includes(path) ? 'director.html' : 'stage.html';
+    const html = await readFile(resolve(root, 'client', file), 'utf8');
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+    res.end(html);
+    return { handled: true };
+  }
+  if (req.method === 'GET' && path === '/stage.js') {
+    const js = await readFile(resolve(root, 'client/stage.js'), 'utf8');
+    res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' });
+    res.end(js);
+    return { handled: true };
+  }
+  if (req.method === 'GET' && path === '/director.js') {
+    const js = await readFile(resolve(root, 'client/director.js'), 'utf8');
+    res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' });
+    res.end(js);
+    return { handled: true };
+  }
+
+  return { handled: false };
+}
+
+export { loadDeck as _loadDeck };

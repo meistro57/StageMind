@@ -1,0 +1,93 @@
+// Server-sent events fan-out for the shared presentation state.
+//
+// The audience screen and the director console are different browsers on the
+// same stage. Both hold a GET /api/stage/events connection and both receive the
+// same ordered stream of state renders. A client never polls and never guesses:
+// if it missed a revision it can see the gap in `revision` and re-sync.
+//
+// Deliberately dumb: no reconnection policy, no backpressure handling, no
+// replay buffer. A dropped audience display is re-synced by the browser's own
+// EventSource retry plus a full-state render on connect. Adding a replay log
+// here would be inventing a requirement nobody has.
+
+import type { ServerResponse } from 'node:http';
+
+export type StageEvent =
+  | { type: 'state'; revision: number; payload: unknown }
+  | { type: 'notes'; revision: number; payload: unknown }
+  | { type: 'commentary'; payload: { text: string } }
+  | { type: 'halted'; payload: { reason: string } };
+
+interface Subscriber {
+  id: number;
+  res: ServerResponse;
+  /** Director connections may receive notes; audience connections never do. */
+  privileged: boolean;
+}
+
+export interface Bus {
+  subscribe(res: ServerResponse, options: { privileged: boolean }): number;
+  unsubscribe(id: number): void;
+  /** Broadcast to everyone. Notes events are dropped for audience subscribers. */
+  publish(event: StageEvent): void;
+  subscribers(): number;
+  closeAll(): void;
+}
+
+function frame(event: StageEvent): string {
+  return `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
+}
+
+export function createBus(): Bus {
+  const subs = new Map<number, Subscriber>();
+  let nextId = 1;
+
+  const bus: Bus = {
+    subscribe(res, { privileged }) {
+      const id = nextId++;
+      res.writeHead(200, {
+        'content-type': 'text/event-stream; charset=utf-8',
+        'cache-control': 'no-store',
+        connection: 'keep-alive',
+        // Ask any reverse proxy not to buffer this stream.
+        'x-accel-buffering': 'no',
+      });
+      // Comment frame opens the stream immediately so a client knows it is live
+      // before the first real event arrives.
+      res.write(': connected\n\n');
+      subs.set(id, { id, res, privileged });
+      res.on('close', () => bus.unsubscribe(id));
+      return id;
+    },
+    unsubscribe(id) {
+      const sub = subs.get(id);
+      if (!sub) return;
+      subs.delete(id);
+      try {
+        sub.res.end();
+      } catch {
+        // Already gone. Nothing to report.
+      }
+    },
+    publish(event) {
+      const data = frame(event);
+      for (const sub of [...subs.values()]) {
+        // Speaker notes are director-only. This is the one place that decides
+        // it, so a new event type cannot leak notes by accident.
+        if (event.type === 'notes' && !sub.privileged) continue;
+        try {
+          sub.res.write(data);
+        } catch {
+          bus.unsubscribe(sub.id);
+        }
+      }
+    },
+    subscribers() {
+      return subs.size;
+    },
+    closeAll() {
+      for (const sub of [...subs.values()]) bus.unsubscribe(sub.id);
+    },
+  };
+  return bus;
+}

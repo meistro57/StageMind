@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { settingsFromEnv } from '../server/config.ts';
+import { settingsFromEnv, stageProblems } from '../server/config.ts';
 import { createHandler, createReaper } from '../server/http.ts';
 import { sessionConfiguration, commentaryAppends, EVENTS } from '../server/protocol.ts';
 
@@ -52,7 +52,24 @@ test('config parses defaults and rejects a non-loopback HOST', () => {
   assert.equal(settings.voice, 'halo');
   assert.equal(settingsFromEnv({ ...baseEnv, OPENAI_LIVE_VOICE: 'cedar' }).voice, 'cedar');
   assert.throws(() => settingsFromEnv({ ...baseEnv, OPENAI_LIVE_VOICE: 'Eli Voice!' }), /built-in voice name/);
-  assert.throws(() => settingsFromEnv({ ...baseEnv, HOST: '0.0.0.0' }), /only supports HOST=127\.0\.0\.1/);
+  // Phase 2: a non-loopback HOST is allowed, but only with a real director token.
+  // The old blanket refusal is now a conditional one, and the condition is tested.
+  assert.throws(
+    () => {
+      const s = settingsFromEnv({ ...baseEnv, HOST: '0.0.0.0' });
+      if (stageProblems(s).length) throw new Error(stageProblems(s).join(' '));
+    },
+    /DIRECTOR_TOKEN is unset/,
+  );
+  assert.throws(
+    () => {
+      const s = settingsFromEnv({ ...baseEnv, HOST: '0.0.0.0', DIRECTOR_TOKEN: 'short' });
+      if (stageProblems(s).length) throw new Error(stageProblems(s).join(' '));
+    },
+    /at least 16 characters/,
+  );
+  const lan = settingsFromEnv({ ...baseEnv, HOST: '0.0.0.0', DIRECTOR_TOKEN: 'a'.repeat(16) });
+  assert.deepEqual(stageProblems(lan), []);
   assert.throws(() => settingsFromEnv({ ...baseEnv, MAX_SESSION_SECONDS: '5' }), /30 to 600/);
 });
 

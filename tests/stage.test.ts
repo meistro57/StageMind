@@ -1,0 +1,257 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  initialStage,
+  transition,
+  parseCommand,
+  audienceView,
+  MODES,
+  type Deck,
+  type Command,
+  type StageState,
+} from '../server/stage.ts';
+import { authorizeDirector, isLoopback } from '../server/auth.ts';
+
+// ---------------------------------------------------------------------------
+// Phase 2 is pure state, so it is tested completely and offline: no key, no
+// browser, no network. Every claim the README makes about deterministic
+// transitions is asserted here or it is not claimed.
+// ---------------------------------------------------------------------------
+
+const deck: Deck = {
+  slides: [
+    { title: 'One', body: 'first', notes: 'SECRET-1' },
+    { title: 'Two', body: 'second', notes: 'SECRET-2' },
+    { title: 'Three', body: 'third', notes: 'SECRET-3' },
+  ],
+};
+
+function at(overrides: Partial<StageState> = {}): StageState {
+  return { ...initialStage(deck), ...overrides };
+}
+
+test('initial stage is slide 0, visible, unmuted, not stopped', () => {
+  const s = initialStage(deck);
+  assert.deepEqual(
+    { slide: s.slide, total: s.total, mode: s.mode, muted: s.muted, stopped: s.stopped, title: s.title, revision: s.revision },
+    { slide: 0, total: 3, mode: 'slides', muted: false, stopped: false, title: 'One', revision: 0 },
+  );
+});
+
+test('an empty deck is rejected, not silently accepted', () => {
+  assert.throws(() => initialStage({ slides: [] }), /at least one slide/);
+});
+
+test('next advances, previous retreats, and each accepted move bumps the revision', () => {
+  let s = initialStage(deck);
+  const a = transition(s, deck, { type: 'next' });
+  assert.equal(a.changed, true);
+  assert.equal(a.state.slide, 1);
+  assert.equal(a.state.title, 'Two');
+  assert.equal(a.state.revision, 1);
+
+  const b = transition(a.state, deck, { type: 'previous' });
+  assert.equal(b.changed, true);
+  assert.equal(b.state.slide, 0);
+  assert.equal(b.state.revision, 2);
+});
+
+test('next at the last slide is refused with a reason and changes nothing', () => {
+  const s = at({ slide: 2, title: 'Three', body: 'third', revision: 7 });
+  const r = transition(s, deck, { type: 'next' });
+  assert.equal(r.changed, false);
+  assert.match(r.refused ?? '', /last slide/);
+  assert.equal(r.state, s, 'a refused move must return the identical state object, not a copy');
+  assert.equal(r.state.revision, 7, 'a refused move must not bump the revision');
+});
+
+test('previous at the first slide is refused and never wraps to the end', () => {
+  const s = initialStage(deck);
+  const r = transition(s, deck, { type: 'previous' });
+  assert.equal(r.changed, false);
+  assert.match(r.refused ?? '', /first slide/);
+  assert.equal(r.state.slide, 0);
+});
+
+test('goto jumps directly, refuses out-of-range, and no-ops on the current slide', () => {
+  const s = initialStage(deck);
+  const jump = transition(s, deck, { type: 'goto', slide: 2 });
+  assert.equal(jump.state.slide, 2);
+  assert.equal(jump.state.title, 'Three');
+
+  for (const bad of [-1, 3, 99, 1.5]) {
+    const r = transition(s, deck, { type: 'goto', slide: bad });
+    assert.equal(r.changed, false, `goto ${bad} must be refused`);
+    assert.match(r.refused ?? '', /out of range/);
+  }
+
+  const same = transition(s, deck, { type: 'goto', slide: 0 });
+  assert.equal(same.changed, false);
+  assert.equal(same.refused, undefined, 'staying put is not a refusal');
+});
+
+test('mode changes only on a real change, and rejects unknown modes', () => {
+  let s = initialStage(deck);
+  const toBlack = transition(s, deck, { type: 'mode', mode: 'blackout' });
+  assert.equal(toBlack.state.mode, 'blackout');
+  assert.equal(toBlack.changed, true);
+
+  const again = transition(toBlack.state, deck, { type: 'mode', mode: 'blackout' });
+  assert.equal(again.changed, false, 'setting the same mode is not a transition');
+
+  const bogus = transition(s, deck, { type: 'mode', mode: 'nonsense' as never });
+  assert.equal(bogus.changed, false);
+  assert.match(bogus.refused ?? '', /unknown mode/);
+
+  for (const mode of MODES) {
+    assert.equal(transition(s, deck, { type: 'mode', mode }).state.mode, mode);
+  }
+});
+
+test('mute is idempotent and toggle flips exactly once', () => {
+  const s = initialStage(deck);
+  assert.equal(transition(s, deck, { type: 'mute', muted: true }).changed, true);
+  assert.equal(transition(s, deck, { type: 'mute', muted: false }).changed, false);
+
+  const on = transition(s, deck, { type: 'toggle-mute' });
+  assert.equal(on.state.muted, true);
+  const off = transition(on.state, deck, { type: 'toggle-mute' });
+  assert.equal(off.state.muted, false);
+  assert.equal(off.state.revision, on.state.revision + 1);
+});
+
+test('emergency stop is atomic: it blacks out and mutes in the same transition', () => {
+  const s = at({ slide: 1, mode: 'slides', muted: false, revision: 4 });
+  const r = transition(s, deck, { type: 'emergency-stop' });
+  assert.equal(r.state.stopped, true);
+  assert.equal(r.state.mode, 'blackout');
+  assert.equal(r.state.muted, true);
+  assert.equal(r.state.revision, 5, 'one command, one revision, not three');
+});
+
+test('while stopped, every other command is refused -- loudly, with a reason', () => {
+  const stopped = transition(initialStage(deck), deck, { type: 'emergency-stop' }).state;
+  const blocked: Command[] = [
+    { type: 'next' },
+    { type: 'previous' },
+    { type: 'goto', slide: 2 },
+    { type: 'mode', mode: 'slides' },
+    { type: 'mute', muted: false },
+    { type: 'toggle-mute' },
+  ];
+  for (const command of blocked) {
+    const r = transition(stopped, deck, command);
+    assert.equal(r.changed, false, `${command.type} must be refused while stopped`);
+    assert.match(r.refused ?? '', /emergency stop is latched/);
+    assert.equal(r.state, stopped, 'a refused command must not mutate the latched state');
+  }
+  // Pressing stop twice is not an error, but it is also not a second transition.
+  assert.equal(transition(stopped, deck, { type: 'emergency-stop' }).changed, false);
+});
+
+test('clear-emergency returns to a predictable visible state, not a restored one', () => {
+  const stopped = transition(at({ slide: 2 }), deck, { type: 'emergency-stop' }).state;
+  const cleared = transition(stopped, deck, { type: 'clear-emergency' });
+  assert.equal(cleared.state.stopped, false);
+  assert.equal(cleared.state.mode, 'slides');
+  assert.equal(cleared.state.muted, false);
+  assert.equal(cleared.state.slide, 2, 'the slide index survives; the flags do not');
+  assert.equal(transition(initialStage(deck), deck, { type: 'clear-emergency' }).changed, false);
+});
+
+test('the audience projection cannot carry speaker notes, by any field name', () => {
+  const s = initialStage(deck);
+  const view = audienceView(s);
+  const serialised = JSON.stringify(view);
+  assert.ok(!serialised.includes('SECRET'), 'notes text must not appear in the audience view');
+  assert.ok(!Object.keys(view).some((k) => /note/i.test(k)), 'no field may even be called a note');
+  // body and notes are distinct fields on the deck, so body content is safe.
+  assert.equal(view.body, 'first');
+});
+
+test('parseCommand accepts the legal set and rejects everything else', () => {
+  assert.deepEqual(parseCommand({ type: 'next' }), { type: 'next' });
+  assert.deepEqual(parseCommand({ type: 'goto', slide: 2 }), { type: 'goto', slide: 2 });
+  assert.deepEqual(parseCommand({ type: 'mode', mode: 'blank' }), { type: 'mode', mode: 'blank' });
+  assert.deepEqual(parseCommand({ type: 'mute', muted: true }), { type: 'mute', muted: true });
+
+  const rejected = [
+    null,
+    undefined,
+    'next',
+    42,
+    {},
+    { type: 'nope' },
+    { type: 'goto' },
+    { type: 'goto', slide: '2' },
+    { type: 'mode', mode: 'disco' },
+    { type: 'mute', muted: 'yes' },
+    { type: '__proto__', slide: 0 },
+  ];
+  for (const payload of rejected) {
+    assert.equal(parseCommand(payload), null, `${JSON.stringify(payload)} must not parse as a command`);
+  }
+});
+
+test('the transition table is deterministic: replaying a command sequence yields identical states', () => {
+  const script: Command[] = [
+    { type: 'next' },
+    { type: 'next' },
+    { type: 'mode', mode: 'blank' },
+    { type: 'previous' },
+    { type: 'toggle-mute' },
+    { type: 'emergency-stop' },
+    { type: 'next' },
+    { type: 'clear-emergency' },
+    { type: 'goto', slide: 1 },
+  ];
+  const run = () => {
+    let s = initialStage(deck);
+    const trace: unknown[] = [];
+    for (const command of script) {
+      const r = transition(s, deck, command);
+      s = r.state;
+      trace.push({ revision: s.revision, slide: s.slide, mode: s.mode, muted: s.muted, stopped: s.stopped });
+    }
+    return { final: s, trace };
+  };
+  const a = run();
+  const b = run();
+  assert.deepEqual(a.trace, b.trace);
+  assert.deepEqual(a.final, b.final);
+});
+
+// ---------------------------------------------------------------------------
+// Auth: the director console must not be open to the room.
+// ---------------------------------------------------------------------------
+
+test('loopback clients are directors without a token', () => {
+  assert.equal(authorizeDirector({ token: '', loopback: true }), 'director');
+  assert.equal(authorizeDirector({ token: '', loopback: false }), 'refused');
+});
+
+test('a configured token is required from remote clients and compared exactly', () => {
+  const token = 'x'.repeat(32);
+  assert.equal(authorizeDirector({ token, loopback: false, authorization: `Bearer ${token}` }), 'director');
+  assert.equal(authorizeDirector({ token, loopback: false, authorization: 'Bearer wrong' }), 'refused');
+  assert.equal(authorizeDirector({ token, loopback: false, authorization: token }), 'refused', 'the scheme is required');
+  assert.equal(authorizeDirector({ token, loopback: false }), 'refused');
+  assert.equal(authorizeDirector({ token, loopback: false, authorization: `bearer ${token}` }), 'refused');
+});
+
+test('the missing-token case degrades to refusal, never to open', () => {
+  assert.equal(authorizeDirector({ token: '', loopback: false, authorization: 'Bearer ' }), 'refused');
+  assert.equal(authorizeDirector({ token: '', loopback: false, authorization: 'Bearer anything' }), 'refused');
+});
+
+test('loopback detection handles the IPv4-mapped IPv6 form', () => {
+  assert.equal(isLoopback('127.0.0.1'), true);
+  assert.equal(isLoopback('::1'), true);
+  assert.equal(isLoopback('::ffff:127.0.0.1'), true);
+  assert.equal(isLoopback('192.168.1.50'), false);
+  assert.equal(isLoopback('::ffff:192.168.1.50'), false);
+  assert.equal(isLoopback(undefined), false);
+  // A prefix or suffix must not fool it.
+  assert.equal(isLoopback('127.0.0.10'), false);
+  assert.equal(isLoopback('10.0.0.1'), false);
+});
