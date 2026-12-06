@@ -480,6 +480,68 @@ variable and inference stays active until the session ends.
 - **0.1.0** — First tester build: phase 1 voice bench, audience stage, Android
   remote, version and issue link in the director header.
 
+## Updates: what the phone can do, and what it deliberately cannot
+
+Mark asked for phone-accessible **Check for updates / Install & restart**.
+That is a request to run code as the server's user and then restart it, which
+makes the button the least interesting part of the feature. The whole design is
+in `docs/update-manager-design.md`; this is the operator-facing summary.
+
+### The phone can see. The laptop installs.
+
+The stage listens on plain HTTP. On a LAN, any device can read and replay
+whatever the phone sends, so there is no honest way for the server to tell
+Mark pressing Install from someone else pressing it a second later. A token
+over that transport would be worse than no feature, because it would look safe.
+
+So:
+
+| Action | Phone (paired) | Laptop (loopback) |
+| --- | --- | --- |
+| See that an update exists | yes | yes |
+| Follow install progress | yes | yes |
+| Start an install | **no** | yes, with a typed confirmation |
+
+The API says so in its own payload (`remoteInstall: false`, with a reason), so a
+client cannot be written that assumes otherwise without noticing.
+
+### What the updater will not do
+
+- It will not run `sudo`, and it holds no privilege the server user does not.
+- It will not run a shell string. Every command comes from a fixed table and is
+  passed as an argv array.
+- It will not fetch anything but `https://github.com/meistro57/StageMind.git`,
+  and only `main` or a `vX.Y.Z` tag. Lookalike hosts and `-`-prefixed refs are
+  rejected before git is invoked.
+- It will not update while the stage is presenting, while the tree has local
+  edits, or while another update is running.
+- It will not restart the service unless `STAGEMIND_RESTART_CMD` names a script
+  you provided. Without it, a tested candidate is left staged and reported as
+  not activated rather than escalated.
+
+### Setup, if you want it
+
+```sh
+./scripts/install-updater.sh   # creates app/, releases/, queue/ and a timer
+```
+
+The layout is `current -> releases/<sha>`, so a bad release is one symlink away
+from being undone. `.env`, `narration/` and the music pack live outside every
+release directory and are never copied or overwritten by an update.
+
+### The cost you should know before pressing it
+
+Restarting the server drops every paired phone, because pairing state is
+in-process by design. After an update, pair the phone again. The panel says so
+when it finishes.
+
+### Not claimed
+
+No update has been executed end to end against a live release. The swap,
+restart and rollback paths are unit-tested; the real integration is the first
+time you run it. The pre-activation probe start described in the design doc is
+not implemented, and signed commits are not verified.
+
 ## Limitations, stated plainly
 
 - **Never live-verified.** No real GPT-Live session has been opened from this
@@ -487,6 +549,8 @@ variable and inference stays active until the session ends.
 - **The reaper is a process-local timer.** It cannot survive `SIGKILL` or a
   crash. A restart drains armed sessions first; a hard kill cannot.
 - **Single user, no auth.** It trusts anything on loopback. Do not expose it.
+- **Updates cannot be authorized remotely.** The phone can only see availability;
+  installs happen at the laptop. See "Updates", above.
 - **No reconnect logic.** A dropped session stays dropped — reconnecting costs
   another initialization charge.
 - **`gpt-live-1.1` access is project-specific.** A 404/403 on session creation
