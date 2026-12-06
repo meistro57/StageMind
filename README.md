@@ -172,6 +172,8 @@ Still **not tested**, and not claimed: billing actually stopping at the session 
 
 **When Connect fails.** The server now names the kind of upstream failure instead of only a status code: a depleted balance, an account/document rate limit, a rejected key, or a provider-side error, together with the upstream request id when the provider supplies one. Keys, SDP offers, request bodies and headers are never shown. No automatic retries are performed for session creation, because creating a session is not idempotent. If the provider sends a `429` without a recognised code, the bench says it is throttling and that the exact cause is unknown -- it does not guess.
 
+See the [live conversation verification note](docs/LIVE-VOICE-VERIFICATION.md) for exactly what the transcript and failure-diagnosis changes do -- and what is still untested.
+
 See the [engineering reference](docs/engineering-reference-v0.1.4.md) for the original API research, architecture, safety controls and known limitations. The live voice bench is not yet wired to drive the deck.
 
 ## Security and privacy
@@ -180,6 +182,7 @@ See the [engineering reference](docs/engineering-reference-v0.1.4.md) for the or
 - The current LAN transport is plain HTTP, not TLS. Use a trusted network; do not expose it to the internet or an untrusted venue network.
 - Local loopback director trust is not suitable behind an unprotected reverse proxy.
 - Speaker notes, API keys and private audio are not exposed through the public audience view. Keep API keys and local recordings out of Git.
+- Live-session transcripts are private to the operator's browser. They are not written to disk by the server and are not part of the public repository.
 - Pairing is scoped, short-lived at redemption and revocable. A restart invalidates phone sessions.
 - STOP is latched and silences both narration and music; clearing STOP requires a deliberate operator action before audio can resume.
 
