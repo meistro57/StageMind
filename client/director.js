@@ -356,10 +356,111 @@ narrPlayBtn?.addEventListener('click', () => void narrationCommand('play'));
 narrPauseBtn?.addEventListener('click', () => void narrationCommand('pause'));
 narrStopBtn?.addEventListener('click', () => void narrationCommand('stop'));
 
+// --- ambient score controls ------------------------------------------------
+//
+// Same division as narration: this console sends verbs, the audience laptop
+// makes the sound. The volume slider is the one control that writes a value
+// rather than a verb, and it is clamped server-side as well as here.
+
+const musicPlayBtn = document.getElementById('music-play');
+const musicStopBtn = document.getElementById('music-stop');
+const musicVolumeEl = document.getElementById('music-volume');
+const musicStatusEl = document.getElementById('music-status');
+const musicHintEl = document.getElementById('music-hint');
+
+const music = { available: false, playing: false, problem: '', volume: 0.3 };
+
+function musicStatus(text, error = false) {
+  if (!musicStatusEl) return;
+  musicStatusEl.textContent = text;
+  musicStatusEl.dataset.error = String(error);
+}
+
+function musicButtons() {
+  const stopped = Boolean(current?.stopped) || Boolean(current?.muted) || (current?.mode ?? 'slides') !== 'slides';
+  const usable = music.available && !stopped;
+  if (musicPlayBtn) musicPlayBtn.disabled = !usable || music.playing;
+  if (musicStopBtn) musicStopBtn.disabled = !music.available || !music.playing;
+  if (musicVolumeEl) musicVolumeEl.disabled = !music.available;
+}
+
+async function musicCommand(action, extra = {}) {
+  try {
+    const response = await fetch('/api/stage/music/control', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action, ...extra }),
+    });
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      musicStatus(data.error ?? `Music ${action} refused (HTTP ${response.status}).`, true);
+      return;
+    }
+    if (action === 'play') music.playing = true;
+    if (action === 'stop') music.playing = false;
+    if (action !== 'volume') {
+      musicStatus(action === 'play' ? 'Music playing on the audience laptop.' : 'Music stopped.');
+    }
+    musicButtons();
+  } catch {
+    musicStatus('Could not reach the server.', true);
+  }
+}
+
+async function loadMusic() {
+  try {
+    const response = await fetch('/api/stage/music');
+    if (response.status === 401) {
+      if (musicHintEl) musicHintEl.textContent = 'Director authentication required to read music status.';
+      return;
+    }
+    if (!response.ok) {
+      if (musicHintEl) musicHintEl.textContent = `Music unavailable (HTTP ${response.status}).`;
+      return;
+    }
+    const data = await response.json();
+    music.available = Boolean(data.available);
+    music.problem = typeof data.problem === 'string' ? data.problem : '';
+    if (typeof data.volume === 'number') music.volume = data.volume;
+
+    if (music.available) {
+      if (musicHintEl) {
+        musicHintEl.textContent = 'A looping bed under the whole show, played on the audience laptop. Ducks under narration and recovers after.';
+      }
+      if (musicVolumeEl) musicVolumeEl.value = String(Math.round(music.volume * 100));
+      musicStatus(music.problem ? `Note: ${music.problem}` : '', Boolean(music.problem));
+    } else {
+      // Absent score is the normal state before the pack is copied across. The
+      // controls disable and say why; the deck and narration are unaffected.
+      if (musicHintEl) musicHintEl.textContent = 'No ambient score installed. The deck and narration work normally without one.';
+      musicStatus(music.problem ?? 'No music.json found in the narration directory.', true);
+    }
+    musicButtons();
+  } catch {
+    if (musicHintEl) musicHintEl.textContent = 'Could not read music status.';
+  }
+}
+
+musicPlayBtn?.addEventListener('click', () => void musicCommand('play'));
+musicStopBtn?.addEventListener('click', () => void musicCommand('stop'));
+// Live volume: send on input so the operator hears the change while dragging,
+// with the server clamping the value regardless of what the slider emits.
+musicVolumeEl?.addEventListener('input', () => {
+  const v = Number(musicVolumeEl.value) / 100;
+  music.volume = v;
+  void musicCommand('volume', { volume: v });
+});
+
 // STOP, mute and blackout must silence immediately: the server already refused
 // a play command in those states, and the audience client cuts sound on state.
 // Here we only reflect it so the console cannot offer a control that will fail.
 const narrSyncOnState = () => narrButtons();
 window.addEventListener('stagemind:state-changed', narrSyncOnState);
 
+// The score lives or dies on the same state: a stop, mute or blackout makes
+// Start unavailable before the operator can press it.
+const musicSyncOnState = () => musicButtons();
+window.addEventListener('stagemind:state-changed', musicSyncOnState);
+
 void loadNarration();
+void loadMusic();

@@ -11,6 +11,7 @@ import type { Settings } from './config.ts';
 import { audienceView, initialStage, parseCommand, transition, type Deck, type StageState } from './stage.ts';
 import { authorizeDirector, isLoopback } from './auth.ts';
 import { narrateInfo, resolveTrack, loadNarration, servedName } from './narration.ts';
+import { loadMusic, resolveMusic, musicExists, musicContentType } from './music.ts';
 import type { Bus } from './events.ts';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -255,6 +256,62 @@ export async function handleStageRoute(
     return { handled: true };
   }
 
+  // --- ambient score control: director only ---------------------------------
+  //
+  // Same shape as narration control, and for the same reason: this broadcasts a
+  // verb to the ONE client that owns playback. It cannot name a file and it
+  // cannot bypass the gate -- the audience client re-checks the shared sound
+  // permission before making noise, so a play here during a blackout is refused
+  // at the client even if this endpoint allowed the request.
+  if (path === '/api/stage/music/control') {
+    if (req.method !== 'POST') {
+      json(res, 405, { error: 'POST only.' });
+      return { handled: true };
+    }
+    if (authorizeDirector({ token: settings.directorToken, loopback, authorization: req.headers.authorization }) !== 'director') {
+      json(res, 401, { error: 'Director authentication required.' });
+      return { handled: true };
+    }
+    let payload: unknown;
+    try {
+      payload = await readJson(req, 1024);
+    } catch {
+      json(res, 400, { error: 'A JSON body is required.' });
+      return { handled: true };
+    }
+    const body = payload as { action?: unknown; volume?: unknown };
+    const action = body?.action;
+    if (action !== 'play' && action !== 'stop' && action !== 'volume') {
+      json(res, 400, { error: 'action must be play, stop or volume.' });
+      return { handled: true };
+    }
+    if (action === 'volume') {
+      // Number(null) is 0 and Number('') is 0, so a bare Number() check would
+      // accept null and the empty string as "volume zero" -- silently muting the
+      // bed on a malformed request instead of refusing it. Require an actual
+      // number before coercing.
+      const raw = body?.volume;
+      const volume = typeof raw === 'number' ? raw : Number.NaN;
+      if (!Number.isFinite(volume) || volume < 0 || volume > 1) {
+        json(res, 400, { error: 'volume must be a number between 0 and 1.' });
+        return { handled: true };
+      }
+      bus.publish({ type: 'music-command', payload: { action, volume } });
+      json(res, 200, { ok: true, action, volume });
+      return { handled: true };
+    }
+    // A play command during a blackout or emergency stop is refused for the
+    // same reason narration is: the room is not supposed to hear anything.
+    const now = stage.state();
+    if (action === 'play' && (now.stopped || now.muted || now.mode !== 'slides')) {
+      json(res, 409, { error: 'Cannot start music while stopped, muted or off-slides.' });
+      return { handled: true };
+    }
+    bus.publish({ type: 'music-command', payload: { action } });
+    json(res, 200, { ok: true, action });
+    return { handled: true };
+  }
+
   // --- state reads -----------------------------------------------------------
   if (path === '/api/stage/state') {
     if (req.method !== 'GET') {
@@ -321,6 +378,27 @@ export async function handleStageRoute(
           `event: narration-available\ndata: ${JSON.stringify({
             type: 'narration-available',
             payload: { enabled: false, count: 0, problem: 'Narration could not be read.' },
+          })}\n\n`,
+        );
+      }
+      // Tell THIS subscriber whether a score exists. Unlike the clip map, this
+      // is not a secret -- it is a single boolean and the operator decides
+      // whether to start it. Announcing it here means a laptop that joins late
+      // still learns the score exists without polling.
+      try {
+        const m = await musicInfo(narrationDir);
+        res.write(
+          `event: music-available\ndata: ${JSON.stringify({
+            type: 'music-available',
+            payload: m,
+          })}\n\n`,
+        );
+      } catch {
+        // As above: an unreadable score must not break the stage stream.
+        res.write(
+          `event: music-available\ndata: ${JSON.stringify({
+            type: 'music-available',
+            payload: { available: false, problem: 'Music could not be read.' },
           })}\n\n`,
         );
       }
@@ -409,6 +487,65 @@ export async function handleStageRoute(
     return { handled: true };
   }
 
+  // --- ambient score ---------------------------------------------------------
+  if (path === '/api/stage/music') {
+    if (req.method !== 'GET') {
+      json(res, 405, { error: 'GET only.' });
+      return { handled: true };
+    }
+    const who = authorizeDirector({ token: settings.directorToken, loopback, authorization: req.headers.authorization });
+    if (settings.directorToken && who !== 'director') {
+      json(res, 401, { error: 'Director authentication required.' });
+      return { handled: true };
+    }
+    if (!narrationDir) {
+      json(res, 200, { available: false, problem: 'Music is not configured on this server.' });
+      return { handled: true };
+    }
+    const info = await musicInfo(narrationDir);
+    json(res, 200, info);
+    return { handled: true };
+  }
+
+  if (path === '/api/stage/music/bed.audio') {
+    if (req.method !== 'GET') {
+      json(res, 405, { error: 'GET only.' });
+      return { handled: true };
+    }
+    // The client never supplies a filename: the URL selects the single bed from
+    // the manifest, so there is no traversal surface here at all.
+    if (!narrationDir) {
+      json(res, 404, { error: 'No music configured.' });
+      return { handled: true };
+    }
+    const loaded = await loadMusic(narrationDir);
+    if (!loaded.ok || !loaded.manifest.file) {
+      json(res, 404, { error: 'No music bed available.' });
+      return { handled: true };
+    }
+    const safe = resolveMusic(loaded.dir, loaded.manifest.file);
+    if (!safe.ok) {
+      json(res, 404, { error: 'That music bed is not available.' });
+      return { handled: true };
+    }
+    let audio: Buffer;
+    try {
+      audio = await readFile(safe.path);
+    } catch {
+      json(res, 404, { error: 'That music bed is missing from disk.' });
+      return { handled: true };
+    }
+    res.writeHead(200, {
+      'content-type': musicContentType(safe.path),
+      'content-length': audio.length,
+      // Local file on the operator's own machine; no-store so a replaced score
+      // is not served stale after a repack.
+      'cache-control': 'no-store',
+    });
+    res.end(audio);
+    return { handled: true };
+  }
+
   // --- the two views ---------------------------------------------------------
   if (req.method === 'GET' && (AUDIENCE.includes(path) || DIRECTORS.includes(path))) {
     const isDirector = DIRECTORS.includes(path);
@@ -446,3 +583,30 @@ export async function handleStageRoute(
 }
 
 export { loadDeck as _loadDeck };
+
+/**
+ * Describe the score for the director console and the audience stream.
+ *
+ * `available` is decided by checking that the named file is actually on disk,
+ * not merely that a manifest mentions it. A manifest pointing at a missing bed
+ * must report unavailable rather than offering controls that will fail on press.
+ */
+async function musicInfo(dir: string): Promise<{
+  available: boolean; url?: string; volume?: number; label?: string; problem?: string;
+}> {
+  const loaded = await loadMusic(dir);
+  if (!loaded.ok) {
+    return { available: false, problem: loaded.detail };
+  }
+  const file = loaded.manifest.file;
+  if (!file) return { available: false, problem: 'music.json does not name a file.' };
+  const safe = resolveMusic(loaded.dir, file);
+  if (!safe.ok) return { available: false, problem: `The music bed is not servable: ${safe.reason}.` };
+  if (!(await musicExists(safe.path))) return { available: false, problem: 'The music bed file is missing.' };
+  return {
+    available: true,
+    url: '/api/stage/music/bed.audio',
+    volume: loaded.manifest.volume ?? 0.3,
+    label: loaded.manifest.label,
+  };
+}

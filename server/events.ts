@@ -37,7 +37,23 @@ export type StageEvent =
         slides?: Record<string, { url: string; label?: string }>;
       };
     }
-  | { type: 'halted'; payload: { reason: string } };
+  | { type: 'halted'; payload: { reason: string } }
+  /**
+   * Playback control for the ambient score. Carries a verb and, for volume, a
+   * bare number -- no filenames, no paths. The audience client owns the only
+   * music element and has already learned the bed's URL from music-available.
+   */
+  | { type: 'music-command'; payload: { action: 'play' | 'stop' | 'volume'; volume?: number } }
+  /**
+   * Whether a score exists. A single availability flag, an initial volume and
+   * the bed's fixed URL -- it cannot carry notes, so unlike the clip map there
+   * is nothing here that needs to stay director-only. Announcing it per
+   * subscriber means a late-joining laptop still shows correct controls.
+   */
+  | {
+      type: 'music-available';
+      payload: { available: boolean; url?: string; volume?: number; label?: string; problem?: string };
+    };
 
 /**
  * Which event types may reach an unprivileged (audience) connection.
@@ -64,6 +80,10 @@ const AUDIENCE_VISIBLE: Record<StageEvent['type'], boolean> = {
   // It cannot carry a path or a note, so there is nothing to leak.
   'narration-command': true,
   'narration-available': true,
+  // Structurally safe: a fixed verb union, a bounded number and a boolean.
+  // Neither can carry a path or a note.
+  'music-command': true,
+  'music-available': true,
   notes: false, // speaker notes are director-only
 };
 

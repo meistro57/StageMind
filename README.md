@@ -232,6 +232,28 @@ npm run dev
 npm test
 ```
 
+### Ambient bed (optional)
+
+The pre-show music is a local, gitignored pack dropped beside the narration
+clips (`NARRATION_DIR`, default `narration/`):
+
+```json
+{ "file": "bed.wav", "volume": 0.18 }
+```
+
+`file` is manifest-relative; `volume` is the initial operator level, `0..1`
+(clamped). There is no duck setting in the manifest — the client applies a fixed
+0.25x (about -12 dB) duck whenever a narration clip is speaking, which sits the
+bed below Grommet's measured evidence: the mix proof showed the bed already
+dropping 8.46 dB under speech on an 8:1 sidechain. The extra margin is
+deliberate, because a louder bed is a worse failure than a quiet one.
+
+Start as usual, then in the director remote press **Music** and set the volume.
+If `music.json` is absent the music controls are simply disabled and the deck
+and narration run normally — no error, and no missing-file noise on the
+projector. Use the bed file as delivered: it was mixed against the narration
+pack, and resampling it (it stops at 12 kHz) would break that mix.
+
 Open `/stage` on the projector and `/director` on the laptop driving it.
 
 ### Projector and handheld devices (no key required)
@@ -414,6 +436,18 @@ variable and inference stays active until the session ends.
 
 ## Changelog
 
+- **0.1.4 (2026-12-05)** — Pre-show beta: the room gets an ambience. An
+  operator-independent looping ambient bed (Grommet's score, `music/` pack) plays
+  quietly under the deck at the manifest's volume, ducks 8 dB while a narration
+  clip speaks, and recovers when the clip ends. It shares v0.1.3's audio gate
+  exactly: no sound before the operator's unlock gesture, and STOP, mute and
+  blackout silence both streams in the same render. An absent or invalid pack
+  disables the music controls and leaves narration and the deck working. Slide 1
+  gains a looping StageMind title glow with a slow cyan/violet light wave, built
+  from CSS transforms only, with a `prefers-reduced-motion` static fallback, so a
+  projector sees no default browser styling. The director remote gains music
+  play/stop/volume next to the existing fifteen controls; pairing is unchanged.
+- **0.1.3 (2026-12-05)** — Scripted narration rehearsal. Per-slide audio clips
 - **0.1.3 (2026-12-05)** — Scripted narration rehearsal. Per-slide audio clips
   from a local, gitignored pack (`NARRATION_DIR`, default `narration/`), played
   on the audience laptop only. Director panel with Enable/Play/Pause/Stop audio;

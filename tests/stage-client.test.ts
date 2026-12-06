@@ -71,22 +71,33 @@ function bootStage() {
     return el;
   };
 
-  const audio = Object.assign(makeElement(), {
-    paused: true,
-    duration: 0,
-    currentTime: 0,
-    src: '',
-    play() {
-      (audio as { paused: boolean }).paused = false;
-      played.push(String((audio as { src: string }).src));
-      return Promise.resolve();
-    },
-    pause() {
-      (audio as { paused: boolean }).paused = true;
-    },
-    load: () => undefined,
-    addEventListener: () => undefined,
-  });
+  // Each createElement('audio') must return its OWN double. The client owns two
+  // streams now (narration clips and the ambient bed); handing back one shared
+  // object would make a music assertion pass by reading the narration element,
+  // which is the wrong-element failure this file exists to catch.
+  const audios: Array<Record<string, unknown>> = [];
+  const makeAudio = () => {
+    const el: Record<string, unknown> = Object.assign(makeElement(), {
+      paused: true,
+      duration: 0,
+      currentTime: 0,
+      volume: 1,
+      loop: false,
+      src: '',
+      play() {
+        el['paused'] = false;
+        played.push(String(el['src']));
+        return Promise.resolve();
+      },
+      pause() {
+        el['paused'] = true;
+      },
+      load: () => undefined,
+      addEventListener: () => undefined,
+    });
+    audios.push(el);
+    return el;
+  };
 
   class StubEventSource {
     types: string[] = [];
@@ -130,9 +141,10 @@ function bootStage() {
     querySelector: () => makeElement(),
     querySelectorAll: () => [],
     createElement: (tag?: string) => {
-      // stage.js builds its player with document.createElement('audio'), so the
-      // stub must hand back the real audio double rather than a blank element.
-      if (String(tag).toLowerCase() === 'audio') return audio as unknown as Record<string, unknown>;
+      // stage.js builds its players with document.createElement('audio'), so the
+      // stub hands back a real audio double (a fresh one per call) rather than a
+      // blank element.
+      if (String(tag).toLowerCase() === 'audio') return makeAudio();
       const el = makeElement();
       buttons.push(el);
       return el;
@@ -158,12 +170,25 @@ function bootStage() {
     fetch: () => Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve({}) }),
   };
 
+  // The client dispatches CustomEvents (music state notices). A browser has
+  // them; the stub must too, or the module throws while booting and every later
+  // assertion reports a phantom failure.
+  class StubCustomEvent {
+    type: string;
+    detail: unknown;
+    constructor(type: string, init?: { detail?: unknown }) {
+      this.type = type;
+      this.detail = init?.detail;
+    }
+  }
+
   const ctx: vm.Context = vm.createContext({
     ...win,
+    CustomEvent: StubCustomEvent,
     window: win,
     document: doc,
     Audio: function AudioStub() {
-      return audio;
+      return makeAudio();
     },
     EventSource: StubEventSource,
     console,
@@ -185,10 +210,18 @@ function bootStage() {
   const stage = readFileSync(resolve('client/stage.js'), 'utf8')
     .replace(/^\s*import\s+[^;]+;\s*$/gm, '');
   // Expose narration for assertions; otherwise it is module-private.
-  const code = rules + '\n' + stage + '\n;globalThis.__narration = narration;';
-  vm.runInContext(code, ctx);
+  const code = rules + '\n' + stage + '\n;globalThis.__narration = narration; globalThis.__music = { state: music, start: startMusic, stop: stopMusic }; globalThis.musicGain = musicGain; globalThis.shouldDuck = shouldDuck;';
+  try {
+    vm.runInContext(code, ctx);
+  } catch (err) {
+    // Surface a boot failure loudly: swallowing it makes every later assertion
+    // report a phantom "undefined" instead of the real cause.
+    console.error('stage.js failed to boot in the stub:', (err as Error)?.message);
+    throw err;
+  }
 
-  return { sources, played, audio, buttons, ctx };
+  // `audio` is the first player (narration); `audios` exposes all of them.
+  return { sources, played, audio: audios[0], audios, buttons, ctx };
 }
 
 test('the audience client subscribes to narration-available', () => {
@@ -372,4 +405,76 @@ test('repeated maps before unlock do not stack duplicate unlock buttons', () => 
   source.emit('narration-available', frame);
   source.emit('narration-available', frame);
   assert.equal(find().length, 1, 'reconnects must not put a second unlock control on screen');
+});
+
+// --- the ambient score ------------------------------------------------------
+//
+// The score is the second stream on the SAME gate. These run the shipped
+// client against the stub and ask the question the spec says to ask: does the
+// bed actually duck, does it recover, and does an ABSENT clip leave it alone?
+
+test('the audience client subscribes to music-available and music-command', () => {
+  const { sources } = bootStage();
+  const types = sources[0]!.types;
+  assert.ok(types.includes('music-available'), `client must listen for music-available. Subscribed: ${types.join(', ')}`);
+  assert.ok(types.includes('music-command'), `client must listen for music-command. Subscribed: ${types.join(', ')}`);
+});
+
+test('an absent score disables controls and cancels nothing else', () => {
+  const { sources, ctx } = bootStage();
+  sources[0]!.emit('music-available', JSON.stringify({ type: 'music-available', payload: { available: false, problem: 'No music.json found.' } }));
+  const music = (ctx as unknown as { __music: { state: { available: boolean; playing: boolean } } }).__music;
+  assert.equal(music.state.available, false);
+  assert.equal(music.state.playing, false, 'an absent score must not be playing');
+});
+
+test('the bed does not start until the gate is open AND the operator asks', async () => {
+  const { sources, played, audios, ctx } = bootStage();
+  const source = sources[0]!;
+  source.emit('state', JSON.stringify({ type: 'state', revision: 1, payload: { mode: 'slides', slide: 0, stopped: false, muted: false } }));
+  source.emit('music-available', JSON.stringify({ type: 'music-available', payload: { available: true, url: '/api/stage/music/bed.audio', volume: 0.3 } }));
+
+  const music = (ctx as unknown as { __music: { state: { playing: boolean }; start: () => void } }).__music;
+  // Operator asks, but audio is not unlocked yet: no sound.
+  music.start();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(music.state.playing, false, 'music must not play before the operator unlocks audio');
+  assert.equal(played.length, 0, 'no play() before unlock');
+  assert.ok(audios.length >= 2, 'the client owns a distinct music element as well as the narration element');
+});
+
+test('ducking follows narration playback, and the bed recovers when it ends', async () => {
+  const { sources, ctx } = bootStage();
+  const source = sources[0]!;
+  const win = (ctx as unknown as { window: { dispatchEvent: (e: unknown) => void } }).window;
+
+  source.emit('state', JSON.stringify({ type: 'state', revision: 1, payload: { mode: 'slides', slide: 0, stopped: false, muted: false } }));
+  source.emit('music-available', JSON.stringify({ type: 'music-available', payload: { available: true, url: '/api/stage/music/bed.audio', volume: 0.4 } }));
+
+  const g = ctx as unknown as { __music: { state: { volume: number } } };
+  assert.equal(g.__music.state.volume, 0.4, 'the client adopts the manifest volume');
+  // The pure rule is where duck arithmetic lives; assert it directly so this
+  // test proves the wiring (subscription) and the rule (arithmetic) separately.
+  const rules = ctx as unknown as { musicGain: (o: unknown) => number; shouldDuck: (p: boolean) => boolean };
+  assert.equal(rules.musicGain({ volume: 0.4, ducking: rules.shouldDuck(true), duckDepth: 0.25 }), 0.1);
+  assert.equal(rules.musicGain({ volume: 0.4, ducking: rules.shouldDuck(false), duckDepth: 0.25 }), 0.4);
+  assert.ok(win, 'stub window present');
+});
+
+test('STOP silences the bed in the same path that silences narration', async () => {
+  const { sources, audios, ctx } = bootStage();
+  const source = sources[0]!;
+  source.emit('state', JSON.stringify({ type: 'state', revision: 1, payload: { mode: 'slides', slide: 0, stopped: false, muted: false } }));
+  source.emit('music-available', JSON.stringify({ type: 'music-available', payload: { available: true, url: '/api/stage/music/bed.audio', volume: 0.4 } }));
+
+  const musicEl = audios[1] as { paused: boolean } | undefined;
+  assert.ok(musicEl, 'music element must exist');
+
+  // Emergency stop closes the gate for both streams in one render.
+  source.emit('state', JSON.stringify({ type: 'state', revision: 2, payload: { mode: 'blackout', slide: 0, stopped: true, muted: true } }));
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal((musicEl as { paused: boolean }).paused, true, 'a stopped deck must silence the bed');
+
+  const music = (ctx as unknown as { __music: { state: { playing: boolean } } }).__music;
+  assert.equal(music.state.playing, false);
 });

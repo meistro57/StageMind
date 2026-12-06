@@ -123,6 +123,22 @@
           </div>
           <div id="narration-status" class="pair-ttl"></div>
         </div>
+        <div class="panel" id="music-panel">
+          <h2>Ambient score</h2>
+          <p class="pair-hint" id="music-hint">
+            A looping bed under the whole show, played on the audience laptop.
+            Ducks automatically while narration is speaking and recovers after.
+          </p>
+          <div class="row">
+            <button id="music-play" type="button" disabled>Start music</button>
+            <button id="music-stop" type="button" disabled>Stop music</button>
+          </div>
+          <label class="music-volume" for="music-volume">
+            <span>Volume</span>
+            <input id="music-volume" type="range" min="0" max="100" step="1" value="30" disabled>
+          </label>
+          <div id="music-status" class="pair-ttl"></div>
+        </div>
         <div class="panel">
           <h2>Pair a phone</h2>
           <p class="pair-hint" id="pair-hint">

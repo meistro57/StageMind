@@ -14,6 +14,81 @@
         font: 500 clamp(16px, 1.6vw, 30px)/1.35 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
         overflow: hidden;
       }
+      /* --- intro ambience ------------------------------------------------
+         Slide 1 only (the title slide). Everything here is a CSS animation on
+         transforms and opacity, so the compositor does the work and the main
+         thread stays idle -- a projector laptop must not drop frames because of
+         decoration.
+
+         Projector-safe: the glow is additive but capped well below white, and
+         particles never exceed 0.5 alpha, so nothing blooms into a washed-out
+         smear on a projector with poor contrast. */
+      #intro {
+        position: fixed; inset: 0; pointer-events: none; overflow: hidden;
+        opacity: 0; transition: opacity .9s ease; z-index: 0;
+      }
+      body[data-intro="true"] #intro { opacity: 1; }
+
+      /* Slow cyan/violet light wave: two oversized radial gradients drifting
+         against each other. Compositor-only, one paint per frame at most. */
+      #intro .wave {
+        position: absolute; width: 140vmax; height: 140vmax; border-radius: 50%;
+        will-change: transform; opacity: .28;
+        background: radial-gradient(circle at 50% 50%, #38e8ff 0%, #7a5cff 38%, transparent 62%);
+        transform: translate3d(-30%, -25%, 0) scale(1);
+        animation: waveDrift 46s ease-in-out infinite alternate;
+      }
+      #intro .wave.b {
+        opacity: .2;
+        background: radial-gradient(circle at 50% 50%, #8a5cff 0%, #38e8ff 42%, transparent 64%);
+        animation-duration: 62s; animation-direction: alternate-reverse;
+      }
+      @keyframes waveDrift {
+        from { transform: translate3d(-30%, -25%, 0) scale(1); }
+        to   { transform: translate3d(-55%, -45%, 0) scale(1.18); }
+      }
+
+      /* Particles: six dots with long, prime-ish durations so the pattern does
+         not visibly repeat. Pre-declared elements, not generated at runtime:
+         zero allocation per frame, zero work when the intro is hidden. */
+      #intro .dot {
+        position: absolute; width: 6vmax; height: 6vmax; border-radius: 50%;
+        background: radial-gradient(circle, #b9f4ff 0%, #7a5cff 55%, transparent 72%);
+        opacity: .32; will-change: transform, opacity;
+        animation: floatUp linear infinite;
+      }
+      #intro .dot:nth-of-type(1) { left: 8%;  bottom: -10%; animation-duration: 41s; animation-delay: -3s; }
+      #intro .dot:nth-of-type(2) { left: 26%; bottom: -16%; animation-duration: 53s; animation-delay: -17s; }
+      #intro .dot:nth-of-type(3) { left: 44%; bottom: -12%; animation-duration: 47s; animation-delay: -31s; }
+      #intro .dot:nth-of-type(4) { left: 61%; bottom: -18%; animation-duration: 59s; animation-delay: -9s; }
+      #intro .dot:nth-of-type(5) { left: 78%; bottom: -14%; animation-duration: 43s; animation-delay: -23s; }
+      #intro .dot:nth-of-type(6) { left: 91%; bottom: -20%; animation-duration: 61s; animation-delay: -41s; }
+      @keyframes floatUp {
+        0%   { transform: translate3d(0, 0, 0) scale(.8); opacity: 0; }
+        12%  { opacity: .34; }
+        88%  { opacity: .26; }
+        100% { transform: translate3d(6vmax, -118vh, 0) scale(1.12); opacity: 0; }
+      }
+
+      /* Title glow: a soft, slow breathing halo behind the first slide's
+         heading. Only on slide 1, only while it is the active slide. */
+      body[data-intro="true"] #title {
+        position: relative; z-index: 1;
+        text-shadow: 0 0 1.4vmax rgba(56, 232, 255, .38), 0 0 3.4vmax rgba(122, 92, 255, .3);
+        animation: titleGlow 8.5s ease-in-out infinite alternate;
+      }
+      @keyframes titleGlow {
+        from { text-shadow: 0 0 1.1vmax rgba(56, 232, 255, .3),  0 0 2.6vmax rgba(122, 92, 255, .22); }
+        to   { text-shadow: 0 0 1.9vmax rgba(56, 232, 255, .46), 0 0 4.2vmax rgba(122, 92, 255, .36); }
+      }
+
+      /* Reduced motion: the intro keeps its static identity (a still gradient
+         wash so the title slide is not bare) and every animation stops. */
+      @media (prefers-reduced-motion: reduce) {
+        #intro .dot { display: none; }
+        #intro .wave { animation: none; opacity: .22; }
+        body[data-intro="true"] #title { animation: none; }
+      }
       /* The stage fills the screen. No chrome, no cursor, no scrollbars: this is
          a display, not an application. */
       #stage { height: 100%; display: flex; flex-direction: column; justify-content: center; padding: 6vw 8vw; }
@@ -42,7 +117,17 @@
       @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
     </style>
   </head>
-  <body data-mode="slides" data-muted="false" data-stopped="false" data-link="live">
+  <body data-mode="slides" data-muted="false" data-stopped="false" data-link="live" data-intro="true">
+    <div id="intro" aria-hidden="true">
+      <div class="wave"></div>
+      <div class="wave b"></div>
+      <div class="dot"></div>
+      <div class="dot"></div>
+      <div class="dot"></div>
+      <div class="dot"></div>
+      <div class="dot"></div>
+      <div class="dot"></div>
+    </div>
     <main id="stage" aria-live="polite">
       <div id="slide-no">1 / 1</div>
       <h1 id="title"></h1>

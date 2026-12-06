@@ -4,7 +4,7 @@
 // server is unreachable it says so rather than showing a stale slide that looks
 // live. The revision is tracked so a late or out-of-order render is ignored.
 
-import { mayPlayNarration, onPlayResolved } from './narration-rules.js';
+import { mayPlayNarration, onPlayResolved, mayMakeSound, shouldDuck, musicGain } from './narration-rules.js';
 
 const body = document.body;
 const titleEl = document.getElementById('title');
@@ -25,9 +25,22 @@ function render(state) {
   body.dataset.mode = state.mode ?? 'slides';
   body.dataset.muted = String(Boolean(state.muted));
   body.dataset.stopped = String(Boolean(state.stopped));
+  // The intro ambience belongs to the title slide and nothing else. Derived
+  // from state rather than held in a flag, so there is no "return on previous"
+  // bug to have: navigation is the only thing that can turn it off, and it
+  // turns off the moment slide 1 is no longer the current slide. The deck does
+  // not advance by itself -- only an explicit Present/Next moves off slide 1 --
+  // so the intro stays up for as long as the operator leaves it there.
+  body.dataset.intro = String(
+    (state.mode ?? 'slides') === 'slides' && (state.slide ?? 0) === 0,
+  );
   badge.textContent = state.stopped ? 'Stopped' : state.muted ? 'Muted' : '';
 
   applyNarrationState(state);
+  // Music is re-derived from the same authoritative state, in the same render,
+  // so a STOP can never close the gate for one stream and leave the other
+  // sounding. This call is the reason the gate is shared.
+  applyMusicState();
 }
 
 // Narration reacts to the authoritative state, it does not keep its own idea of
@@ -42,6 +55,9 @@ function applyNarrationState(state) {
   // STOP, blackout and mute cut sound immediately and unconditionally.
   if (!mayPlay()) {
     if (narration.playingSlide !== -1) cancelClip();
+    // The gate closed for narration, so it closed for the bed too; re-derive
+    // now rather than waiting for the next render to do it.
+    if (!musicAllowed()) stopMusic(true);
     return;
   }
 
@@ -124,7 +140,10 @@ function playSlide(slide) {
     cancelClip();
     // Absence is reported, not silently ignored: a slide that is supposed to
     // have narration and does not is a defect the operator wants to know about.
+    // It ALSO must not duck: there is no speech to make room for, so the bed
+    // carries on. Re-derive the gain explicitly -- nothing else will fire.
     reportNarration('missing', slide);
+    if (music.playing) applyMusicGain(false);
     return;
   }
   if (narration.playingSlide === slide && !AUDIO.paused) return; // already playing this one
@@ -145,6 +164,9 @@ function playSlide(slide) {
         // A resolve arriving after a cancel is not permission to be audible.
         const verdict = onPlayResolved({ allowed: mayPlay(), playingSlide: narration.playingSlide, slide });
         if (verdict === 'silence') cancelClip();
+        // Speech is genuinely sounding: duck the bed now. Driven by this
+        // resolve -- an actual playback fact -- not by the slide index.
+        if (music.playing) applyMusicGain(false);
       },
       () => {
         // Autoplay was refused: the operator never unlocked, or the gesture was
@@ -160,12 +182,178 @@ function playSlide(slide) {
     narration.playingSlide = -1;
     body.dataset.narrating = 'false';
     reportNarration('ended', slide);
+    // Speech stopped: recover the bed. The `ended` event is the only thing that
+    // tells us the duck should end, which is exactly why the missing-clip path
+    // above has to re-derive the gain itself rather than wait for this.
+    if (music.playing) applyMusicGain(false);
   };
 }
 
 function reportNarration(kind, slide) {
   body.dataset.narrationEvent = kind;
   body.dataset.narrationSlide = String(slide);
+}
+
+// --- ambient score ----------------------------------------------------------
+//
+// A second stream, the SAME permission gate. Mark's requirement is "shared
+// audio safety gate", and the follow-up spec explains why it is shared rather
+// than parallel: a second copy of the rule would miss every future fix to the
+// first one, which is how the original Stop race survived review.
+//
+// Differences from narration, all of them intentional:
+//   - it loops continuously instead of playing per slide
+//   - it ducks under speech and recovers, rather than cutting
+//   - a missing score disables the controls; it never stops the deck
+//
+// It is NOT a second playback owner: both elements live in this one client, and
+// only this client may produce sound at all.
+
+const MUSIC = document.createElement('audio');
+MUSIC.preload = 'none';
+MUSIC.loop = true;
+
+const music = {
+  url: '',
+  available: false,
+  requested: false,   // operator asked for music; the gate decides if it sounds
+  volume: 0.3,        // operator-set, 0..1 -- quiet by default
+  playing: false,
+  problem: '',
+};
+
+// Duck depth as a linear multiplier. Grommet's manifest measured 8.46 dB of
+// duck on a 8:1 ratio; 0.25 linear is ~12 dB, comfortably deep enough that the
+// bed cannot compete with speech without becoming audible as a hole when it
+// recovers.
+const DUCK_DEPTH = 0.25;
+const MUSIC_RAMP_MS = 120;   // STOP must read as instant; this is below perception-as-lag
+
+let musicRamp = null;
+
+function musicAllowed() {
+  return mayMakeSound(narration);
+}
+
+/** Ramp the element toward the gain the rules say is correct. */
+function applyMusicGain(immediate) {
+  const target = musicGain({
+    volume: music.volume,
+    ducking: shouldDuck(narration.playingSlide >= 0 && !AUDIO.paused),
+    duckDepth: DUCK_DEPTH,
+  });
+
+  if (musicRamp) clearInterval(musicRamp);
+  if (immediate) {
+    MUSIC.volume = target;
+    return;
+  }
+  const from = MUSIC.volume;
+  const steps = Math.max(1, Math.round(MUSIC_RAMP_MS / 16));
+  let i = 0;
+  musicRamp = setInterval(() => {
+    i += 1;
+    const t = Math.min(1, i / steps);
+    MUSIC.volume = Math.min(1, Math.max(0, from + (target - from) * t));
+    if (t >= 1) {
+      clearInterval(musicRamp);
+      musicRamp = null;
+    }
+  }, 16);
+}
+
+function stopMusic(immediate) {
+  music.playing = false;
+  body.dataset.music = 'idle';
+  if (!MUSIC.paused) MUSIC.pause();
+  applyMusicGain(immediate === true);
+}
+
+function killMusic() {
+  if (!MUSIC.paused) MUSIC.pause();
+  try {
+    MUSIC.currentTime = 0;
+  } catch {
+    // Seeking before metadata is refused by some browsers; harmless.
+  }
+  MUSIC.removeAttribute('src');
+  MUSIC.load();
+  music.playing = false;
+  body.dataset.music = 'idle';
+}
+
+function startMusic() {
+  if (!music.available) {
+    // Absence is reported, not silently ignored -- but it must never stop the
+    // deck. The controls are disabled and the operator is told why.
+    music.problem = 'no music asset';
+    body.dataset.music = 'unavailable';
+    return;
+  }
+  if (!music.requested || !musicAllowed()) {
+    stopMusic(true);
+    return;
+  }
+  if (!MUSIC.src) MUSIC.src = music.url;
+  MUSIC.volume = 0;               // fade in from silence rather than popping
+  applyMusicGain(true);
+  const started = MUSIC.play();
+  if (started && typeof started.then === 'function') {
+    started.then(
+      () => {
+        // Same race as narration: a STOP between play() and resolve must not
+        // leave the bed audible. This is the fix that already had to be made
+        // once for narration; the gate is shared precisely so it is not missed.
+        if (!musicAllowed() || !music.requested) {
+          killMusic();
+          return;
+        }
+        music.playing = true;
+        body.dataset.music = 'playing';
+        applyMusicGain(false);
+      },
+      () => {
+        // Autoplay refused: the operator never unlocked. Do not retry in a
+        // loop -- that is the narration bug, repeated.
+        music.playing = false;
+        music.problem = 'audio locked';
+        body.dataset.music = 'blocked';
+      },
+    );
+  }
+}
+
+/**
+ * Re-derive the music from authoritative state. Called on every render, like
+ * narration, so a mute or STOP closes the gate in this same code path instead
+ * of a second, forgettable one.
+ */
+function applyMusicState() {
+  const allowed = musicAllowed();
+
+  // STOP, blackout and mute close the gate for BOTH streams, here.
+  if (!allowed) {
+    stopMusic(true);
+    return;
+  }
+  if (!music.requested) {
+    if (music.playing) stopMusic(false);
+    return;
+  }
+  if (!music.playing) {
+    startMusic();
+    return;
+  }
+  // Already playing: keep it running but re-derive the gain, because a
+  // narration clip may have started or ended since the last render.
+  applyMusicGain(false);
+}
+
+function setMusicVolume(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return;
+  music.volume = Math.min(1, Math.max(0, n));
+  if (music.playing) applyMusicGain(false);
 }
 
 // --- the unlock control ---------------------------------------------------
@@ -187,9 +375,13 @@ function ensureUnlockButton() {
       cursor: 'pointer', zIndex: '10',
     });
     btn.addEventListener('click', () => {
+      // One gesture unlocks BOTH streams. A second "enable music" button would
+      // be a second consent prompt for the same browser permission, and the
+      // operator would reasonably press only one.
       narration.unlocked = true;
       btn.remove();
       playSlide(narration.slide);
+      if (music.requested) startMusic();
     });
     document.body.appendChild(btn);
   }
@@ -223,6 +415,62 @@ window.addEventListener('stagemind:narration', (event) => {
   applyNarrationInfo(event.detail);
 });
 
+// --- music control from the director ---------------------------------------
+
+function applyMusicInfo(detail) {
+  const info = detail ?? {};
+  if (typeof info.available === 'boolean') {
+    music.available = info.available;
+    if (!info.available) music.problem = 'no music asset';
+  }
+  if (typeof info.url === 'string' && info.url) music.url = info.url;
+  if (typeof info.volume === 'number') setMusicVolume(info.volume);
+  if (!music.available) {
+    music.requested = false;
+    killMusic();
+    body.dataset.music = 'unavailable';
+  }
+}
+
+function applyMusicCommand(action) {
+  switch (action) {
+    case 'play':
+      music.requested = true;
+      // An unlock may have been pressed before the operator reached this
+      // control; startMusic re-checks the gate itself, so this is safe either
+      // way. It never bypasses the gate -- a stopped or muted deck stays silent.
+      startMusic();
+      break;
+    case 'stop':
+      music.requested = false;
+      stopMusic(false);
+      break;
+    case 'volume':
+      break; // handled by applyMusicInfo carrying the value
+    default:
+      break;
+  }
+  reportMusic();
+}
+
+function reportMusic() {
+  window.dispatchEvent(new CustomEvent('stagemind:music-state', {
+    detail: {
+      available: music.available,
+      requested: music.requested,
+      playing: music.playing,
+      volume: music.volume,
+      problem: music.problem,
+    },
+  }));
+}
+
+window.addEventListener('stagemind:music', (event) => {
+  const detail = event.detail ?? {};
+  applyMusicInfo(detail);
+  if (typeof detail.action === 'string') applyMusicCommand(detail.action);
+});
+
 // The clip map arrives on the stage event stream, as a narration-available
 // event sent to each subscriber when it connects. It is NOT fetched over HTTP:
 // /api/stage/narration is director-only, so a real audience laptop on the LAN
@@ -233,6 +481,7 @@ window.addEventListener('stagemind:narration', (event) => {
 // Expose the engine for the director console when it shares this page. The
 // director usually talks over the event stream instead; this is the same state.
 window.__narration = { state: narration, cancel: cancelClip, play: playSlide };
+window.__music = { state: music, start: startMusic, stop: stopMusic, setVolume: setMusicVolume };
 
 function connect() {
   const source = new EventSource('/api/stage/events');
@@ -260,6 +509,26 @@ function connect() {
     } catch {
       // A malformed frame is not worth breaking the stage over; the next
       // connect will resend the map.
+    }
+  });
+  // Whether a score exists arrives the same way, per subscriber, so a laptop
+  // that joins late learns it without polling and without a director fetch.
+  source.addEventListener('music-available', (event) => {
+    try {
+      applyMusicInfo(JSON.parse(event.data)?.payload ?? {});
+    } catch {
+      // Malformed frame: ignore, the next connect resends.
+    }
+  });
+  // Director verbs for the bed. The audience client owns the audio element, so
+  // it is the only thing that can act on these.
+  source.addEventListener('music-command', (event) => {
+    try {
+      const payload = JSON.parse(event.data)?.payload ?? {};
+      if (typeof payload.volume === 'number') setMusicVolume(payload.volume);
+      if (typeof payload.action === 'string') applyMusicCommand(payload.action);
+    } catch {
+      // Ignore; a bad verb must not throw inside the stream handler.
     }
   });
 
