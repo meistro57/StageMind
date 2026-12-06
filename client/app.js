@@ -62,6 +62,7 @@ function teardown() {
   micStream?.getTracks().forEach((track) => track.stop());
   peer = null;
   channel = null;
+  openingContext = null;
   micStream = null;
   starting = false;
   player.srcObject = null;
@@ -162,6 +163,10 @@ async function connect() {
     const created = await response.json();
     sessionId = created.id;
     log('sys', 'info', `Session created (${created.id}).`);
+    // The server may hand back the opening presentation briefing, read from the
+    // live stage at creation time. Hold it until the channel opens, then send it
+    // once as an instruction append so the first "what are we doing" is answerable.
+    openingContext = typeof created?.context?.opening === 'string' ? created.context.opening : null;
 
     await peer.setRemoteDescription({ type: 'answer', sdp: created.sdp });
     setStatus('connecting', 'Connected — waiting for session.started');
@@ -270,6 +275,12 @@ const turnNodes = new Map();
 // invent a result to keep the conversation moving.
 
 let contextAvailable = false;
+/** Opening presentation briefing from session creation, sent once on connect. */
+let openingContext = null;
+/** Tool names this session was actually granted, as reported by the server. */
+let availableTools = [];
+/** True when the live presentation plan is part of the granted surface. */
+let planAvailable = false;
 
 /** Read the gateway shape once at start. Absent route or guide mode = unavailable. */
 async function loadContextAvailability() {
@@ -277,11 +288,48 @@ async function loadContextAvailability() {
     const response = await fetch('/api/context', { headers: { accept: 'application/json' } });
     if (!response.ok) return;
     const body = await response.json();
-    contextAvailable = body?.enabled === true && body?.tool === 'recall_project_context';
-    if (contextAvailable) log('sys', 'info', 'Private context lookup is available (read-only).');
+    availableTools = Array.isArray(body?.tools) ? body.tools.filter((t) => typeof t === 'string') : [];
+    planAvailable = body?.plan?.available === true && availableTools.includes('read_presentation_plan');
+    contextAvailable = body?.enabled === true && availableTools.includes('recall_project_context');
+    if (contextAvailable || planAvailable) {
+      const what = [planAvailable ? 'presentation plan' : null, contextAvailable ? 'project notes' : null].filter(Boolean).join(' and ');
+      log('sys', 'info', `Private context is available (read-only): ${what}.`);
+    }
   } catch {
     contextAvailable = false;
+    planAvailable = false;
+    availableTools = [];
   }
+}
+
+/**
+ * Which tool a delegation is asking for. The delegation event carries metadata,
+ * not a tool name, so this is a narrow keyword match over a closed pair of tools
+ * — anything unrecognised falls through to the memory lookup, which refuses
+ * rather than guesses.
+ */
+function toolForDelegation(delegation) {
+  const hint = `${delegation?.name ?? ''} ${delegation?.tool ?? ''} ${delegation?.call?.name ?? ''}`.toLowerCase();
+  if (planAvailable && /plan|slide|outline|progress|presentation/.test(hint)) return 'read_presentation_plan';
+  return 'recall_project_context';
+}
+
+/**
+ * Read the presentation plan from the server. `what` is a closed enum; the server
+ * answers from live stage state, so the reply is the actual show, not a memory.
+ */
+async function fetchPresentationPlan(what) {
+  const response = await fetch('/api/context/recall', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ tool: 'read_presentation_plan', arguments: JSON.stringify({ what }) }),
+  });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok || body.ok !== true)
+    return { spoke: body?.result?.error ?? 'The plan could not be read. Say you could not check.', ok: false };
+  const text = body?.result?.text;
+  if (typeof text !== 'string' || !text) return { spoke: 'The plan returned nothing usable. Say you could not check.', ok: false };
+  return { spoke: text, ok: true };
 }
 
 /**
@@ -318,6 +366,20 @@ function recallTopicFromTranscript() {
   return '';
 }
 
+/**
+ * Which plan question the operator is really asking. Deliberately keyword-based
+ * and closed: it can only return one of the server's five questions, so a strange
+ * utterance degrades to the full briefing rather than to an invented answer.
+ */
+function planQuestionFromTranscript() {
+  const topic = recallTopicFromTranscript().toLowerCase();
+  if (/\bnext\b|coming up|what.s after/.test(topic)) return 'briefing';
+  if (/\bnote|notes|script|say next\b/.test(topic)) return 'notes';
+  if (/outline|agenda|slides list|whole deck|structure/.test(topic)) return 'outline';
+  if (/progress|how far|how many left|where are we|which slide|what slide/.test(topic)) return 'progress';
+  return 'briefing';
+}
+
 /** Split a spoken block into protocol-legal commentary appends (400 UTF-8 bytes). */
 function commentaryAppends(delegationId, text) {
   const chunks = [];
@@ -344,12 +406,26 @@ async function answerDelegation(delegation) {
   const send = (payload) => {
     if (channel && channel.readyState === 'open') channel.send(JSON.stringify(payload));
   };
-  if (!contextAvailable) {
+  if (!contextAvailable && !planAvailable) {
     send({
       type: 'session.instructions.append',
       delegation_id: id,
-      content: 'The project lookup is not available in this session. Say plainly that you could not check your notes.',
+      content: 'No lookup is available in this session. Say plainly that you could not check.',
     });
+    return;
+  }
+  // The plan is answered from live stage state, so "what are we presenting" and
+  // "where are we" never depend on what the operator happened to say last.
+  if (toolForDelegation(delegation) === 'read_presentation_plan') {
+    const what = planQuestionFromTranscript();
+    let planOutcome;
+    try {
+      planOutcome = await fetchPresentationPlan(what);
+    } catch {
+      planOutcome = { spoke: 'The plan lookup failed to reach the server. Say you could not check.', ok: false };
+    }
+    log('sys', 'info', `Plan lookup (${what}): ${planOutcome.ok ? 'answered' : 'no result'}.`);
+    for (const append of commentaryAppends(id, planOutcome.spoke)) send(append);
     return;
   }
   const topic = recallTopicFromTranscript();
@@ -404,6 +480,12 @@ function handleServerEvent(raw) {
     case 'session.started':
       setStatus('live', 'Live');
       log('sys', 'info', 'session.started — you can speak now.');
+      // Send the opening presentation briefing exactly once, after the session is
+      // live (an append before session.started would be discarded).
+      if (openingContext && channel && channel.readyState === 'open') {
+        channel.send(JSON.stringify({ type: 'session.instructions.append', content: openingContext }));
+        openingContext = null;
+      }
       break;
     case 'session.input_transcript.delta':
       renderTurn(applyTranscriptDelta(transcriptState, 'user', 'you', event));

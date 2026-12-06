@@ -31,9 +31,6 @@ const contextIssue = contextProblems(settings);
 if (contextIssue.length > 0) {
   console.error('Eli Context Gateway not active:\n  ' + contextIssue.join('\n  '));
 }
-const context = createContextGateway({ settings });
-if (context.enabled) console.log('Eli Context Gateway  -> active (private mode, read-only).');
-
 const gateway = createGateway(settings);
 const bus = createBus();
 const deckPath = settings.deckPath ?? resolve(fileURLToPath(new URL('../', import.meta.url)), 'client/deck.json');
@@ -44,6 +41,17 @@ const deckPath = settings.deckPath ?? resolve(fileURLToPath(new URL('../', impor
 const narrationDir = process.env.NARRATION_DIR?.trim() || resolve(fileURLToPath(new URL('../', import.meta.url)), 'narration');
 const deck = await loadDeck(deckPath);
 const stage = createStage({ settings, bus, deck });
+// The context gateway reads deck()/state() at CALL time, so a briefing always
+// describes the show as it is now -- never a snapshot taken at start-up, and
+// never a second copy of the plan that could drift from the stage.
+const context = createContextGateway({
+  settings,
+  plan: { deck: () => deck, state: () => stage.state(), deckPath },
+});
+if (context.enabled) {
+  const parts = [context.memoryEnabled ? 'memory' : null, context.planEnabled ? 'presentation plan' : null].filter(Boolean).join(' + ');
+  console.log(`Eli Context Gateway  -> active (private mode, read-only: ${parts}).`);
+}
 // Pairing state lives in this process. A restart invalidates every paired phone,
 // which is the correct default: a restart is not a reason to trust a device.
 const pairing = createPairing();

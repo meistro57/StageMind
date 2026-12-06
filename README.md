@@ -218,6 +218,17 @@ That test proves a real non-sensitive project fact comes back with provenance, t
 
 Not claimed: memory write-back (the lookup is read-only), access to FrontPocket or other remote sources, and any cross-session continuity beyond what a stored record says.
 
+#### The active presentation plan
+
+Alongside stored memory, a private session is briefed on the presentation it is actually sitting in. The briefing is composed at call time from the same `Deck` object the stage runs and the same live `StageState` the audience screen renders, so there is no second copy of the plan to go stale when the presenter moves.
+
+- **At connect:** the session-create response carries a bounded opening briefing (title, slide count, position, next planned slide, outline). The client sends it once, after `session.started` — sending it earlier is discarded by the provider.
+- **On demand:** `read_presentation_plan` with a closed `what` enum — `briefing`, `current_slide`, `outline`, `notes`, `progress`. There is no slide index, no deck path and no free text: the answer always describes the loaded deck at whatever position it is actually in.
+- **Presenter notes stay director-only.** `ELI_PLAN_NOTES=off` (default) means notes are never included, and the `notes` question is refused. `ELI_PLAN_NOTES=current` discloses only the *current* slide's note, and only in private mode — the setting is inert in guide mode.
+- **No control.** Nothing in this path can advance, blank, mute or stop the show. It reads.
+
+Tests cover two different decks, navigation between slides (fresh composition, not a snapshot), the notes-off default, a single-slide deck, an empty-titles deck, a 400-slide deck staying inside its character budget, and the fact that a plan read never touches the memory bridge.
+
 See the [engineering reference](docs/engineering-reference-v0.1.4.md) for the original API research, architecture, safety controls and known limitations. The live voice bench is not yet wired to drive the deck.
 
 ## Security and privacy

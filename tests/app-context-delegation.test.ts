@@ -136,7 +136,7 @@ function boot(replies: Record<string, Reply>) {
   });
   const code =
     readFileSync(resolve('client/app.js'), 'utf8') +
-    '\n;globalThis.__bench = { handleServerEvent, answerDelegation, loadContextAvailability, setChannel: (c) => { channel = c; }, getContextAvailable: () => contextAvailable };';
+    '\n;globalThis.__bench = { handleServerEvent, answerDelegation, loadContextAvailability, setChannel: (c) => { channel = c; }, getContextAvailable: () => contextAvailable, createSessionForTest: async () => { const r = await fetch("/api/sessions", { method: "POST", body: "{}" }); const body = await r.json(); openingContext = body?.context?.opening ?? null; return body; } };';
   vm.runInContext(code, ctx);
   const bench = (ctx as unknown as { __bench: any }).__bench;
 
@@ -159,7 +159,7 @@ const settle = () => new Promise((r) => setTimeout(r, 20));
 
 test('a delegation is answered with a commentary append carrying the records', async () => {
   const { bench, send, sent } = boot({
-    '/api/context': { body: { enabled: true, tool: 'recall_project_context' } },
+    '/api/context': { body: { enabled: true, tools: ['recall_project_context'], plan: { available: false } } },
     '/api/context/recall': { body: { ok: true, result: { spoken: SPOKEN } } },
   });
   await bench.loadContextAvailability();
@@ -177,7 +177,7 @@ test('a delegation is answered with a commentary append carrying the records', a
 
 test('the lookup topic is the operator words, not a model paraphrase', async () => {
   const { bench, send, calls } = boot({
-    '/api/context': { body: { enabled: true, tool: 'recall_project_context' } },
+    '/api/context': { body: { enabled: true, tools: ['recall_project_context'], plan: { available: false } } },
     '/api/context/recall': { body: { ok: true, result: { spoken: SPOKEN } } },
   });
   await bench.loadContextAvailability();
@@ -209,7 +209,7 @@ test('with no gateway available the client tells the model to admit it could not
 
 test('a refused lookup is reported as a failure, never as a result', async () => {
   const { bench, send, sent } = boot({
-    '/api/context': { body: { enabled: true, tool: 'recall_project_context' } },
+    '/api/context': { body: { enabled: true, tools: ['recall_project_context'], plan: { available: false } } },
     '/api/context/recall': { status: 500, body: { ok: false, result: { error: 'The context lookup was refused. Say you could not check.' } } },
   });
   await bench.loadContextAvailability();
@@ -223,7 +223,7 @@ test('a refused lookup is reported as a failure, never as a result', async () =>
 
 test('an unreachable server does not take the bench down mid-session', async () => {
   const { bench, send, sent } = boot({
-    '/api/context': { body: { enabled: true, tool: 'recall_project_context' } },
+    '/api/context': { body: { enabled: true, tools: ['recall_project_context'], plan: { available: false } } },
     '/api/context/recall': 'network-error',
   });
   await bench.loadContextAvailability();
@@ -238,7 +238,7 @@ test('an unreachable server does not take the bench down mid-session', async () 
 test('a long record block is split into protocol-legal commentary appends', async () => {
   const long = 'quoted notes. ' + 'y'.repeat(1400);
   const { bench, send, sent } = boot({
-    '/api/context': { body: { enabled: true, tool: 'recall_project_context' } },
+    '/api/context': { body: { enabled: true, tools: ['recall_project_context'], plan: { available: false } } },
     '/api/context/recall': { body: { ok: true, result: { spoken: long } } },
   });
   await bench.loadContextAvailability();
@@ -253,6 +253,73 @@ test('a long record block is split into protocol-legal commentary appends', asyn
     assert.ok(new TextEncoder().encode(frame.content).length <= 400, `chunk too long: ${frame.content.length} chars`);
   }
   assert.equal(sent.map((f) => f.content).join(''), long, 'chunking must not lose or reorder text');
+});
+
+test('a plan delegation is answered from live server state, not from memory', async () => {
+  const { bench, send, sent, calls } = boot({
+    '/api/context': { body: { enabled: true, tools: ['recall_project_context', 'read_presentation_plan'], plan: { available: true } } },
+    '/api/context/recall': { body: { ok: true, result: { text: 'Slide 4 of 9: "The stop button wins". Next planned slide: 5. What we did not verify' } } },
+  });
+  await bench.loadContextAvailability();
+  send({ type: 'session.input_transcript.delta', item_id: 'u1', delta: 'What are we presenting today, where are we, and what are we doing next?' });
+  send({ type: 'session.delegation.created', delegation: { id: 'dlg-plan', target: 'client', name: 'read_presentation_plan' } });
+  await settle();
+
+  const recall = calls.find((c) => c.url.includes('/api/context/recall'));
+  assert.ok(recall, 'the plan must be read from the server');
+  const payload = JSON.parse(String(recall!.init!.body));
+  assert.equal(payload.tool, 'read_presentation_plan', 'the plan tool, not the memory tool');
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].content, /Slide 4 of 9/, 'the operator hears the loaded plan');
+  assert.doesNotMatch(sent[0].content, /quoted notes/);
+});
+
+test('a plan question maps to a closed enum, never a free-form query', async () => {
+  const { bench, send, calls } = boot({
+    '/api/context': { body: { enabled: true, tools: ['read_presentation_plan'], plan: { available: true } } },
+    '/api/context/recall': { body: { ok: true, result: { text: 'Slide 2 of 9 — 1 slide behind, 7 to go.' } } },
+  });
+  await bench.loadContextAvailability();
+  send({ type: 'session.input_transcript.delta', item_id: 'u1', delta: 'how far through are we' });
+  send({ type: 'session.delegation.created', delegation: { id: 'dlg-p2', target: 'client', name: 'read_presentation_plan' } });
+  await settle();
+  const recall = calls.find((c) => c.url.includes('/api/context/recall'))!;
+  const args = JSON.parse(JSON.parse(String(recall.init!.body)).arguments);
+  assert.equal(args.what, 'progress');
+  assert.deepEqual(Object.keys(args), ['what'], 'no operator words are forwarded into the plan tool');
+});
+
+test('a withheld note is reported as withheld', async () => {
+  const { bench, send, sent } = boot({
+    '/api/context': { body: { enabled: true, tools: ['read_presentation_plan'], plan: { available: true, notesDisclosed: false } } },
+    '/api/context/recall': { body: { ok: false, result: { error: 'Presenter notes are not disclosed to this session.' } } },
+  });
+  await bench.loadContextAvailability();
+  send({ type: 'session.input_transcript.delta', item_id: 'u1', delta: 'what do my notes say' });
+  send({ type: 'session.delegation.created', delegation: { id: 'dlg-p3', target: 'client', name: 'read_presentation_plan' } });
+  await settle();
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].content, /not disclosed/);
+});
+
+test('the opening briefing is sent once, after session.started, and never before', async () => {
+  const { bench, send, sent, calls } = boot({
+    '/api/context': { body: { enabled: true, tools: ['read_presentation_plan'], plan: { available: true } } },
+    '/api/sessions': { body: { id: 'sess_x', sdp: 'v=0', context: { opening: 'Presentation briefing: loaded deck q4.json#9, 9 slides.' } } },
+  });
+  await bench.loadContextAvailability();
+  // The client normally captures this from the create response; feed it the same
+  // way the shipped code does so the test covers the real field.
+  await bench.createSessionForTest();
+  assert.equal(sent.length, 0, 'nothing may be appended before the session is live');
+  send({ type: 'session.started' });
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].type, 'session.instructions.append');
+  assert.match(sent[0].content, /loaded deck q4\.json#9/);
+  // A second started event must not repeat it (some providers re-announce).
+  send({ type: 'session.started' });
+  assert.equal(sent.length, 1, 'the briefing is sent exactly once');
+  assert.ok(calls.some((c) => c.url.includes('/api/sessions')));
 });
 
 test('the client never logs or sends the bridge credential', async () => {

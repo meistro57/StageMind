@@ -39,6 +39,25 @@ import {
 } from '../server/context-bridge.ts';
 
 const baseEnv = { PORT: '3031' } as NodeJS.ProcessEnv;
+/** A deck and state that are not the repo example, for the plan route tests. */
+const PLAN_DECK = {
+  slides: [
+    { title: 'Opening', body: 'Stand still.', notes: 'Do not rush.' },
+    { title: 'Middle', body: 'The hard part.' },
+    { title: 'Closing', body: 'Thank them.' },
+  ],
+};
+const PLAN_STATE = {
+  revision: 3,
+  slide: 0,
+  total: 3,
+  mode: 'slides' as const,
+  muted: false,
+  stopped: false,
+  title: 'Opening',
+  body: 'Stand still.',
+};
+
 const ELI_ENV = {
   ...baseEnv,
   OPENAI_CONVERSATION_MODE: 'eli',
@@ -231,9 +250,17 @@ test('a configured non-loopback address is refused before the credential is sent
 
 // --- HTTP surface: nothing sensitive goes to the browser --------------------
 
-function start(env: NodeJS.ProcessEnv, fetchImpl?: typeof fetch) {
+// `plan` is not an env key: it is split out so the gateway can be given a live
+// presentation source the way server/index.ts does.
+type PlanArg = NonNullable<Parameters<typeof createContextGateway>[0]['plan']>;
+
+function start(env: NodeJS.ProcessEnv, fetchImpl?: typeof fetch, plan?: PlanArg) {
   const settings = settingsFromEnv(env);
-  const context = createContextGateway({ settings, ...(fetchImpl ? { fetchImpl } : {}) });
+  const context = createContextGateway({
+    settings,
+    ...(fetchImpl ? { fetchImpl } : {}),
+    ...(plan ? { plan } : {}),
+  });
   const handler = createHandler({
     settings,
     createSession: async () => ({ id: 'sess_context', sdp: 'v=0\r\nanswer' }),
@@ -324,6 +351,59 @@ test('POST /api/context/recall runs one lookup and returns only sanitised record
     const raw = JSON.stringify(body);
     assert.doesNotMatch(raw, /stub-token/, 'the bridge token must never reach the browser');
     assert.doesNotMatch(raw, /owner_agent|point_id/, 'the bridge payload is narrowed, not relayed');
+  } finally {
+    await srv.close();
+  }
+});
+
+test('GET /api/context advertises the plan tool without leaking where the deck lives', async () => {
+  const plan = { deck: () => PLAN_DECK, state: () => PLAN_STATE, deckPath: '/home/someone/secret-talks/q4.json' };
+  const srv = await start(ELI_ENV, undefined, plan);
+  try {
+    const body = await (await fetch(`${srv.url}/api/context`)).json();
+    assert.deepEqual(body.tools, ['recall_project_context', 'read_presentation_plan']);
+    assert.equal(body.plan.available, true);
+    assert.equal(body.plan.notesDisclosed, false);
+    assert.doesNotMatch(JSON.stringify(body), /secret-talks|q4\.json/);
+  } finally {
+    await srv.close();
+  }
+});
+
+test('the plan tool answers from live stage state through the real HTTP route', async () => {
+  const calls: any[] = [];
+  let slide = 0;
+  const plan = { deck: () => PLAN_DECK, state: () => (slide === 0 ? PLAN_STATE : { ...PLAN_STATE, slide: 2, revision: 5 }), deckPath: 'q4.json' };
+  const srv = await start(ELI_ENV, stubFetch({ body: { hits: [] } }, calls), plan);
+  try {
+    const ask = (what: string) =>
+      fetch(`${srv.url}/api/context/recall`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: srv.url },
+        body: JSON.stringify({ tool: 'read_presentation_plan', arguments: JSON.stringify({ what }) }),
+      }).then((r) => r.json());
+    const first = await ask('current_slide');
+    assert.equal(first.ok, true);
+    assert.match(first.result.text, /Slide 1 of 3: "Opening"/);
+    slide = 2;
+    const later = await ask('current_slide');
+    assert.match(later.result.text, /Slide 3 of 3: "Closing"/, 'the same route must not serve a stale plan');
+    assert.equal(calls.length, 0, 'a plan read must never touch the memory bridge');
+  } finally {
+    await srv.close();
+  }
+});
+
+test('a plan tool that was not advertised is refused by name', async () => {
+  const srv = await start(ELI_ENV); // memory bridge only, no plan source
+  try {
+    const res = await fetch(`${srv.url}/api/context/recall`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: srv.url },
+      body: JSON.stringify({ tool: 'read_presentation_plan', arguments: '{"what":"briefing"}' }),
+    });
+    assert.equal(res.status, 400);
+    assert.match((await res.json()).error, /Unknown tool/);
   } finally {
     await srv.close();
   }

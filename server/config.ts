@@ -22,6 +22,13 @@ export interface Settings {
   contextBridgeToken?: string;
   /** Collections the gateway may read; defaults to shared knowledge only. */
   contextCollections: string[];
+  /**
+   * Whether a private session may be told the presenter note for the CURRENT
+   * slide. Default 'off': notes are director-only everywhere else in this server,
+   * and briefly speaking them into an audience-facing room is exactly the mistake
+   * that rule exists to prevent. Requires private mode to take effect.
+   */
+  presenterNotes: 'off' | 'current';
   port: number;
   origin: string;
   maxSessionSeconds: number;
@@ -106,6 +113,12 @@ export function settingsFromEnv(env: NodeJS.ProcessEnv = process.env): Settings 
     : [];
   for (const name of contextCollections)
     if (!/^[a-z][a-z0-9_]{2,63}$/.test(name)) throw new Error(`ELI_CONTEXT_COLLECTIONS has an invalid collection name: ${name}`);
+  // Presenter-note disclosure: off unless the operator explicitly asks, and only
+  // meaningful in private mode. A typo is an error, never a silent default.
+  const notesRaw = env.ELI_PLAN_NOTES?.trim().toLowerCase() || 'off';
+  if (notesRaw !== 'off' && notesRaw !== 'current')
+    throw new Error("ELI_PLAN_NOTES must be 'off' or 'current'.");
+  const presenterNotes = notesRaw === 'current' && conversationMode === 'eli' ? 'current' : 'off';
   // Phase 2: a non-loopback HOST is now allowed, but only with a director token.
   // The blanket refusal that used to live here would have made the rule below
   // unreachable; stageProblems() owns that decision now, in one place.
@@ -124,6 +137,7 @@ export function settingsFromEnv(env: NodeJS.ProcessEnv = process.env): Settings 
     ...(contextBridgeUrl === undefined ? {} : { contextBridgeUrl }),
     ...(contextBridgeToken === undefined ? {} : { contextBridgeToken }),
     contextCollections,
+    presenterNotes,
     port,
     origin: `http://127.0.0.1:${port}`,
     maxSessionSeconds: integer(env, 'MAX_SESSION_SECONDS', 120, 30, 600),

@@ -5,7 +5,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Settings } from './config.ts';
 import { isLoopback } from './auth.ts';
 import { diagnoseUpstreamError, operatorMessage } from './upstream.ts';
-import type { ContextGateway } from './context-bridge.ts';
+import { openingContext, type ContextGateway } from './context-bridge.ts';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const indexPath = resolve(root, 'client/index.html');
@@ -353,7 +353,12 @@ export function createHandler({ settings, createSession, hangupSession, reaper, 
           });
           return;
         }
-        json(res, 201, created);
+        // Opening briefing: the plan the session is about to discuss, read from
+        // the live stage right now. Additive field -- a client that ignores it
+        // behaves exactly as before, and it is absent when the plan is off.
+        const briefing = context?.planBriefing?.() ?? null;
+        const opening = openingContext(briefing);
+        json(res, 201, opening ? { ...created, context: { opening } } : created);
       } catch (error) {
         // Upstream create failed. Report an allowlisted diagnosis, not a bare
         // status: quota vs throttle vs bad key must be distinguishable, and the
@@ -393,11 +398,17 @@ export function createHandler({ settings, createSession, hangupSession, reaper, 
       // Shape only: no credential, no bridge URL, no collection names beyond the
       // count. In public/guide mode this reports disabled and nothing else.
       const privateMode = settings.conversationMode === 'eli';
+      const on = privateMode && Boolean(context?.enabled);
+      // Tools are reported by name only, and only the ones actually advertised.
+      // The browser gets no paths, no credential, no prompt text.
+      const tools = on && context ? (context.tools as { name?: unknown }[]).map((t) => t.name).filter((n): n is string => typeof n === 'string') : [];
       json(res, 200, {
         privateMode,
-        enabled: privateMode && Boolean(context?.enabled),
-        tool: privateMode && context?.enabled ? 'recall_project_context' : null,
-        limits: privateMode && context?.enabled ? { maxResults: 5, maxSnippetChars: 900, timeoutMs: 2500 } : null,
+        enabled: on,
+        tool: on && context?.memoryEnabled ? 'recall_project_context' : null,
+        tools,
+        plan: on && context?.planEnabled ? { available: true, notesDisclosed: settings.presenterNotes === 'current' } : { available: false, notesDisclosed: false },
+        limits: on ? { maxResults: 5, maxSnippetChars: 900, timeoutMs: 2500 } : null,
       });
       return;
     }
@@ -419,12 +430,16 @@ export function createHandler({ settings, createSession, hangupSession, reaper, 
         return;
       }
       const record = (payload ?? {}) as { tool?: unknown; arguments?: unknown };
-      if (record.tool !== 'recall_project_context')
+      // One allowlisted surface for both tools. Anything not advertised to THIS
+      // process is refused before any I/O -- including a plan read in a build
+      // where the plan is off.
+      const advertised = (context.tools as { name?: unknown }[]).map((t) => t.name).filter((n): n is string => typeof n === 'string');
+      if (typeof record.tool !== 'string' || !advertised.includes(record.tool))
         json(res, 400, { error: 'Unknown tool.' });
       else {
         const raw = typeof record.arguments === 'string' ? record.arguments : JSON.stringify(record.arguments ?? {});
         // One call per request; no retry, no queue. A dead bridge yields a report.
-        const outcome = await context.call('recall_project_context', raw).catch(() => ({
+        const outcome = await context.call(record.tool, raw).catch(() => ({
           ok: false as const,
           result: { error: 'The context lookup failed. Say you could not check.' },
         }));

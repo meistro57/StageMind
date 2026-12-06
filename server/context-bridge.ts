@@ -30,9 +30,11 @@
 //   everything that is not on our allowlist.
 
 import type { Settings } from './config.ts';
+import type { Deck, StageState } from './stage.ts';
+import { PLAN_QUESTIONS, answerPlanQuestion, composePlanBriefing, type NoteDisclosure, type PlanBriefing } from './presentation-plan.ts';
 
 /** The only tools a private session may call. Anything else is refused before I/O. */
-export const ALLOWED_TOOL_NAMES = ['recall_project_context'] as const;
+export const ALLOWED_TOOL_NAMES = ['recall_project_context', 'read_presentation_plan'] as const;
 
 /** Collections this bridge may read. Narrower than the credential's own rights. */
 export const DEFAULT_ALLOWED_COLLECTIONS = ['hive_knowledge_shared'] as const;
@@ -66,6 +68,51 @@ export const recallProjectContextDefinition = {
     additionalProperties: false,
   },
 };
+
+/**
+ * The plan tool. `what` is a closed enum, not a free string: the spoken side can
+ * ask which of five known questions, and nothing else. There is no slide index,
+ * no deck path and no note selector -- the answer always describes the deck this
+ * server actually loaded, at whatever position it is actually in.
+ */
+export const presentationPlanDefinition = {
+  type: 'function' as const,
+  name: 'read_presentation_plan',
+  strict: true,
+  description:
+    'Read the presentation that is loaded right now: its title and outline, the current slide, the next planned slide, progress, and (only if the operator allowed it) the presenter note for the current slide. Read-only. It cannot change slides or the stage.',
+  parameters: {
+    type: 'object',
+    properties: {
+      what: {
+        type: 'string',
+        enum: [...PLAN_QUESTIONS],
+        description:
+          'briefing = the whole current plan; current_slide = which slide is up now; outline = the slide list; notes = the presenter note (may be withheld); progress = position and how much is left.',
+      },
+    },
+    required: ['what'],
+    additionalProperties: false,
+  },
+};
+
+/** Parse and bound the plan tool's arguments. One enum value, nothing else. */
+export function parsePlanArguments(rawArguments: string): { what?: (typeof PLAN_QUESTIONS)[number]; error?: string } {
+  let args: unknown;
+  try {
+    args = rawArguments ? JSON.parse(rawArguments) : {};
+  } catch {
+    return { error: 'Arguments were not valid JSON.' };
+  }
+  if (args === null || typeof args !== 'object' || Array.isArray(args)) return { error: 'Arguments must be an object.' };
+  const record = args as Record<string, unknown>;
+  const extra = Object.keys(record).filter((k) => k !== 'what');
+  if (extra.length > 0) return { error: 'Only "what" may be supplied.' };
+  const what = record.what;
+  if (typeof what !== 'string') return { error: 'A "what" value is required.' };
+  if (!(PLAN_QUESTIONS as readonly string[]).includes(what)) return { error: 'Unknown plan question.' };
+  return { what: what as (typeof PLAN_QUESTIONS)[number] };
+}
 
 /** The spoken-side delegation policy that makes the handler respect the tool's limits. */
 export const CONTEXT_DELEGATION_POLICY = `Delegation policy:
@@ -259,18 +306,80 @@ export async function recallProjectContext(rawArguments: string, options: Recall
   }
 }
 
+/** Live presentation source. Read at call time so a briefing is never stale. */
+export interface PlanSource {
+  deck(): Deck;
+  state(): StageState;
+  deckPath?: string;
+  deckTitle?: string;
+}
+
+export interface PresentationPlanGatewayOptions {
+  settings: Settings;
+  /** Absent means the plan tool is not advertised at all. */
+  plan?: PlanSource;
+}
+
+/** The plan half of the gateway: a name check plus one bounded read. */
+export interface PresentationPlanGateway {
+  enabled: boolean;
+  tools: unknown[];
+  call(name: string, rawArguments: string): Promise<{ ok: boolean; result: unknown }>;
+  /** The briefing for the session's first turn, or null when the plan is off. */
+  briefing(): PlanBriefing | null;
+}
+
+/**
+ * Build the plan gateway. Off unless private mode is explicit: this is
+ * director-side information and it has no place in a public guide session.
+ */
+export function createPresentationPlanGateway(options: PresentationPlanGatewayOptions): PresentationPlanGateway {
+  const { settings, plan } = options;
+  if (settings.conversationMode !== 'eli' || !plan)
+    return { enabled: false, tools: [], call: async () => ({ ok: false, result: { error: 'Presentation plan is off.' } }), briefing: () => null };
+
+  const disclosure: NoteDisclosure = settings.presenterNotes;
+  const planOptions = () => ({
+    ...(plan.deckPath === undefined ? {} : { deckPath: plan.deckPath }),
+    ...(plan.deckTitle === undefined ? {} : { deckTitle: plan.deckTitle }),
+    disclosure,
+  });
+
+  return {
+    enabled: true,
+    tools: [presentationPlanDefinition],
+    briefing: () => composePlanBriefing(plan.deck(), plan.state(), planOptions()),
+    async call(name, rawArguments) {
+      if (name !== 'read_presentation_plan') return { ok: false, result: { error: `Tool ${name} is not allowlisted for the presentation plan.` } };
+      const parsed = parsePlanArguments(rawArguments);
+      if (parsed.error || !parsed.what) return { ok: false, result: { error: parsed.error ?? 'Bad arguments.' } };
+      const answer = answerPlanQuestion(parsed.what, plan.deck(), plan.state(), planOptions());
+      if (!answer.ok) return { ok: false, result: { error: answer.error } };
+      return { ok: true, result: { what: parsed.what, text: answer.text } };
+    },
+  };
+}
+
 export interface ContextGatewayOptions {
   settings: Settings;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
+  /** Optional live presentation plan, merged into the same allowlisted surface. */
+  plan?: PlanSource;
 }
 
 /** The gateway as the session machinery sees it: a name check plus one call. */
 export interface ContextGateway {
   /** Tools advertised to the live session. Empty when the gateway is unavailable. */
   tools: unknown[];
-  /** True only when private mode AND the bridge are both switched on. */
+  /** True unless the gateway is entirely off. */
   enabled: boolean;
+  /** True only for the memory bridge (HiveMind). The plan half can exist without it. */
+  memoryEnabled: boolean;
+  /** True when a live presentation plan is part of this surface. */
+  planEnabled: boolean;
+  /** The presentation briefing for the opening turn, or null. */
+  planBriefing(): PlanBriefing | null;
   call(name: string, rawArguments: string): Promise<{ ok: boolean; result: unknown }>;
 }
 
@@ -278,21 +387,53 @@ export interface ContextGateway {
  * Build the gateway from settings. Disabled (and silent) unless the operator asked
  * for private mode AND supplied a bridge credential. Refuses non-loopback bridges.
  */
+/**
+ * Opening-turn context: the presentation briefing, sent once when a session
+ * starts, so the first question about "what are we doing" is already answerable.
+ * Bounded, and absent entirely when the plan is off.
+ */
+export function openingContext(planBriefing: PlanBriefing | null): string | null {
+  if (!planBriefing) return null;
+  return `Presentation briefing, read from the live stage at session start. It may have moved since; call read_presentation_plan if the operator asks where you are now.\n${planBriefing.text}`;
+}
+
 export function createContextGateway(options: ContextGatewayOptions): ContextGateway {
   const { settings } = options;
-  const configured =
+  const memoryConfigured =
     settings.conversationMode === 'eli' &&
     settings.contextEnabled &&
     Boolean(settings.contextBridgeUrl) &&
     Boolean(settings.contextBridgeToken);
-  if (!configured) return { enabled: false, tools: [], call: async () => ({ ok: false, result: { error: 'Context gateway is off.' } }) };
+  // The plan is a separate switch from the memory bridge: a private session with
+  // no HiveMind credential still deserves to know what it is presenting.
+  const planGateway = createPresentationPlanGateway({
+    settings,
+    ...(options.plan === undefined ? {} : { plan: options.plan }),
+  });
+
+  if (!memoryConfigured && !planGateway.enabled)
+    return {
+      enabled: false,
+      memoryEnabled: false,
+      planEnabled: false,
+      tools: [],
+      planBriefing: () => null,
+      call: async () => ({ ok: false, result: { error: 'Context gateway is off.' } }),
+    };
 
   const collections = settings.contextCollections.length > 0 ? settings.contextCollections : DEFAULT_ALLOWED_COLLECTIONS;
   return {
     enabled: true,
-    tools: [recallProjectContextDefinition],
+    memoryEnabled: memoryConfigured,
+    planEnabled: planGateway.enabled,
+    tools: [...(memoryConfigured ? [recallProjectContextDefinition] : []), ...planGateway.tools],
+    planBriefing: () => planGateway.briefing(),
     async call(name, rawArguments) {
-      assertAllowedTool(name);
+      // Route by tool name across ONE allowlisted surface, so a caller cannot get
+      // a memory lookup by asking the plan endpoint for it or vice versa.
+      if (name === 'read_presentation_plan') return planGateway.call(name, rawArguments);
+      if (name !== 'recall_project_context') throw new ToolNotAllowedError(`Tool ${name} is not allowlisted for private mode.`);
+      if (!memoryConfigured) return { ok: false, result: { error: 'The memory bridge is not configured. Say you could not check.' } };
       const result = await recallProjectContext(rawArguments, {
         baseUrl: settings.contextBridgeUrl!,
         token: settings.contextBridgeToken!,
