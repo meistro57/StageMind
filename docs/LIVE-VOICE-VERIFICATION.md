@@ -28,7 +28,7 @@ idempotent).
 
 ## Tested offline (no provider session opened)
 
-`npm run typecheck` clean; `npm test` = 245 passing, 0 failing.
+`npm run typecheck` clean; `npm test` = 245 passing, 0 failing at v0.1.6. (v0.1.7 is 281 tests: 277 pass, 4 opt-in skips -- the context-gateway live tests.)
 
 New tests:
 
