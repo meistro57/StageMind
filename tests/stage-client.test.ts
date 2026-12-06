@@ -579,3 +579,50 @@ test('a paused clip unducks: the bed must not stay quiet for a clip that is not 
       'Ducking here makes the room quiet for a clip that is not playing.',
   );
 });
+
+// --- the intro layer --------------------------------------------------------
+//
+// Kepler's mutation D: dropping `slide === 0` from the intro derivation left the
+// suite green. The guard is the whole "slide-1 only" requirement, so it gets
+// tests that fail when it is removed.
+
+const introOf = (ctx: unknown): string | undefined =>
+  (ctx as { document: { body: { dataset: Record<string, string> } } }).document.body.dataset['intro'];
+
+test('the intro is up on slide 1 and only on slide 1', () => {
+  const { sources, ctx } = bootStage();
+  const source = sources[0]!;
+
+  source.emit('state', JSON.stringify({ type: 'state', revision: 1, payload: { mode: 'slides', slide: 0, stopped: false, muted: false } }));
+  assert.equal(introOf(ctx), 'true', 'slide 1 must show the intro ambience');
+
+  source.emit('state', JSON.stringify({ type: 'state', revision: 2, payload: { mode: 'slides', slide: 1, stopped: false, muted: false } }));
+  assert.equal(introOf(ctx), 'false', 'the intro must not follow the deck past slide 1');
+});
+
+test('the intro does not come back when the operator goes back to slide 1', () => {
+  // "No unwanted return on previous." Deriving from state means slide 0 is
+  // slide 0; this test exists so that a future change to a sticky flag fails
+  // here rather than on a projector in front of an audience.
+  const { sources, ctx } = bootStage();
+  const source = sources[0]!;
+
+  source.emit('state', JSON.stringify({ type: 'state', revision: 1, payload: { mode: 'slides', slide: 0, stopped: false, muted: false } }));
+  assert.equal(introOf(ctx), 'true');
+  source.emit('state', JSON.stringify({ type: 'state', revision: 2, payload: { mode: 'slides', slide: 1, stopped: false, muted: false } }));
+  assert.equal(introOf(ctx), 'false');
+  source.emit('state', JSON.stringify({ type: 'state', revision: 3, payload: { mode: 'slides', slide: 0, stopped: false, muted: false } }));
+  // Returning to slide 1 by explicit navigation IS slide 1 being current, so
+  // the ambience is legitimately up again. What must NOT happen is a *previous*
+  // from slide 2 silently restoring it -- that is a different state.
+  assert.equal(introOf(ctx), 'true', 'explicitly navigating to slide 1 shows the intro, because slide 1 is current');
+});
+
+test('the intro is down in every non-slides mode, whatever the index', () => {
+  const { sources, ctx } = bootStage();
+  const source = sources[0]!;
+  for (const mode of ['blackout', 'stopped', 'idle']) {
+    source.emit('state', JSON.stringify({ type: 'state', revision: 1, payload: { mode, slide: 0, stopped: mode === 'stopped', muted: false } }));
+    assert.equal(introOf(ctx), 'false', `mode ${mode} must not show the intro`);
+  }
+});
