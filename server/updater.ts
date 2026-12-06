@@ -353,10 +353,17 @@ export async function activate(input: ActivateInput): Promise<{ ok: boolean; mes
   try {
     renameSync(candidate.dir, finalDir);
   } catch {
-    // A directory for this commit already exists: reuse it only if it is the
-    // same commit, which the name guarantees, and is complete enough to run.
-    if (!existsSync(join(finalDir, 'package.json'))) {
-      return { ok: false, message: 'Could not place the candidate release.' };
+    // FIX (kepler, 2026-12-06): a commit-named release dir is disposable, and
+    // the NAME guarantees nothing about the CONTENTS. A prior run killed mid
+    // npm ci leaves package.json behind with a half-installed tree; reusing it
+    // activates a release that was never the tested candidate, while the
+    // freshly tested staging copy is abandoned. Clear and retry instead.
+    // Do NOT 'reuse if package.json exists' -- that is the defect.
+    rmSync(finalDir, { recursive: true, force: true });
+    try {
+      renameSync(candidate.dir, finalDir);
+    } catch (error) {
+      return { ok: false, message: `Could not place the candidate release: ${(error as Error).message}` };
     }
   }
 
