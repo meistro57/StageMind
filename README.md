@@ -9,7 +9,7 @@
 <p align="center">A local-first presentation and rehearsal system with cinematic visuals, scripted narration, ambient music, a dedicated director console, and a pocket-sized remote.</p>
 
 <p align="center">
-  <a href="https://github.com/meistro57/StageMind/releases"><img alt="Version 0.1.4" src="https://img.shields.io/badge/release-v0.1.4-167a8c" /></a>
+  <a href="https://github.com/meistro57/StageMind/releases"><img alt="Version 0.1.5" src="https://img.shields.io/badge/release-v0.1.5-167a8c" /></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-8264ba" /></a>
   <img alt="Node 24.15 or newer" src="https://img.shields.io/badge/Node.js-%E2%89%A524.15-397c45" />
   <img alt="Offline rehearsal" src="https://img.shields.io/badge/rehearsal-offline-167a8c" />
@@ -45,7 +45,7 @@ The presentation and prerecorded audio run locally without an AI service or API 
 | **Offline rehearsal** | Run the stage without a provider connection. |
 | **Live AI voice bench** | Experimental, separate from the presentation state. End-to-end live API operation and AI-driven slide control remain unverified. |
 
-**Current release: v0.1.4.** The maintainer has successfully rehearsed the stage, phone remote and local audio on physical hardware. Full live voice integration is not a released presentation feature.
+**Current release: v0.1.5.** The maintainer has successfully rehearsed the stage, phone remote and local audio on physical hardware. Full live voice integration is not a released presentation feature.
 
 ## Quick start
 
@@ -101,7 +101,7 @@ Both devices must be on the same trusted network. Pairing expires on server rest
 5. Advance the slides manually. Narration does not advance the deck.
 6. Use **STOP** whenever you need to cut audio and black out the stage immediately.
 
-The director controls music and narration; the v0.1.4 phone remote does not yet expose separate music controls. Discuss, Explore, Private, Eli takeover, Demo, Pause and Break are not wired to stage actions in this release.
+The director controls music and narration; the phone remote does not yet expose separate music controls. Discuss, Explore, Private, Eli takeover, Demo, Pause and Break are not wired to stage actions in this release.
 
 ## Audio packs
 
@@ -185,7 +185,7 @@ npm test
 npm run check
 ```
 
-Tests run offline, without a billable provider session. Some audio-pack tests require local fixtures; a clean clone may report a named skip rather than a failure. The v0.1.4 release report recorded 183 passing tests with the installed rehearsal pack and 182 passing / one skipped without it.
+Tests run offline, without a billable provider session. Some audio-pack tests require local fixtures; a clean clone may report a named skip rather than a failure. The v0.1.5 suite records 227 passing tests, run offline with no provider session.
 
 | Path | Purpose |
 | --- | --- |
@@ -203,7 +203,7 @@ git pull --ff-only
 npm ci
 ```
 
-Stop the server before updating, then start it again using your usual launch command. The phone-controlled update manager is in development, not a released feature.
+Stop the server before updating, then start it again using your usual launch command. The operator-controlled update manager (`scripts/install-updater.sh`, director-confirmed and local-only) ships in v0.1.5; it is not a phone-installable upgrade.
 
 ## Roadmap
 
@@ -212,7 +212,7 @@ Stop the server before updating, then start it again using your usual launch com
 - [x] Paired phone remote
 - [x] Scripted narration and ambient audio
 - [x] Animated pre-show experience
-- [ ] Secure operator-controlled update manager
+- [x] Secure operator-controlled update manager
 - [ ] Verified live voice session and presentation integration
 - [ ] Additional audience interaction and show modes
 
