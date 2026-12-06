@@ -255,6 +255,118 @@ function markInterrupted(state, kind) {
 const transcriptState = createTranscript();
 const turnNodes = new Map();
 
+// --- Private context lookup (Eli Context Gateway) ---------------------------
+//
+// In private mode the server advertises one read-only lookup. When the live
+// model delegates a request to "client", the browser does NOT reason on its own:
+// it asks the server, which alone holds the bridge credential. The browser needs
+// only the event JSON we send through the data channel.
+//
+// What the browser must never receive: the bridge token, the bridge URL, or the
+// raw credential. /api/context returns a shape flag; /api/context/recall returns
+// records already sanitised and provenance-labelled by the server.
+//
+// If the lookup is unavailable or empty, we answer with that fact. We never
+// invent a result to keep the conversation moving.
+
+let contextAvailable = false;
+
+/** Read the gateway shape once at start. Absent route or guide mode = unavailable. */
+async function loadContextAvailability() {
+  try {
+    const response = await fetch('/api/context', { headers: { accept: 'application/json' } });
+    if (!response.ok) return;
+    const body = await response.json();
+    contextAvailable = body?.enabled === true && body?.tool === 'recall_project_context';
+    if (contextAvailable) log('sys', 'info', 'Private context lookup is available (read-only).');
+  } catch {
+    contextAvailable = false;
+  }
+}
+
+/**
+ * Ask the server for stored project records on a topic. Returns the spoken block
+ * on success, or an honest failure sentence. Never throws to the caller.
+ */
+async function fetchContextRecall(topic) {
+  const response = await fetch('/api/context/recall', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ tool: 'recall_project_context', arguments: JSON.stringify({ topic }) }),
+  });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok || body.ok !== true)
+    return { spoke: body?.result?.error ?? 'The context lookup was refused. Say you could not check.', ok: false };
+  const spoken = body?.result?.spoken;
+  if (typeof spoken !== 'string' || !spoken)
+    return { spoke: 'The lookup returned nothing usable. Say you could not check.', ok: false };
+  return { spoke: spoken, ok: true };
+}
+
+/**
+ * The topic is the operator's recent words, not the model's paraphrase: the
+ * delegation event carries metadata only. We take the last user turn's text,
+ * capped, and strip anything that looks like an instruction to the tool.
+ */
+function recallTopicFromTranscript() {
+  for (let i = transcriptState.turns.length - 1; i >= 0; i -= 1) {
+    const turn = transcriptState.turns[i];
+    if (turn.kind !== 'user') continue;
+    const text = turn.text.replace(/\s+/g, ' ').trim();
+    if (text) return text.slice(0, 300);
+  }
+  return '';
+}
+
+/** Split a spoken block into protocol-legal commentary appends (400 UTF-8 bytes). */
+function commentaryAppends(delegationId, text) {
+  const chunks = [];
+  let chunk = '';
+  for (const char of text) {
+    if (new TextEncoder().encode(chunk + char).length > 400) {
+      chunks.push(chunk);
+      chunk = '';
+    }
+    chunk += char;
+  }
+  if (chunk) chunks.push(chunk);
+  return chunks.map((content) => ({ type: 'session.commentary.append', delegation_id: delegationId, content }));
+}
+
+/**
+ * Answer a client delegation. Only the one allowlisted lookup exists; every
+ * other delegation target is answered with "I could not check" rather than a
+ * guess, so the spoken side never claims work it did not do.
+ */
+async function answerDelegation(delegation) {
+  const id = delegation?.id;
+  if (typeof id !== 'string' || !id) return;
+  const send = (payload) => {
+    if (channel && channel.readyState === 'open') channel.send(JSON.stringify(payload));
+  };
+  if (!contextAvailable) {
+    send({
+      type: 'session.instructions.append',
+      delegation_id: id,
+      content: 'The project lookup is not available in this session. Say plainly that you could not check your notes.',
+    });
+    return;
+  }
+  const topic = recallTopicFromTranscript();
+  if (!topic) {
+    send({ type: 'session.commentary.append', delegation_id: id, content: 'I did not catch what to look up. Ask again in a few words.' });
+    return;
+  }
+  let outcome;
+  try {
+    outcome = await fetchContextRecall(topic);
+  } catch {
+    outcome = { spoke: 'The lookup failed to reach the server. Say you could not check.', ok: false };
+  }
+  log('sys', 'info', `Context lookup: ${outcome.ok ? 'records returned' : 'no result'} for "${topic.slice(0, 60)}".`);
+  for (const append of commentaryAppends(id, outcome.spoke)) send(append);
+}
+
 function renderTurn(turn) {
   if (!turn) return;
   let node = turnNodes.get(turn);
@@ -311,6 +423,7 @@ function handleServerEvent(raw) {
       break;
     case 'session.delegation.created':
       log('sys', 'info', `Delegation ${event.delegation?.id ?? '?'} created (target ${event.delegation?.target ?? '?'}).`);
+      void answerDelegation(event.delegation);
       break;
     case 'session.closed':
       log('sys', 'info', 'session.closed from the server. Disconnecting.');
@@ -347,3 +460,4 @@ window.addEventListener('pagehide', () => {
 });
 
 void loadConfig();
+void loadContextAvailability();

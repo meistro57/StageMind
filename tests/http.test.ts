@@ -96,7 +96,10 @@ test('private conversation mode selects the Eli persona; default stays the guide
   assert.equal(settingsFromEnv({ ...baseEnv, OPENAI_CONVERSATION_MODE: 'eli' }).conversationMode, 'eli');
   assert.equal((sessionConfiguration({ liveModel: 'gpt-live-1.1', mode: 'eli' }) as any).instructions, ELI_PERSONA_INSTRUCTIONS);
   // The persona names its honest limits, so a reader can check them.
-  assert.match(ELI_PERSONA_INSTRUCTIONS, /no memory beyond this conversation/);
+  // The persona states the real limit: its own memory does not span sessions.
+  // (It must NOT claim "no memory access" -- private mode can have a lookup.)
+  assert.match(ELI_PERSONA_INSTRUCTIONS, /memory does not span sessions/);
+  assert.doesNotMatch(ELI_PERSONA_INSTRUCTIONS, /no access to the operator's private notes/);
   assert.match(ELI_PERSONA_INSTRUCTIONS, /cannot control the stage/);
   // A typo is a config error, not a silent fallback into the wrong persona.
   assert.throws(() => settingsFromEnv({ ...baseEnv, OPENAI_CONVERSATION_MODE: 'eli-ish' }), /'guide' or 'eli'/);

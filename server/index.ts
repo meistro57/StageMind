@@ -1,8 +1,9 @@
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
-import { settingsFromEnv, stageProblems } from './config.ts';
+import { settingsFromEnv, stageProblems, contextProblems } from './config.ts';
 import { createGateway } from './openai.ts';
+import { createContextGateway } from './context-bridge.ts';
 import { createHandler, createReaper } from './http.ts';
 import { createBus } from './events.ts';
 import { createStage, handleStageRoute, loadDeck } from './stage-http.ts';
@@ -22,6 +23,16 @@ if (problems.length > 0) {
   console.error('Refusing to start:\n  ' + problems.join('\n  '));
   process.exit(1);
 }
+
+// The context gateway refuses to exist in public mode or without a credential,
+// so a guide session cannot accidentally carry private recall. Report a
+// half-configured gateway at start-up rather than at first question.
+const contextIssue = contextProblems(settings);
+if (contextIssue.length > 0) {
+  console.error('Eli Context Gateway not active:\n  ' + contextIssue.join('\n  '));
+}
+const context = createContextGateway({ settings });
+if (context.enabled) console.log('Eli Context Gateway  -> active (private mode, read-only).');
 
 const gateway = createGateway(settings);
 const bus = createBus();
@@ -81,6 +92,7 @@ const server = createServer(
         liveModel: settings.liveModel,
         voice: settings.voice,
         mode: settings.conversationMode,
+        contextMode: context.enabled,
         delegation: 'client',
         ...(settings.idleTimeoutSeconds === undefined ? {} : { idleTimeoutSeconds: settings.idleTimeoutSeconds }),
       });
@@ -88,6 +100,7 @@ const server = createServer(
     },
     hangupSession: (id) => gateway.hangup(id),
     reaper,
+    context,
     stage: async (req, res) => {
       // Health and update routes first: they are cheapest and they own their
       // own paths. They decline everything else, so ordering only matters for

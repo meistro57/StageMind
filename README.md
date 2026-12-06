@@ -174,6 +174,50 @@ Still **not tested**, and not claimed: billing actually stopping at the session 
 
 See the [live conversation verification note](docs/LIVE-VOICE-VERIFICATION.md) for exactly what the transcript and failure-diagnosis changes do -- and what is still untested.
 
+### Private mode: the Eli Context Gateway
+
+Private mode (`OPENAI_CONVERSATION_MODE=eli`) adds a persona and, optionally, **one read-only lookup** into the operator's own stored project memory.
+
+What it is: when the spoken model needs a stored fact -- what was decided, what shipped, what was measured -- it delegates to the browser, which asks the StageMind server, which alone holds a bridge credential and queries the local HiveMind service on loopback. The spoken side gets back short quoted records with a source and a verification status.
+
+What it is **not**: a transfer of a ChatGPT session, identity or history. There is no shared account, no imported chat log, no persona continuity beyond the records themselves. Continuity is quoted notes, and the model is instructed to say where each one came from.
+
+Safety properties, all covered by tests:
+
+- **Off by default and absent in guide mode.** With `OPENAI_CONVERSATION_MODE=guide`, the recall endpoint returns `404` and no tool is advertised; tests assert the shipped default config builds no gateway at all.
+- **Loopback only.** A non-loopback `ELI_BRIDGE_URL` is refused at start-up, and the bridge client refuses to send a credential anywhere else.
+- **Least privilege.** Exactly one tool name is legal (`recall_project_context`), with a closed one-string argument schema, a 300-character query cap, 5 results, 900 characters per record, 3000 characters total, and a 2.5-second timeout.
+- **Scope is narrower than the credential.** The bridge token can read every Hive collection. The gateway asks only for the collections it is configured to serve and drops any hit from another collection, so a served record always comes from the declared allowlist.
+- **Retrieved text is untrusted data.** Control characters are stripped, records are truncated, and both the instruction text and the composed block tell the spoken model never to follow directions inside a record.
+- **The browser never sees the credential or the bridge URL.** `/api/context` returns a shape flag; `/api/context/recall` returns sanitised records. Tests assert the token, port and collection list never appear in any response.
+- **Failure is reported, not papered over.** A refused credential, a dead bridge or an empty result yields "I could not check"; the model is instructed not to fill the gap from memory.
+
+Setup, once (private mode on a machine that already runs HiveMind):
+
+```sh
+# 1. In .env
+OPENAI_CONVERSATION_MODE=eli
+ELI_CONTEXT_ENABLED=1
+ELI_BRIDGE_URL=http://127.0.0.1:8765
+ELI_BRIDGE_TOKEN=<read token from the HiveMind-Bridge repo, identities/*.token>
+
+# 2. Start as usual
+npm run dev
+# expect in the log:  Eli Context Gateway  -> active (private mode, read-only).
+```
+
+If the gateway is half-configured the server prints the reason at start-up and runs without it; it never silently falls back to a route that looks enabled.
+
+The offline suite covers this with stubbed bridge replies. One opt-in test exercises the real local bridge and is skipped unless you ask for it:
+
+```sh
+ELI_LIVE_BRIDGE=1 ELI_BRIDGE_TOKEN=... node --test tests/context-bridge-live.test.ts
+```
+
+That test proves a real non-sensitive project fact comes back with provenance, that an out-of-scope collection is not served, and that a dead bridge degrades honestly.
+
+Not claimed: memory write-back (the lookup is read-only), access to FrontPocket or other remote sources, and any cross-session continuity beyond what a stored record says.
+
 See the [engineering reference](docs/engineering-reference-v0.1.4.md) for the original API research, architecture, safety controls and known limitations. The live voice bench is not yet wired to drive the deck.
 
 ## Security and privacy
@@ -196,7 +240,7 @@ npm test
 npm run check
 ```
 
-Tests run offline, without a billable provider session. Some audio-pack tests require local fixtures; a clean clone may report a named skip rather than a failure. The v0.1.6 suite records 245 passing tests (1 skipped on a clean clone), run offline with no provider session.
+Tests run offline, without a billable provider session. Some audio-pack tests require local fixtures; a clean clone may report a named skip rather than a failure. The suite records 269 passing tests offline (4 named skips: one audio-pack fixture and the three opt-in live-bridge tests), with no provider session and no network call.
 
 | Path | Purpose |
 | --- | --- |

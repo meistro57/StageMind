@@ -5,6 +5,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Settings } from './config.ts';
 import { isLoopback } from './auth.ts';
 import { diagnoseUpstreamError, operatorMessage } from './upstream.ts';
+import type { ContextGateway } from './context-bridge.ts';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const indexPath = resolve(root, 'client/index.html');
@@ -120,6 +121,11 @@ export interface HttpDeps {
   /** Optional: when present, every created session gets a server-side deadline. */
   reaper?: Reaper;
   /**
+   * Optional private-mode context gateway. Absent in the shipped public config;
+   * when present it is still gated on OPENAI_CONVERSATION_MODE=eli.
+   */
+  context?: ContextGateway;
+  /**
    * Phase 2. When present, the stage routes are served before the Phase 1
    * 404. Phase 1 routes are unchanged and still take precedence, so adding a
    * stage cannot alter voice-bench behaviour.
@@ -203,7 +209,7 @@ function isLanHost(host: string, port: number): boolean {
   return name.endsWith('.local') || name.endsWith('.lan') || name.endsWith('.home.arpa');
 }
 
-export function createHandler({ settings, createSession, hangupSession, reaper, stage }: HttpDeps) {
+export function createHandler({ settings, createSession, hangupSession, reaper, stage, context }: HttpDeps) {
   return async function handle(req: IncomingMessage, res: ServerResponse) {
     const url = new URL(req.url ?? '/', settings.origin);
 
@@ -376,6 +382,53 @@ export function createHandler({ settings, createSession, hangupSession, reaper, 
             requestId: diagnosis.requestId,
           },
         });
+      }
+      return;
+    }
+    // --- Eli Context Gateway -------------------------------------------------
+    // Private mode only. These routes exist so the browser can (a) learn whether
+    // a lookup tool is available and (b) run the lookup LOOPBACK-side. The bridge
+    // credential stays in this process; the browser only ever gets records.
+    if (req.method === 'GET' && url.pathname === '/api/context') {
+      // Shape only: no credential, no bridge URL, no collection names beyond the
+      // count. In public/guide mode this reports disabled and nothing else.
+      const privateMode = settings.conversationMode === 'eli';
+      json(res, 200, {
+        privateMode,
+        enabled: privateMode && Boolean(context?.enabled),
+        tool: privateMode && context?.enabled ? 'recall_project_context' : null,
+        limits: privateMode && context?.enabled ? { maxResults: 5, maxSnippetChars: 900, timeoutMs: 2500 } : null,
+      });
+      return;
+    }
+    if (req.method === 'POST' && url.pathname === '/api/context/recall') {
+      // Hard gates first, before any parsing or I/O.
+      if (settings.conversationMode !== 'eli' || !context?.enabled) {
+        json(res, 404, { error: 'No context gateway is enabled.' });
+        return;
+      }
+      if (req.headers.origin !== `http://${req.headers.host}`) {
+        json(res, 403, { error: 'Unexpected origin.' });
+        return;
+      }
+      let payload: unknown;
+      try {
+        payload = JSON.parse(await readBody(req, 4096));
+      } catch (error) {
+        json(res, error instanceof RequestTooLargeError ? 413 : 400, { error: 'A JSON body with a topic is required.' });
+        return;
+      }
+      const record = (payload ?? {}) as { tool?: unknown; arguments?: unknown };
+      if (record.tool !== 'recall_project_context')
+        json(res, 400, { error: 'Unknown tool.' });
+      else {
+        const raw = typeof record.arguments === 'string' ? record.arguments : JSON.stringify(record.arguments ?? {});
+        // One call per request; no retry, no queue. A dead bridge yields a report.
+        const outcome = await context.call('recall_project_context', raw).catch(() => ({
+          ok: false as const,
+          result: { error: 'The context lookup failed. Say you could not check.' },
+        }));
+        json(res, 200, outcome);
       }
       return;
     }

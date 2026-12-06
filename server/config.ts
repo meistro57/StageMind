@@ -11,6 +11,17 @@ export interface Settings {
    * instructions -- not the audible voice, which stays a built-in name.
    */
   conversationMode: 'guide' | 'eli';
+  /**
+   * Eli Context Gateway (private mode only). All three must be set for the
+   * gateway to exist: the credential, the loopback bridge URL, and the switch.
+   * In public/guide mode the switch is ignored, and the credential is never
+   * read into a session. The token lives only in this process's environment.
+   */
+  contextEnabled: boolean;
+  contextBridgeUrl?: string;
+  contextBridgeToken?: string;
+  /** Collections the gateway may read; defaults to shared knowledge only. */
+  contextCollections: string[];
   port: number;
   origin: string;
   maxSessionSeconds: number;
@@ -80,6 +91,21 @@ export function settingsFromEnv(env: NodeJS.ProcessEnv = process.env): Settings 
   if (modeRaw !== 'guide' && modeRaw !== 'eli')
     throw new Error("OPENAI_CONVERSATION_MODE must be 'guide' or 'eli'.");
   const conversationMode = modeRaw;
+  // Context gateway: opt-in, private mode only, loopback only. A bare switch with
+  // no credential stays disabled with a clear reason at start-up (see
+  // contextProblems) rather than silently pretending to work.
+  const contextRaw = env.ELI_CONTEXT_ENABLED?.trim().toLowerCase();
+  const contextEnabled = contextRaw === '1' || contextRaw === 'true';
+  const contextBridgeUrl = env.ELI_BRIDGE_URL?.trim() || undefined;
+  const contextBridgeToken = env.ELI_BRIDGE_TOKEN?.trim() || undefined;
+  if (contextBridgeToken && contextBridgeToken.length < 16)
+    throw new Error('ELI_BRIDGE_TOKEN must be at least 16 characters.');
+  const collectionsRaw = env.ELI_CONTEXT_COLLECTIONS?.trim();
+  const contextCollections = collectionsRaw
+    ? collectionsRaw.split(',').map((c) => c.trim()).filter(Boolean)
+    : [];
+  for (const name of contextCollections)
+    if (!/^[a-z][a-z0-9_]{2,63}$/.test(name)) throw new Error(`ELI_CONTEXT_COLLECTIONS has an invalid collection name: ${name}`);
   // Phase 2: a non-loopback HOST is now allowed, but only with a director token.
   // The blanket refusal that used to live here would have made the rule below
   // unreachable; stageProblems() owns that decision now, in one place.
@@ -94,6 +120,10 @@ export function settingsFromEnv(env: NodeJS.ProcessEnv = process.env): Settings 
     backendModel,
     voice,
     conversationMode,
+    contextEnabled,
+    ...(contextBridgeUrl === undefined ? {} : { contextBridgeUrl }),
+    ...(contextBridgeToken === undefined ? {} : { contextBridgeToken }),
+    contextCollections,
     port,
     origin: `http://127.0.0.1:${port}`,
     maxSessionSeconds: integer(env, 'MAX_SESSION_SECONDS', 120, 30, 600),
@@ -110,6 +140,29 @@ export function settingsFromEnv(env: NodeJS.ProcessEnv = process.env): Settings 
  * single field's parser. Returns a list of problems; empty means the settings
  * are consistent with what the task requires.
  */
+/**
+ * Why the context gateway is not available, for the operator. Empty means either
+ * it is off on purpose (also reported) or it is fully configured.
+ */
+export function contextProblems(settings: Settings): string[] {
+  if (!settings.contextEnabled) return [];
+  const problems: string[] = [];
+  if (settings.conversationMode !== 'eli')
+    problems.push('ELI_CONTEXT_ENABLED is set but OPENAI_CONVERSATION_MODE is not eli: the gateway only runs in explicit private mode.');
+  if (!settings.contextBridgeUrl) problems.push('ELI_CONTEXT_ENABLED is set but ELI_BRIDGE_URL is missing.');
+  if (!settings.contextBridgeToken) problems.push('ELI_CONTEXT_ENABLED is set but ELI_BRIDGE_TOKEN is missing.');
+  if (settings.contextBridgeUrl) {
+    try {
+      const host = new URL(settings.contextBridgeUrl).hostname;
+      if (host !== '127.0.0.1' && host !== 'localhost')
+        problems.push('ELI_BRIDGE_URL must be loopback (127.0.0.1 or localhost).');
+    } catch {
+      problems.push('ELI_BRIDGE_URL is not a valid URL.');
+    }
+  }
+  return problems;
+}
+
 export function stageProblems(settings: Settings): string[] {
   const problems: string[] = [];
   const remote = settings.host !== '127.0.0.1' && settings.host !== 'localhost';
