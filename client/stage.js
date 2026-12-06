@@ -200,10 +200,18 @@ function applyNarrationInfo(detail) {
   if (typeof info.enabled === 'boolean') narration.enabled = info.enabled;
   // The manifest calls this `slides`, and that is the name on the wire
   // (server/narration.ts, and the narration-available frame in
-  // server/stage-http.ts). Reading only `clips` here meant the map arrived,
-  // was parsed, and was dropped on the floor -- so clipFor() always returned
-  // undefined and every slide reported "missing". Accept the wire name first,
-  // and keep `clips` for the in-page API that already used it.
+  // server/stage-http.ts). This function also accepts `clips` for the in-page
+  // API that used it first; `slides` wins when both are present.
+  //
+  // HISTORY, because an earlier version of this comment was wrong and shipped:
+  // this was once described as a fix for "the client read `clips` while the
+  // server writes `slides`". No such defect existed. At 5c56891 and 04c4870
+  // this function already read info.slides; it was simply never called from
+  // the stage event stream, because no narration-available listener existed.
+  // That missing listener -- F12 -- was the entire live defect, and it is the
+  // line inside connect() that actually made narration work. The rewrite in
+  // this function was a refactor with no behavioural change. Full retraction:
+  // tests/stage-client.test.ts, above "the real 8-slide frame" test.
   const map = info.slides ?? info.clips;
   if (map && typeof map === 'object') narration.clips = map;
   if (typeof info.problem === 'string') narration.problem = info.problem;
@@ -241,8 +249,11 @@ function connect() {
   });
   // The clip map arrives here, pushed by the server to every subscriber on
   // connect. Without this listener the map never reaches narration.clips, and
-  // however correct the server is, nothing can play. This is the third time
-  // this seam has failed while the server-side test passed.
+  // however correct the server is, nothing can play. This listener IS the fix
+  // for the seam that failed twice -- F1 (map never delivered) and F12 (map
+  // delivered, nothing subscribed). A third failure was once claimed here
+  // against applyNarrationInfo's key handling; that defect did not exist. See
+  // the HISTORY note in applyNarrationInfo.
   source.addEventListener('narration-available', (event) => {
     try {
       applyNarrationInfo(JSON.parse(event.data)?.payload ?? {});
