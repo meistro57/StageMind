@@ -16,7 +16,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { checkSource, TRUSTED_REPO } from '../server/update-source.ts';
-import { waitForHealth, digest, redact, lockIsHeld } from '../server/updater.ts';
+import { waitForHealth, digest, redact, lockIsHeld, takeLock } from '../server/updater.ts';
 
 const hasGit = spawnSync('git', ['--version'], { stdio: 'ignore' }).status === 0;
 
@@ -133,6 +133,41 @@ test('the lock is exclusive and refuses a second holder', () => {
     assert.equal(lockIsHeld(root), true);
     // A second 'wx' creation must fail: this is the concurrency guarantee.
     assert.throws(() => writeFileSync(join(root, 'queue', 'update.lock'), '2', { flag: 'wx' }));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// Kepler, 2026-12-05: the stale-lock fix originally landed in takeLock(), which
+// nothing called -- the CLI did its own inline 'wx' write. The tests all drove
+// lockIsHeld() (a pure query) and so passed while the CLI stayed wedged. These
+// two tests drive the ACQUISITION path, which is where the wedge lived.
+test('takeLock clears a dead owner so the run PROCEEDS after a crash', () => {
+  const { root } = sandboxRoot();
+  try {
+    const lock = join(root, 'queue', 'update.lock');
+    // A PID that is definitely dead: spawn a process and let it exit.
+    const dead = spawnSync(process.execPath, ['-e', '']);
+    assert.equal(dead.status, 0);
+    writeFileSync(lock, String(dead.pid), { flag: 'wx' });
+    assert.equal(lockIsHeld(root), false, 'the dead owner is correctly seen as stale');
+
+    // The acquire must succeed rather than throwing EEXIST on the leftover file.
+    assert.equal(takeLock(root), true, 'a stale lock must not wedge acquisition');
+    assert.equal(readFileSync(lock, 'utf8').trim(), String(process.pid), 'we now own the lock');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('takeLock still refuses when the owner is ALIVE', () => {
+  const { root } = sandboxRoot();
+  try {
+    const lock = join(root, 'queue', 'update.lock');
+    writeFileSync(lock, String(process.pid), { flag: 'wx' });
+    assert.equal(lockIsHeld(root), true);
+    assert.equal(takeLock(root), false, 'a live lock must not be stolen');
+    assert.equal(readFileSync(lock, 'utf8').trim(), String(process.pid), 'the owner is unchanged');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

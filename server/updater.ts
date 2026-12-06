@@ -175,7 +175,7 @@ export function lockIsHeld(root: string): boolean {
   }
 }
 
-function takeLock(root: string): boolean {
+export function takeLock(root: string): boolean {
   const path = join(root, 'queue', 'update.lock');
   // A stale lock (owner dead) blocks 'wx' exactly like a live one, so it has to
   // be cleared first or the updater stays wedged after any crash.

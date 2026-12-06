@@ -14,7 +14,7 @@
 import { existsSync, readFileSync, renameSync, unlinkSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import {
-  activate, appendAudit, gateCandidate, lockIsHeld, prepareCandidate, redact, writeStatus,
+  activate, appendAudit, gateCandidate, lockIsHeld, prepareCandidate, redact, takeLock, writeStatus,
 } from './updater.ts';
 import { evaluateGate, gateMessage } from './update-gate.ts';
 import { checkSource, sourceProblemMessage } from './update-source.ts';
@@ -159,10 +159,13 @@ async function main(): Promise<void> {
     return;
   }
 
-  // Take the lock for the duration.
-  try {
-    writeFileSync(join(queue, 'update.lock'), String(process.pid), { flag: 'wx' });
-  } catch {
+  // Take the lock for the duration. This MUST go through takeLock(), which
+  // clears a stale lock (dead owner) before claiming. An inline 'wx' write here
+  // fails on file EXISTENCE, not liveness, so a SIGKILLed updater would leave a
+  // lock that lockIsHeld() correctly reports as stale and 'wx' still refuses --
+  // wedging every future run. (Kepler, 2026-12-05: the original fix landed in
+  // takeLock(), which nothing called. This call is the fix.)
+  if (!takeLock(root)) {
     fail('Another update is already running.');
     return;
   }

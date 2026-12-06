@@ -1,0 +1,140 @@
+// Kepler, 2026-12-05: the defect was that the stale-lock fix lived in takeLock(),
+// which the CLI never called -- the CLI wrote the lock inline with 'wx', which
+// fails on file EXISTENCE rather than liveness. Every existing lock test drove
+// lockIsHeld() or takeLock() directly, so the suite stayed green while the CLI
+// was wedged.
+//
+// Getting this test to actually reach the lock took several wrong attempts,
+// each rejected because it passed on the BROKEN code too:
+//   1. dead health port      -> run aborted at the health check, before the lock
+//   2. spawnSync + in-process server -> parent's event loop starved, fetch timed out
+//   3. non-git root          -> run aborted at "not a git checkout", before the lock
+//   4. dirty tree            -> run aborted at the dirty-tree gate, before the lock
+// Only with a real, clean git checkout and an async child does execution arrive
+// at the lock. A test that never reaches the code under test is not a test, and
+// the way to know is to mutate the code and watch the test fail.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { createServer } from 'node:http';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const CLI = resolve(fileURLToPath(new URL('../server/updater-cli.ts', import.meta.url)));
+
+function deadPid(): number {
+  const r = spawnSync(process.execPath, ['-e', '']);
+  assert.equal(r.status, 0);
+  return r.pid as number;
+}
+
+// Health endpoint the CLI accepts: idle, not presenting, nothing in flight.
+async function withHealthServer<T>(fn: (port: number) => Promise<T>): Promise<T> {
+  const server = createServer((_req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ ok: true, presenting: false, updatePhase: 'idle' }));
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
+  const addr = server.address();
+  const port = typeof addr === 'object' && addr ? addr.port : 0;
+  try {
+    return await fn(port);
+  } finally {
+    await new Promise<void>((r) => server.close(() => r()));
+  }
+}
+
+// A root the CLI will accept all the way to the lock: a real, CLEAN git checkout.
+function makeRoot(lockPid: number): string {
+  const root = mkdtempSync(join(tmpdir(), 'sm-cli-lock-'));
+  mkdirSync(join(root, 'queue'), { recursive: true });
+  mkdirSync(join(root, 'releases'), { recursive: true });
+  // The dirty-tree gate runs before the lock, so runtime dirs must be ignored.
+  writeFileSync(join(root, '.gitignore'), 'queue/\nreleases/\ncurrent\n');
+  const git = (args: string[]) => spawnSync('git', ['-C', root, ...args], { encoding: 'utf8' });
+  assert.equal(spawnSync('git', ['init', '-q', root]).status, 0);
+  git(['add', '.gitignore']);
+  assert.equal(
+    git(['-c', 'user.email=t@example.invalid', '-c', 'user.name=t', 'commit', '-q', '-m', 'base']).status,
+    0,
+  );
+  writeFileSync(
+    join(root, 'queue', 'request.json'),
+    JSON.stringify({ repo: 'https://github.com/meistro57/StageMind.git', ref: 'main' }),
+  );
+  writeFileSync(join(root, 'queue', 'update.lock'), String(lockPid));
+  return root;
+}
+
+// Async spawn, NOT spawnSync: a synchronous child blocks this process's event
+// loop, so the in-process health server could never answer the child's fetch and
+// every run died at the health check.
+function runCli(root: string, port: number): Promise<{ code: number | null; out: string }> {
+  return new Promise((res) => {
+    const child = spawn(process.execPath, ['--experimental-strip-types', '--no-warnings', CLI, '--root', root], {
+      env: {
+        ...process.env,
+        // server/updater-cli.ts:38 -- a full URL, not a base.
+        STAGEMIND_HEALTH_URL: `http://127.0.0.1:${port}/healthz`,
+        STAGEMIND_MIN_IDLE_SECONDS: '0',
+      },
+    });
+    let out = '';
+    child.stdout.on('data', (d) => (out += d));
+    child.stderr.on('data', (d) => (out += d));
+    child.on('close', (code) => res({ code, out }));
+    setTimeout(() => child.kill('SIGKILL'), 90_000);
+  });
+}
+
+test('the CLI PROCEEDS past a stale (dead-PID) lock instead of wedging', async () => {
+  await withHealthServer(async (port) => {
+    const root = makeRoot(deadPid());
+    try {
+      const { out } = await runCli(root, port);
+      let status = '{}';
+      try {
+        status = readFileSync(join(root, 'queue', 'status.json'), 'utf8');
+      } catch {
+        /* acceptable: reached the candidate stage */
+      }
+      const combined = `${status}\n${out}`;
+      // THE ASSERTION: a dead owner must not produce the wedge message.
+      assert.ok(
+        !/Another update is already running/i.test(combined),
+        `a dead owner must not wedge the CLI; got:\n${combined}`,
+      );
+      // And prove it got PAST the lock, not merely around it: on the fixed code
+      // the run reaches the candidate/restart stage, which the broken code never does.
+      assert.ok(
+        /restart is not configured|phase": "done"|Candidate tested|Fetching/i.test(combined),
+        `expected the run to advance beyond the lock; got:\n${combined}`,
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+test('the CLI REFUSES a lock held by a live process', async () => {
+  await withHealthServer(async (port) => {
+    const root = makeRoot(process.pid);
+    try {
+      const { out } = await runCli(root, port);
+      let status = '{}';
+      try {
+        status = readFileSync(join(root, 'queue', 'status.json'), 'utf8');
+      } catch {
+        /* the refusal still writes status */
+      }
+      assert.ok(
+        /Another update is already running/i.test(`${status}\n${out}`),
+        `a live owner must stop a second run; got:\n${status}\n${out}`,
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
