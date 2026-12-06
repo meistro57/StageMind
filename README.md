@@ -196,7 +196,7 @@ npm test
 npm run check
 ```
 
-Tests run offline, without a billable provider session. Some audio-pack tests require local fixtures; a clean clone may report a named skip rather than a failure. The v0.1.5 suite records 227 passing tests, run offline with no provider session.
+Tests run offline, without a billable provider session. Some audio-pack tests require local fixtures; a clean clone may report a named skip rather than a failure. The v0.1.6 suite records 245 passing tests (1 skipped on a clean clone), run offline with no provider session.
 
 | Path | Purpose |
 | --- | --- |
