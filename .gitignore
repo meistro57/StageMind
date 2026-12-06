@@ -13,3 +13,9 @@ coverage/
 # Local narration audio pack. Private voice clips are never published:
 # install them on the operator machine, not in this repository.
 narration/
+
+# Update manager runtime state. Never tracked: it holds requests, a lock, an
+# audit trail and release directories, all of which are machine-local.
+queue/
+releases/
+current

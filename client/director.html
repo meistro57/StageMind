@@ -39,6 +39,14 @@
       #stopped-banner { display:none; background:var(--danger); color:#fff; padding:.5rem .9rem; border-radius:.4rem; font-weight:600; }
       .pair-hint { margin:0 0 .6rem; font-size:.8rem; color:var(--dim); }
       .pair-code { margin-top:.6rem; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:1.6rem; letter-spacing:.32em; font-weight:700; color:var(--ink); text-align:center; padding:.55rem .5rem; border:1px solid var(--accent); border-radius:.4rem; background:#0b0d12; word-break:break-all; }
+      .update-status { padding:.5rem .6rem; border:1px solid var(--line); border-radius:.4rem; background:#0b0d12; font-size:.92rem; }
+      .update-status .upd-phase { color:var(--dim); display:block; font-size:.8rem; text-transform:uppercase; letter-spacing:.08em; }
+      .update-status.is-final { border-color:var(--ok); }
+      .update-status.is-bad { border-color:var(--danger); }
+      .update-actions { display:flex; gap:.5rem; margin-top:.6rem; flex-wrap:wrap; }
+      .update-install:not(:disabled) { border-color:var(--accent); }
+      .update-note { margin-top:.55rem; font-size:.85rem; color:var(--dim); line-height:1.5; }
+      .update-note.is-warn { color:#e8b03a; }
       .pair-ttl { margin-top:.4rem; font-size:.78rem; color:var(--dim); font-variant-numeric:tabular-nums; }
       /* The director is a two-column console on a laptop and a single column on
          a phone. Without this the aside overflowed the viewport on mobile. */
@@ -152,6 +160,24 @@
         <div class="panel">
           <h2>Director status</h2>
           <div id="status"></div>
+        </div>
+        <div class="panel">
+          <h2>Updates</h2>
+          <p class="pair-hint">
+            Checks the trusted StageMind repository. Installing is a separate,
+            deliberate step: it restarts the server, so every paired phone must
+            pair again afterwards.
+          </p>
+          <div id="update-status" class="update-status" aria-live="polite">
+            Checking…
+          </div>
+          <div class="update-actions">
+            <button id="update-refresh" type="button">Check for updates</button>
+            <button id="update-install" type="button" class="update-install" disabled>
+              Install &amp; restart
+            </button>
+          </div>
+          <div id="update-note" class="update-note" hidden></div>
         </div>
       </aside>
     </main>

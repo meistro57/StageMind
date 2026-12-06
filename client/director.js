@@ -464,3 +464,149 @@ window.addEventListener('stagemind:state-changed', musicSyncOnState);
 
 void loadNarration();
 void loadMusic();
+
+// --- update panel ----------------------------------------------------------
+//
+// Two different audiences share this panel, and they get different powers:
+//
+//   the phone (paired remote)  may SEE availability. It cannot install, and the
+//                              button says so rather than failing on press.
+//   the laptop (loopback)      may arm an install, after a typed confirmation.
+//
+// The server enforces both; this code only reflects the decision so nobody
+// presses a button that was never going to work.
+const updStatusEl = document.getElementById('update-status');
+const updRefreshBtn = document.getElementById('update-refresh');
+const updInstallBtn = document.getElementById('update-install');
+const updNoteEl = document.getElementById('update-note');
+
+/** Minimal HTML escape. The panel builds strings, so this must exist locally. */
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+const UPD_PHASES = {
+  idle: 'Idle.',
+  validating: 'Validating.',
+  fetching: 'Fetching the release.',
+  testing: 'Running tests on the candidate.',
+  probing: 'Checking the candidate starts.',
+  activating: 'Installing and restarting.',
+  verifying: 'Verifying the new version.',
+  done: 'Update complete.',
+  rolled_back: 'Update rolled back.',
+  failed: 'Update failed.',
+  rollback_failed: 'Update failed and rollback failed.',
+};
+
+const UPD_FINAL = new Set(['done', 'rolled_back', 'failed', 'rollback_failed']);
+
+/** Render whatever the server last reported. Never invents a phase. */
+function renderUpdate(info) {
+  if (!updStatusEl) return;
+  const s = info.status;
+  const phase = s?.phase ?? (info.queued ? 'fetching' : 'idle');
+  const label = UPD_PHASES[phase] ?? phase;
+  const bits = [];
+  bits.push(`<span class="upd-phase">${escapeHtml(label)}</span>`);
+  if (s?.message) bits.push(escapeHtml(s.message));
+  else if (statusEl) bits.push('Running ' + escapeHtml(info.runningVersion || ''));
+  const detail = [];
+  if (s?.version) detail.push('version ' + escapeHtml(s.version));
+  if (s?.commit) detail.push('commit ' + escapeHtml(String(s.commit).slice(0, 8)));
+  if (detail.length) bits.push('<span class="upd-phase">' + detail.join(' · ') + '</span>');
+  updStatusEl.innerHTML = bits.filter(Boolean).join('<br>');
+  updStatusEl.classList.toggle('is-final', phase === 'done');
+  updStatusEl.classList.toggle('is-bad', phase === 'failed' || phase === 'rollback_failed');
+
+  // The install button is offered only where it can actually succeed.
+  if (updInstallBtn) {
+    const local = location.hostname === '127.0.0.1' || location.hostname === 'localhost' || location.hostname === '::1';
+    const busy = info.queued || (s && !UPD_FINAL.has(s.phase) && s.phase !== 'idle');
+    updInstallBtn.disabled = !local || busy || info.remoteInstall === false && !local;
+    updInstallBtn.title = local
+      ? 'Arms an update at this laptop, then queues it.'
+      : 'Installs can only be started at the laptop. This remote can see availability and follow progress.';
+  }
+
+  if (updNoteEl) {
+    const notes = [];
+    if (info.remoteInstall === false) {
+      // Say the limitation in the UI, not only in the README. Mark asked for a
+      // phone control; the honest answer is that the phone cannot safely hold
+      // this authority over plain HTTP, and the panel should admit it.
+      notes.push(
+        location.hostname === '127.0.0.1' || location.hostname === 'localhost'
+          ? 'Installs run here at the laptop. The phone can watch but not install, because the stage is plain HTTP on the LAN.'
+          : 'This remote can see updates but cannot install them: the install has to be armed at the laptop.',
+      );
+    }
+    if (s?.requiresRepair) notes.push('Re-pair the phone after the restart.');
+    if (s?.detail) notes.push(s.detail.slice(-400));
+    updNoteEl.hidden = notes.length === 0;
+    updNoteEl.classList.toggle('is-warn', Boolean(info.remoteInstall === false));
+    updNoteEl.textContent = notes.join(' ');
+  }
+}
+
+async function loadUpdate() {
+  try {
+    const res = await fetch('/api/update/status');
+    if (!res.ok) {
+      if (updStatusEl) updStatusEl.textContent = 'Update status unavailable.';
+      return;
+    }
+    renderUpdate(await res.json());
+  } catch {
+    if (updStatusEl) updStatusEl.textContent = 'Update status unavailable.';
+  }
+}
+
+updRefreshBtn?.addEventListener('click', () => void loadUpdate());
+
+updInstallBtn?.addEventListener('click', async () => {
+  // Typed confirmation, deliberately not a browser confirm(): this restarts the
+  // server and drops every paired phone, so the operator should have to mean it.
+  const typed = window.prompt(
+    'This restarts the server and every paired phone must pair again.\n\nType confirm to continue.',
+    '',
+  );
+  if (typed !== 'confirm') return;
+
+  const arm = await fetch('/api/update/confirm', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ confirm: 'confirm' }),
+  });
+  if (!arm.ok) {
+    if (updNoteEl) {
+      updNoteEl.hidden = false;
+      updNoteEl.classList.add('is-warn');
+      updNoteEl.textContent = 'This must be done at the laptop.';
+    }
+    return;
+  }
+
+  const queued = await fetch('/api/update/queue', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ repo: 'https://github.com/meistro57/StageMind.git', ref: 'main' }),
+  });
+  const body = await queued.json().catch(() => ({}));
+  if (!queued.ok) {
+    if (updNoteEl) {
+      updNoteEl.hidden = false;
+      updNoteEl.classList.add('is-warn');
+      updNoteEl.textContent = body.error || 'The update was refused.';
+    }
+    return;
+  }
+  await loadUpdate();
+});
+
+// Poll while an update is in flight, stop when it reaches a final state.
+void loadUpdate();
+setInterval(() => {
+  const text = updStatusEl?.textContent ?? '';
+  if (/Install|Verifying|Testing|Fetching/i.test(text)) void loadUpdate();
+}, 3000);

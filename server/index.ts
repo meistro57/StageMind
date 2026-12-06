@@ -6,8 +6,11 @@ import { createGateway } from './openai.ts';
 import { createHandler, createReaper } from './http.ts';
 import { createBus } from './events.ts';
 import { createStage, handleStageRoute, loadDeck } from './stage-http.ts';
+import { authorizeDirector, isLoopback } from './auth.ts';
 import { createPairing } from './pairing.ts';
 import { handleRemoteRoute } from './remote.ts';
+import { handleHealthAndUpdate } from './health.ts';
+import { readAppVersion } from './stage-http.ts';
 
 const settings = settingsFromEnv();
 
@@ -33,6 +36,23 @@ const stage = createStage({ settings, bus, deck });
 // Pairing state lives in this process. A restart invalidates every paired phone,
 // which is the correct default: a restart is not a reason to trust a device.
 const pairing = createPairing();
+
+// --- update manager --------------------------------------------------------
+//
+// The server never executes an update. It can report availability, arm an
+// install when a human at this laptop asks, and write a request file that a
+// SEPARATE unprivileged program (server/updater.ts) consumes. Nothing here runs
+// git, npm, or a shell, so a bug in these routes cannot become code execution.
+const updateRoot = process.env.STAGEMIND_ROOT?.trim() || resolve(fileURLToPath(new URL('../', import.meta.url)));
+let updateArmed = false;
+const appVersion = readAppVersion();
+
+const isDirector = (req: import('node:http').IncomingMessage) =>
+  authorizeDirector({
+    token: settings.directorToken,
+    loopback: isLoopback(req.socket.remoteAddress),
+    authorization: req.headers.authorization,
+  }) === 'director';
 
 const reaper = settings.sessionReaper
   ? createReaper({
@@ -67,6 +87,17 @@ const server = createServer(
     hangupSession: (id) => gateway.hangup(id),
     reaper,
     stage: async (req, res) => {
+      // Health and update routes first: they are cheapest and they own their
+      // own paths. They decline everything else, so ordering only matters for
+      // correctness of ownership, not for behaviour.
+      const health = await handleHealthAndUpdate(req, res, {
+        settings, pairing, root: updateRoot, version: appVersion, isDirector,
+        runningVersion: appVersion,
+        armed: () => updateArmed,
+        arm: () => { updateArmed = true; },
+        disarm: () => { updateArmed = false; },
+      });
+      if (health.handled) return health;
       // Remote routes first: /api/remote/* and the PWA assets are its own.
       // NOTE: handleRemoteRoute returns an { handled } object, which is ALWAYS
       // truthy. Testing the object directly would swallow every request that
