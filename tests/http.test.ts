@@ -3,7 +3,14 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { settingsFromEnv, stageProblems } from '../server/config.ts';
 import { createHandler, createReaper } from '../server/http.ts';
-import { sessionConfiguration, commentaryAppends, EVENTS } from '../server/protocol.ts';
+import {
+  sessionConfiguration,
+  commentaryAppends,
+  EVENTS,
+  spokenInstructionsFor,
+  ELI_PERSONA_INSTRUCTIONS,
+  SPOKEN_INSTRUCTIONS,
+} from '../server/protocol.ts';
 
 // ---------------------------------------------------------------------------
 // No test in this file makes a network call to OpenAI. The session creator is
@@ -79,6 +86,23 @@ test('session configuration uses client delegation and the verified model', () =
   assert.deepEqual(config.delegation, { type: 'client' });
   assert.equal(config.audio.output.voice, 'halo');
   assert.equal((sessionConfiguration({ liveModel: 'gpt-live-1.1', voice: 'cedar' }) as any).audio.output.voice, 'cedar');
+});
+
+test('private conversation mode selects the Eli persona; default stays the guide', () => {
+  // Default is the shipped guide bench, unchanged.
+  assert.equal(settingsFromEnv(baseEnv).conversationMode, 'guide');
+  assert.equal((sessionConfiguration({ liveModel: 'gpt-live-1.1' }) as any).instructions, SPOKEN_INSTRUCTIONS);
+  // Opt-in Eli mode, from env and from explicit options.
+  assert.equal(settingsFromEnv({ ...baseEnv, OPENAI_CONVERSATION_MODE: 'eli' }).conversationMode, 'eli');
+  assert.equal((sessionConfiguration({ liveModel: 'gpt-live-1.1', mode: 'eli' }) as any).instructions, ELI_PERSONA_INSTRUCTIONS);
+  // The persona names its honest limits, so a reader can check them.
+  assert.match(ELI_PERSONA_INSTRUCTIONS, /no memory beyond this conversation/);
+  assert.match(ELI_PERSONA_INSTRUCTIONS, /cannot control the stage/);
+  // A typo is a config error, not a silent fallback into the wrong persona.
+  assert.throws(() => settingsFromEnv({ ...baseEnv, OPENAI_CONVERSATION_MODE: 'eli-ish' }), /'guide' or 'eli'/);
+  // An unknown mode handed straight to the builder falls back to the guide, fail-safe.
+  assert.equal(spokenInstructionsFor(undefined), SPOKEN_INSTRUCTIONS);
+  assert.equal(spokenInstructionsFor('eli'), ELI_PERSONA_INSTRUCTIONS);
 });
 
 test('responses delegation requires a backend model', () => {

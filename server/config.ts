@@ -4,6 +4,13 @@ export interface Settings {
   backendModel: string;
   /** Built-in voice name. Placeholder until Eli's voice contract lands. */
   voice: string;
+  /**
+   * Spoken persona for live sessions. 'guide' is the shipped voice bench;
+   * 'eli' switches the session to the owner-approved private conversation
+   * persona (warm British, collaborative). This changes only the spoken
+   * instructions -- not the audible voice, which stays a built-in name.
+   */
+  conversationMode: 'guide' | 'eli';
   port: number;
   origin: string;
   maxSessionSeconds: number;
@@ -66,6 +73,13 @@ export function settingsFromEnv(env: NodeJS.ProcessEnv = process.env): Settings 
   // known built-in name or the session config is rejected.
   const voice = env.OPENAI_LIVE_VOICE?.trim() || 'halo';
   if (!VOICE_NAME.test(voice)) throw new Error('OPENAI_LIVE_VOICE must be a built-in voice name.');
+  // Private conversation mode is opt-in. Anything other than the two known
+  // modes is a config error, not a silent fallback: a typo must not quietly
+  // leave the operator in the wrong persona.
+  const modeRaw = env.OPENAI_CONVERSATION_MODE?.trim().toLowerCase() || 'guide';
+  if (modeRaw !== 'guide' && modeRaw !== 'eli')
+    throw new Error("OPENAI_CONVERSATION_MODE must be 'guide' or 'eli'.");
+  const conversationMode = modeRaw;
   // Phase 2: a non-loopback HOST is now allowed, but only with a director token.
   // The blanket refusal that used to live here would have made the rule below
   // unreachable; stageProblems() owns that decision now, in one place.
@@ -79,6 +93,7 @@ export function settingsFromEnv(env: NodeJS.ProcessEnv = process.env): Settings 
     liveModel,
     backendModel,
     voice,
+    conversationMode,
     port,
     origin: `http://127.0.0.1:${port}`,
     maxSessionSeconds: integer(env, 'MAX_SESSION_SECONDS', 120, 30, 600),

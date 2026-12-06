@@ -79,6 +79,8 @@ const server = createServer(
     createSession: async (sdp) => {
       const created = await gateway.create(sdp, {
         liveModel: settings.liveModel,
+        voice: settings.voice,
+        mode: settings.conversationMode,
         delegation: 'client',
         ...(settings.idleTimeoutSeconds === undefined ? {} : { idleTimeoutSeconds: settings.idleTimeoutSeconds }),
       });

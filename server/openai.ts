@@ -32,6 +32,7 @@ export function createGateway(settings: Settings): Gateway {
         options ?? {
           liveModel: settings.liveModel,
           voice: settings.voice,
+          mode: settings.conversationMode,
           delegation: 'client',
         },
       );

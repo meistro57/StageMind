@@ -45,9 +45,10 @@ async function loadConfig() {
   try {
     const response = await fetch('/api/config', { headers: { accept: 'application/json' } });
     const config = await response.json();
+    const who = config.conversationMode === 'eli' ? 'Eli (private persona)' : 'StageMind guide';
     configEl.textContent = config.keyConfigured
-      ? `Model ${config.liveModel} · ${config.maxSessionSeconds}s limit enforced by the server`
-      : `Model ${config.liveModel} · no API key on the server — set OPENAI_API_KEY in .env`;
+      ? `${who} · ${config.voice} voice · model ${config.liveModel} · ${config.maxSessionSeconds}s limit enforced by the server`
+      : `${who} · ${config.voice} voice · model ${config.liveModel} · no API key on the server — set OPENAI_API_KEY in .env`;
     return config;
   } catch {
     configEl.textContent = 'Could not read /api/config.';

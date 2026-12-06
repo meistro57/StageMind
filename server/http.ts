@@ -294,6 +294,8 @@ export function createHandler({ settings, createSession, hangupSession, reaper, 
       // Never returns the API key or any part of it.
       json(res, 200, {
         liveModel: settings.liveModel,
+        voice: settings.voice,
+        conversationMode: settings.conversationMode,
         maxSessionSeconds: settings.maxSessionSeconds,
         keyConfigured: Boolean(settings.apiKey),
       });
