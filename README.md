@@ -162,7 +162,15 @@ Edit [client/deck.json](client/deck.json) to provide your own slide titles, bodi
 
 StageMind also includes a separate browser voice test bench using the configured GPT-Live model. This is optional, not needed for the local presentation.
 
-Copy `.env.example` to `.env`, add your own OpenAI project API key, and run `npm run dev`. Never commit the key. Live sessions may incur API charges, require project access and have not yet been verified end-to-end against a live account. The default server-side session deadline is 120 seconds; it is not a guaranteed billing cap.
+Copy `.env.example` to `.env`, add your own OpenAI project API key, and run `npm run dev`. Never commit the key. Live sessions may incur API charges and require project access. The default server-side session deadline is 120 seconds; it is not a guaranteed billing cap.
+
+**What a real account test has shown.** An owner-run hardware test completed a full live session on a physical laptop: the session started, the microphone and remote audio worked, the data channel opened, transcripts arrived in both directions, and a clean user disconnect was observed in the server log. That run also proved a practical failure mode: with an empty API balance, Connect failed with HTTP `429` and the bench could not say whether it was a depleted balance or a throttle. That diagnosis gap is fixed in this release (see below).
+
+Still **not tested**, and not claimed: billing actually stopping at the session deadline from the provider side, deck control from live voice, and any shared memory across sessions. Those remain open.
+
+**Chronological transcript.** Conversation is rendered as stacked turns in the order it happened. When the presenter speaks, the guide answers, the presenter interrupts and the guide resumes, the log shows four separate turns -- not one "you" block followed by one "stagemind" block. An interrupted reply is marked `[interrupted]`. Connection and error diagnostics stay in the same scrollback but never become transcript turns, so the conversation reads as a conversation. See [issue #3](https://github.com/meistro57/StageMind/issues/3).
+
+**When Connect fails.** The server now names the kind of upstream failure instead of only a status code: a depleted balance, an account/document rate limit, a rejected key, or a provider-side error, together with the upstream request id when the provider supplies one. Keys, SDP offers, request bodies and headers are never shown. No automatic retries are performed for session creation, because creating a session is not idempotent. If the provider sends a `429` without a recognised code, the bench says it is throttling and that the exact cause is unknown -- it does not guess.
 
 See the [engineering reference](docs/engineering-reference-v0.1.4.md) for the original API research, architecture, safety controls and known limitations. The live voice bench is not yet wired to drive the deck.
 

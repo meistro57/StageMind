@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Settings } from './config.ts';
 import { isLoopback } from './auth.ts';
+import { diagnoseUpstreamError, operatorMessage } from './upstream.ts';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const indexPath = resolve(root, 'client/index.html');
@@ -348,9 +349,33 @@ export function createHandler({ settings, createSession, hangupSession, reaper, 
         }
         json(res, 201, created);
       } catch (error) {
-        const status = (error as { status?: number }).status ?? 502;
-        console.error('Live session creation failed with status', status);
-        json(res, status, { error: 'Live session creation failed.' });
+        // Upstream create failed. Report an allowlisted diagnosis, not a bare
+        // status: quota vs throttle vs bad key must be distinguishable, and the
+        // request id is the only handle support can trace. No key, SDP, raw
+        // body or arbitrary header ever reaches the log or the browser.
+        const diagnosis = diagnoseUpstreamError(error);
+        const status = diagnosis.status ?? 502;
+        // Compose the sentence from the status we actually return, so the words
+        // and the status line cannot disagree (429 without a recognised code).
+        const message = operatorMessage({ ...diagnosis, status });
+        console.error(
+          'Live session creation failed:',
+          JSON.stringify({
+            family: diagnosis.family,
+            code: diagnosis.code,
+            status: diagnosis.status,
+            requestId: diagnosis.requestId,
+          }),
+        );
+        json(res, status, {
+          error: message,
+          diagnostic: {
+            family: diagnosis.family,
+            code: diagnosis.code,
+            status: diagnosis.status,
+            requestId: diagnosis.requestId,
+          },
+        });
       }
       return;
     }
