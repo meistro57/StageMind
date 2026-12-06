@@ -118,7 +118,16 @@ test('the CLI PROCEEDS past a stale (dead-PID) lock instead of wedging', async (
   });
 });
 
-test('the CLI REFUSES a lock held by a live process', async () => {
+// Kepler, 2026-12-05: this is a GUARD, not a regression test for the stale-lock
+// defect. Proven by mutation: with the takeLock() call reverted to inline 'wx',
+// this test still PASSES, because inline 'wx' also refuses a live-owner lock
+// (EEXIST on the existing file). Both implementations produce the refusal it
+// asserts, so it cannot discriminate between them. It earns its place by locking
+// in that the concurrency guarantee still refuses a live owner, and would catch a
+// future "fix" that started accepting one. Do not read it as proof of the
+// stale-lock fix; only 'PROCEEDS past a stale lock' does that, via its second
+// assertion that the run advanced past the lock.
+test('the CLI REFUSES a lock held by a live process (GUARD: passes on broken code too)', async () => {
   await withHealthServer(async (port) => {
     const root = makeRoot(process.pid);
     try {
