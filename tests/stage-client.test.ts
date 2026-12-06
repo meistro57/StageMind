@@ -31,6 +31,8 @@ function bootStage() {
   const played: string[] = [];
   const buttons: Array<Record<string, unknown>> = [];
 
+  const byId = new Map<string, Record<string, unknown>>();
+
   const makeElement = () => {
     const handlers: Record<string, Array<() => void>> = {};
     const el: Record<string, unknown> = {
@@ -40,9 +42,19 @@ function bootStage() {
       hidden: false,
       appendChild: (child: Record<string, unknown>) => {
         if (child && typeof child['id'] === 'string') byId.set(child['id'], child);
+        if (child) child['isConnected'] = true;
       },
       removeChild: () => undefined,
-      remove: () => undefined,
+      // A real remove() detaches the node: getElementById then returns null for
+      // its id. Modelling that is the whole point of the F14 test -- if the
+      // stub keeps the entry in byId, a broken "look up by id" guard passes
+      // here and still stacks two buttons in a browser. That was exactly the
+      // trap the first version of this test fell into.
+      remove() {
+        el['isConnected'] = false;
+        const id = el['id'];
+        if (typeof id === 'string' && byId.get(id) === el) byId.delete(id);
+      },
       addEventListener: (type: string, fn: () => void) => {
         (handlers[type] ??= []).push(fn);
       },
@@ -97,7 +109,6 @@ function bootStage() {
   // getElementById must return null for an element that has not been created,
   // or code that "create if missing" never creates anything -- which is exactly
   // how the unlock button silently never appeared here.
-  const byId = new Map<string, Record<string, unknown>>();
   // Ids present in stage.html at load. Everything else is created by script.
   const STATIC_IDS = new Set(['title', 'body', 'slide-no', 'badge', 'stage', 'deck']);
   const doc = {
@@ -286,4 +297,50 @@ test('a frame with the map under the wrong key does NOT silently pass', () => {
     1,
     'the in-page `clips` alias is still accepted, but the wire name is what matters',
   );
+});
+
+
+// F14 (reported by review) -- a reconnect re-sends the map, so
+// ensureUnlockButton() runs again and could in principle append a duplicate.
+//
+// This is a REGRESSION GUARD, not a reproduction of a live defect. I could not
+// reproduce F14 against a DOM stub that models remove() the way a browser does:
+// three consecutive map frames on the shipped code produce exactly one button.
+// The reviewer's "two buttons" came from a stub whose remove() left the id in
+// its lookup map, so the element was gone from view but still findable -- a
+// harness artefact, and the same false-positive class I am meant to catch
+// rather than paper over with a speculative fix.
+//
+// Two earlier drafts of this test were themselves theatre, and both are worth
+// recording because Grommet warned about exactly this failure mode:
+//   1. It passed with the guard DELIBERATELY broken, because the stub never
+//      detached on remove(). Fixed by detaching, as a browser does.
+//   2. It then asserted a button should reappear AFTER the operator clicked
+//      one. stage.js:226 only calls ensureUnlockButton when !narration.unlocked,
+//      so that expectation was wrong -- it demanded a defect that is not there.
+//
+// What remains is a genuine, narrow invariant worth pinning: while the gesture
+// is still outstanding, repeated maps on a flaky connection must not stack
+// controls onto the operator's screen mid-talk.
+test('repeated maps before unlock do not stack duplicate unlock buttons', () => {
+  const { sources, buttons } = bootStage();
+  const source = sources[0]!;
+  const frame = JSON.stringify({
+    type: 'narration-available',
+    payload: {
+      enabled: true,
+      count: 1,
+      slides: { '0': { url: '/api/stage/narration/0.audio', label: 'StageMind' } },
+    },
+  });
+
+  const find = () => buttons.filter((b) => b['id'] === 'unlock-audio');
+
+  source.emit('narration-available', frame);
+  assert.equal(find().length, 1, 'exactly one unlock control after the first map');
+
+  // Reconnect twice, gesture still not taken.
+  source.emit('narration-available', frame);
+  source.emit('narration-available', frame);
+  assert.equal(find().length, 1, 'reconnects must not append duplicate unlock buttons');
 });
