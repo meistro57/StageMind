@@ -210,7 +210,7 @@ function bootStage() {
   const stage = readFileSync(resolve('client/stage.js'), 'utf8')
     .replace(/^\s*import\s+[^;]+;\s*$/gm, '');
   // Expose narration for assertions; otherwise it is module-private.
-  const code = rules + '\n' + stage + '\n;globalThis.__narration = narration; globalThis.__music = { state: music, start: startMusic, stop: stopMusic }; globalThis.musicGain = musicGain; globalThis.shouldDuck = shouldDuck;';
+  const code = rules + '\n' + stage + '\n;globalThis.__narration = narration; globalThis.__narrationCtl = { play: playSlide, cancel: cancelClip }; globalThis.__music = { state: music, start: startMusic, stop: stopMusic }; globalThis.__applyMusicGain = applyMusicGain; globalThis.__setSlide = (n) => { narration.playingSlide = n; }; globalThis.__forceGain = () => musicGain({ volume: music.volume, ducking: shouldDuck(narration.playingSlide >= 0 && !AUDIO.paused), duckDepth: DUCK_DEPTH }); globalThis.musicGain = musicGain; globalThis.shouldDuck = shouldDuck;';
   try {
     vm.runInContext(code, ctx);
   } catch (err) {
@@ -477,4 +477,105 @@ test('STOP silences the bed in the same path that silences narration', async () 
 
   const music = (ctx as unknown as { __music: { state: { playing: boolean } } }).__music;
   assert.equal(music.state.playing, false);
+});
+
+test('the bed unducks when a clip is missing, without waiting for an ended event', async () => {
+  // The real path, with the bed genuinely PLAYING. An earlier draft of this test
+  // asserted on a bed that had never started, so `music.playing` was false, the
+  // unduck call never ran, and the assertion passed for the wrong reason -- it
+  // survived mutation twice. That is why the bed is started here first.
+  //
+  // What it guards: operator asks for a slide whose clip does not exist.
+  // playSlide() finds no clip, cancels, reports 'missing', and must re-derive the
+  // gain. No clip plays, so no 'ended' event will ever arrive to undo a duck.
+  const { sources, played, audios, buttons, ctx } = bootStage();
+  const source = sources[0]!;
+
+  source.emit('state', JSON.stringify({ type: 'state', revision: 1, payload: { mode: 'slides', slide: 0, stopped: false, muted: false } }));
+  // Only slide 0 has a clip. Slide 1 is the absent-clip case.
+  source.emit('narration-available', JSON.stringify({
+    type: 'narration-available',
+    payload: { enabled: true, count: 1, slides: { '0': { url: '/api/stage/narration/0.audio', label: 'StageMind' } } },
+  }));
+  source.emit('music-available', JSON.stringify({ type: 'music-available', payload: { available: true, url: '/api/stage/music/bed.audio', volume: 0.5 } }));
+
+  const g = ctx as unknown as {
+    __music: { state: { volume: number; playing: boolean } };
+    __narration: { playingSlide: number };
+    __narrationCtl: { play: (i: number) => void };
+    __applyMusicGain: (i: boolean) => void;
+  };
+
+  // Unlock audio the way the operator does -- press the control, do not reach
+  // into state -- then start the bed for real.
+  const btn = buttons.find((b) => b['id'] === 'unlock-audio');
+  assert.ok(btn, 'the unlock control must exist once a clip map has arrived');
+  (btn as { click: () => void }).click();
+  await new Promise((r) => setTimeout(r, 10));
+  // The operator presses Music / play on the remote. This is the real entry
+  // point for a start (it sets music.requested and calls startMusic).
+  source.emit('music-command', JSON.stringify({ type: 'music-command', payload: { action: 'play' } }));
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(g.__music.state.playing, true, 'bed must actually be playing before the test means anything');
+
+  const bed = audios[1] as { volume: number };
+  const beforeMissing = bed.volume;
+
+  // Explicitly duck it, as playback would.
+  g.__applyMusicGain(true);
+  const whileDucked = bed.volume;
+
+  // Now the operator requests slide 1, which has no clip.
+  g.__narrationCtl.play(1);
+  // The unduck is a ramp (MUSIC_RAMP_MS), not an instant set, so give it time
+  // to finish -- the defect being tested is a PERMANENT duck, not ramp timing.
+  await new Promise((r) => setTimeout(r, 300));
+
+  assert.equal(g.__narration.playingSlide, -1, 'no clip should be playing after a missing request');
+  // Absolute, not relative. The bed can already be sitting ducked when the
+  // request arrives (the narration element reports running), so "no worse than
+  // before" would accept a permanently ducked bed -- which is the exact defect.
+  assert.equal(
+    bed.volume,
+    0.5,
+    `after a missing clip the bed must sit at FULL volume (0.5). Before: ${beforeMissing}, ` +
+      `ducked: ${whileDucked}, now: ${bed.volume}. A ducked bed here is the missing-clip defect: ` +
+      "no 'ended' event is coming to undo it, so it would stay ducked for the rest of the show.",
+  );
+  assert.ok(played.length >= 1, 'the bed must have actually been played for this test to be meaningful');
+});
+
+test('a paused clip unducks: the bed must not stay quiet for a clip that is not running', () => {
+  // The companion to the missing-clip test above. There, playingSlide is -1, so
+  // "is a slide current" and "is audio running" agree by accident and either
+  // expression passes. This test separates them: a slide IS current (so the
+  // naive wiring says duck), but the audio element is paused, so nothing is
+  // speaking and the bed must return to full volume.
+  //
+  // Without this, dropping the `!AUDIO.paused` clause is invisible to the suite
+  // (verified: that mutation survived before this test existed).
+  const { sources, audios, ctx } = bootStage();
+  const source = sources[0]!;
+
+  source.emit('state', JSON.stringify({ type: 'state', revision: 1, payload: { mode: 'slides', slide: 0, stopped: false, muted: false } }));
+  source.emit('music-available', JSON.stringify({ type: 'music-available', payload: { available: true, url: '/api/stage/music/bed.audio', volume: 0.5 } }));
+
+  const g = ctx as unknown as {
+    __music: { state: { volume: number } };
+    __applyMusicGain: (i: boolean) => void;
+    __setSlide: (n: number) => void;
+  };
+  const bed = audios[1] as { volume: number; paused: boolean };
+
+  // A slide is current, and the narration element is paused (never started).
+  g.__setSlide(2);
+  (audios[0] as { paused: boolean }).paused = true;
+
+  g.__applyMusicGain(true);
+  assert.equal(
+    bed.volume,
+    0.5,
+    'a current slide with paused audio must leave the bed at full volume. ' +
+      'Ducking here makes the room quiet for a clip that is not playing.',
+  );
 });

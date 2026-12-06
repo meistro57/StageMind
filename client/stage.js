@@ -482,6 +482,8 @@ window.addEventListener('stagemind:music', (event) => {
 // director usually talks over the event stream instead; this is the same state.
 window.__narration = { state: narration, cancel: cancelClip, play: playSlide };
 window.__music = { state: music, start: startMusic, stop: stopMusic, setVolume: setMusicVolume };
+window.__applyMusicGain = applyMusicGain;
+window.__setSlide = (n) => { narration.playingSlide = n; };
 
 function connect() {
   const source = new EventSource('/api/stage/events');
