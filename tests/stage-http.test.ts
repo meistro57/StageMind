@@ -808,12 +808,19 @@ test('LAN bind: local director and stage pages load from 127.0.0.1', async () =>
   }
 });
 
-test('LAN bind: a remote peer forging a loopback Host is still refused', async () => {
-  const lan = lanAddress();
+test('LAN bind: a remote peer forging a loopback Host is still refused', async (t) => {
+  const lan = (() => {
+    for (const [, addrs] of Object.entries(os.networkInterfaces())) {
+      for (const a of addrs ?? []) if (a.family === 'IPv4' && !a.internal) return a.address;
+    }
+    return null;
+  })();
   if (!lan) {
-    // No LAN interface to originate from. Assert the logic directly so the
-    // test still has teeth on a machine without one.
-    assert.ok(true, 'no non-loopback IPv4 on this host; remote-peer case skipped');
+    // No LAN interface to originate from. This is a genuine skip, not a pass:
+    // an earlier version wrote assert.ok(true, ...) here, which the runner
+    // counts as passing, so on any host without a non-loopback address the
+    // case silently reported success having tested nothing.
+    t.skip('no non-loopback IPv4 on this host; remote-peer case not exercised');
     return;
   }
   const app = await startWildcard(3773);
@@ -837,10 +844,11 @@ test('LAN bind: a remote peer forging a loopback Host is still refused', async (
   }
 });
 
-test('LAN bind: a remote peer with a real LAN Host is served', async () => {
+test('LAN bind: a remote peer with a real LAN Host is served', async (t) => {
   const lan = lanAddress();
   if (!lan) {
-    assert.ok(true, 'no non-loopback IPv4 on this host; LAN-peer case skipped');
+    // Real skip. See the note in the remote-peer test above.
+    t.skip('no non-loopback IPv4 on this host; LAN-peer case not exercised');
     return;
   }
   const app = await startWildcard(3774);
@@ -959,19 +967,15 @@ test('with no narration directory, the endpoint says so and slides still work', 
   }
 });
 
-test('narration control requires director authentication over a real remote socket', async () => {
+test('narration control requires director authentication over a real remote socket', async (t) => {
   // Loopback is the director by design (authorizeDirector returns 'director'
   // for a loopback peer), so a local request proves nothing about authority.
   // The question that matters is a NON-loopback peer: there, the token is the
   // only thing standing between the room and the operator's audio.
-  const lan = (() => {
-    for (const [, addrs] of Object.entries(os.networkInterfaces())) {
-      for (const a of addrs ?? []) if (a.family === 'IPv4' && !a.internal) return a.address;
-    }
-    return null;
-  })();
+  const lan = lanAddress();
   if (!lan) {
-    assert.ok(true, 'no non-loopback IPv4; remote auth case skipped');
+    // Real skip. See the note in the remote-peer test above.
+    t.skip('no non-loopback IPv4 on this host; remote auth case not exercised');
     return;
   }
   const pack = narrationPack();
@@ -1202,7 +1206,7 @@ function readStreamEvent(
   });
 }
 
-test('a LAN audience laptop learns the clip map from the stream, not over HTTP', async () => {
+test('a LAN audience laptop learns the clip map from the stream, not over HTTP', async (t) => {
   // This is the defect that shipped past the first suite, and then my first fix
   // made it worse. The original bug: nothing ever delivered the clip map, so
   // clipFor() returned undefined and narration could never play. My first fix
@@ -1217,6 +1221,14 @@ test('a LAN audience laptop learns the clip map from the stream, not over HTTP',
   //   3. /api/stage/events          -> delivers narration-available WITH the map
   // Test 2 and 3 are the ones that matter: the audience needs both, and neither
   // is reachable by the route the first fix used.
+  if (!lanAddress()) {
+    // This case is only meaningful over a real LAN peer: its whole point is
+    // that loopback is trusted and a LAN laptop is not. Without a second
+    // address the assertions below cannot distinguish the fixed build from the
+    // broken one, so it skips rather than passing vacuously.
+    t.skip('no non-loopback IPv4 on this host; LAN audience case not exercised');
+    return;
+  }
   const pack = narrationPack();
   const app = await startNarrated(3788, pack.dir, 'd'.repeat(24), '0.0.0.0');
   const token = 'd'.repeat(24);

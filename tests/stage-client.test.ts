@@ -283,9 +283,15 @@ test('the real 8-slide frame from the server lands in the client clip map', () =
   assert.equal(state['enabled'], true, 'the map must also enable narration');
 });
 
-test('a frame with the map under the wrong key does NOT silently pass', () => {
-  // Guards the F13 shape specifically: if the client ever goes back to reading
-  // a key the server does not send, this fails rather than playing nothing.
+test('the in-page clips alias still works alongside the wire slides name', () => {
+  // Renamed: the old name claimed the opposite of what this asserts. It does
+  // pass -- deliberately. stage.js accepts payload.clips as a fallback, and the
+  // point here is to pin that a map under the alias is still honoured, so a
+  // future change to the wire name does not silently strand older clients.
+  // A test whose name contradicts its body is how the next reader gets fooled.
+  //
+  // The wire-name behaviour is pinned by the 8-slide test above, which fails
+  // if the server's slides map does not arrive.
   const { sources, ctx } = bootStage();
   sources[0]!.emit('narration-available', JSON.stringify({
     type: 'narration-available',
