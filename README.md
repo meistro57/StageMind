@@ -437,16 +437,18 @@ variable and inference stays active until the session ends.
 ## Changelog
 
 - **0.1.4 (2026-12-05)** — Pre-show beta: the room gets an ambience. An
-  operator-independent looping ambient bed (Grommet's score, `music/` pack) plays
-  quietly under the deck at the manifest's volume, ducks 8 dB while a narration
-  clip speaks, and recovers when the clip ends. It shares v0.1.3's audio gate
+  operator-independent looping ambient bed (Grommet's score: a `music.json`
+  manifest plus one bed file, inside the same narration directory) plays
+  quietly under the deck at the manifest's volume, ducks to 25% gain (~-12 dB)
+  while a narration clip speaks, and recovers when the clip ends. It shares v0.1.3's audio gate
   exactly: no sound before the operator's unlock gesture, and STOP, mute and
   blackout silence both streams in the same render. An absent or invalid pack
   disables the music controls and leaves narration and the deck working. Slide 1
   gains a looping StageMind title glow with a slow cyan/violet light wave, built
   from CSS transforms only, with a `prefers-reduced-motion` static fallback, so a
-  projector sees no default browser styling. The director remote gains music
-  play/stop/volume next to the existing fifteen controls; pairing is unchanged.
+  projector sees no default browser styling. The director console gains music
+  play/stop/volume beside its thirteen existing controls; the phone remote is
+  unchanged at fifteen keys. Pairing is unchanged.
 - **0.1.3 (2026-12-05)** — Scripted narration rehearsal. Per-slide audio clips
   from a local, gitignored pack (`NARRATION_DIR`, default `narration/`), played
   on the audience laptop only. Director panel with Enable/Play/Pause/Stop audio;
