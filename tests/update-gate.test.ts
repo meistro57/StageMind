@@ -7,7 +7,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { lockIsHeld } from '../server/updater.ts';
@@ -71,12 +71,19 @@ test('busy stage outranks a dirty tree, because it is the urgent one', () => {
 });
 
 test('the lock is a file, so it survives the process that made it', () => {
+  // UPDATED 2026-12-05 (Kepler's finding). This test previously asserted that a
+  // lock file's mere presence means busy, which is the defect: a crashed updater
+  // left a lock that wedged every future run. The property that genuinely has to
+  // hold is that the lock is a FILE (survives a process), so a LIVE owner's lock
+  // survives. Presence alone no longer means busy.
   const root = sandbox();
   try {
     mkdirSync(join(root, 'queue'), { recursive: true });
-    assert.equal(lockIsHeld(root), false);
-    writeFileSync(join(root, 'queue', 'update.lock'), '1234');
-    assert.equal(lockIsHeld(root), true);
+    assert.equal(lockIsHeld(root), false, 'no lock file means not held');
+    // Our own live PID: survives as a file AND counts as held.
+    writeFileSync(join(root, 'queue', 'update.lock'), String(process.pid));
+    assert.equal(lockIsHeld(root), true, 'a live owner is held');
+    assert.equal(existsSync(join(root, 'queue', 'update.lock')), true, 'the lock is still a file on disk');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

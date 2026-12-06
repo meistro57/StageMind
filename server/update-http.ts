@@ -114,8 +114,19 @@ export async function handleUpdateRoute(
     // Loopback is required, and is not sufficient: the body must carry the
     // literal word the UI shows, so a script that finds this route by accident
     // cannot arm an install.
+    //
+    // A paired cookie must also NOT arm an install, even on loopback. A browser
+    // at the laptop carries one, so without this a local page could arm an
+    // update and the confirmation word would be its only obstacle -- exactly
+    // what docs/update-manager-design.md says this function rejects.
+    // (Kepler, 2026-12-05: /confirm skipped the cookie check that /queue had.)
     if (!loopback) {
       json(res, 403, { error: 'Local confirmation required: run this at the laptop.' });
+      return { handled: true };
+    }
+    const confirmCookie = readCookie(req.headers.cookie, deps.pairing.SESSION_COOKIE);
+    if (confirmCookie && deps.pairing.validate(confirmCookie)) {
+      json(res, 403, { error: 'A paired session cannot arm an install. Run it from the operator terminal.' });
       return { handled: true };
     }
     const body = await readSmallJson(req);
@@ -140,6 +151,11 @@ export async function handleUpdateRoute(
     }
     if (!loopback) {
       json(res, 403, { error: 'Local confirmation required.' });
+      return { handled: true };
+    }
+    const disarmCookie = readCookie(req.headers.cookie, deps.pairing.SESSION_COOKIE);
+    if (disarmCookie && deps.pairing.validate(disarmCookie)) {
+      json(res, 403, { error: 'A paired session cannot change install state.' });
       return { handled: true };
     }
     deps.disarm();

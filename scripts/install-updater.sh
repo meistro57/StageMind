@@ -20,6 +20,8 @@ echo "Updater root: $ROOT"
 # rolled back by commit, and neither means anything without one.
 if ! git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   echo "refusing: $ROOT is not a git checkout, so an update could not be verified or rolled back." >&2
+  echo "fix: run this from a clone of https://github.com/meistro57/StageMind.git," >&2
+  echo "     e.g. git clone https://github.com/meistro57/StageMind.git \"$ROOT\"" >&2
   exit 1
 fi
 
@@ -35,12 +37,29 @@ done
 
 # current -> the release that is actually serving. On first install it points at
 # the tree you are standing in, so an update has something to fall back to.
+#
+# The first-install link must be ABSOLUTE. `ln -s "$(basename ROOT)" current`
+# makes a link relative to its own directory -- for /srv/app it creates
+# current -> app, resolving to /srv/app/app, which does not exist. It also exits
+# 0, so a `||` fallback never fires: the guard would be testing whether ln
+# failed, not whether the link resolves. (Kepler, 2026-12-05.)
 if [ ! -e "$ROOT/current" ]; then
+  # A link that exists but does not resolve also lands here (-e follows links),
+  # so clear it first or ln fails with 'File exists' and the script continues
+  # past a broken current. (Found while testing Kepler's fix, 2026-12-05.)
+  if [ -L "$ROOT/current" ]; then
+    rm -f "$ROOT/current"
+  fi
   commit="$(git -C "$ROOT" rev-parse HEAD)"
   if [ -d "$ROOT/releases/$commit" ]; then
     ln -s "releases/$commit" "$ROOT/current"
   else
-    ln -s "$(basename "$ROOT")" "$ROOT/current" 2>/dev/null || ln -s "$ROOT" "$ROOT/current"
+    ln -s "$ROOT" "$ROOT/current"
+  fi
+  # Verify the link resolves rather than assuming it does.
+  if [ ! -e "$ROOT/current/" ]; then
+    echo "refusing: created current -> $(readlink "$ROOT/current") but it does not resolve." >&2
+    exit 1
   fi
   echo "created current -> $(readlink "$ROOT/current")"
 else

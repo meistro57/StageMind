@@ -153,6 +153,40 @@ test('waiting for a local confirmation: loopback without arming is refused', asy
   }
 });
 
+test('/confirm REFUSES a paired session cookie even on loopback', async () => {
+  // Kepler, 2026-12-05: /api/update/confirm checked loopback only, so a browser
+  // at the laptop -- which carries a paired cookie -- could arm an install, and
+  // the typed word was its only obstacle. The design doc says a paired cookie
+  // is not operator authority. This must stay shut.
+  const h = await start();
+  try {
+    const res = await fetch(`${base(h)}/api/update/confirm`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: 'sm_remote=valid-session' },
+      body: JSON.stringify({ confirm: 'confirm' }),
+    });
+    assert.equal(res.status, 403, 'a paired cookie must not arm an install');
+    assert.equal(h.armState.armed, false, 'nothing may be armed');
+  } finally {
+    await h.close();
+  }
+});
+
+test('/disarm also refuses a paired session cookie', async () => {
+  const h = await start();
+  try {
+    h.armState.armed = true;
+    const res = await fetch(`${base(h)}/api/update/disarm`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: 'sm_remote=valid-session' },
+    });
+    assert.equal(res.status, 403);
+    assert.equal(h.armState.armed, true, 'a paired cookie must not change install state');
+  } finally {
+    await h.close();
+  }
+});
+
 test('/confirm arms only with the literal word, then /queue writes a request file', async () => {
   const h = await start();
   try {

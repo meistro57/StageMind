@@ -91,6 +91,40 @@ test('waitForHealth gives up when nothing is listening', async () => {
   assert.equal(ok, false);
 });
 
+test('a stale lock from a dead PID does not wedge the updater', () => {
+  // Kepler, 2026-12-05: lockIsHeld was existsSync only, so a SIGKILLed updater
+  // left a lock that blocked every future run forever. Same script now works.
+  const { root } = sandboxRoot();
+  try {
+    const lockPath = join(root, 'queue', 'update.lock');
+    writeFileSync(lockPath, '999999', { flag: 'wx' }); // implausibly high PID
+    assert.equal(lockIsHeld(root), false, 'a dead owner means the lock is stale');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a live lock (this process) is still held', () => {
+  const { root } = sandboxRoot();
+  try {
+    writeFileSync(join(root, 'queue', 'update.lock'), String(process.pid), { flag: 'wx' });
+    assert.equal(lockIsHeld(root), true, 'our own live PID must count as held');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('an unreadable lock is treated as HELD, not free', () => {
+  // An unknown lock is not a reason to start a second updater.
+  const { root } = sandboxRoot();
+  try {
+    writeFileSync(join(root, 'queue', 'update.lock'), 'not-a-pid', { flag: 'wx' });
+    assert.equal(lockIsHeld(root), true, 'unparseable content must fail closed');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('the lock is exclusive and refuses a second holder', () => {
   const { root } = sandboxRoot();
   try {

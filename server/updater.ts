@@ -149,11 +149,43 @@ export function appendAudit(root: string, line: string): void {
 // --- the lock ---------------------------------------------------------------
 
 export function lockIsHeld(root: string): boolean {
-  return existsSync(join(root, 'queue', 'update.lock'));
+  const path = join(root, 'queue', 'update.lock');
+  if (!existsSync(path)) return false;
+  // Presence alone is not liveness: a SIGKILLed or crashed updater leaves its
+  // lock behind and would wedge every future run forever. The lock records the
+  // owning PID, so check whether that process still exists. (Kepler, 2026-12-05.)
+  //
+  // Unparseable or empty content is treated as HELD: an unknown lock is not a
+  // reason to start a second updater. Only a positively dead PID frees it.
+  let pid = NaN;
+  try {
+    pid = Number.parseInt(readFileSync(path, 'utf8').trim(), 10);
+  } catch {
+    return true;
+  }
+  if (!Number.isInteger(pid) || pid <= 0) return true;
+  if (pid === process.pid) return true; // our own lock, held
+  try {
+    process.kill(pid, 0); // signal 0 tests existence without touching the target
+    return true; // owner is alive
+  } catch (err) {
+    // EPERM means the PID exists but belongs to another user: alive, not ours.
+    if ((err as NodeJS.ErrnoException).code === 'EPERM') return true;
+    return false; // ESRCH: no such process, the lock is stale
+  }
 }
 
 function takeLock(root: string): boolean {
   const path = join(root, 'queue', 'update.lock');
+  // A stale lock (owner dead) blocks 'wx' exactly like a live one, so it has to
+  // be cleared first or the updater stays wedged after any crash.
+  if (existsSync(path) && !lockIsHeld(root)) {
+    try {
+      unlinkSync(path);
+    } catch {
+      /* someone else cleared it, or we cannot -- 'wx' below will decide */
+    }
+  }
   try {
     // 'wx' fails if the file exists: this is the concurrency guarantee, and it
     // is the filesystem's, not a variable in whichever process got there first.
