@@ -184,7 +184,15 @@ test('a reordered clip pack fails loudly instead of playing the wrong voice', (t
   // skipped, which is the truth.
   const manifestPath = resolve(process.env['NARRATION_DIR'] ?? 'narration', 'narration.json');
   if (!existsSync(manifestPath)) {
-    t.skip('no local narration pack installed; index/title check did not run');
+    // Name the path that was tried. A reviewer cloning fresh gets 143 pass and
+    // 1 skip, and in a one-line CI summary that is indistinguishable from the
+    // eight-slide assertions having run. The log must say which state it was
+    // in, and where it looked -- the pack comes from NARRATION_DIR or ./narration
+    // and nothing else in the output reveals which.
+    t.skip(
+      `no narration pack at ${manifestPath}; index/title check did not run. ` +
+        'Set NARRATION_DIR (the directory containing narration.json and pack/) to exercise it.',
+    );
     return;
   }
 

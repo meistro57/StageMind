@@ -251,14 +251,23 @@ test('a pushed clip map reaches the deck, so a clip can actually play', async ()
   );
 });
 
-// The seam that has now failed three times, tested at the only layer that can
-// see it. Each previous defect left the server correct and the page silent:
-//   F1  the map was never delivered at all;
-//   F12 nothing on the page subscribed to the frame that was delivered;
-//   F13 the page read `clips` while the server writes `slides`.
-// A wire-level test cannot catch any of those, because in all three the server
-// did its job. This fires the exact frame server/stage-http.ts:313 writes --
-// all eight slides, same keys -- and asserts the client is holding all eight.
+// The seam that kept failing, tested at the only layer that can see it.
+// Each defect left the server correct and the page silent:
+//   F1   the map was never delivered at all;
+//   F12  nothing on the page subscribed to the frame that was delivered.
+//
+// CORRECTION (review, 2026-12-05): I recorded a third defect, "F13: the page
+// read `clips` while the server writes `slides`". That never existed. At
+// 5c56891 and 04c4870 applyNarrationInfo already read info.slides; it was just
+// never reached, because no listener called it from the SSE stream -- which is
+// F12. Re-checked by diffing old and new behaviour on slides-only, clips-only
+// and both-key payloads: identical in all three. The rewrite in f9846ba was a
+// refactor, not a fix. The listener added in that same commit is what made
+// narration work.
+//
+// A wire-level test cannot catch F1 or F12, because in both the server did its
+// job. This fires the exact frame server/stage-http.ts:313 writes -- all eight
+// slides, same keys -- and asserts the client is holding all eight.
 test('the real 8-slide frame from the server lands in the client clip map', () => {
   const { sources, ctx } = bootStage();
   const source = sources[0]!;
@@ -289,6 +298,11 @@ test('the in-page clips alias still works alongside the wire slides name', () =>
   // point here is to pin that a map under the alias is still honoured, so a
   // future change to the wire name does not silently strand older clients.
   // A test whose name contradicts its body is how the next reader gets fooled.
+  //
+  // This is also the honest weight of the "F13" story (see the correction note
+  // above the 8-slide test): the `clips` fallback was never the live defect.
+  // What this test guards is that the fallback KEEPS working -- not that it was
+  // ever the reason narration was silent.
   //
   // The wire-name behaviour is pinned by the 8-slide test above, which fails
   // if the server's slides map does not arrive.
