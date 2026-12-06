@@ -448,7 +448,6 @@ variable and inference stays active until the session ends.
   projector sees no default browser styling. The director remote gains music
   play/stop/volume next to the existing fifteen controls; pairing is unchanged.
 - **0.1.3 (2026-12-05)** — Scripted narration rehearsal. Per-slide audio clips
-- **0.1.3 (2026-12-05)** — Scripted narration rehearsal. Per-slide audio clips
   from a local, gitignored pack (`NARRATION_DIR`, default `narration/`), played
   on the audience laptop only. Director panel with Enable/Play/Pause/Stop audio;
   Play starts the current slide's clip, Pause resumes it, and a slide change
