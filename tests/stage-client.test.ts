@@ -354,13 +354,22 @@ test('repeated maps before unlock do not stack duplicate unlock buttons', () => 
     },
   });
 
-  const find = () => buttons.filter((b) => b['id'] === 'unlock-audio');
+  // Count controls actually ON SCREEN, not ones ever created.
+  // `buttons` collects everything createElement() returned and is never
+  // pruned, so filtering it alone measures creations -- a consumed button
+  // that gets re-created would pass that check while the screen showed two.
+  // The stub models remove() as detaching (isConnected false, id dropped),
+  // so requiring isConnected measures presence, which is the property this
+  // test's name claims. A name that overstates its assertion is how the next
+  // reader gets fooled; that was F15, so it is fixed here rather than noted.
+  const find = () =>
+    buttons.filter((b) => b['id'] === 'unlock-audio' && b['isConnected'] === true);
 
   source.emit('narration-available', frame);
-  assert.equal(find().length, 1, 'exactly one unlock control after the first map');
+  assert.equal(find().length, 1, 'exactly one unlock control on screen after the first map');
 
   // Reconnect twice, gesture still not taken.
   source.emit('narration-available', frame);
   source.emit('narration-available', frame);
-  assert.equal(find().length, 1, 'reconnects must not append duplicate unlock buttons');
+  assert.equal(find().length, 1, 'reconnects must not put a second unlock control on screen');
 });
