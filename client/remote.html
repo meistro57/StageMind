@@ -79,7 +79,16 @@
         <button class="key" data-action="break" data-row="3">Break</button>
         <button class="key" data-cmd='{"type":"mode","mode":"blackout"}' data-mode="blackout" data-row="3">Blackout</button>
         <button class="key stop" data-stop="1" data-row="3">STOP</button>
+
+        <!-- Row 4: audio. Separate from the stage keys on purpose: these move the
+             score, not the deck, and they are the only controls whose true state
+             lives in another browser. Their labels change to report what was
+             ACKNOWLEDGED, never what was merely pressed. -->
+        <button class="key music" data-music="play" data-row="4" aria-describedby="music-chip">Music on</button>
+        <button class="key music" data-music="stop" data-row="4" aria-describedby="music-chip">Music off</button>
       </nav>
+
+      <p id="music-chip" class="music-chip" role="status" aria-live="polite" hidden></p>
 
       <button id="unpair" class="unpair" type="button">Unpair this device</button>
     </main>

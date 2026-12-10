@@ -12,6 +12,14 @@ import { audienceView, initialStage, parseCommand, transition, type Deck, type S
 import { authorizeDirector, isLoopback } from './auth.ts';
 import { narrateInfo, resolveTrack, loadNarration, servedName } from './narration.ts';
 import { loadMusic, resolveMusic, musicExists, musicContentType } from './music.ts';
+import {
+  applyMusicEvent,
+  INITIAL_MUSIC,
+  musicView,
+  playRefusal,
+  type MusicState,
+  type MusicEvent,
+} from './music-state.ts';
 import type { Bus } from './events.ts';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -62,6 +70,47 @@ export interface StageDeps {
   deck: Deck;
   /** Overridable so tests can drive the clock-free path without a socket. */
   ready?: () => boolean;
+}
+
+/**
+ * The server's belief about the music bed, held beside the stage because it is
+ * per-process presentation state, not per-connection.
+ *
+ * It lives OUTSIDE `Stage` on purpose: Stage's transition table is a closed,
+ * exhaustively-tested set of commands, and the music bed is not a stage
+ * command -- it is an audio side-channel whose truth lives in a browser. Adding
+ * a `music` case to that table would put an unobservable value inside the one
+ * structure that is supposed to be provably deterministic.
+ */
+export interface MusicHolder {
+  state(): MusicState;
+  /** Apply an event and, when it moved, announce the new belief on the bus. */
+  apply(event: MusicEvent): { state: MusicState; changed: boolean };
+}
+
+export function createMusicHolder(bus: Bus): MusicHolder {
+  let current = INITIAL_MUSIC;
+  return {
+    state: () => current,
+    apply(event) {
+      const result = applyMusicEvent(current, event);
+      current = result.state;
+      // Announce only real transitions. A refused play is reported to its own
+      // caller; broadcasting it would make every press look like activity.
+      if (result.changed) {
+        // The bus carries OBSERVABLE phases only. 'starting' and 'stopped' are
+        // server beliefs the audience client never witnesses, so they are
+        // reported as the nearest observable fact: starting -> idle (nothing is
+        // confirmed sounding), stopped -> idle. Sending 'starting' on the wire
+        // would invite a client to treat an intent as an observation, which is
+        // precisely the false-acknowledgement this slice removes.
+        const view = musicView(current);
+        const phase = view.phase === 'playing' ? 'playing' : view.phase === 'blocked' ? 'blocked' : 'idle';
+        bus.publish({ type: 'music-state', payload: { phase, reason: view.reason, volume: view.volume } });
+      }
+      return result;
+    },
+  };
 }
 
 export interface Stage {
@@ -182,7 +231,24 @@ const AUDIENCE = ['/stage', '/stage.html'];
 export async function handleStageRoute(
   req: IncomingMessage,
   res: ServerResponse,
-  { stage, bus, settings, narrationDir }: { stage: Stage; bus: Bus; settings: Settings; narrationDir?: string },
+  {
+    stage,
+    bus,
+    settings,
+    narrationDir,
+    music,
+  }: {
+    stage: Stage;
+    bus: Bus;
+    settings: Settings;
+    narrationDir?: string;
+    /**
+     * Optional so the existing narrow tests and any caller that only needs the
+     * deck keep compiling. When absent the music routes still work but report
+     * `music: null` rather than inventing a phase to report.
+     */
+    music?: MusicHolder;
+  },
 ): Promise<StageRouteResult> {
   const url = new URL(req.url ?? '/', 'http://127.0.0.1');
   const path = url.pathname;
@@ -296,19 +362,126 @@ export async function handleStageRoute(
         json(res, 400, { error: 'volume must be a number between 0 and 1.' });
         return { handled: true };
       }
+      // The audience client still owns the element, so the verb must be
+      // broadcast. What changed here is that the server also RECORDS it, so the
+      // next reader of music-state can see the operator's intent rather than
+      // inferring it from a bus message that has already gone.
       bus.publish({ type: 'music-command', payload: { action, volume } });
-      json(res, 200, { ok: true, action, volume });
+      const recorded = music?.apply({ kind: 'request-volume', volume });
+      json(res, 200, { ok: true, action, volume, music: recorded ? musicView(recorded.state) : null });
       return { handled: true };
     }
     // A play command during a blackout or emergency stop is refused for the
     // same reason narration is: the room is not supposed to hear anything.
-    const now = stage.state();
-    if (action === 'play' && (now.stopped || now.muted || now.mode !== 'slides')) {
-      json(res, 409, { error: 'Cannot start music while stopped, muted or off-slides.' });
+    if (action === 'play') {
+      const now = stage.state();
+      const loaded = narrationDir ? await musicInfo(narrationDir) : { available: false };
+      const refusal = playRefusal({
+        stopped: now.stopped,
+        muted: now.muted,
+        mode: now.mode,
+        musicAvailable: loaded.available === true,
+      });
+      if (refusal) {
+        // Record the refusal so a remote asking "why nothing happened" gets the
+        // specific reason instead of an empty promise. This is not a transition
+        // and it is not announced on the bus.
+        music?.apply({ kind: 'request-play', allowed: false, refusal });
+        json(res, 409, { error: `Cannot start music: ${refusal}.`, reason: refusal, music: music ? musicView(music.state()) : null });
+        return { handled: true };
+      }
+      // Broadcast first, then record: the audience client may respond before
+      // this line runs, and '/confirmed' must not be overwritten by a stale
+      // 'starting' written afterwards.
+      const recorded = music?.apply({ kind: 'request-play', allowed: true });
+      bus.publish({ type: 'music-command', payload: { action } });
+      json(res, 200, {
+        ok: true,
+        action,
+        // The truthful part: accepted, NOT yet audible. Only a report from the
+        // audience client can promote this to 'playing'.
+        accepted: true,
+        music: recorded ? musicView(recorded.state) : null,
+      });
       return { handled: true };
     }
+    // stop: always permitted. Silencing the room is never the wrong move.
+    const recorded = music?.apply({ kind: 'request-stop' });
     bus.publish({ type: 'music-command', payload: { action } });
-    json(res, 200, { ok: true, action });
+    json(res, 200, { ok: true, action, music: recorded ? musicView(recorded.state) : null });
+    return { handled: true };
+  }
+
+  // --- music state read ------------------------------------------------------
+  //
+  // Readable by the director OR a paired remote: an operator holding the phone
+  // is exactly who needs to know whether the bed is actually sounding.
+  if (path === '/api/stage/music/state') {
+    if (req.method !== 'GET') {
+      json(res, 405, { error: 'GET only.' });
+      return { handled: true };
+    }
+    json(res, 200, { music: music ? musicView(music.state()) : null });
+    return { handled: true };
+  }
+
+  // --- music report: the audience client's observation ------------------------
+  //
+  // The ONE route by which belief about the bed changes. The audience client
+  // owns the <audio> element; it is the only witness, and the server downgrades
+  // itself from 'starting' to whatever this endpoint says. Deliberately not
+  // director-authenticated: the audience laptop has no director token by
+  // design. It is structurally safe for the same reason the bus event is: a
+  // fixed phase, an optional bounded volume, and a short reason string.
+  //
+  // A report may NOT start music. It can only correct what we believe.
+  if (path === '/api/stage/music/report') {
+    if (req.method !== 'POST') {
+      json(res, 405, { error: 'POST only.' });
+      return { handled: true };
+    }
+    let payload: unknown;
+    try {
+      payload = await readJson(req, 1024);
+    } catch {
+      json(res, 400, { error: 'A JSON body is required.' });
+      return { handled: true };
+    }
+    const body = payload as { phase?: unknown; reason?: unknown; volume?: unknown };
+    const phase = body?.phase;
+    if (phase !== 'playing' && phase !== 'idle' && phase !== 'blocked') {
+      json(res, 400, { error: 'phase must be playing, idle or blocked.' });
+      return { handled: true };
+    }
+    const current = stage.state();
+    if (phase === 'playing') {
+      // A report of playing while the gate is closed is a contradiction: either
+      // the client is stale or something is sounding that should not be. Refuse
+      // the claim rather than believe a bed the operator has muted.
+      const gate = playRefusal({
+        stopped: current.stopped,
+        muted: current.muted,
+        mode: current.mode,
+        musicAvailable: true,
+      });
+      if (gate) {
+        json(res, 409, { error: `Refusing a 'playing' report while ${gate}.`, reason: gate });
+        return { handled: true };
+      }
+    }
+    const reason = typeof body?.reason === 'string' ? body.reason.slice(0, 200) : '';
+    // Volume is optional and bounded; a malformed one is ignored rather than
+    // silently stored as NaN, which would mute the bed on the next render.
+    if (typeof body?.volume === 'number' && Number.isFinite(body.volume) && body.volume >= 0 && body.volume <= 1) {
+      music?.apply({ kind: 'request-volume', volume: body.volume });
+    }
+    if (phase === 'blocked') {
+      const result = music?.apply({ kind: 'reported', problem: reason || 'the bed could not sound' });
+      json(res, 200, { ok: true, music: result ? musicView(result.state) : null });
+      return { handled: true };
+    }
+    const result = music?.apply({ kind: 'confirmed', playing: phase === 'playing' });
+    json(res, 200, { ok: true, music: result ? musicView(result.state) : null });
     return { handled: true };
   }
 

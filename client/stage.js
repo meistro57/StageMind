@@ -334,6 +334,10 @@ function applyMusicState() {
   // STOP, blackout and mute close the gate for BOTH streams, here.
   if (!allowed) {
     stopMusic(true);
+    // STOP, blackout or mute just silenced the bed. The server must hear that:
+    // otherwise it keeps telling every reader "playing" while the room is
+    // quiet, which is the exact false acknowledgement this slice removes.
+    reportMusic();
     return;
   }
   if (!music.requested) {
@@ -463,6 +467,35 @@ function reportMusic() {
       problem: music.problem,
     },
   }));
+  // Tell the SERVER what we observed. The audience client owns the <audio>
+  // element, so it is the only thing on the network that can say "yes, it is
+  // really sounding" -- without this, the server's 'starting' never resolves
+  // and the remote operator is left guessing. Fire-and-forget: an ack we could
+  // not deliver must never disturb playback, so a failure is swallowed and the
+  // next report will correct the record.
+  const phase = music.playing ? 'playing' : music.problem ? 'blocked' : 'idle';
+  postMusicReport({ phase, reason: music.problem || '', volume: music.volume });
+}
+
+let lastReport = '';
+
+function postMusicReport(payload) {
+  // De-duplicate: reportMusic is called from the render path, which runs often.
+  // Re-posting an identical observation on every render would be noise on the
+  // wire and would bump nothing server-side anyway (confirmed -> same phase is
+  // a no-op there), but the bytes are free to save.
+  const key = `${payload.phase}|${payload.reason}|${payload.volume}`;
+  if (key === lastReport) return;
+  lastReport = key;
+  fetch('/api/stage/music/report', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(payload),
+  }).catch(() => {
+    // Not reported. Let the next real transition try again rather than
+    // retrying in a loop -- the narration autoplay bug, repeated.
+    lastReport = '';
+  });
 }
 
 window.addEventListener('stagemind:music', (event) => {

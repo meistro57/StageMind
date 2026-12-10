@@ -174,7 +174,7 @@ test('the remote page never asks for microphone or camera', async () => {
   }
 });
 
-test('the remote carries exactly the fifteen specified controls', async () => {
+test('the remote carries exactly the fifteen specified stage controls, plus separate audio keys', async () => {
   const app = await start();
   try {
     const res = await raw(app.port, LAN(app.port), '/remote');
@@ -184,8 +184,23 @@ test('the remote carries exactly the fifteen specified controls', async () => {
       'Mute', 'Pause', 'Break', 'Blackout', 'STOP',
     ];
     const found = [...res.body.matchAll(/<button class="key[^"]*"[^>]*>([^<]+)<\/button>/g)].map((m) => m[1].trim());
-    assert.equal(found.length, 15, `expected 15 keys, found ${found.length}: ${found.join(', ')}`);
-    for (const label of expected) assert.ok(found.includes(label), `missing control: ${label}`);
+
+    // The stage board is exactly the fifteen specified controls. Counting total
+    // buttons would let a future stray key slip in unnoticed, so the stage keys
+    // are counted by their own absence of a music marker.
+    const stageKeys = [...res.body.matchAll(/<button class="key[^"]*"(?:[^>]*)>([^<]+)<\/button>/g)]
+      .filter((m) => !m[0].includes('data-music='))
+      .map((m) => m[1].trim());
+    assert.equal(stageKeys.length, 15, `expected 15 stage keys, found ${stageKeys.length}: ${stageKeys.join(', ')}`);
+    for (const label of expected) assert.ok(stageKeys.includes(label), `missing control: ${label}`);
+
+    // Audio is its own family (issue #7): separate keys, marked as such so they
+    // can never be mistaken for deck controls in markup or in a layout rule.
+    const audio = [...res.body.matchAll(/data-music="([a-z]+)"/g)].map((m) => m[1]);
+    assert.deepEqual(audio, ['play', 'stop'], 'the two audio controls are present and distinctly marked');
+    for (const key of ['Music on', 'Music off']) {
+      assert.ok(found.includes(key), `missing audio control: ${key}`);
+    }
   } finally {
     await app.close();
   }
