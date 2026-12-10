@@ -613,3 +613,168 @@ setInterval(() => {
   const text = updStatusEl?.textContent ?? '';
   if (/Install|Verifying|Testing|Fetching/i.test(text)) void loadUpdate();
 }, 3000);
+
+// --- audience seat ----------------------------------------------------------
+//
+// This panel exists because the audience page TELLS the operator to come here.
+// Until now it told them to use a control that did not exist, which is worse
+// than saying nothing: a note that points at an empty space reads as a
+// misconfigured screen, and the operator goes looking for a bug in the laptop
+// instead of admitting it.
+//
+// Two decisions are encoded in this markup and are worth stating because both
+// are easy to "improve" wrongly:
+//
+//   1. The button is DISABLED off the director's own machine, and the note says
+//      why. Admission over plain HTTP requires the director token; a phone
+//      holding only a session cookie cannot supply it, and pretending otherwise
+//      would produce a button that always fails.
+//   2. The cookie lands on the browser that PRESSES THIS BUTTON. So the panel
+//      says "admit THIS browser" rather than "admit a browser", because the
+//      operator must be looking at the audience screen when they press it.
+const audAdmitBtn = document.getElementById('audience-admit');
+const audRefreshBtn = document.getElementById('audience-refresh');
+const audListEl = document.getElementById('audience-list');
+const audNoteEl = document.getElementById('audience-note');
+
+function audienceIsLocal() {
+  const h = location.hostname;
+  return h === '127.0.0.1' || h === 'localhost' || h === '::1';
+}
+
+function audienceSay(text, warn) {
+  if (!audNoteEl) return;
+  audNoteEl.textContent = text;
+  audNoteEl.hidden = text === '';
+  audNoteEl.classList.toggle('is-warn', Boolean(warn));
+}
+
+function renderAudience(admitted) {
+  if (!audListEl) return;
+  if (!Array.isArray(admitted)) {
+    audListEl.innerHTML = '<div class="audience-empty">Admission list unavailable.</div>';
+    return;
+  }
+  if (admitted.length === 0) {
+    audListEl.innerHTML = '<div class="audience-empty">No browser is admitted. The room can see the slides; nothing can report sound.</div>';
+    return;
+  }
+  // Never render a token: the list carries ids and labels only, and this must
+  // stay true even if a future server change starts sending more.
+  audListEl.innerHTML = admitted
+    .map((entry) => {
+      const expires = new Date(entry.expiresAt);
+      const mins = Math.max(0, Math.round((expires.getTime() - Date.now()) / 60000));
+      const who = escapeHtml(entry.label || 'unlabelled browser');
+      const until = escapeHtml(`${String(mins)} min left (${expires.toLocaleTimeString()})`);
+      return `<div class="audience-row">
+        <span class="who">${who}<br><span class="when">${until}</span></span>
+        <button type="button" class="danger" data-revoke="${escapeHtml(entry.id)}">Revoke</button>
+      </div>`;
+    })
+    .join('');
+}
+
+async function loadAudience() {
+  if (!audListEl) return;
+  try {
+    const res = await fetch('/api/stage/audience');
+    if (res.status === 401) {
+      renderAudience([]);
+      audienceSay(
+        audienceIsLocal()
+          ? 'This console is not authenticated as the director, so it cannot see who is admitted.'
+          : 'Only the laptop console can admit an audience browser: admission needs the director token, and this remote does not hold it.',
+        true,
+      );
+      if (audAdmitBtn) audAdmitBtn.disabled = true;
+      return;
+    }
+    if (!res.ok) {
+      renderAudience([]);
+      audienceSay('Admission list unavailable from the server.', true);
+      return;
+    }
+    const body = await res.json().catch(() => ({}));
+    renderAudience(body.admitted);
+    if (audNoteEl && audNoteEl.dataset.keep !== 'true') audienceSay('', false);
+  } catch {
+    renderAudience([]);
+    audienceSay('Could not reach the server for the admission list.', true);
+  }
+}
+
+if (audAdmitBtn) {
+  if (!audienceIsLocal()) {
+    audAdmitBtn.disabled = true;
+    audAdmitBtn.title = 'Admission is granted at the laptop that drives the stage.';
+    audienceSay(
+      'Admit the audience laptop from the console running on that laptop. The phone can watch the list but cannot grant admission.',
+      true,
+    );
+  } else {
+    // The button ships disabled in the markup so it can never be pressed before
+    // this module has decided whether this machine may admit. Nothing else in
+    // the file re-enables it, so this line is the ONLY thing that makes
+    // admission operable at the console -- and the first live drill found it
+    // missing, which is why the panel rendered correctly and did nothing.
+    audAdmitBtn.disabled = false;
+  }
+  audAdmitBtn.addEventListener('click', async () => {
+    audAdmitBtn.disabled = true;
+    audienceSay('Admitting this browser…', false);
+    try {
+      // A label helps the operator tell two browsers apart in the list. It is
+      // the only body field; a token here would be refused by the server and
+      // must never be added "for convenience".
+      const res = await fetch('/api/stage/audience', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ label: `admitted from ${location.hostname}` }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (res.status === 201) {
+        const mins = Math.max(1, Math.round((body.admitted.expiresAt - Date.now()) / 60000));
+        audienceSay(`Admitted. This browser may report the room for the next ${mins} minutes. Reload the audience page to pick up its witness.`, false);
+      } else if (res.status === 401) {
+        audienceSay('Refused: this console is not authenticated as the director.', true);
+      } else {
+        audienceSay(body.error || `Refused (${res.status}).`, true);
+      }
+    } catch {
+      audienceSay('Could not reach the server to admit this browser.', true);
+    } finally {
+      audAdmitBtn.disabled = !audienceIsLocal();
+      void loadAudience();
+    }
+  });
+}
+
+if (audRefreshBtn) audRefreshBtn.addEventListener('click', () => void loadAudience());
+
+if (audListEl) {
+  // Delegated so a re-render does not orphan the handlers.
+  audListEl.addEventListener('click', async (event) => {
+    const btn = event.target instanceof HTMLElement ? event.target.closest('[data-revoke]') : null;
+    if (!btn) return;
+    const id = btn.getAttribute('data-revoke');
+    btn.disabled = true;
+    try {
+      const res = await fetch('/api/stage/audience/revoke', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id }),
+      });
+      if (res.ok) audienceSay('Revoked. That browser can no longer report the room.', false);
+      else if (res.status === 404) audienceSay('That admission had already expired.', false);
+      else audienceSay('Revoke was refused. Needs the director at the laptop.', true);
+    } catch {
+      audienceSay('Could not reach the server to revoke.', true);
+    } finally {
+      void loadAudience();
+    }
+  });
+}
+
+void loadAudience();
+setInterval(() => void loadAudience(), 20000);
