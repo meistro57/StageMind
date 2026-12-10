@@ -293,9 +293,21 @@ el.form.addEventListener('submit', (ev) => {
   if (code) tryPair(code);
 });
 
-el.unpair.addEventListener('click', () => {
-  // Clearing the cookie requires a server round trip; the server owns it.
-  document.cookie = 'sm_remote=; Path=/; Max-Age=0; SameSite=Strict';
+el.unpair.addEventListener('click', async () => {
+  // The cookie is HttpOnly: page script cannot read or clear it, so unpair has
+  // to be a server round trip. Wait for the acknowledgment before showing the
+  // gate, otherwise a reload would race ahead of the revoke and still look
+  // paired. Even on a network error we stop the stream and show the gate — the
+  // server session is what actually ends the pairing.
+  el.unpair.disabled = true;
+  try {
+    await getJson('/api/remote/unpair', { method: 'POST' });
+  } catch {
+    /* the gate still shows; the server revokes on the next successful request */
+  } finally {
+    el.unpair.disabled = false;
+  }
+  closeStream();
   showGate('Unpaired. Enter a new code to reconnect.');
 });
 

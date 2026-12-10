@@ -295,6 +295,40 @@ export async function handleRemoteRoute(
     return { handled: true };
   }
 
+  // --- unpair: end this device's session and clear the cookie --------------
+  // Page JavaScript cannot clear an HttpOnly cookie, so the browser never
+  // forgets a pairing on its own. Unpair must be a server round trip: revoke
+  // the session behind the cookie (dropping its token immediately, not at the
+  // 12 h TTL) and answer with a Set-Cookie that expires it. Idempotent: a
+  // second tap, or an unpair with no valid session, still returns 200 so the
+  // button is never a dead end.
+  if (path === '/api/remote/unpair') {
+    if (req.method !== 'POST') return handle405(res);
+    // Same origin discipline as /api/remote/command: a cross-site page must
+    // not be able to unpair a directored phone. Checked BEFORE any side effect.
+    if (!originOk(req)) {
+      json(res, 403, { error: 'Unexpected origin.' });
+      return { handled: true };
+    }
+    const token = readCookie(req.headers.cookie, pairing.SESSION_COOKIE);
+    const session = pairing.validate(token);
+    if (session) pairing.revoke(session.id);
+    // Clear the cookie with the SAME attributes pairing used to set it, so the
+    // browser matches and drops it. A Max-Age=0 with mismatched Path/Secure is
+    // a different cookie and would be silently ignored.
+    const attrs = [
+      `${pairing.SESSION_COOKIE}=`,
+      'Path=/',
+      'HttpOnly',
+      'SameSite=Strict',
+      'Max-Age=0',
+    ];
+    if (isTls(req)) attrs.push('Secure');
+    res.setHeader('set-cookie', attrs.join('; '));
+    json(res, 200, { ok: true, revoked: Boolean(session) });
+    return { handled: true };
+  }
+
   // --- session management (director only) ----------------------------------
   if (path === '/api/remote/sessions') {
     if (!remoteDirector(req, deps).ok) {
