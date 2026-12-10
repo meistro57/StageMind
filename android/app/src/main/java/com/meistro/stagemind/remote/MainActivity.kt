@@ -24,6 +24,8 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import java.net.HttpURLConnection
+import java.net.URL
 import android.widget.Button
 import android.widget.EditText
 import android.widget.Switch
@@ -162,11 +164,15 @@ class MainActivity : Activity() {
             }
 
             override fun onPageFinished(view: WebView, url: String) {
-                // The page's Unpair button only hides the gate, and page script
-                // cannot clear the HttpOnly cookie. So the app also clears it.
-                // NOTE: this is a LOCAL forget only. It does not revoke the
-                // server session; only POST /api/remote/unpair does that.
-                view.evaluateJavascript(HOOK_UNPAIR_JS, null)
+                // The page's Unpair button is NOT intercepted here any more.
+                //
+                // It used to be, via HOOK_UNPAIR_JS, which replaced the page's
+                // own handler with a LOCAL cookie purge. That meant the button
+                // and the app menu reached different outcomes for the same
+                // request, and the button -- the one labelled "Unpair" -- was
+                // the one that only pretended to. The page posts
+                // /api/remote/unpair itself and reports the real answer, so the
+                // correct action for the app is to leave it alone.
             }
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
@@ -200,12 +206,95 @@ class MainActivity : Activity() {
         }
     }
 
+    /**
+     * Forget the pairing, and do it on the SERVER.
+     *
+     * The previous version called removeAllCookies() and nothing else. It told
+     * the operator "Pairing forgotten" while the server session stayed valid
+     * until its TTL -- so a phone that looked unpaired was still a working
+     * director to anything holding that cookie. A local flag was reported as a
+     * revoked credential, which is the one kind of lie a security control must
+     * never tell.
+     *
+     * Order matters and is not negotiable:
+     *   1. POST /api/remote/unpair and WAIT for the server to say yes;
+     *   2. only then clear cookies;
+     *   3. only then claim success.
+     * If the server refuses or the network fails, we say so, keep the session
+     * usable, and do NOT purge the cookie -- purging on a failed revoke would
+     * leave a live server session that nobody can reach to revoke, which is
+     * strictly worse than not having started.
+     */
     private fun forgetPairing(reload: Boolean) {
-        CookieManager.getInstance().removeAllCookies {
-            CookieManager.getInstance().flush()
-            if (reload) web.reload()
+        val base = prefs.getString(KEY_BASE, null)
+        if (base == null) {
+            // Nothing configured: what was there to forget? Say that.
+            Toast.makeText(this, "No server is configured on this phone.", Toast.LENGTH_SHORT).show()
+            return
         }
-        Toast.makeText(this, "Pairing forgotten on this phone", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "Unpairing\u2026", Toast.LENGTH_SHORT).show()
+
+        // No third-party HTTP client here on purpose (see build.gradle.kts): the
+        // app carries zero dependencies for show night. HttpURLConnection in a
+        // worker thread is all this needs.
+        Thread {
+            var status = -1
+            var failure: String? = null
+            try {
+                val url = URL(base.trimEnd('/') + "/api/remote/unpair")
+                val conn = url.openConnection() as HttpURLConnection
+                conn.requestMethod = "POST"
+                conn.connectTimeout = 8000
+                conn.readTimeout = 8000
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/json")
+                // The server checks Origin on state-changing routes; a phone has
+                // no browser Origin, so we present the server's own origin, the
+                // same value a same-origin page would send.
+                conn.setRequestProperty("Origin", base.trimEnd('/'))
+                conn.outputStream.use { it.write("{}".toByteArray()) }
+                status = conn.responseCode
+                conn.disconnect()
+            } catch (e: Exception) {
+                failure = e.message ?: e.javaClass.simpleName
+            }
+
+            runOnUiThread {
+                if (failure != null) {
+                    // Honest failure. The cookie STAYS, because the server session
+                    // still exists and this phone is the only thing that can revoke it.
+                    Toast.makeText(
+                        this,
+                        "Could not reach the server, so the pairing was NOT revoked. It is still active.",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                    if (reload) web.reload()
+                    return@runOnUiThread
+                }
+                if (status !in 200..299) {
+                    Toast.makeText(
+                        this,
+                        "The server refused to unpair (HTTP $status). The pairing is still active.",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                    if (reload) web.reload()
+                    return@runOnUiThread
+                }
+                // The server has actually revoked the session. NOW the cookie is
+                // dead weight, and clearing it is honest.
+                CookieManager.getInstance().removeAllCookies {
+                    CookieManager.getInstance().flush()
+                    runOnUiThread {
+                        Toast.makeText(
+                            this,
+                            "Unpaired. This phone can no longer drive the stage.",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                        if (reload) web.reload()
+                    }
+                }
+            }
+        }.start()
     }
 
     // ----------------------------------------------------------- volume keys
@@ -367,15 +456,15 @@ class MainActivity : Activity() {
         private fun jsString(s: String): String =
             "'" + s.replace("\\", "\\\\").replace("'", "\\'") + "'"
 
-        private val HOOK_UNPAIR_JS = """
-            (function () {
-              var b = document.getElementById('unpair');
-              if (!b || b.dataset.appHooked) return;
-              b.dataset.appHooked = '1';
-              b.addEventListener('click', function () {
-                if (window.StageMindApp) window.StageMindApp.forgetPairing();
-              });
-            })();
-        """.trimIndent()
+        /**
+         * There used to be a HOOK_UNPAIR_JS that listened on the page's #unpair
+         * button and called forgetPairing() INSTEAD of the page's own handler.
+         * Two handlers on one button meant the menu item and the button could
+         * reach different outcomes for the same request. Removed.
+         *
+         * The app menu still offers "Forget pairing on this phone" as an
+         * explicit native route, and it now performs a real server revoke and
+         * waits for the answer before clearing cookies or claiming success.
+         */
     }
 }

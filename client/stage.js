@@ -484,13 +484,70 @@ function postMusicReport(payload) {
   // Re-posting an identical observation on every render would be noise on the
   // wire and would bump nothing server-side anyway (confirmed -> same phase is
   // a no-op there), but the bytes are free to save.
+/**
+ * The witness credential, read from the meta tag the server put on this page.
+ *
+ * It is re-read rather than cached in memory because a scheduled reload of the
+ * page is the only way to renew it; a stale value in a variable would keep
+ * knocking at a door that has closed.
+ */
+function witnessToken() {
+  const meta = document.querySelector('meta[name="stage-witness"]');
+  return meta ? meta.getAttribute('content') : '';
+}
+
+function witnessHeaders() {
+  const token = witnessToken();
+  return token ? { 'x-stage-witness': token } : {};
+}
+
+/**
+ * Get a fresh witness without reloading the page.
+ *
+ * Reloading would restart the audio element and interrupt exactly the sound we
+ * are trying to describe, so renewal must not go through the page. This swaps
+ * the meta tag in place; the next report carries the new credential.
+ */
+function refreshWitness() {
+  fetch('/api/stage/witness', { cache: 'no-store' })
+    .then((res) => (res.ok ? res.json() : null))
+    .then((data) => {
+      if (!data || !data.token) return;
+      let meta = document.querySelector('meta[name="stage-witness"]');
+      if (!meta) {
+        meta = document.createElement('meta');
+        meta.setAttribute('name', 'stage-witness');
+        document.head.appendChild(meta);
+      }
+      meta.setAttribute('content', data.token);
+      meta.setAttribute('data-expires', String(data.expiresAt));
+    })
+    .catch(() => {
+      // No witness means no reports until the page is reloaded. Silence here is
+      // honest: the server will keep the last belief rather than be told wrong.
+    });
+}
+
   const key = `${payload.phase}|${payload.reason}|${payload.volume}`;
   if (key === lastReport) return;
   lastReport = key;
+  // The server will not accept a report from an anonymous caller: anyone on the
+  // LAN could otherwise announce "idle" over a sounding rehearsal and the
+  // operator's console would display a calm, wrong answer. We present the
+  // short-lived credential the page was served with. It expires in seconds and
+  // authorises nothing except describing the bed we already hear.
   fetch('/api/stage/music/report', {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', ...witnessHeaders() },
     body: JSON.stringify(payload),
+  }).then((res) => {
+    // An expired witness is not a failed report of the world, it is a stale
+    // permission to speak. Refresh it so the NEXT change is heard, and say so
+    // only once rather than looping on a 401.
+    if (res.status === 401) {
+      lastReport = '';
+      refreshWitness();
+    }
   }).catch(() => {
     // Not reported. Let the next real transition try again rather than
     // retrying in a loop -- the narration autoplay bug, repeated.

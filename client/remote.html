@@ -91,6 +91,9 @@
       <p id="music-chip" class="music-chip" role="status" aria-live="polite" hidden></p>
 
       <button id="unpair" class="unpair" type="button">Unpair this device</button>
+      <!-- An unpair that failed must say so here, on the remote screen, rather
+           than leaving the operator to infer it from a gate that did not close. -->
+      <p id="unpair-note" class="unpair-note" role="alert" hidden></p>
     </main>
 
     <script src="/remote.js" type="module"></script>

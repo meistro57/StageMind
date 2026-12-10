@@ -413,22 +413,61 @@ el.form.addEventListener('submit', (ev) => {
   if (code) tryPair(code);
 });
 
+/**
+ * Report an unpair that did NOT happen, on the remote screen.
+ *
+ * Deliberately not showGate(): the gate is the post-unpair screen, and showing
+ * it would tell the operator the opposite of what happened.
+ */
+function showUnpairFailure(message) {
+  const line = $('unpair-note');
+  if (line) {
+    line.textContent = message;
+    line.hidden = false;
+  } else {
+    // The status line doubles as somewhere to say this; never alert(), which
+    // blocks the page on exactly the device that is in the operator's hand.
+    const status = $('status');
+    if (status) status.textContent = message;
+  }
+}
+
 el.unpair.addEventListener('click', async () => {
   // The cookie is HttpOnly: page script cannot read or clear it, so unpair has
-  // to be a server round trip. Wait for the acknowledgment before showing the
-  // gate, otherwise a reload would race ahead of the revoke and still look
-  // paired. Even on a network error we stop the stream and show the gate — the
-  // server session is what actually ends the pairing.
+  // to be a server round trip, and this button may not claim success until the
+  // SERVER has confirmed the session is gone.
+  //
+  // It used to show "Unpaired" in a finally block, so a network failure -- the
+  // one case where the session is definitely still live -- produced the same
+  // cheerful message as a real revoke. An operator would then hand the phone to
+  // someone else believing it could no longer reach the stage. A control that
+  // reports failure as success is worse than no control, because it stops the
+  // operator from looking.
   el.unpair.disabled = true;
+  let unpaired = false;
+  let why = '';
   try {
-    await getJson('/api/remote/unpair', { method: 'POST' });
+    const { res, body } = await getJson('/api/remote/unpair', { method: 'POST' });
+    if (res.ok) {
+      unpaired = true;
+    } else {
+      why = body?.error || `The server answered HTTP ${res.status}.`;
+    }
   } catch {
-    /* the gate still shows; the server revokes on the next successful request */
+    why = 'The server could not be reached.';
   } finally {
     el.unpair.disabled = false;
   }
+
+  if (!unpaired) {
+    // Keep the socket OPEN. If the server is unreachable, closing the stream
+    // would make the phone look disconnected while a live session still exists,
+    // and the operator would lose the evidence that it does.
+    showUnpairFailure(`${why} The pairing is still active — this phone can still drive the stage. Try again.`);
+    return;
+  }
   closeStream();
-  showGate('Unpaired. Enter a new code to reconnect.');
+  showGate('Unpaired. This phone can no longer drive the stage. Enter a new code to reconnect.');
 });
 
 // ---- boot -----------------------------------------------------------------

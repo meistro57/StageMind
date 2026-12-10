@@ -10,6 +10,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Settings } from './config.ts';
 import { audienceView, initialStage, parseCommand, transition, type Deck, type StageState } from './stage.ts';
 import { authorizeDirector, isLoopback } from './auth.ts';
+import type { WitnessIssuer } from './witness.ts';
 import { narrateInfo, resolveTrack, loadNarration, servedName } from './narration.ts';
 import { loadMusic, resolveMusic, musicExists, musicContentType } from './music.ts';
 import {
@@ -228,6 +229,19 @@ const AUDIENCE = ['/stage', '/stage.html'];
  * Serve the Phase 2 routes. Returns { handled: false } for anything it does not
  * own, so the Phase 1 handler keeps its existing routing untouched.
  */
+/**
+ * Does this request carry a live witness credential?
+ *
+ * Used only where BOTH a director credential and a witness grant are acceptable
+ * -- reading belief state. Never used to authorise an action: a witness may
+ * describe the bed, never command it.
+ */
+function hasWitness(header: string | string[] | undefined, witness?: WitnessIssuer): boolean {
+  if (!witness) return false;
+  const raw = Array.isArray(header) ? header[0] : header;
+  return witness.check(raw).ok;
+}
+
 export async function handleStageRoute(
   req: IncomingMessage,
   res: ServerResponse,
@@ -237,11 +251,18 @@ export async function handleStageRoute(
     settings,
     narrationDir,
     music,
+    witness,
   }: {
     stage: Stage;
     bus: Bus;
     settings: Settings;
     narrationDir?: string;
+    /**
+     * Mints and checks the short-lived audience witness credential. When absent,
+     * the report route stays open and says so in its own response rather than
+     * silently pretending to be protected.
+     */
+    witness?: WitnessIssuer;
     /**
      * Optional so the existing narrow tests and any caller that only needs the
      * deck keep compiling. When absent the music routes still work but report
@@ -421,7 +442,39 @@ export async function handleStageRoute(
       json(res, 405, { error: 'GET only.' });
       return { handled: true };
     }
+    // Director, or a paired phone. The comment above used to claim this while
+    // the code checked nothing: ANY device on the LAN could read it. Belief
+    // state names whether the room is muted, blacked out or stopped, and what
+    // the operator last tried to play. That is presentation intelligence, not a
+    // public fact, so it now needs one of the two credentials that mean
+    // anything here.
+    if (authorizeDirector({ token: settings.directorToken, loopback, authorization: req.headers.authorization }) !== 'director' && !hasWitness(req.headers['x-stage-witness'], witness)) {
+      json(res, 401, { error: 'Director or audience witness required.' });
+      return { handled: true };
+    }
     json(res, 200, { music: music ? musicView(music.state()) : null });
+    return { handled: true };
+  }
+
+  // --- witness renewal --------------------------------------------------------
+  //
+  // The page needs a fresh credential when its 30 seconds lapse, and it must not
+  // reload to get one: a reload restarts the <audio> element and interrupts the
+  // very sound it is trying to describe. Minting here is deliberately cheap and
+  // unauthenticated -- that is unavoidable, because the audience laptop has no
+  // credential by design. What keeps it from being a hole is that a witness can
+  // only ever DESCRIBE the bed; it can never start it, stop it, or read it.
+  if (path === '/api/stage/witness') {
+    if (req.method !== 'GET') {
+      json(res, 405, { error: 'GET only.' });
+      return { handled: true };
+    }
+    if (!witness) {
+      json(res, 503, { error: 'Witness credentials are not configured on this server.' });
+      return { handled: true };
+    }
+    const grant = witness.issue();
+    json(res, 200, { token: grant.token, expiresAt: grant.expiresAt, remaining: grant.remaining });
     return { handled: true };
   }
 
@@ -440,6 +493,31 @@ export async function handleStageRoute(
       json(res, 405, { error: 'POST only.' });
       return { handled: true };
     }
+    // WHO IS ALLOWED TO SAY THIS?
+    //
+    // Anyone who can reach the port used to be able to. On a LAN that is any
+    // device on the network, and any page that can be induced to POST. An
+    // anonymous "idle" while a rehearsal is sounding makes the operator's
+    // console confidently wrong, which is worse than making it blank.
+    //
+    // So the reporter must present the witness credential the server handed to
+    // the audience page it served. It expires in seconds, cannot start music,
+    // and cannot authorise a director action.
+    const presented = req.headers['x-stage-witness'];
+    const witnessToken = Array.isArray(presented) ? presented[0] : presented;
+    if (witness) {
+      const verdict = witness.check(witnessToken);
+      if (!verdict.ok) {
+        const why = verdict.reason === 'expired'
+          ? 'The witness credential has expired. Reload the audience page.'
+          : verdict.reason === 'exhausted'
+            ? 'This witness credential has no reports left.'
+            : 'A valid witness credential is required to report music state.';
+        json(res, 401, { error: why, reason: verdict.reason });
+        return { handled: true };
+      }
+    }
+
     let payload: unknown;
     try {
       payload = await readJson(req, 1024);
@@ -475,6 +553,10 @@ export async function handleStageRoute(
     if (typeof body?.volume === 'number' && Number.isFinite(body.volume) && body.volume >= 0 && body.volume <= 1) {
       music?.apply({ kind: 'request-volume', volume: body.volume });
     }
+    // Only a report we actually ACTED on spends the credential. Refusals above
+    // (bad phase, a 'playing' claim against a closed gate) cost the client
+    // nothing, so a buggy page cannot exhaust its own window with junk.
+    if (witness && typeof witnessToken === 'string') witness.consume(witnessToken);
     if (phase === 'blocked') {
       const result = music?.apply({ kind: 'reported', problem: reason || 'the bed could not sound' });
       json(res, 200, { ok: true, music: result ? musicView(result.state) : null });
@@ -727,6 +809,18 @@ export async function handleStageRoute(
     // Operator chrome goes on the director page only. The audience page is
     // returned byte-identical to what is on disk, by design.
     if (isDirector) html = decorateOperatorHtml(html, readAppVersion());
+    // The audience page is handed a short-lived witness credential so it can
+    // report what it HEARS. Placed in a meta tag rather than a cookie: a cookie
+    // would ride along on every request to the host, and this credential should
+    // reach exactly one endpoint. The director page does not need one -- it
+    // already holds the token and can read state as a director.
+    if (!isDirector && witness) {
+      const grant = witness.issue();
+      html = html.replace(
+        '</head>',
+        `  <meta name="stage-witness" content="${grant.token}" data-expires="${grant.expiresAt}">\n</head>`,
+      );
+    }
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
     res.end(html);
     return { handled: true };

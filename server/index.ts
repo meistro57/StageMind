@@ -7,6 +7,7 @@ import { createContextGateway } from './context-bridge.ts';
 import { createHandler, createReaper } from './http.ts';
 import { createBus } from './events.ts';
 import { createStage, createMusicHolder, handleStageRoute, loadDeck } from './stage-http.ts';
+import { createWitnessIssuer } from './witness.ts';
 import { authorizeDirector, isLoopback } from './auth.ts';
 import { createPairing } from './pairing.ts';
 import { handleRemoteRoute } from './remote.ts';
@@ -45,6 +46,8 @@ const stage = createStage({ settings, bus, deck });
 // per-process presentation state -- and injected into the routes so the remote
 // and the director read the SAME belief rather than each inferring their own.
 const music = createMusicHolder(bus);
+// Short-lived, describe-only credentials for the audience page. See server/witness.ts.
+const witness = createWitnessIssuer();
 // The context gateway reads deck()/state() at CALL time, so a briefing always
 // describes the show as it is now -- never a snapshot taken at start-up, and
 // never a second copy of the plan that could drift from the stage.
@@ -132,7 +135,7 @@ const server = createServer(
       // field, not the object.
       const remote = await handleRemoteRoute(req, res, { stage, bus, settings, pairing, music });
       if (remote.handled) return remote;
-      return handleStageRoute(req, res, { stage, bus, settings, narrationDir, music });
+      return handleStageRoute(req, res, { stage, bus, settings, narrationDir, music, witness });
     },
   }),
 );

@@ -91,6 +91,8 @@ export interface RemoteDeps {
    * implementation, which must be able to load the asset to answer honestly.
    */
   narrationDir?: string;
+  /** Audience witness issuer, passed to the delegated stage handler. */
+  witness?: import('./witness.ts').WitnessIssuer;
 }
 
 function remoteDirector(
@@ -117,7 +119,7 @@ export async function handleRemoteRoute(
   res: ServerResponse,
   deps: RemoteDeps,
 ): Promise<{ handled: boolean }> {
-  const { stage, bus, settings, pairing, music, narrationDir } = deps;
+  const { stage, bus, settings, pairing, music, narrationDir, witness } = deps;
   const url = new URL(req.url ?? '/', 'http://127.0.0.1');
   const path = url.pathname;
 
@@ -387,7 +389,7 @@ export async function handleRemoteRoute(
       json(res, 503, { error: 'The music bed is not available on this server.' });
       return { handled: true };
     }
-    await handleStageRoute(replay, res, { stage, bus, settings, music, narrationDir } as unknown as Parameters<typeof handleStageRoute>[2]);
+    await handleStageRoute(replay, res, { stage, bus, settings, music, narrationDir, witness } as unknown as Parameters<typeof handleStageRoute>[2]);
     return { handled: true };
   }
 

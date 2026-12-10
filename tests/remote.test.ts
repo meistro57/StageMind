@@ -387,6 +387,37 @@ test('unpair is idempotent and refuses a cross-site caller', async () => {
   }
 });
 
+test('unpair reports failure honestly: a refused revoke is not a success', async () => {
+  // The page used to show "Unpaired" in a finally block, so a network error --
+  // the one case where the session is definitely still live -- produced the
+  // same message as a real revoke. This asserts the SERVER side of that
+  // contract: a cross-site caller is refused, and the session survives, so the
+  // page has something true to report.
+  const app = await start();
+  try {
+    const minted = await raw(app.port, LAN(app.port), '/api/remote/pair-code', {
+      method: 'POST', origin: `http://${LAN(app.port)}`, token: TOKEN,
+    });
+    const { code } = JSON.parse(minted.body);
+    const paired = await raw(app.port, LAN(app.port), '/api/remote/pair', {
+      method: 'POST', origin: `http://${LAN(app.port)}`, body: { code },
+    });
+    const cookie = cookieFrom(paired.headers);
+
+    const refused = await raw(app.port, LAN(app.port), '/api/remote/unpair', {
+      method: 'POST', origin: 'http://evil.example', cookie,
+    });
+    assert.notEqual(refused.status, 200, 'a forged unpair must not report success');
+
+    // The session is STILL VALID. This is the fact the page must not paper over.
+    const still = await raw(app.port, LAN(app.port), '/api/remote/whoami', { cookie });
+    assert.equal(still.status, 200, 'a refused unpair leaves the phone paired');
+    assert.equal(JSON.parse(still.body).director, true);
+  } finally {
+    await app.close();
+  }
+});
+
 test('after unpair the phone can re-pair with a fresh code the director issues', async () => {
   const app = await start();
   try {
