@@ -233,14 +233,19 @@ function echo(label) {
   say(label + '…', 'pending');
 }
 
-/** The five behaviour controls announce intent; they do not pretend to be wired. */const NOT_WIRED = {
-  discuss: 'Discuss is not wired to the model yet — use it to talk, then Continue.',
-  explore: 'Explore is not wired to the model yet.',
-  private: 'Private is not wired to the model yet — check the stage is blacked out.',
+/** Controls that still announce intent rather than act. These three are NOT
+ * wired on this build because they need an engine that is not part of the
+ * deterministic core: Eli takeover (GPT-Live voice), demo (playback), and
+ * pause (no playback to pause). They are disabled and declared, never faked.
+ *
+ * discuss/explore/private/break were REMOVED from this map by the deterministic
+ * operator modes change: they are now real commands against the one transition
+ * table, so leaving them here would have silently swallowed three working
+ * buttons behind a "not wired yet" message. */
+const NOT_WIRED = {
   eli: 'Eli takeover is not wired on this build. Eli\'s voice is not available through GPT-Live.',
   demo: 'Demo playback is not wired on this build.',
   pause: 'Pause is not wired: the stage has no playback to pause.',
-  break: 'Break is not wired: the server has no break state yet.',
 };
 
 async function onKey(event) {

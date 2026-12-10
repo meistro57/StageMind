@@ -62,9 +62,9 @@
         <!-- Row 1: modes -->
         <button class="key" data-cmd='{"type":"mode","mode":"slides"}' data-mode="slides" data-row="1">Welcome</button>
         <button class="key" data-cmd='{"type":"mode","mode":"blank"}' data-mode="blank" data-row="1">Present</button>
-        <button class="key" data-action="discuss" data-row="1">Discuss</button>
-        <button class="key" data-action="explore" data-row="1">Explore</button>
-        <button class="key" data-action="private" data-row="1">Private</button>
+        <button class="key" data-cmd='{"type":"mode","mode":"discuss"}' data-mode="discuss" data-row="1">Discuss</button>
+        <button class="key" data-cmd='{"type":"mode","mode":"explore"}' data-mode="explore" data-row="1">Explore</button>
+        <button class="key" data-cmd='{"type":"private"}' data-row="1">Private</button>
 
         <!-- Row 2: navigation and voice -->
         <button class="key" data-cmd='{"type":"previous"}' data-row="2">Previous</button>
@@ -76,7 +76,7 @@
         <!-- Row 3: safety -->
         <button class="key" data-cmd='{"type":"toggle-mute"}' data-row="3">Mute</button>
         <button class="key" data-action="pause" data-row="3">Pause</button>
-        <button class="key" data-action="break" data-row="3">Break</button>
+        <button class="key" data-cmd='{"type":"mode","mode":"break"}' data-mode="break" data-row="3">Break</button>
         <button class="key" data-cmd='{"type":"mode","mode":"blackout"}' data-mode="blackout" data-row="3">Blackout</button>
         <button class="key stop" data-stop="1" data-row="3">STOP</button>
 

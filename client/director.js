@@ -22,6 +22,9 @@ const modeButtons = {
   slides: document.getElementById('mode-slides'),
   blank: document.getElementById('mode-blank'),
   blackout: document.getElementById('mode-blackout'),
+  discuss: document.getElementById('mode-discuss'),
+  explore: document.getElementById('mode-explore'),
+  break: document.getElementById('mode-break'),
 };
 
 let current = null;

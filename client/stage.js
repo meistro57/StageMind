@@ -11,6 +11,7 @@ const titleEl = document.getElementById('title');
 const bodyEl = document.getElementById('body');
 const slideNo = document.getElementById('slide-no');
 const badge = document.getElementById('badge');
+const modeWord = document.getElementById('mode-word');
 
 let lastRevision = -1;
 
@@ -35,6 +36,12 @@ function render(state) {
     (state.mode ?? 'slides') === 'slides' && (state.slide ?? 0) === 0,
   );
   badge.textContent = state.stopped ? 'Stopped' : state.muted ? 'Muted' : '';
+
+  // The conversational modes get a single visible word so the audience knows
+  // the stage is deliberately off-slides, not broken. Slides/blank/blackout do
+  // not: those are either fully visible or silent/dark by design.
+  const WORD = { discuss: 'Discuss', explore: 'Explore', break: 'Break' };
+  if (modeWord) modeWord.textContent = WORD[state.mode ?? ''] ?? '';
 
   applyNarrationState(state);
   // Music is re-derived from the same authoritative state, in the same render,

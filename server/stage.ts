@@ -9,7 +9,7 @@
 // Nothing here touches the network, the deck, or the voice model. It is pure
 // state so it can be tested offline, completely, without a key or a browser.
 
-export type Mode = 'slides' | 'blank' | 'blackout';
+export type Mode = 'slides' | 'blank' | 'blackout' | 'discuss' | 'explore' | 'break';
 
 /** Everything the audience screen is allowed to know. Never includes notes. */
 export interface StageState {
@@ -52,6 +52,7 @@ export type Command =
   | { type: 'mode'; mode: Mode }
   | { type: 'mute'; muted: boolean }
   | { type: 'toggle-mute' }
+  | { type: 'private' }
   | { type: 'emergency-stop' }
   | { type: 'clear-emergency' };
 
@@ -64,7 +65,7 @@ export interface TransitionResult {
   refused?: string;
 }
 
-export const MODES: readonly Mode[] = ['slides', 'blank', 'blackout'];
+export const MODES: readonly Mode[] = ['slides', 'blank', 'blackout', 'discuss', 'explore', 'break'];
 
 export function initialStage(deck: Deck): StageState {
   if (!Array.isArray(deck.slides) || deck.slides.length === 0)
@@ -168,6 +169,20 @@ export function transition(state: StageState, deck: Deck, command: Command): Tra
     case 'toggle-mute': {
       return { state: { ...state, muted: !state.muted, revision: state.revision + 1 }, changed: true };
     }
+    case 'private': {
+      // Private is the operator's guarantee that nothing is shown or heard. It
+      // is the same physical effect as an emergency stop's output -- blackout
+      // and mute in one atomic move -- WITHOUT latching the stopped flag, so
+      // the presenter can return to the deck with a single mode change rather
+      // than a clear-emergency. It is not a mode: there is no "private slide".
+      if (state.mode === 'blackout' && state.muted) {
+        return { state, changed: false, refused: 'already private' };
+      }
+      return {
+        state: { ...state, mode: 'blackout', muted: true, revision: state.revision + 1 },
+        changed: true,
+      };
+    }
     case 'emergency-stop': {
       // Unreachable through transition(): the latch guard above refuses every
       // command but clear-emergency while stopped. Kept because this case must
@@ -214,6 +229,8 @@ export function parseCommand(payload: unknown): Command | null {
       return typeof raw.muted === 'boolean' ? { type: 'mute', muted: raw.muted } : null;
     case 'toggle-mute':
       return { type: 'toggle-mute' };
+    case 'private':
+      return { type: 'private' };
     case 'emergency-stop':
       return { type: 'emergency-stop' };
     case 'clear-emergency':
