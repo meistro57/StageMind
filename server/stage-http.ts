@@ -11,6 +11,8 @@ import type { Settings } from './config.ts';
 import { audienceView, initialStage, parseCommand, transition, type Deck, type StageState } from './stage.ts';
 import { authorizeDirector, isLoopback } from './auth.ts';
 import type { WitnessIssuer } from './witness.ts';
+import { AUDIENCE_COOKIE, type AdmissionDesk } from './audience-admission.ts';
+import { readCookie } from './pairing.ts';
 import { narrateInfo, resolveTrack, loadNarration, servedName } from './narration.ts';
 import { loadMusic, resolveMusic, musicExists, musicContentType } from './music.ts';
 import {
@@ -252,6 +254,7 @@ export async function handleStageRoute(
     narrationDir,
     music,
     witness,
+    admission,
   }: {
     stage: Stage;
     bus: Bus;
@@ -264,6 +267,18 @@ export async function handleStageRoute(
      */
     witness?: WitnessIssuer;
     /**
+     * Records which browsers the operator admitted to the audience seat.
+     *
+     * A witness credential on its own establishes a NONCE, not an identity: any
+     * LAN device that could fetch the page could hold one. Admission is the
+     * missing half -- it is a director decision, held server-side, referenced by
+     * an HttpOnly cookie, and it is what makes "I am the audience laptop" a fact
+     * instead of an assertion. When absent, audience-page minting falls back to
+     * the old behaviour and the routes say so, rather than implying protection
+     * that is not there.
+     */
+    admission?: AdmissionDesk;
+    /**
      * Optional so the existing narrow tests and any caller that only needs the
      * deck keep compiling. When absent the music routes still work but report
      * `music: null` rather than inventing a phase to report.
@@ -274,6 +289,31 @@ export async function handleStageRoute(
   const url = new URL(req.url ?? '/', 'http://127.0.0.1');
   const path = url.pathname;
   const loopback = isLoopback(req.socket.remoteAddress);
+
+  /**
+   * Who may hold a witness credential?
+   *
+   * Three answers, and the third is the new one:
+   *
+   *   loopback  -- the operator's own machine. The OS login already established
+   *                that this is the machine in the room.
+   *   admitted  -- a browser the director explicitly admitted, proven by the
+   *                HttpOnly admission cookie. This is the audience laptop.
+   *   director  -- a director bearer token. Allowed for the same reason loopback
+   *                is: that credential can already do everything.
+   *
+   * Anything else is NOT the audience, however easily it reached the port.
+   * Checking this here rather than at each call site means the seven routes that
+   * mint or renew a witness cannot drift apart on the rule.
+   */
+  function audienceAdmitted(): boolean {
+    if (loopback) return true;
+    if (authorizeDirector({ token: settings.directorToken, loopback, authorization: req.headers.authorization }) === 'director') {
+      return true;
+    }
+    if (!admission) return true; // feature not wired: preserve previous behaviour
+    return admission.check(readCookie(req.headers.cookie, AUDIENCE_COOKIE)) !== null;
+  }
 
   // --- the command surface: director only -----------------------------------
   if (path === '/api/stage/command') {
@@ -456,6 +496,107 @@ export async function handleStageRoute(
     return { handled: true };
   }
 
+  // --- audience admission: the director decides who the audience IS ----------
+  //
+  // Deliberately director-only on every method that CHANGES anything. A LAN peer
+  // must not be able to admit itself, or the admission would be a nonce under a
+  // new name and we would have closed nothing.
+  if (path === '/api/stage/audience' && admission) {
+    const isDirector =
+      authorizeDirector({ token: settings.directorToken, loopback, authorization: req.headers.authorization }) === 'director';
+
+    if (req.method === 'GET') {
+      // Listing admissions is a director view: it says which browsers the
+      // operator has trusted, which is not audience information.
+      if (!isDirector) {
+        json(res, 401, { error: 'Director authentication required.' });
+        return { handled: true };
+      }
+      json(res, 200, { admitted: admission.list() });
+      return { handled: true };
+    }
+
+    if (req.method !== 'POST') {
+      json(res, 405, { error: 'GET or POST only.' });
+      return { handled: true };
+    }
+
+    if (!isDirector) {
+      json(res, 401, { error: 'Only the director may admit an audience browser.' });
+      return { handled: true };
+    }
+
+    // Any secret in the body is REFUSED rather than ignored. If somebody has got
+    // as far as designing "send me the director token over the LAN", the right
+    // answer is a rejection that says why, not a quiet success that leaves them
+    // believing the token made the trip.
+    let payload: unknown = {};
+    try {
+      const raw = await readJson(req, 2048);
+      payload = raw ?? {};
+    } catch {
+      json(res, 400, { error: 'A JSON body is required ({} to admit with no label).' });
+      return { handled: true };
+    }
+    const body = payload as { label?: unknown; token?: unknown; directorToken?: unknown };
+    if (body?.token !== undefined || body?.directorToken !== undefined) {
+      json(res, 400, {
+        error:
+          'Do not send the director token. Admission is granted from the director console; the audience browser only receives an HttpOnly cookie.',
+        reason: 'director_token_must_not_travel',
+      });
+      return { handled: true };
+    }
+
+    const label = typeof body?.label === 'string' ? body.label : '';
+    const { token, record } = admission.admit(label);
+    const cookie = [
+      `${AUDIENCE_COOKIE}=${token}`,
+      'Path=/',
+      'HttpOnly',
+      'SameSite=Lax',
+      `Max-Age=${Math.floor((record.expiresAt - Date.now()) / 1000)}`,
+    ].join('; ');
+    res.setHeader('set-cookie', cookie);
+    // SameSite=Lax rather than Strict: the audience laptop is admitted from the
+    // director console on the SAME host, so a top-level navigation carries the
+    // cookie, while a cross-site subresource cannot. HttpOnly because no script
+    // in the room needs to read it -- the page only needs the witness it receives
+    // in its own HTML.
+    json(res, 201, {
+      admitted: { id: record.id, label: record.label, grantedAt: record.grantedAt, expiresAt: record.expiresAt },
+    });
+    return { handled: true };
+  }
+
+  if (path === '/api/stage/audience/revoke' && admission) {
+    if (req.method !== 'POST') {
+      json(res, 405, { error: 'POST only.' });
+      return { handled: true };
+    }
+    if (authorizeDirector({ token: settings.directorToken, loopback, authorization: req.headers.authorization }) !== 'director') {
+      json(res, 401, { error: 'Director authentication required.' });
+      return { handled: true };
+    }
+    let body: { id?: unknown };
+    try {
+      body = (await readJson(req, 1024)) as { id?: unknown };
+    } catch {
+      json(res, 400, { error: 'A JSON body with an admission id is required.' });
+      return { handled: true };
+    }
+    if (typeof body?.id !== 'string' || body.id.length === 0) {
+      json(res, 400, { error: 'A JSON body with an admission id is required.' });
+      return { handled: true };
+    }
+    if (!admission.revoke(body.id)) {
+      json(res, 404, { error: 'No such admission. It may already have expired.' });
+      return { handled: true };
+    }
+    json(res, 200, { revoked: body.id, remaining: admission.list().length });
+    return { handled: true };
+  }
+
   // --- witness renewal --------------------------------------------------------
   //
   // The page needs a fresh credential when its 30 seconds lapse, and it must not
@@ -471,6 +612,16 @@ export async function handleStageRoute(
     }
     if (!witness) {
       json(res, 503, { error: 'Witness credentials are not configured on this server.' });
+      return { handled: true };
+    }
+    // Renewal is where the original version leaked authority: a LAN device with
+    // no page load could mint an unlimited supply of credentials here. A nonce
+    // is not an identity, and this route is where that gap was easiest to use.
+    if (!audienceAdmitted()) {
+      json(res, 403, {
+        error: 'This browser is not admitted to the audience seat.',
+        reason: 'not_admitted',
+      });
       return { handled: true };
     }
     const grant = witness.issue();
@@ -506,6 +657,20 @@ export async function handleStageRoute(
     const presented = req.headers['x-stage-witness'];
     const witnessToken = Array.isArray(presented) ? presented[0] : presented;
     if (witness) {
+      // ADMISSION IS CHECKED BEFORE THE CREDENTIAL IS EVEN LOOKED AT.
+      //
+      // Order matters here. A valid witness presented by a browser that was
+      // never admitted is still a forged claim about the room: it proves the
+      // sender once had a credential, not that it is the laptop in the room. So
+      // the question "are you admitted?" comes first and "is your credential
+      // live?" second, and both must hold.
+      if (admission && !audienceAdmitted()) {
+        json(res, 403, {
+          error: 'This browser is not admitted to the audience seat.',
+          reason: 'not_admitted',
+        });
+        return { handled: true };
+      }
       const verdict = witness.check(witnessToken);
       if (!verdict.ok) {
         const why = verdict.reason === 'expired'
@@ -815,11 +980,24 @@ export async function handleStageRoute(
     // reach exactly one endpoint. The director page does not need one -- it
     // already holds the token and can read state as a director.
     if (!isDirector && witness) {
-      const grant = witness.issue();
-      html = html.replace(
-        '</head>',
-        `  <meta name="stage-witness" content="${grant.token}" data-expires="${grant.expiresAt}">\n</head>`,
-      );
+      // The page is served to anyone who can reach the host -- it is a screen in
+      // a room, and the shell has to load before anyone can decide whether the
+      // browser belongs there. What is NOT served without admission is authority:
+      // no witness is minted, and the page is told so directly so it can display
+      // "not admitted" instead of silently failing to report.
+      const permitted = isDirector || audienceAdmitted();
+      if (permitted) {
+        const grant = witness.issue();
+        html = html.replace(
+          '</head>',
+          `  <meta name="stage-witness" content="${grant.token}" data-expires="${grant.expiresAt}">\n</head>`,
+        );
+      } else {
+        html = html.replace(
+          '</head>',
+          `  <meta name="stage-witness-denied" content="not_admitted">\n</head>`,
+        );
+      }
     }
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
     res.end(html);

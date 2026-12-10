@@ -486,11 +486,7 @@ function reportMusic() {
 
 let lastReport = '';
 
-function postMusicReport(payload) {
-  // De-duplicate: reportMusic is called from the render path, which runs often.
-  // Re-posting an identical observation on every render would be noise on the
-  // wire and would bump nothing server-side anyway (confirmed -> same phase is
-  // a no-op there), but the bytes are free to save.
+
 /**
  * The witness credential, read from the meta tag the server put on this page.
  *
@@ -501,6 +497,49 @@ function postMusicReport(payload) {
 function witnessToken() {
   const meta = document.querySelector('meta[name="stage-witness"]');
   return meta ? meta.getAttribute('content') : '';
+}
+
+/**
+ * Was this browser SERVED WITHOUT AUTHORITY to speak?
+ *
+ * The server still serves the page to any LAN device -- it is a screen in a
+ * room, and the shell has to load before anyone can decide whether that browser
+ * belongs there. What it withholds is the credential. So a browser that is not
+ * admitted gets `stage-witness-denied` instead of a token, and it must SAY SO on
+ * the screen.
+ *
+ * A blank stage that looks identical to a working one is the failure this
+ * exists to prevent: an operator with an unadmitted laptop would see a calm,
+ * empty console and assume silence, when what they have is blindness.
+ */
+function witnessDenied() {
+  try {
+    return document.querySelector('meta[name="stage-witness-denied"]') !== null;
+  } catch {
+    return false;
+  }
+}
+
+function announceNotAdmitted() {
+  // A missing notice must never take down the audio or the stream. The server
+  // side is the actual boundary; this is a courtesy to the person in the room,
+  // so every step here is allowed to fail quietly.
+  try {
+    if (!witnessDenied()) return;
+    if (document.getElementById('not-admitted')) return;
+    const host = document.getElementById('stage') ?? document.body;
+    if (!host || typeof host.appendChild !== 'function') return;
+    const note = document.createElement('p');
+    note.id = 'not-admitted';
+    note.setAttribute('role', 'alert');
+    // Deliberately plain and factual: it names what is wrong and who fixes it,
+    // without blaming the person standing in front of the screen.
+    note.textContent =
+      'This browser is not admitted to the audience seat, so it cannot confirm what the room is hearing. Ask the operator to admit it from the director console.';
+    host.appendChild(note);
+  } catch {
+    /* see above */
+  }
 }
 
 function witnessHeaders() {
@@ -535,6 +574,11 @@ function refreshWitness() {
     });
 }
 
+function postMusicReport(payload) {
+  // De-duplicate: reportMusic is called from the render path, which runs often.
+  // Re-posting an identical observation on every render would be noise on the
+  // wire and would bump nothing server-side anyway (confirmed -> same phase is
+  // a no-op there), but the bytes are free to save.
   const key = `${payload.phase}|${payload.reason}|${payload.volume}`;
   if (key === lastReport) return;
   lastReport = key;
@@ -548,6 +592,15 @@ function refreshWitness() {
     headers: { 'content-type': 'application/json', ...witnessHeaders() },
     body: JSON.stringify(payload),
   }).then((res) => {
+    // 403 is not an expired credential, it is a browser that was never admitted.
+    // Refreshing would be the purest form of asking the same door politely in a
+    // loop: the answer cannot change without the OPERATOR acting. So this one
+    // stops asking and puts the reason on the screen.
+    if (res.status === 403) {
+      lastReport = '';
+      announceNotAdmitted();
+      return;
+    }
     // An expired witness is not a failed report of the world, it is a stale
     // permission to speak. Refresh it so the NEXT change is heard, and say so
     // only once rather than looping on a 401.
@@ -665,6 +718,11 @@ function connect() {
 }
 
 const source = connect();
+
+// Say it up front, not after the first failed report: a browser that was served
+// without authority should not present a calm, working-looking console for even
+// one second longer than necessary.
+announceNotAdmitted();
 
 // Ask for a fresh state on focus: a screen that has been asleep may have missed
 // revisions while its connection silently died.

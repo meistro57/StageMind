@@ -93,6 +93,16 @@ export interface RemoteDeps {
   narrationDir?: string;
   /** Audience witness issuer, passed to the delegated stage handler. */
   witness?: import('./witness.ts').WitnessIssuer;
+  /**
+   * Audience admission desk, passed through unchanged.
+   *
+   * The remote DELEGATES the music routes to the same stage handler, so it must
+   * not build a second opinion about who is admitted. Passing the one desk means
+   * a phone and a laptop are judged by the same record -- a lone phone cannot be
+   * admitted as the audience, and a phone already paired as director is admitted
+   * for the same reason loopback is.
+   */
+  admission?: import('./audience-admission.ts').AdmissionDesk;
 }
 
 function remoteDirector(
@@ -119,7 +129,7 @@ export async function handleRemoteRoute(
   res: ServerResponse,
   deps: RemoteDeps,
 ): Promise<{ handled: boolean }> {
-  const { stage, bus, settings, pairing, music, narrationDir, witness } = deps;
+  const { stage, bus, settings, pairing, music, narrationDir, witness, admission } = deps;
   const url = new URL(req.url ?? '/', 'http://127.0.0.1');
   const path = url.pathname;
 
@@ -389,7 +399,7 @@ export async function handleRemoteRoute(
       json(res, 503, { error: 'The music bed is not available on this server.' });
       return { handled: true };
     }
-    await handleStageRoute(replay, res, { stage, bus, settings, music, narrationDir, witness } as unknown as Parameters<typeof handleStageRoute>[2]);
+    await handleStageRoute(replay, res, { stage, bus, settings, music, narrationDir, witness, admission } as unknown as Parameters<typeof handleStageRoute>[2]);
     return { handled: true };
   }
 
