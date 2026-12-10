@@ -11,6 +11,7 @@ const titleEl = document.getElementById('title');
 const bodyEl = document.getElementById('body');
 const slideNo = document.getElementById('slide-no');
 const badge = document.getElementById('badge');
+const modeWord = document.getElementById('mode-word');
 
 let lastRevision = -1;
 
@@ -35,6 +36,12 @@ function render(state) {
     (state.mode ?? 'slides') === 'slides' && (state.slide ?? 0) === 0,
   );
   badge.textContent = state.stopped ? 'Stopped' : state.muted ? 'Muted' : '';
+
+  // The conversational modes get a single visible word so the audience knows
+  // the stage is deliberately off-slides, not broken. Slides/blank/blackout do
+  // not: those are either fully visible or silent/dark by design.
+  const WORD = { discuss: 'Discuss', explore: 'Explore', break: 'Break' };
+  if (modeWord) modeWord.textContent = WORD[state.mode ?? ''] ?? '';
 
   applyNarrationState(state);
   // Music is re-derived from the same authoritative state, in the same render,
@@ -334,6 +341,10 @@ function applyMusicState() {
   // STOP, blackout and mute close the gate for BOTH streams, here.
   if (!allowed) {
     stopMusic(true);
+    // STOP, blackout or mute just silenced the bed. The server must hear that:
+    // otherwise it keeps telling every reader "playing" while the room is
+    // quiet, which is the exact false acknowledgement this slice removes.
+    reportMusic();
     return;
   }
   if (!music.requested) {
@@ -463,6 +474,145 @@ function reportMusic() {
       problem: music.problem,
     },
   }));
+  // Tell the SERVER what we observed. The audience client owns the <audio>
+  // element, so it is the only thing on the network that can say "yes, it is
+  // really sounding" -- without this, the server's 'starting' never resolves
+  // and the remote operator is left guessing. Fire-and-forget: an ack we could
+  // not deliver must never disturb playback, so a failure is swallowed and the
+  // next report will correct the record.
+  const phase = music.playing ? 'playing' : music.problem ? 'blocked' : 'idle';
+  postMusicReport({ phase, reason: music.problem || '', volume: music.volume });
+}
+
+let lastReport = '';
+
+
+/**
+ * The witness credential, read from the meta tag the server put on this page.
+ *
+ * It is re-read rather than cached in memory because a scheduled reload of the
+ * page is the only way to renew it; a stale value in a variable would keep
+ * knocking at a door that has closed.
+ */
+function witnessToken() {
+  const meta = document.querySelector('meta[name="stage-witness"]');
+  return meta ? meta.getAttribute('content') : '';
+}
+
+/**
+ * Was this browser SERVED WITHOUT AUTHORITY to speak?
+ *
+ * The server still serves the page to any LAN device -- it is a screen in a
+ * room, and the shell has to load before anyone can decide whether that browser
+ * belongs there. What it withholds is the credential. So a browser that is not
+ * admitted gets `stage-witness-denied` instead of a token, and it must SAY SO on
+ * the screen.
+ *
+ * A blank stage that looks identical to a working one is the failure this
+ * exists to prevent: an operator with an unadmitted laptop would see a calm,
+ * empty console and assume silence, when what they have is blindness.
+ */
+function witnessDenied() {
+  try {
+    return document.querySelector('meta[name="stage-witness-denied"]') !== null;
+  } catch {
+    return false;
+  }
+}
+
+function announceNotAdmitted() {
+  // A missing notice must never take down the audio or the stream. The server
+  // side is the actual boundary; this is a courtesy to the person in the room,
+  // so every step here is allowed to fail quietly.
+  try {
+    if (!witnessDenied()) return;
+    if (document.getElementById('not-admitted')) return;
+    const host = document.getElementById('stage') ?? document.body;
+    if (!host || typeof host.appendChild !== 'function') return;
+    const note = document.createElement('p');
+    note.id = 'not-admitted';
+    note.setAttribute('role', 'alert');
+    // Deliberately plain and factual: it names what is wrong and who fixes it,
+    // without blaming the person standing in front of the screen.
+    note.textContent =
+      'This browser is not admitted to the audience seat, so it cannot confirm what the room is hearing. Ask the operator to admit it from the director console.';
+    host.appendChild(note);
+  } catch {
+    /* see above */
+  }
+}
+
+function witnessHeaders() {
+  const token = witnessToken();
+  return token ? { 'x-stage-witness': token } : {};
+}
+
+/**
+ * Get a fresh witness without reloading the page.
+ *
+ * Reloading would restart the audio element and interrupt exactly the sound we
+ * are trying to describe, so renewal must not go through the page. This swaps
+ * the meta tag in place; the next report carries the new credential.
+ */
+function refreshWitness() {
+  fetch('/api/stage/witness', { cache: 'no-store' })
+    .then((res) => (res.ok ? res.json() : null))
+    .then((data) => {
+      if (!data || !data.token) return;
+      let meta = document.querySelector('meta[name="stage-witness"]');
+      if (!meta) {
+        meta = document.createElement('meta');
+        meta.setAttribute('name', 'stage-witness');
+        document.head.appendChild(meta);
+      }
+      meta.setAttribute('content', data.token);
+      meta.setAttribute('data-expires', String(data.expiresAt));
+    })
+    .catch(() => {
+      // No witness means no reports until the page is reloaded. Silence here is
+      // honest: the server will keep the last belief rather than be told wrong.
+    });
+}
+
+function postMusicReport(payload) {
+  // De-duplicate: reportMusic is called from the render path, which runs often.
+  // Re-posting an identical observation on every render would be noise on the
+  // wire and would bump nothing server-side anyway (confirmed -> same phase is
+  // a no-op there), but the bytes are free to save.
+  const key = `${payload.phase}|${payload.reason}|${payload.volume}`;
+  if (key === lastReport) return;
+  lastReport = key;
+  // The server will not accept a report from an anonymous caller: anyone on the
+  // LAN could otherwise announce "idle" over a sounding rehearsal and the
+  // operator's console would display a calm, wrong answer. We present the
+  // short-lived credential the page was served with. It expires in seconds and
+  // authorises nothing except describing the bed we already hear.
+  fetch('/api/stage/music/report', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...witnessHeaders() },
+    body: JSON.stringify(payload),
+  }).then((res) => {
+    // 403 is not an expired credential, it is a browser that was never admitted.
+    // Refreshing would be the purest form of asking the same door politely in a
+    // loop: the answer cannot change without the OPERATOR acting. So this one
+    // stops asking and puts the reason on the screen.
+    if (res.status === 403) {
+      lastReport = '';
+      announceNotAdmitted();
+      return;
+    }
+    // An expired witness is not a failed report of the world, it is a stale
+    // permission to speak. Refresh it so the NEXT change is heard, and say so
+    // only once rather than looping on a 401.
+    if (res.status === 401) {
+      lastReport = '';
+      refreshWitness();
+    }
+  }).catch(() => {
+    // Not reported. Let the next real transition try again rather than
+    // retrying in a loop -- the narration autoplay bug, repeated.
+    lastReport = '';
+  });
 }
 
 window.addEventListener('stagemind:music', (event) => {
@@ -568,6 +718,11 @@ function connect() {
 }
 
 const source = connect();
+
+// Say it up front, not after the first failed report: a browser that was served
+// without authority should not present a calm, working-looking console for even
+// one second longer than necessary.
+announceNotAdmitted();
 
 // Ask for a fresh state on focus: a screen that has been asleep may have missed
 // revisions while its connection silently died.

@@ -48,6 +48,12 @@
       .update-note { margin-top:.55rem; font-size:.85rem; color:var(--dim); line-height:1.5; }
       .update-note.is-warn { color:#e8b03a; }
       .pair-ttl { margin-top:.4rem; font-size:.78rem; color:var(--dim); font-variant-numeric:tabular-nums; }
+      .audience-list { margin-top:.6rem; font-size:.82rem; }
+      .audience-row { display:flex; gap:.5rem; align-items:center; justify-content:space-between; padding:.35rem 0; border-top:1px solid var(--line); }
+      .audience-row:first-child { border-top:0; }
+      .audience-row .who { color:var(--ink); }
+      .audience-row .when { color:var(--dim); font-size:.75rem; font-variant-numeric:tabular-nums; }
+      .audience-empty { color:var(--dim); font-style:italic; }
       /* The director is a two-column console on a laptop and a single column on
          a phone. Without this the aside overflowed the viewport on mobile. */
       @media (max-width:720px) {
@@ -89,6 +95,9 @@
             <button id="mode-slides" type="button" aria-pressed="true">Slides</button>
             <button id="mode-blank" type="button" aria-pressed="false">Blank</button>
             <button id="mode-blackout" type="button" aria-pressed="false">Blackout</button>
+            <button id="mode-discuss" type="button" aria-pressed="false">Discuss</button>
+            <button id="mode-explore" type="button" aria-pressed="false">Explore</button>
+            <button id="mode-break" type="button" aria-pressed="false">Break</button>
           </div>
           <div class="row" style="margin-top:.6rem">
             <button id="mute" type="button" aria-pressed="false">Mute voice</button>
@@ -156,6 +165,23 @@
           <button id="pair" type="button">Pair a phone</button>
           <div id="pair-code" class="pair-code" hidden aria-live="polite"></div>
           <div id="pair-ttl" class="pair-ttl"></div>
+        </div>
+        <div class="panel" id="audience-panel">
+          <h2>Audience seat</h2>
+          <p class="pair-hint">
+            A screen can load anywhere on the LAN, but only an <em>admitted</em>
+            browser may report what the room is hearing. Admit the laptop that is
+            plugged into the PA — it gets an HttpOnly cookie and no token leaves
+            this console.
+          </p>
+          <div class="row">
+            <button id="audience-admit" type="button" class="primary" disabled>
+              Admit this browser
+            </button>
+            <button id="audience-refresh" type="button">Refresh list</button>
+          </div>
+          <div id="audience-list" class="audience-list" aria-live="polite"></div>
+          <div id="audience-note" class="update-note" hidden></div>
         </div>
         <div class="panel">
           <h2>Director status</h2>

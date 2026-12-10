@@ -149,6 +149,67 @@ test('every changed:false carries a reason, across the whole command set', () =>
   }
 });
 
+test('operator modes discuss/explore/break are real states, accepted deterministically', () => {
+  const s = initialStage(deck);
+  for (const mode of ['discuss', 'explore', 'break'] as const) {
+    const r = transition(s, deck, { type: 'mode', mode });
+    assert.equal(r.changed, true, `${mode} must apply`);
+    assert.equal(r.state.mode, mode);
+    assert.equal(r.state.revision, 1);
+    assert.equal((r.refused ?? '').length, 0, 'an applied move carries no refusal');
+  }
+  const discuss = transition(s, deck, { type: 'mode', mode: 'discuss' }).state;
+  assert.equal(discuss.stopped, false);
+  assert.equal(discuss.muted, false);
+  assert.equal(discuss.slide, 0);
+});
+
+test('private is a deterministic privacy command: blackout + mute, not a fake mode', () => {
+  const s = at({ slide: 1, mode: 'slides', muted: false });
+  const r = transition(s, deck, { type: 'private' });
+  assert.equal(r.changed, true);
+  assert.equal(r.state.mode, 'blackout', 'nothing is shown while private');
+  assert.equal(r.state.muted, true, 'nothing is heard while private');
+  assert.equal(r.state.stopped, false, 'private is not an emergency stop: no latch to clear');
+  assert.equal(r.state.revision, s.revision + 1, 'one command, one revision');
+
+  const again = transition(r.state, deck, { type: 'private' });
+  assert.equal(again.changed, false);
+  assert.equal(again.refused, 'already private');
+  assert.equal(again.state, r.state);
+
+  const leave = transition(r.state, deck, { type: 'mode', mode: 'slides' });
+  assert.equal(leave.changed, true);
+  assert.equal(leave.state.mode, 'slides');
+  assert.equal(leave.state.muted, true, 'mode change alone does not unmute; the operator unmutes explicitly');
+});
+
+test('STOP still dominates the new operator modes and private', () => {
+  const s = initialStage(deck);
+  const discuss = transition(s, deck, { type: 'mode', mode: 'explore' }).state;
+  const stopped = transition(discuss, deck, { type: 'emergency-stop' });
+  assert.equal(stopped.state.stopped, true);
+  assert.equal(stopped.state.mode, 'blackout', 'STOP forces blackout out of any conversational mode');
+  for (const command of [
+    { type: 'mode', mode: 'discuss' },
+    { type: 'mode', mode: 'break' },
+    { type: 'private' },
+  ] as Command[]) {
+    const r = transition(stopped.state, deck, command);
+    assert.equal(r.changed, false, `${JSON.stringify(command)} must be refused while stopped`);
+    assert.match(r.refused ?? '', /emergency stop is latched/);
+  }
+});
+
+test('parseCommand accepts the new modes and private', () => {
+  assert.deepEqual(parseCommand({ type: 'mode', mode: 'discuss' }), { type: 'mode', mode: 'discuss' });
+  assert.deepEqual(parseCommand({ type: 'mode', mode: 'explore' }), { type: 'mode', mode: 'explore' });
+  assert.deepEqual(parseCommand({ type: 'mode', mode: 'break' }), { type: 'mode', mode: 'break' });
+  assert.deepEqual(parseCommand({ type: 'private' }), { type: 'private' });
+  // private ignores any extra payload rather than failing to parse.
+  assert.deepEqual(parseCommand({ type: 'private', extra: true }), { type: 'private' });
+});
+
 test('mode changes only on a real change, and rejects unknown modes', () => {
   let s = initialStage(deck);
   const toBlack = transition(s, deck, { type: 'mode', mode: 'blackout' });

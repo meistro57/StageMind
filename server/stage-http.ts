@@ -10,8 +10,19 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Settings } from './config.ts';
 import { audienceView, initialStage, parseCommand, transition, type Deck, type StageState } from './stage.ts';
 import { authorizeDirector, isLoopback } from './auth.ts';
+import type { WitnessIssuer } from './witness.ts';
+import { AUDIENCE_COOKIE, type AdmissionDesk } from './audience-admission.ts';
+import { readCookie } from './pairing.ts';
 import { narrateInfo, resolveTrack, loadNarration, servedName } from './narration.ts';
 import { loadMusic, resolveMusic, musicExists, musicContentType } from './music.ts';
+import {
+  applyMusicEvent,
+  INITIAL_MUSIC,
+  musicView,
+  playRefusal,
+  type MusicState,
+  type MusicEvent,
+} from './music-state.ts';
 import type { Bus } from './events.ts';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -62,6 +73,47 @@ export interface StageDeps {
   deck: Deck;
   /** Overridable so tests can drive the clock-free path without a socket. */
   ready?: () => boolean;
+}
+
+/**
+ * The server's belief about the music bed, held beside the stage because it is
+ * per-process presentation state, not per-connection.
+ *
+ * It lives OUTSIDE `Stage` on purpose: Stage's transition table is a closed,
+ * exhaustively-tested set of commands, and the music bed is not a stage
+ * command -- it is an audio side-channel whose truth lives in a browser. Adding
+ * a `music` case to that table would put an unobservable value inside the one
+ * structure that is supposed to be provably deterministic.
+ */
+export interface MusicHolder {
+  state(): MusicState;
+  /** Apply an event and, when it moved, announce the new belief on the bus. */
+  apply(event: MusicEvent): { state: MusicState; changed: boolean };
+}
+
+export function createMusicHolder(bus: Bus): MusicHolder {
+  let current = INITIAL_MUSIC;
+  return {
+    state: () => current,
+    apply(event) {
+      const result = applyMusicEvent(current, event);
+      current = result.state;
+      // Announce only real transitions. A refused play is reported to its own
+      // caller; broadcasting it would make every press look like activity.
+      if (result.changed) {
+        // The bus carries OBSERVABLE phases only. 'starting' and 'stopped' are
+        // server beliefs the audience client never witnesses, so they are
+        // reported as the nearest observable fact: starting -> idle (nothing is
+        // confirmed sounding), stopped -> idle. Sending 'starting' on the wire
+        // would invite a client to treat an intent as an observation, which is
+        // precisely the false-acknowledgement this slice removes.
+        const view = musicView(current);
+        const phase = view.phase === 'playing' ? 'playing' : view.phase === 'blocked' ? 'blocked' : 'idle';
+        bus.publish({ type: 'music-state', payload: { phase, reason: view.reason, volume: view.volume } });
+      }
+      return result;
+    },
+  };
 }
 
 export interface Stage {
@@ -179,14 +231,89 @@ const AUDIENCE = ['/stage', '/stage.html'];
  * Serve the Phase 2 routes. Returns { handled: false } for anything it does not
  * own, so the Phase 1 handler keeps its existing routing untouched.
  */
+/**
+ * Does this request carry a live witness credential?
+ *
+ * Used only where BOTH a director credential and a witness grant are acceptable
+ * -- reading belief state. Never used to authorise an action: a witness may
+ * describe the bed, never command it.
+ */
+function hasWitness(header: string | string[] | undefined, witness?: WitnessIssuer): boolean {
+  if (!witness) return false;
+  const raw = Array.isArray(header) ? header[0] : header;
+  return witness.check(raw).ok;
+}
+
 export async function handleStageRoute(
   req: IncomingMessage,
   res: ServerResponse,
-  { stage, bus, settings, narrationDir }: { stage: Stage; bus: Bus; settings: Settings; narrationDir?: string },
+  {
+    stage,
+    bus,
+    settings,
+    narrationDir,
+    music,
+    witness,
+    admission,
+  }: {
+    stage: Stage;
+    bus: Bus;
+    settings: Settings;
+    narrationDir?: string;
+    /**
+     * Mints and checks the short-lived audience witness credential. When absent,
+     * the report route stays open and says so in its own response rather than
+     * silently pretending to be protected.
+     */
+    witness?: WitnessIssuer;
+    /**
+     * Records which browsers the operator admitted to the audience seat.
+     *
+     * A witness credential on its own establishes a NONCE, not an identity: any
+     * LAN device that could fetch the page could hold one. Admission is the
+     * missing half -- it is a director decision, held server-side, referenced by
+     * an HttpOnly cookie, and it is what makes "I am the audience laptop" a fact
+     * instead of an assertion. When absent, audience-page minting falls back to
+     * the old behaviour and the routes say so, rather than implying protection
+     * that is not there.
+     */
+    admission?: AdmissionDesk;
+    /**
+     * Optional so the existing narrow tests and any caller that only needs the
+     * deck keep compiling. When absent the music routes still work but report
+     * `music: null` rather than inventing a phase to report.
+     */
+    music?: MusicHolder;
+  },
 ): Promise<StageRouteResult> {
   const url = new URL(req.url ?? '/', 'http://127.0.0.1');
   const path = url.pathname;
   const loopback = isLoopback(req.socket.remoteAddress);
+
+  /**
+   * Who may hold a witness credential?
+   *
+   * Three answers, and the third is the new one:
+   *
+   *   loopback  -- the operator's own machine. The OS login already established
+   *                that this is the machine in the room.
+   *   admitted  -- a browser the director explicitly admitted, proven by the
+   *                HttpOnly admission cookie. This is the audience laptop.
+   *   director  -- a director bearer token. Allowed for the same reason loopback
+   *                is: that credential can already do everything.
+   *
+   * Anything else is NOT the audience, however easily it reached the port.
+   * Checking this here rather than at each call site means the seven routes that
+   * mint or renew a witness cannot drift apart on the rule.
+   */
+  function audienceAdmitted(): boolean {
+    if (loopback) return true;
+    if (authorizeDirector({ token: settings.directorToken, loopback, authorization: req.headers.authorization }) === 'director') {
+      return true;
+    }
+    if (!admission) return true; // feature not wired: preserve previous behaviour
+    return admission.check(readCookie(req.headers.cookie, AUDIENCE_COOKIE)) !== null;
+  }
 
   // --- the command surface: director only -----------------------------------
   if (path === '/api/stage/command') {
@@ -296,19 +423,312 @@ export async function handleStageRoute(
         json(res, 400, { error: 'volume must be a number between 0 and 1.' });
         return { handled: true };
       }
+      // The audience client still owns the element, so the verb must be
+      // broadcast. What changed here is that the server also RECORDS it, so the
+      // next reader of music-state can see the operator's intent rather than
+      // inferring it from a bus message that has already gone.
       bus.publish({ type: 'music-command', payload: { action, volume } });
-      json(res, 200, { ok: true, action, volume });
+      const recorded = music?.apply({ kind: 'request-volume', volume });
+      json(res, 200, { ok: true, action, volume, music: recorded ? musicView(recorded.state) : null });
       return { handled: true };
     }
     // A play command during a blackout or emergency stop is refused for the
     // same reason narration is: the room is not supposed to hear anything.
-    const now = stage.state();
-    if (action === 'play' && (now.stopped || now.muted || now.mode !== 'slides')) {
-      json(res, 409, { error: 'Cannot start music while stopped, muted or off-slides.' });
+    if (action === 'play') {
+      const now = stage.state();
+      const loaded = narrationDir ? await musicInfo(narrationDir) : { available: false };
+      const refusal = playRefusal({
+        stopped: now.stopped,
+        muted: now.muted,
+        mode: now.mode,
+        musicAvailable: loaded.available === true,
+      });
+      if (refusal) {
+        // Record the refusal so a remote asking "why nothing happened" gets the
+        // specific reason instead of an empty promise. This is not a transition
+        // and it is not announced on the bus.
+        music?.apply({ kind: 'request-play', allowed: false, refusal });
+        json(res, 409, { error: `Cannot start music: ${refusal}.`, reason: refusal, music: music ? musicView(music.state()) : null });
+        return { handled: true };
+      }
+      // Broadcast first, then record: the audience client may respond before
+      // this line runs, and '/confirmed' must not be overwritten by a stale
+      // 'starting' written afterwards.
+      const recorded = music?.apply({ kind: 'request-play', allowed: true });
+      bus.publish({ type: 'music-command', payload: { action } });
+      json(res, 200, {
+        ok: true,
+        action,
+        // The truthful part: accepted, NOT yet audible. Only a report from the
+        // audience client can promote this to 'playing'.
+        accepted: true,
+        music: recorded ? musicView(recorded.state) : null,
+      });
       return { handled: true };
     }
+    // stop: always permitted. Silencing the room is never the wrong move.
+    const recorded = music?.apply({ kind: 'request-stop' });
     bus.publish({ type: 'music-command', payload: { action } });
-    json(res, 200, { ok: true, action });
+    json(res, 200, { ok: true, action, music: recorded ? musicView(recorded.state) : null });
+    return { handled: true };
+  }
+
+  // --- music state read ------------------------------------------------------
+  //
+  // Readable by the director OR a paired remote: an operator holding the phone
+  // is exactly who needs to know whether the bed is actually sounding.
+  if (path === '/api/stage/music/state') {
+    if (req.method !== 'GET') {
+      json(res, 405, { error: 'GET only.' });
+      return { handled: true };
+    }
+    // Director, or a paired phone. The comment above used to claim this while
+    // the code checked nothing: ANY device on the LAN could read it. Belief
+    // state names whether the room is muted, blacked out or stopped, and what
+    // the operator last tried to play. That is presentation intelligence, not a
+    // public fact, so it now needs one of the two credentials that mean
+    // anything here.
+    if (authorizeDirector({ token: settings.directorToken, loopback, authorization: req.headers.authorization }) !== 'director' && !hasWitness(req.headers['x-stage-witness'], witness)) {
+      json(res, 401, { error: 'Director or audience witness required.' });
+      return { handled: true };
+    }
+    json(res, 200, { music: music ? musicView(music.state()) : null });
+    return { handled: true };
+  }
+
+  // --- audience admission: the director decides who the audience IS ----------
+  //
+  // Deliberately director-only on every method that CHANGES anything. A LAN peer
+  // must not be able to admit itself, or the admission would be a nonce under a
+  // new name and we would have closed nothing.
+  if (path === '/api/stage/audience' && admission) {
+    const isDirector =
+      authorizeDirector({ token: settings.directorToken, loopback, authorization: req.headers.authorization }) === 'director';
+
+    if (req.method === 'GET') {
+      // Listing admissions is a director view: it says which browsers the
+      // operator has trusted, which is not audience information.
+      if (!isDirector) {
+        json(res, 401, { error: 'Director authentication required.' });
+        return { handled: true };
+      }
+      json(res, 200, { admitted: admission.list() });
+      return { handled: true };
+    }
+
+    if (req.method !== 'POST') {
+      json(res, 405, { error: 'GET or POST only.' });
+      return { handled: true };
+    }
+
+    if (!isDirector) {
+      json(res, 401, { error: 'Only the director may admit an audience browser.' });
+      return { handled: true };
+    }
+
+    // Any secret in the body is REFUSED rather than ignored. If somebody has got
+    // as far as designing "send me the director token over the LAN", the right
+    // answer is a rejection that says why, not a quiet success that leaves them
+    // believing the token made the trip.
+    let payload: unknown = {};
+    try {
+      const raw = await readJson(req, 2048);
+      payload = raw ?? {};
+    } catch {
+      json(res, 400, { error: 'A JSON body is required ({} to admit with no label).' });
+      return { handled: true };
+    }
+    const body = payload as { label?: unknown; token?: unknown; directorToken?: unknown };
+    if (body?.token !== undefined || body?.directorToken !== undefined) {
+      json(res, 400, {
+        error:
+          'Do not send the director token. Admission is granted from the director console; the audience browser only receives an HttpOnly cookie.',
+        reason: 'director_token_must_not_travel',
+      });
+      return { handled: true };
+    }
+
+    const label = typeof body?.label === 'string' ? body.label : '';
+    const { token, record } = admission.admit(label);
+    const cookie = [
+      `${AUDIENCE_COOKIE}=${token}`,
+      'Path=/',
+      'HttpOnly',
+      'SameSite=Lax',
+      `Max-Age=${Math.floor((record.expiresAt - Date.now()) / 1000)}`,
+    ].join('; ');
+    res.setHeader('set-cookie', cookie);
+    // SameSite=Lax rather than Strict: the audience laptop is admitted from the
+    // director console on the SAME host, so a top-level navigation carries the
+    // cookie, while a cross-site subresource cannot. HttpOnly because no script
+    // in the room needs to read it -- the page only needs the witness it receives
+    // in its own HTML.
+    json(res, 201, {
+      admitted: { id: record.id, label: record.label, grantedAt: record.grantedAt, expiresAt: record.expiresAt },
+    });
+    return { handled: true };
+  }
+
+  if (path === '/api/stage/audience/revoke' && admission) {
+    if (req.method !== 'POST') {
+      json(res, 405, { error: 'POST only.' });
+      return { handled: true };
+    }
+    if (authorizeDirector({ token: settings.directorToken, loopback, authorization: req.headers.authorization }) !== 'director') {
+      json(res, 401, { error: 'Director authentication required.' });
+      return { handled: true };
+    }
+    let body: { id?: unknown };
+    try {
+      body = (await readJson(req, 1024)) as { id?: unknown };
+    } catch {
+      json(res, 400, { error: 'A JSON body with an admission id is required.' });
+      return { handled: true };
+    }
+    if (typeof body?.id !== 'string' || body.id.length === 0) {
+      json(res, 400, { error: 'A JSON body with an admission id is required.' });
+      return { handled: true };
+    }
+    if (!admission.revoke(body.id)) {
+      json(res, 404, { error: 'No such admission. It may already have expired.' });
+      return { handled: true };
+    }
+    json(res, 200, { revoked: body.id, remaining: admission.list().length });
+    return { handled: true };
+  }
+
+  // --- witness renewal --------------------------------------------------------
+  //
+  // The page needs a fresh credential when its 30 seconds lapse, and it must not
+  // reload to get one: a reload restarts the <audio> element and interrupts the
+  // very sound it is trying to describe. Minting here is deliberately cheap and
+  // unauthenticated -- that is unavoidable, because the audience laptop has no
+  // credential by design. What keeps it from being a hole is that a witness can
+  // only ever DESCRIBE the bed; it can never start it, stop it, or read it.
+  if (path === '/api/stage/witness') {
+    if (req.method !== 'GET') {
+      json(res, 405, { error: 'GET only.' });
+      return { handled: true };
+    }
+    if (!witness) {
+      json(res, 503, { error: 'Witness credentials are not configured on this server.' });
+      return { handled: true };
+    }
+    // Renewal is where the original version leaked authority: a LAN device with
+    // no page load could mint an unlimited supply of credentials here. A nonce
+    // is not an identity, and this route is where that gap was easiest to use.
+    if (!audienceAdmitted()) {
+      json(res, 403, {
+        error: 'This browser is not admitted to the audience seat.',
+        reason: 'not_admitted',
+      });
+      return { handled: true };
+    }
+    const grant = witness.issue();
+    json(res, 200, { token: grant.token, expiresAt: grant.expiresAt, remaining: grant.remaining });
+    return { handled: true };
+  }
+
+  // --- music report: the audience client's observation ------------------------
+  //
+  // The ONE route by which belief about the bed changes. The audience client
+  // owns the <audio> element; it is the only witness, and the server downgrades
+  // itself from 'starting' to whatever this endpoint says. Deliberately not
+  // director-authenticated: the audience laptop has no director token by
+  // design. It is structurally safe for the same reason the bus event is: a
+  // fixed phase, an optional bounded volume, and a short reason string.
+  //
+  // A report may NOT start music. It can only correct what we believe.
+  if (path === '/api/stage/music/report') {
+    if (req.method !== 'POST') {
+      json(res, 405, { error: 'POST only.' });
+      return { handled: true };
+    }
+    // WHO IS ALLOWED TO SAY THIS?
+    //
+    // Anyone who can reach the port used to be able to. On a LAN that is any
+    // device on the network, and any page that can be induced to POST. An
+    // anonymous "idle" while a rehearsal is sounding makes the operator's
+    // console confidently wrong, which is worse than making it blank.
+    //
+    // So the reporter must present the witness credential the server handed to
+    // the audience page it served. It expires in seconds, cannot start music,
+    // and cannot authorise a director action.
+    const presented = req.headers['x-stage-witness'];
+    const witnessToken = Array.isArray(presented) ? presented[0] : presented;
+    if (witness) {
+      // ADMISSION IS CHECKED BEFORE THE CREDENTIAL IS EVEN LOOKED AT.
+      //
+      // Order matters here. A valid witness presented by a browser that was
+      // never admitted is still a forged claim about the room: it proves the
+      // sender once had a credential, not that it is the laptop in the room. So
+      // the question "are you admitted?" comes first and "is your credential
+      // live?" second, and both must hold.
+      if (admission && !audienceAdmitted()) {
+        json(res, 403, {
+          error: 'This browser is not admitted to the audience seat.',
+          reason: 'not_admitted',
+        });
+        return { handled: true };
+      }
+      const verdict = witness.check(witnessToken);
+      if (!verdict.ok) {
+        const why = verdict.reason === 'expired'
+          ? 'The witness credential has expired. Reload the audience page.'
+          : verdict.reason === 'exhausted'
+            ? 'This witness credential has no reports left.'
+            : 'A valid witness credential is required to report music state.';
+        json(res, 401, { error: why, reason: verdict.reason });
+        return { handled: true };
+      }
+    }
+
+    let payload: unknown;
+    try {
+      payload = await readJson(req, 1024);
+    } catch {
+      json(res, 400, { error: 'A JSON body is required.' });
+      return { handled: true };
+    }
+    const body = payload as { phase?: unknown; reason?: unknown; volume?: unknown };
+    const phase = body?.phase;
+    if (phase !== 'playing' && phase !== 'idle' && phase !== 'blocked') {
+      json(res, 400, { error: 'phase must be playing, idle or blocked.' });
+      return { handled: true };
+    }
+    const current = stage.state();
+    if (phase === 'playing') {
+      // A report of playing while the gate is closed is a contradiction: either
+      // the client is stale or something is sounding that should not be. Refuse
+      // the claim rather than believe a bed the operator has muted.
+      const gate = playRefusal({
+        stopped: current.stopped,
+        muted: current.muted,
+        mode: current.mode,
+        musicAvailable: true,
+      });
+      if (gate) {
+        json(res, 409, { error: `Refusing a 'playing' report while ${gate}.`, reason: gate });
+        return { handled: true };
+      }
+    }
+    const reason = typeof body?.reason === 'string' ? body.reason.slice(0, 200) : '';
+    // Volume is optional and bounded; a malformed one is ignored rather than
+    // silently stored as NaN, which would mute the bed on the next render.
+    if (typeof body?.volume === 'number' && Number.isFinite(body.volume) && body.volume >= 0 && body.volume <= 1) {
+      music?.apply({ kind: 'request-volume', volume: body.volume });
+    }
+    // Only a report we actually ACTED on spends the credential. Refusals above
+    // (bad phase, a 'playing' claim against a closed gate) cost the client
+    // nothing, so a buggy page cannot exhaust its own window with junk.
+    if (witness && typeof witnessToken === 'string') witness.consume(witnessToken);
+    if (phase === 'blocked') {
+      const result = music?.apply({ kind: 'reported', problem: reason || 'the bed could not sound' });
+      json(res, 200, { ok: true, music: result ? musicView(result.state) : null });
+      return { handled: true };
+    }
+    const result = music?.apply({ kind: 'confirmed', playing: phase === 'playing' });
+    json(res, 200, { ok: true, music: result ? musicView(result.state) : null });
     return { handled: true };
   }
 
@@ -554,6 +974,31 @@ export async function handleStageRoute(
     // Operator chrome goes on the director page only. The audience page is
     // returned byte-identical to what is on disk, by design.
     if (isDirector) html = decorateOperatorHtml(html, readAppVersion());
+    // The audience page is handed a short-lived witness credential so it can
+    // report what it HEARS. Placed in a meta tag rather than a cookie: a cookie
+    // would ride along on every request to the host, and this credential should
+    // reach exactly one endpoint. The director page does not need one -- it
+    // already holds the token and can read state as a director.
+    if (!isDirector && witness) {
+      // The page is served to anyone who can reach the host -- it is a screen in
+      // a room, and the shell has to load before anyone can decide whether the
+      // browser belongs there. What is NOT served without admission is authority:
+      // no witness is minted, and the page is told so directly so it can display
+      // "not admitted" instead of silently failing to report.
+      const permitted = isDirector || audienceAdmitted();
+      if (permitted) {
+        const grant = witness.issue();
+        html = html.replace(
+          '</head>',
+          `  <meta name="stage-witness" content="${grant.token}" data-expires="${grant.expiresAt}">\n</head>`,
+        );
+      } else {
+        html = html.replace(
+          '</head>',
+          `  <meta name="stage-witness-denied" content="not_admitted">\n</head>`,
+        );
+      }
+    }
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
     res.end(html);
     return { handled: true };

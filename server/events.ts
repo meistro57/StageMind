@@ -45,6 +45,13 @@ export type StageEvent =
    */
   | { type: 'music-command'; payload: { action: 'play' | 'stop' | 'volume'; volume?: number } }
   /**
+   * The audience client's report on the bed -- the only observation of an
+   * <audio> element the server will ever get. Structurally safe for the same
+   * reason music-command is: a fixed phase, a bounded number and a short
+   * reason string. It carries no path, no filename and no note.
+   */
+  | { type: 'music-state'; payload: { phase: 'playing' | 'idle' | 'blocked'; reason?: string; volume?: number } }
+  /**
    * Whether a score exists. A single availability flag, an initial volume and
    * the bed's fixed URL -- it cannot carry notes, so unlike the clip map there
    * is nothing here that needs to stay director-only. Announcing it per
@@ -84,6 +91,7 @@ const AUDIENCE_VISIBLE: Record<StageEvent['type'], boolean> = {
   // Neither can carry a path or a note.
   'music-command': true,
   'music-available': true,
+  'music-state': true,
   notes: false, // speaker notes are director-only
 };
 

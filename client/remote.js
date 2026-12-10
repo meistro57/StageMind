@@ -27,6 +27,7 @@ const el = {
   badgeMuted: $('badge-muted'),
   badgeStopped: $('badge-stopped'),
   unpair: $('unpair'),
+  musicChip: $('music-chip'),
   keys: [...document.querySelectorAll('.key')],
 };
 
@@ -157,11 +158,17 @@ function openStream() {
     }
   });
 
+  // The bed's confirmations ride the same stream. Without this listener the
+  // remote would only ever see what IT requested, never what the stage actually
+  // confirmed -- which is the whole point of separate audio controls.
+  es.addEventListener('music-state', onMusicEvent);
+
   es.onopen = () => {
     setConn('live', 'Live');
     retryMs = 1000;
     // Re-sync on every (re)connect: the stage may have moved while we were away.
     refresh();
+    refreshMusic();
   };
 
   es.onerror = async () => {
@@ -226,20 +233,30 @@ function echo(label) {
   say(label + '…', 'pending');
 }
 
-/** The five behaviour controls announce intent; they do not pretend to be wired. */
+/** Controls that still announce intent rather than act. These three are NOT
+ * wired on this build because they need an engine that is not part of the
+ * deterministic core: Eli takeover (GPT-Live voice), demo (playback), and
+ * pause (no playback to pause). They are disabled and declared, never faked.
+ *
+ * discuss/explore/private/break were REMOVED from this map by the deterministic
+ * operator modes change: they are now real commands against the one transition
+ * table, so leaving them here would have silently swallowed three working
+ * buttons behind a "not wired yet" message. */
 const NOT_WIRED = {
-  discuss: 'Discuss is not wired to the model yet — use it to talk, then Continue.',
-  explore: 'Explore is not wired to the model yet.',
-  private: 'Private is not wired to the model yet — check the stage is blacked out.',
   eli: 'Eli takeover is not wired on this build. Eli\'s voice is not available through GPT-Live.',
   demo: 'Demo playback is not wired on this build.',
   pause: 'Pause is not wired: the stage has no playback to pause.',
-  break: 'Break is not wired: the server has no break state yet.',
 };
 
 async function onKey(event) {
   const key = event.currentTarget;
   if (key.disabled) return;
+
+  // ---- audio: the one control family whose truth lives elsewhere -----------
+  if (key.dataset.music) {
+    await musicAction(key.dataset.music);
+    return;
+  }
 
   // ---- STOP: the one control that must never be lost ---------------------
   if (key.dataset.stop) {
@@ -265,6 +282,114 @@ async function onKey(event) {
 }
 
 for (const key of el.keys) key.addEventListener('click', onKey);
+
+// ---- music: separate controls, honest acknowledgement ----------------------
+//
+// Deliberately its own path rather than a stage command. The bed is audio in the
+// AUDIENCE browser; this device can ask for it but cannot observe it. So:
+//   1. ask the server (which refuses on a latched/muted/off-slides stage, and
+//      tells us why),
+//   2. adopt the phase the server returns,
+//   3. say exactly that -- "accepted" is not "playing".
+// A label that flipped to "Music on" because the button was pressed would be
+// the fake enabled control issue #7 exists to remove.
+
+const MUSIC_LABEL = {
+  idle: 'Music off',
+  starting: 'Starting…',
+  playing: 'Music playing',
+  stopped: 'Music off',
+  blocked: 'Music blocked',
+};
+
+function renderMusic(music) {
+  const chip = el.musicChip;
+  if (!music) {
+    chip.hidden = true;
+    return;
+  }
+  chip.hidden = false;
+  const { phase, reason, volume, audible } = music;
+  let text = MUSIC_LABEL[phase] ?? phase;
+  // Only a confirmed 'playing' is stated as fact. Everything else is described
+  // as a state of the request, which is what it is.
+  if (phase === 'starting') text = 'Music starting — not yet confirmed';
+  else if (phase === 'blocked') text = `Music blocked${reason ? ': ' + reason : ''}`;
+  else if (phase === 'playing') text = `Music playing · ${Math.round(volume * 100)}%`;
+  chip.textContent = text;
+  chip.dataset.phase = phase;
+  chip.dataset.audible = audible ? 'yes' : 'no';
+  chip.dataset.reason = reason || '';
+}
+
+async function musicAction(what) {
+  if (!paired) return;
+  echo(what === 'play' ? 'Music on' : 'Music off');
+  const { res, body } = await getJson('/api/remote/music/control', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ action: what }),
+  });
+  if (res.status === 401) {
+    showGate('This device is no longer paired. Enter a new code.');
+    return;
+  }
+  if (!res.ok) {
+    // A refusal carries the specific reason (latched, muted, off-slides, no
+    // asset). Show it -- "failed" is the answer that wastes an operator's time.
+    const reason = body?.reason || body?.error || `Music command failed (${res.status}).`;
+    say(reason, 'warn');
+    if (body?.music) renderMusic(body.music);
+    return;
+  }
+  if (body?.music) {
+    renderMusic(body.music);
+    // Say what was actually achieved. 'accepted' means the verb was broadcast
+    // and the server is waiting on the audience client; it does NOT mean sound.
+    if (body.music.phase === 'starting') say('Music requested — waiting for the stage to confirm.', 'pending');
+    else if (body.music.phase === 'stopped' || body.music.phase === 'idle') say('Music off.', '');
+    else say('', '');
+  }
+}
+
+/**
+ * Music events arrive on the same stream the deck uses, so a bed that starts or
+ * is blocked AFTER this press still reaches this phone.
+ */
+function onMusicEvent(event) {
+  try {
+    const payload = JSON.parse(event.data)?.payload ?? {};
+    // The bus carries observable phases only; merge onto what we hold so a
+    // server-side 'starting' is not destroyed by a client-side 'idle'.
+    const current = lastMusic ?? { phase: 'idle', volume: 0, reason: '', revision: 0, audible: false };
+    const next = {
+      ...current,
+      phase: payload.phase ?? current.phase,
+      reason: payload.reason ?? current.reason,
+      volume: typeof payload.volume === 'number' ? payload.volume : current.volume,
+    };
+    next.audible = next.phase === 'playing';
+    lastMusic = next;
+    renderMusic(next);
+  } catch {
+    // Malformed frame: ignore. The next report or refresh corrects it.
+  }
+}
+
+let lastMusic = null;
+
+/** Pull the current belief once, so a phone that joined mid-show shows the bed. */
+async function refreshMusic() {
+  try {
+    const { res, body } = await getJson('/api/remote/music/state');
+    if (res.ok && body?.music) {
+      lastMusic = body.music;
+      renderMusic(body.music);
+    }
+  } catch {
+    // Leave whatever the stream gave us; a failed read must not blank the chip.
+  }
+}
 
 // ---- pairing --------------------------------------------------------------
 async function tryPair(code) {
@@ -293,10 +418,61 @@ el.form.addEventListener('submit', (ev) => {
   if (code) tryPair(code);
 });
 
-el.unpair.addEventListener('click', () => {
-  // Clearing the cookie requires a server round trip; the server owns it.
-  document.cookie = 'sm_remote=; Path=/; Max-Age=0; SameSite=Strict';
-  showGate('Unpaired. Enter a new code to reconnect.');
+/**
+ * Report an unpair that did NOT happen, on the remote screen.
+ *
+ * Deliberately not showGate(): the gate is the post-unpair screen, and showing
+ * it would tell the operator the opposite of what happened.
+ */
+function showUnpairFailure(message) {
+  const line = $('unpair-note');
+  if (line) {
+    line.textContent = message;
+    line.hidden = false;
+  } else {
+    // The status line doubles as somewhere to say this; never alert(), which
+    // blocks the page on exactly the device that is in the operator's hand.
+    const status = $('status');
+    if (status) status.textContent = message;
+  }
+}
+
+el.unpair.addEventListener('click', async () => {
+  // The cookie is HttpOnly: page script cannot read or clear it, so unpair has
+  // to be a server round trip, and this button may not claim success until the
+  // SERVER has confirmed the session is gone.
+  //
+  // It used to show "Unpaired" in a finally block, so a network failure -- the
+  // one case where the session is definitely still live -- produced the same
+  // cheerful message as a real revoke. An operator would then hand the phone to
+  // someone else believing it could no longer reach the stage. A control that
+  // reports failure as success is worse than no control, because it stops the
+  // operator from looking.
+  el.unpair.disabled = true;
+  let unpaired = false;
+  let why = '';
+  try {
+    const { res, body } = await getJson('/api/remote/unpair', { method: 'POST' });
+    if (res.ok) {
+      unpaired = true;
+    } else {
+      why = body?.error || `The server answered HTTP ${res.status}.`;
+    }
+  } catch {
+    why = 'The server could not be reached.';
+  } finally {
+    el.unpair.disabled = false;
+  }
+
+  if (!unpaired) {
+    // Keep the socket OPEN. If the server is unreachable, closing the stream
+    // would make the phone look disconnected while a live session still exists,
+    // and the operator would lose the evidence that it does.
+    showUnpairFailure(`${why} The pairing is still active — this phone can still drive the stage. Try again.`);
+    return;
+  }
+  closeStream();
+  showGate('Unpaired. This phone can no longer drive the stage. Enter a new code to reconnect.');
 });
 
 // ---- boot -----------------------------------------------------------------

@@ -121,7 +121,7 @@ function bootStage() {
   // or code that "create if missing" never creates anything -- which is exactly
   // how the unlock button silently never appeared here.
   // Ids present in stage.html at load. Everything else is created by script.
-  const STATIC_IDS = new Set(['title', 'body', 'slide-no', 'badge', 'stage', 'deck']);
+  const STATIC_IDS = new Set(['title', 'body', 'slide-no', 'badge', 'stage', 'deck', 'mode-word']);
   const doc = {
     // Elements that exist in the real page's HTML. Returning null for these
     // makes render() throw into its catch block, which looks from outside

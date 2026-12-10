@@ -100,6 +100,19 @@
       body[data-mode="blackout"] #stage { display: none; }
       body[data-mode="blackout"] { background: #000; }
       body[data-mode="blank"] #stage { opacity: 0; }
+      /* Conversational modes. Discuss/explore/break are off-slides states the
+         operator enters on purpose: the slide text dims and a single word says
+         what the room is doing, so the audience can see the stage responded
+         and is not stuck on a frozen slide. They are real states with a real
+         visible effect -- not placeholders. */
+      body[data-mode="discuss"] #stage, body[data-mode="explore"] #stage, body[data-mode="break"] #stage { opacity: .12; }
+      body[data-mode="discuss"] #mode-word, body[data-mode="explore"] #mode-word, body[data-mode="break"] #mode-word { opacity: 1; }
+      #mode-word {
+        position: fixed; inset: 0; display: grid; place-items: center;
+        font-size: clamp(32px, 6vw, 120px); font-weight: 700; letter-spacing: .22em;
+        text-transform: uppercase; color: #5b8cff; opacity: 0; transition: opacity .3s;
+        pointer-events: none;
+      }
       /* A muted stage says so, but only in the corner, where the audience will
          not read it as content. */
       #badge {
@@ -133,6 +146,7 @@
       <h1 id="title"></h1>
       <p id="body"></p>
     </main>
+    <div id="mode-word" aria-hidden="true"></div>
     <div id="badge">Muted</div>
     <div id="offline">Waiting for the stage…</div>
     <script type="module" src="/stage.js"></script>
