@@ -302,6 +302,108 @@ test('pairing is refused without a matching origin', async () => {
 });
 
 // ---------------------------------------------------------------------------
+// Unpair: the phone must actually lose its pairing, not just show the gate
+// ---------------------------------------------------------------------------
+
+test('unpair revokes the session and clears the HttpOnly cookie', async () => {
+  const app = await start();
+  try {
+    const minted = await raw(app.port, LAN(app.port), '/api/remote/pair-code', {
+      method: 'POST', origin: `http://${LAN(app.port)}`, token: TOKEN,
+    });
+    const { code } = JSON.parse(minted.body);
+    const paired = await raw(app.port, LAN(app.port), '/api/remote/pair', {
+      method: 'POST', origin: `http://${LAN(app.port)}`, body: { code },
+    });
+    const cookie = cookieFrom(paired.headers);
+    assert.ok(cookie, 'pairing must set a cookie');
+
+    // The phone is genuinely paired to start with.
+    assert.equal((await raw(app.port, LAN(app.port), '/api/remote/state', { cookie })).status, 200);
+
+    const out = await raw(app.port, LAN(app.port), '/api/remote/unpair', {
+      method: 'POST', origin: `http://${LAN(app.port)}`, cookie,
+    });
+    assert.equal(out.status, 200, 'unpair must succeed');
+    const clear = /set-cookie:\s*([^\r\n]+)/i.exec(out.headers)?.[1] ?? '';
+    assert.match(clear, /sm_remote=/, 'unpair must set the session cookie to empty');
+    assert.match(clear, /Max-Age=0/i, 'the cookie must be expired, not merely overwritten');
+    assert.match(clear, /HttpOnly/i, 'clear with the same attributes pairing set, or the browser keeps the original');
+    assert.match(clear, /Path=\//);
+    assert.match(clear, /SameSite=Strict/i);
+
+    // The old token is dead: the server dropped the session, not just the cookie.
+    assert.equal(
+      (await raw(app.port, LAN(app.port), '/api/remote/state', { cookie })).status,
+      401,
+      'the revoked token must be refused',
+    );
+    assert.equal(app.pairing.validate(cookie.slice('sm_remote='.length)), null, 'the session must be gone from the pair store');
+  } finally {
+    await app.close();
+  }
+});
+
+test('unpair is idempotent and refuses a cross-site caller', async () => {  const app = await start();
+  try {
+    // A second unpair with no cookie (or an already-revoked one) still returns
+    // 200, so the button is never a dead end after the first tap.
+    const bare = await raw(app.port, LAN(app.port), '/api/remote/unpair', {
+      method: 'POST', origin: `http://${LAN(app.port)}`,
+    });
+    assert.equal(bare.status, 200);
+    assert.equal(JSON.parse(bare.body).revoked, false, 'nothing to revoke, but still a success');
+
+    // Origin discipline matches command: a cross-site page cannot unpair a
+    // directored phone. The refusal happens before any side effect.
+    const forged = await raw(app.port, LAN(app.port), '/api/remote/unpair', {
+      method: 'POST', origin: 'http://evil.example',
+    });
+    assert.equal(forged.status, 403);
+  } finally {
+    await app.close();
+  }
+});
+
+test('after unpair the phone can re-pair with a fresh code the director issues', async () => {
+  const app = await start();
+  try {
+    const first = await raw(app.port, LAN(app.port), '/api/remote/pair-code', {
+      method: 'POST', origin: `http://${LAN(app.port)}`, token: TOKEN,
+    });
+    const paired = await raw(app.port, LAN(app.port), '/api/remote/pair', {
+      method: 'POST', origin: `http://${LAN(app.port)}`, body: { code: JSON.parse(first.body).code },
+    });
+    const oldCookie = cookieFrom(paired.headers);
+    assert.ok(oldCookie);
+
+    await raw(app.port, LAN(app.port), '/api/remote/unpair', {
+      method: 'POST', origin: `http://${LAN(app.port)}`, cookie: oldCookie,
+    });
+
+    // Reload: the old cookie is dead, so whoami says not-paired.
+    assert.equal((await raw(app.port, LAN(app.port), '/api/remote/whoami', { cookie: oldCookie })).status, 401);
+
+    // Re-pair with a NEW code: the director must mint a fresh one, and the new
+    // cookie must work while the old one stays dead.
+    const again = await raw(app.port, LAN(app.port), '/api/remote/pair-code', {
+      method: 'POST', origin: `http://${LAN(app.port)}`, token: TOKEN,
+    });
+    const rePaired = await raw(app.port, LAN(app.port), '/api/remote/pair', {
+      method: 'POST', origin: `http://${LAN(app.port)}`, body: { code: JSON.parse(again.body).code },
+    });
+    assert.equal(rePaired.status, 200);
+    const freshCookie = cookieFrom(rePaired.headers);
+    assert.ok(freshCookie);
+    assert.notEqual(freshCookie, oldCookie, 'a new pairing must mint a new token');
+    assert.equal((await raw(app.port, LAN(app.port), '/api/remote/state', { cookie: freshCookie })).status, 200);
+    assert.equal((await raw(app.port, LAN(app.port), '/api/remote/state', { cookie: oldCookie })).status, 401);
+  } finally {
+    await app.close();
+  }
+});
+
+// ---------------------------------------------------------------------------
 // Authority and state sharing
 // ---------------------------------------------------------------------------
 
