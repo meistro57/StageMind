@@ -6,7 +6,7 @@ import { createGateway } from './openai.ts';
 import { createContextGateway } from './context-bridge.ts';
 import { createHandler, createReaper } from './http.ts';
 import { createBus } from './events.ts';
-import { createStage, handleStageRoute, loadDeck } from './stage-http.ts';
+import { createStage, createMusicHolder, handleStageRoute, loadDeck } from './stage-http.ts';
 import { authorizeDirector, isLoopback } from './auth.ts';
 import { createPairing } from './pairing.ts';
 import { handleRemoteRoute } from './remote.ts';
@@ -41,6 +41,10 @@ const deckPath = settings.deckPath ?? resolve(fileURLToPath(new URL('../', impor
 const narrationDir = process.env.NARRATION_DIR?.trim() || resolve(fileURLToPath(new URL('../', import.meta.url)), 'narration');
 const deck = await loadDeck(deckPath);
 const stage = createStage({ settings, bus, deck });
+// The music bed's believed state. Created here, beside the stage, because it is
+// per-process presentation state -- and injected into the routes so the remote
+// and the director read the SAME belief rather than each inferring their own.
+const music = createMusicHolder(bus);
 // The context gateway reads deck()/state() at CALL time, so a briefing always
 // describes the show as it is now -- never a snapshot taken at start-up, and
 // never a second copy of the plan that could drift from the stage.
@@ -128,7 +132,7 @@ const server = createServer(
       // field, not the object.
       const remote = await handleRemoteRoute(req, res, { stage, bus, settings, pairing });
       if (remote.handled) return remote;
-      return handleStageRoute(req, res, { stage, bus, settings, narrationDir });
+      return handleStageRoute(req, res, { stage, bus, settings, narrationDir, music });
     },
   }),
 );
