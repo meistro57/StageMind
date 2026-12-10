@@ -320,7 +320,7 @@ function renderMusic(music) {
 async function musicAction(what) {
   if (!paired) return;
   echo(what === 'play' ? 'Music on' : 'Music off');
-  const { res, body } = await getJson('/api/stage/music/control', {
+  const { res, body } = await getJson('/api/remote/music/control', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ action: what }),
@@ -376,7 +376,7 @@ let lastMusic = null;
 /** Pull the current belief once, so a phone that joined mid-show shows the bed. */
 async function refreshMusic() {
   try {
-    const { res, body } = await getJson('/api/stage/music/state');
+    const { res, body } = await getJson('/api/remote/music/state');
     if (res.ok && body?.music) {
       lastMusic = body.music;
       renderMusic(body.music);

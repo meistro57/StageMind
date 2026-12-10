@@ -5,10 +5,12 @@ import { connect } from 'node:net';
 import { settingsFromEnv } from '../server/config.ts';
 import { createHandler } from '../server/http.ts';
 import { createBus } from '../server/events.ts';
-import { createStage, handleStageRoute, loadDeck } from '../server/stage-http.ts';
+import { createStage, createMusicHolder, handleStageRoute, loadDeck } from '../server/stage-http.ts';
 import { createPairing } from '../server/pairing.ts';
 import { handleRemoteRoute } from '../server/remote.ts';
-import { resolve } from 'node:path';
+import { resolve, join } from 'node:path';
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { readFileSync } from 'node:fs';
 
@@ -26,7 +28,7 @@ function freePort(): Promise<number> {
 }
 const deck = await loadDeck(resolve(root, 'client/deck.json'));
 
-async function start(overrides: Record<string, string> = {}) {
+async function start(overrides: Record<string, string> = {}, narrationDir?: string) {
   // settings.port is the port the host guard validates against, so the server
   // must bind the SAME port. Binding 0 and validating against 3034 was the
   // harness bug that made every LAN request look like a forged Host.
@@ -39,15 +41,19 @@ async function start(overrides: Record<string, string> = {}) {
   } as NodeJS.ProcessEnv);
   const bus = createBus();
   const stage = createStage({ settings, bus, deck });
+  // The bed is per-process state living beside the stage, exactly as in
+  // server/index.ts. The harness must pass it the same way or it would be
+  // testing a server shape production never runs.
+  const music = createMusicHolder(bus);
   const pairing = createPairing();
   const handler = createHandler({
     settings,
     createSession: async () => ({ id: 'sess_x', sdp: 'v=0\r\nanswer' }),
     hangupSession: async () => {},
     stage: async (req, res) => {
-      const remote = await handleRemoteRoute(req, res, { stage, bus, settings, pairing });
+      const remote = await handleRemoteRoute(req, res, { stage, bus, settings, pairing, music, narrationDir });
       if (remote.handled) return remote;
-      return handleStageRoute(req, res, { stage, bus, settings });
+      return handleStageRoute(req, res, { stage, bus, settings, music, ...(narrationDir ? { narrationDir } : {}) });
     },
   });
   const server = createServer(handler);
@@ -359,7 +365,8 @@ test('unpair revokes the session and clears the HttpOnly cookie', async () => {
   }
 });
 
-test('unpair is idempotent and refuses a cross-site caller', async () => {  const app = await start();
+test('unpair is idempotent and refuses a cross-site caller', async () => {
+  const app = await start();
   try {
     // A second unpair with no cookie (or an already-revoked one) still returns
     // 200, so the button is never a dead end after the first tap.
@@ -665,4 +672,123 @@ test('the minted code is single-use and displays an expiry', async () => {
   assert.equal(first.ok, true, 'a fresh code must redeem');
   const second = pairing.redeem(issued.code, 'phone-again');
   assert.equal(second.ok, false, 'the same code must not work twice');
+});
+
+// ---------------------------------------------------------------------------
+// Combined behaviour: revocation and audio are independent concerns
+// ---------------------------------------------------------------------------
+
+test('after unpair the audio controls stop working too, because the session is gone', async () => {
+  const app = await start();
+  try {
+    const minted = await raw(app.port, LAN(app.port), '/api/remote/pair-code', {
+      method: 'POST', origin: `http://${LAN(app.port)}`, token: TOKEN,
+    });
+    const { code } = JSON.parse(minted.body);
+    const paired = await raw(app.port, LAN(app.port), '/api/remote/pair', {
+      method: 'POST', origin: `http://${LAN(app.port)}`, body: { code },
+    });
+    const cookie = cookieFrom(paired.headers);
+    assert.ok(cookie, 'pairing must set a cookie');
+
+    // A paired phone can reach the audio state, not only the old stage routes.
+    // This is the seam between PR #9 and PR #10: two features that each worked
+    // alone, on a route neither of them originally had to share.
+    assert.equal(
+      (await raw(app.port, LAN(app.port), '/api/remote/music/state', { cookie })).status,
+      200,
+      'a paired phone may read audio state',
+    );
+
+    await raw(app.port, LAN(app.port), '/api/remote/unpair', {
+      method: 'POST', origin: `http://${LAN(app.port)}`, cookie,
+    });
+
+    // Revocation must cover the new route as well. A session that can no longer
+    // drive slides but can still start music would be a half-unpaired phone.
+    assert.equal(
+      (await raw(app.port, LAN(app.port), '/api/remote/music/state', { cookie })).status,
+      401,
+      'the revoked token must not read audio state either',
+    );
+    assert.equal(
+      (await raw(app.port, LAN(app.port), '/api/remote/music/control', {
+        method: 'POST', origin: `http://${LAN(app.port)}`, cookie, body: { action: 'play' },
+      })).status,
+      401,
+      'the revoked token must not start music',
+    );
+  } finally {
+    await app.close();
+  }
+});
+
+test('a paired phone can actually drive the audio bed, not merely be denied', async () => {
+  // A bed has to exist, or the honest answer is "no music asset is configured"
+  // and this test would prove only the refusal path.
+  const dir = mkdtempSync(join(tmpdir(), 'stagemind-remote-music-'));
+  writeFileSync(join(dir, 'bed.wav'), 'RIFFfakebeddata');
+  writeFileSync(join(dir, 'music.json'), JSON.stringify({ file: 'bed.wav', volume: 0.3, label: 'Ambient' }));
+  const app = await start({}, dir);
+  try {
+    const minted = await raw(app.port, LAN(app.port), '/api/remote/pair-code', {
+      method: 'POST', origin: `http://${LAN(app.port)}`, token: TOKEN,
+    });
+    const { code } = JSON.parse(minted.body);
+    const paired = await raw(app.port, LAN(app.port), '/api/remote/pair', {
+      method: 'POST', origin: `http://${LAN(app.port)}`, body: { code },
+    });
+    const cookie = cookieFrom(paired.headers);
+    assert.ok(cookie);
+
+    // Accepted is not audible: the phone is told the request landed, and that
+    // the bed has not been confirmed sounding. This is the PR #10 contract,
+    // reached through the cookie route the phone can actually use.
+    const play = await raw(app.port, LAN(app.port), '/api/remote/music/control', {
+      method: 'POST', origin: `http://${LAN(app.port)}`, cookie, body: { action: 'play' },
+    });
+    assert.equal(play.status, 200, `a paired phone must be able to ask for music: ${play.body}`);
+    const body = JSON.parse(play.body);
+    assert.equal(body.accepted, true);
+    assert.equal(body.music.audible, false, 'accepted must not claim the bed is sounding');
+
+    // Stop is always honoured, and leaves nothing sounding.
+    const stop = await raw(app.port, LAN(app.port), '/api/remote/music/control', {
+      method: 'POST', origin: `http://${LAN(app.port)}`, cookie, body: { action: 'stop' },
+    });
+    assert.equal(stop.status, 200);
+    assert.equal(JSON.parse(stop.body).music.audible, false);
+
+    // A junk action is refused rather than silently coerced.
+    const junk = await raw(app.port, LAN(app.port), '/api/remote/music/control', {
+      method: 'POST', origin: `http://${LAN(app.port)}`, cookie, body: { action: 'louder' },
+    });
+    assert.equal(junk.status, 400);
+  } finally {
+    await app.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a paired phone without a music asset is told why, not given a bare failure', async () => {
+  const app = await start();
+  try {
+    const minted = await raw(app.port, LAN(app.port), '/api/remote/pair-code', {
+      method: 'POST', origin: `http://${LAN(app.port)}`, token: TOKEN,
+    });
+    const { code } = JSON.parse(minted.body);
+    const paired = await raw(app.port, LAN(app.port), '/api/remote/pair', {
+      method: 'POST', origin: `http://${LAN(app.port)}`, body: { code },
+    });
+    const cookie = cookieFrom(paired.headers);
+    const play = await raw(app.port, LAN(app.port), '/api/remote/music/control', {
+      method: 'POST', origin: `http://${LAN(app.port)}`, cookie, body: { action: 'play' },
+    });
+    assert.equal(play.status, 409, 'a missing asset is a refusal, not a success');
+    const body = JSON.parse(play.body);
+    assert.match(body.reason, /no music asset/, 'the operator is told the actual cause');
+    assert.equal(body.music.audible, false);
+  } finally {
+    await app.close();
+  }
 });

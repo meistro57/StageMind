@@ -20,6 +20,8 @@ import { authorizeDirector, isLoopback } from './auth.ts';
 import { readCookie, type Pairing } from './pairing.ts';
 import type { Bus } from './events.ts';
 import type { Settings } from './config.ts';
+import { musicView } from './music-state.ts';
+import { handleStageRoute, type MusicHolder } from './stage-http.ts';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 
@@ -79,6 +81,16 @@ export interface RemoteDeps {
   bus: Bus;
   settings: Settings;
   pairing: Pairing;
+  /**
+   * The music bed's belief. Passed in because the bed is per-process state that
+   * lives beside the stage, not inside its closed transition table.
+   */
+  music?: MusicHolder;
+  /**
+   * Where the bed lives. Needed because the remote delegates to the one music
+   * implementation, which must be able to load the asset to answer honestly.
+   */
+  narrationDir?: string;
 }
 
 function remoteDirector(
@@ -105,7 +117,7 @@ export async function handleRemoteRoute(
   res: ServerResponse,
   deps: RemoteDeps,
 ): Promise<{ handled: boolean }> {
-  const { stage, bus, settings, pairing } = deps;
+  const { stage, bus, settings, pairing, music, narrationDir } = deps;
   const url = new URL(req.url ?? '/', 'http://127.0.0.1');
   const path = url.pathname;
 
@@ -292,6 +304,90 @@ export async function handleRemoteRoute(
     res.write(
       `event: state\ndata: ${JSON.stringify({ type: 'state', revision: now.revision, payload: audienceView(now) })}\n\n`,
     );
+    return { handled: true };
+  }
+
+  // --- audio: the paired phone's own music surface ---------------------------
+  //
+  // The director console drives the bed through /api/stage/music/control, which
+  // requires a DIRECTOR TOKEN. A paired phone has no token -- it holds an
+  // HttpOnly session cookie -- so the remote cannot use that route at all.
+  // Before these two routes the remote's Music buttons returned 401 from the
+  // device they were built for: the controls existed and could never work.
+  //
+  // Same authorisation as every other remote route (cookie, or bearer, or
+  // loopback), same origin discipline, and the phone is a director once paired,
+  // so it gets the director's music powers and nothing beyond them.
+  if (path === '/api/remote/music/state') {
+    if (req.method !== 'GET') return handle405(res);
+    if (!remoteDirector(req, deps).ok) {
+      json(res, 401, { error: 'Pairing required.' });
+      return { handled: true };
+    }
+    json(res, 200, { music: music ? musicView(music.state()) : null });
+    return { handled: true };
+  }
+
+  if (path === '/api/remote/music/control') {
+    if (req.method !== 'POST') return handle405(res);
+    if (!remoteDirector(req, deps).ok) {
+      json(res, 401, { error: 'Pairing required.' });
+      return { handled: true };
+    }
+    if (!originOk(req)) {
+      json(res, 403, { error: 'Unexpected origin.' });
+      return { handled: true };
+    }
+    let payload: unknown;
+    try {
+      payload = await readJson(req, 1024);
+    } catch (error) {
+      const failure = (error as Error).message as ReadJsonFailure;
+      if (failure === 'too_large') json(res, 413, { error: 'Music request is too large.' });
+      else if (failure === 'empty') json(res, 400, { error: 'A JSON body is required.' });
+      else if (failure === 'malformed') json(res, 400, { error: 'The request body is not valid JSON.' });
+      else throw error;
+      return { handled: true };
+    }
+    const action = (payload as { action?: unknown })?.action;
+    if (action !== 'play' && action !== 'stop') {
+      json(res, 400, { error: 'action must be "play" or "stop".' });
+      return { handled: true };
+    }
+    // Reuse the ONE music implementation rather than copying its gate here.
+    // Duplicating "is the bed allowed to sound" would create a second place for
+    // the blackout/mute/latch rules to drift, and the wrong one would win.
+    //
+    // handleStageRoute demands a director TOKEN, which a paired phone does not
+    // hold. We have already established that this caller is a paired director
+    // (remoteDirector above), so the request is replayed with the token the
+    // server itself owns. The caller's own headers never reach that check.
+    const delegated = new URL(req.url ?? '/', 'http://127.0.0.1');
+    delegated.pathname = '/api/stage/music/control';
+    // The body was already read above, so it cannot be streamed again. Replay it
+    // as a one-shot stream of the SAME bytes the caller sent: the delegated
+    // handler must validate it exactly as it would for the desktop console,
+    // rather than trusting a payload this route pre-approved.
+    const replayBody = JSON.stringify(payload);
+    const replay = Object.assign(Object.create(Object.getPrototypeOf(req)), req, {
+      url: delegated.pathname + delegated.search,
+      headers: {
+        ...req.headers,
+        authorization: `Bearer ${settings.directorToken ?? ''}`,
+        'content-type': 'application/json',
+        'content-length': String(Buffer.byteLength(replayBody)),
+      },
+      [Symbol.asyncIterator]: async function* () {
+        yield Buffer.from(replayBody, 'utf8');
+      },
+    });
+    if (!music || !settings.directorToken) {
+      // A server with no director token has no director surface at all; refuse
+      // rather than pretend the phone has authority it cannot be granted.
+      json(res, 503, { error: 'The music bed is not available on this server.' });
+      return { handled: true };
+    }
+    await handleStageRoute(replay, res, { stage, bus, settings, music, narrationDir } as unknown as Parameters<typeof handleStageRoute>[2]);
     return { handled: true };
   }
 

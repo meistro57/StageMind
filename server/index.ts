@@ -130,7 +130,7 @@ const server = createServer(
       // truthy. Testing the object directly would swallow every request that
       // the remote does not own and turn the whole stage into 404s. Test the
       // field, not the object.
-      const remote = await handleRemoteRoute(req, res, { stage, bus, settings, pairing });
+      const remote = await handleRemoteRoute(req, res, { stage, bus, settings, pairing, music });
       if (remote.handled) return remote;
       return handleStageRoute(req, res, { stage, bus, settings, narrationDir, music });
     },

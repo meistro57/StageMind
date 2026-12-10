@@ -40,8 +40,10 @@ import android.widget.Toast
  *  - hardware volume keys as Next / Previous (no repeat on hold, never STOP)
  *  - the screen stays on while the remote is showing
  *  - plain-HTTP LAN works without the HTTPS that PWA install would need
- *  - a remembered server address and a real "forget pairing" (the page's own
- *    Unpair can't delete the HttpOnly sm_remote cookie from JavaScript)
+ *  - a remembered server address and "forget pairing" that clears the cookie
+ *    locally. NOTE: this only forgets the phone. It does not revoke the server
+ *    session, so a copied cookie would stay valid until its TTL. The web
+ *    Unpair button (POST /api/remote/unpair) is the one that revokes.
  *  - navigation locked to the StageMind host you entered
  */
 class MainActivity : Activity() {
@@ -160,8 +162,10 @@ class MainActivity : Activity() {
             }
 
             override fun onPageFinished(view: WebView, url: String) {
-                // The page's Unpair button only hides the gate; the HttpOnly cookie
-                // survives. Route it through the app so pairing is really forgotten.
+                // The page's Unpair button only hides the gate, and page script
+                // cannot clear the HttpOnly cookie. So the app also clears it.
+                // NOTE: this is a LOCAL forget only. It does not revoke the
+                // server session; only POST /api/remote/unpair does that.
                 view.evaluateJavascript(HOOK_UNPAIR_JS, null)
             }
 
