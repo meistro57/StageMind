@@ -1,0 +1,70 @@
+name: Android Build
+
+# Bounded CI for the StageMind native Android remote shell. Builds a debug APK
+# with the committed Gradle wrapper (no global Gradle installs), uploads the APK
+# as an artifact, and deliberately does NOT sign or publish anything.
+#
+# Scope is deliberately narrow: this workflow only proves the native project
+# compiles. The browser (PWA) rehearsal path is served separately and is never
+# blocked by the APK build. No secrets, no paid runners, no global host installs.
+
+on:
+  push:
+    paths:
+      - 'android/**'
+      - '.github/workflows/android-build.yml'
+  pull_request:
+    paths:
+      - 'android/**'
+      - '.github/workflows/android-build.yml'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  build-debug:
+    name: Build debug APK (JDK 17 / SDK 35)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        # Community action: installs cmdline-tools + the requested platform and
+        # build-tools into $ANDROID_HOME (exported to $GITHUB_ENV), and accepts
+        # licenses. No global host install, no committed local.properties.
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-35 build-tools;35.0.0'
+
+      - name: Verify wrapper and build paths
+        run: |
+          set -eux
+          # The wrapper is committed; no `gradle wrapper` regeneration, no
+          # downloaded-Gradle assumption. Assert the exact files the build needs.
+          test -f android/gradlew
+          test -x android/gradlew
+          test -f android/gradle/wrapper/gradle-wrapper.jar
+          test -f android/build.gradle.kts
+          test -f android/app/build.gradle.kts
+          test -n "${ANDROID_HOME:-}"
+          echo "ANDROID_HOME=${ANDROID_HOME}"
+
+      - name: Assemble debug APK
+        working-directory: android
+        run: ./gradlew --no-daemon assembleDebug
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: stagemind-remote-debug
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
