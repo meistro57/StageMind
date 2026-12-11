@@ -9,6 +9,9 @@
 // Nothing here touches the network, the deck, or the voice model. It is pure
 // state so it can be tested offline, completely, without a key or a browser.
 
+import type { CanvasState, CanvasCommand } from './canvas.ts';
+import { transitionCanvas, parseCanvasCommand } from './canvas.ts';
+
 export type Mode = 'slides' | 'blank' | 'blackout' | 'discuss' | 'explore' | 'break';
 
 /** Everything the audience screen is allowed to know. Never includes notes. */
@@ -24,6 +27,9 @@ export interface StageState {
   muted: boolean;
   /** Emergency stop latched. Outranks every other flag until explicitly cleared. */
   stopped: boolean;
+  /** Active visual document, or null when the audience canvas is empty. Additive:
+   *  a stage with no canvas behaves exactly as it did before S7. */
+  canvas: CanvasState | null;
   /** Title of the current slide, as shown on stage. No speaker notes, ever. */
   title: string;
   /**
@@ -54,7 +60,8 @@ export type Command =
   | { type: 'toggle-mute' }
   | { type: 'private' }
   | { type: 'emergency-stop' }
-  | { type: 'clear-emergency' };
+  | { type: 'clear-emergency' }
+  | { type: 'canvas'; command: CanvasCommand };
 
 export interface TransitionResult {
   /** The new state. Equal to the input state when the command was refused. */
@@ -78,6 +85,7 @@ export function initialStage(deck: Deck): StageState {
     mode: 'slides',
     muted: false,
     stopped: false,
+    canvas: null,
     title: typeof first.title === 'string' ? first.title : '',
     body: typeof first.body === 'string' ? first.body : '',
   };
@@ -93,6 +101,7 @@ export function audienceView(state: StageState): {
   stopped: boolean;
   title: string;
   body: string;
+  canvas: CanvasState | null;
 } {
   return {
     revision: state.revision,
@@ -103,12 +112,18 @@ export function audienceView(state: StageState): {
     stopped: state.stopped,
     title: state.title,
     body: state.body,
+    canvas: state.canvas,
   };
 }
 
 function materialise(base: StageState, deck: Deck, slideIndex: number): StageState {
   const slide = deck.slides[slideIndex];
   return { ...base, slide: slideIndex, title: slide.title ?? '', body: slide.body ?? '' };
+}
+
+function sameCanvas(a: CanvasState | null, b: CanvasState | null): boolean {
+  if (a === null || b === null) return a === b;
+  return a.documentId === b.documentId && a.step === b.step && a.steps === b.steps;
 }
 
 function same(a: StageState, b: StageState): boolean {
@@ -119,7 +134,8 @@ function same(a: StageState, b: StageState): boolean {
     a.stopped === b.stopped &&
     a.title === b.title &&
     a.body === b.body &&
-    a.total === b.total
+    a.total === b.total &&
+    sameCanvas(a.canvas, b.canvas)
   );
 }
 
@@ -203,6 +219,13 @@ export function transition(state: StageState, deck: Deck, command: Command): Tra
       // predictable 'slides' at the same index.
       return { state: { ...state, stopped: false, mode: 'slides', muted: false, revision: state.revision + 1 }, changed: true };
     }
+    case 'canvas': {
+      // Canvas moves route through the canvas reducer, which enforces the same
+      // emergency-stop precedence. A refused canvas move changes nothing.
+      const r = transitionCanvas(state.canvas, command.command, state.stopped);
+      if (!r.changed) return { state, changed: false, refused: r.refused };
+      return { state: { ...state, canvas: r.canvas, revision: state.revision + 1 }, changed: true };
+    }
     default: {
       const exhaustive: never = command;
       return { state, changed: false, refused: `unknown command ${(exhaustive as Command).type}` };
@@ -235,6 +258,10 @@ export function parseCommand(payload: unknown): Command | null {
       return { type: 'emergency-stop' };
     case 'clear-emergency':
       return { type: 'clear-emergency' };
+    case 'canvas': {
+      const inner = parseCanvasCommand(raw.command);
+      return inner ? { type: 'canvas', command: inner } : null;
+    }
     default:
       return null;
   }
