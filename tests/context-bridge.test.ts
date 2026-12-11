@@ -54,6 +54,7 @@ const PLAN_STATE = {
   mode: 'slides' as const,
   muted: false,
   stopped: false,
+  canvas: null,
   title: 'Opening',
   body: 'Stand still.',
 };

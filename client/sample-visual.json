@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "id": "sample-showcase",
+  "width": 1280,
+  "components": [
+    {
+      "kind": "counter",
+      "id": "headline",
+      "title": "StageMind rehearsal",
+      "illustrative": true,
+      "source": "illustrative demo data, not a measurement",
+      "value": 12,
+      "target": 20
+    },
+    {
+      "kind": "bar",
+      "id": "attendance",
+      "title": "Session attendance",
+      "illustrative": true,
+      "units": "people",
+      "source": "illustrative demo data",
+      "data": [
+        { "label": "Mon", "value": 8 },
+        { "label": "Tue", "value": 14 },
+        { "label": "Wed", "value": 11 },
+        { "label": "Thu", "value": 17 }
+      ]
+    },
+    {
+      "kind": "timeline",
+      "id": "milestones",
+      "title": "Rehearsal milestones",
+      "illustrative": true,
+      "units": "min",
+      "source": "illustrative demo data",
+      "events": [
+        { "label": "Doors", "at": 0, "note": "house lights up" },
+        { "label": "Intro", "at": 5 },
+        { "label": "First chart", "at": 12, "note": "reveal the attendance bar" },
+        { "label": "Q&A", "at": 25 }
+      ]
+    },
+    {
+      "kind": "progressive-text",
+      "id": "key-points",
+      "title": "Three things to remember",
+      "illustrative": true,
+      "source": "author-authored talking points, not data",
+      "steps": [
+        "The canvas is declarative, not generated code.",
+        "Every chart carries provenance or an illustrative flag.",
+        "Animation completing never advances the slide."
+      ]
+    }
+  ]
+}
