@@ -25,11 +25,15 @@ import { join } from 'node:path';
 import { handleStageRoute, createStage, createMusicHolder, loadDeck } from '../server/stage-http.ts';
 import { createWitnessIssuer, WITNESS_TTL_MS } from '../server/witness.ts';
 import { createBus } from '../server/events.ts';
+import { lanIPv4 } from './helpers/lan.ts';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const deck = await loadDeck(join(root, 'client/deck.json'));
 const TOKEN = 'witness-test-director-token';
-const LAN_IP = process.env.STAGEMIND_TEST_LAN_IP ?? '10.0.0.40';
+// Deterministic, validated local non-loopback IPv4 (see helpers/lan.ts).
+// Used both as the client connect target AND the server bind address, so it
+// must be a real local address: lanIPv4() throws rather than guessing.
+const LAN_IP = lanIPv4();
 
 /**
  * Send a request from the LAN address rather than loopback.

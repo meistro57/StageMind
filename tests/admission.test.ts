@@ -26,11 +26,16 @@ import { handleStageRoute, createStage, createMusicHolder, loadDeck } from '../s
 import { createWitnessIssuer } from '../server/witness.ts';
 import { createAdmissionDesk, AUDIENCE_COOKIE } from '../server/audience-admission.ts';
 import { createBus } from '../server/events.ts';
+import { lanIPv4 } from './helpers/lan.ts';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const deck = await loadDeck(join(root, 'client/deck.json'));
 const TOKEN = 'admission-test-director-token';
-const LAN_IP = process.env.STAGEMIND_TEST_LAN_IP ?? '10.0.0.40';
+// Deterministic, validated local non-loopback IPv4. Throws (fails loudly) if
+// the host has no usable LAN address — never falls back to a hardcoded guess,
+// never runs these LAN-auth cases against loopback (which is trusted by
+// design and would silently pass every "must be refused" assertion).
+const LAN_IP = lanIPv4();
 
 function lan(
   port: number,
