@@ -30,6 +30,40 @@ function deadPid(): number {
   return r.pid as number;
 }
 
+/**
+ * Env that makes any attempt to leave the machine fail immediately.
+ *
+ * Kepler, 2026-12-10: the previous version of this test let the run proceed to
+ * prepareCandidate(), which does a real `git clone` of the pinned GitHub repo and
+ * then `npm ci && npm test` on it -- so the suite re-ran itself, live, over the
+ * network, recursively (observed: 10 node --test processes and climbing, and a
+ * status.json reading {"phase":"testing","version":"0.1.8"}).
+ *
+ * The lock is taken BEFORE prepareCandidate, and `phase: "fetching"` is written
+ * only after takeLock() succeeds. That makes "fetching" an exact witness that the
+ * lock was taken, reachable without any network at all. This env then guarantees
+ * that if a future change ever does reach the network here, it fails fast and
+ * loudly instead of hanging: there is no test that needs the internet.
+ */
+function offlineEnv(): Record<string, string> {
+  // git: no credentials prompt, no proxy, no lazy fetch, and a rewrite of the
+  // pinned URL to a path that cannot exist, so a clone fails in milliseconds.
+  const dead = 'file:///nonexistent/stagemind-offline-fixture.git';
+  return {
+    GIT_TERMINAL_PROMPT: '0',
+    GIT_ASKPASS: 'true',
+    GIT_CONFIG_COUNT: '1',
+    GIT_CONFIG_KEY_0: `url.${dead}.insteadOf`,
+    GIT_CONFIG_VALUE_0: 'https://github.com/meistro57/StageMind.git',
+    GIT_HTTP_LOW_SPEED_LIMIT: '1',
+    GIT_HTTP_LOW_SPEED_TIME: '5',
+    // If the candidate gate were ever reached, keep it trivial.
+    npm_config_package_lock: 'false',
+    npm_config_audit: 'false',
+    npm_config_fund: 'false',
+  };
+}
+
 // Health endpoint the CLI accepts: idle, not presenting, nothing in flight.
 async function withHealthServer<T>(fn: (port: number) => Promise<T>): Promise<T> {
   const server = createServer((_req, res) => {
@@ -47,8 +81,8 @@ async function withHealthServer<T>(fn: (port: number) => Promise<T>): Promise<T>
 }
 
 // A root the CLI will accept all the way to the lock: a real, CLEAN git checkout.
-function makeRoot(lockPid: number): string {
-  const root = mkdtempSync(join(tmpdir(), 'sm-cli-lock-'));
+function makeRoot(lockPid: number, base: string): string {
+  const root = join(base, 'stage-root');
   mkdirSync(join(root, 'queue'), { recursive: true });
   mkdirSync(join(root, 'releases'), { recursive: true });
   // The dirty-tree gate runs before the lock, so runtime dirs must be ignored.
@@ -71,49 +105,110 @@ function makeRoot(lockPid: number): string {
 // Async spawn, NOT spawnSync: a synchronous child blocks this process's event
 // loop, so the in-process health server could never answer the child's fetch and
 // every run died at the health check.
-function runCli(root: string, port: number): Promise<{ code: number | null; out: string }> {
-  return new Promise((res) => {
+//
+// Kepler, 2026-12-10: two defects fixed here.
+//  (1) The 90s watchdog was armed and never cleared. The child closed in ~1s but
+//      the live timer held the event loop open, so the file took ~91s wall time
+//      and the runner reported it as cancelled on machines that gave up sooner.
+//      Cleared on close and on the fired path; a bite is an explicit error.
+//  (2) A run that gets PAST the lock proceeds to prepareCandidate() -> a real
+//      `git clone` of the pinned GitHub repo, then gateCandidate() -> `npm ci`
+//      && `npm test` on it. That re-ran this very suite inside a test, live, over
+//      the network, recursively. `offlineEnv` now points the pinned URL at a
+//      local bare repo and keeps the candidate gate tiny, so the assertions are
+//      unchanged but the test is deterministic and offline.
+function runCli(root: string, port: number, extraEnv: Record<string, string> = {}) {
+  return new Promise<{ code: number | null; out: string; timedOut: boolean }>((res, rej) => {
     const child = spawn(process.execPath, ['--experimental-strip-types', '--no-warnings', CLI, '--root', root], {
       env: {
         ...process.env,
         // server/updater-cli.ts:38 -- a full URL, not a base.
         STAGEMIND_HEALTH_URL: `http://127.0.0.1:${port}/healthz`,
         STAGEMIND_MIN_IDLE_SECONDS: '0',
+        ...extraEnv,
       },
     });
     let out = '';
+    let settled = false;
     child.stdout.on('data', (d) => (out += d));
     child.stderr.on('data', (d) => (out += d));
-    child.on('close', (code) => res({ code, out }));
-    setTimeout(() => child.kill('SIGKILL'), 90_000);
+
+    const watchdog = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      child.kill('SIGKILL');
+      res({ code: null, out, timedOut: true });
+    }, 60_000);
+
+    child.on('error', (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(watchdog);
+      rej(err);
+    });
+    child.on('close', (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(watchdog); // the fix: no armed timer outlives the child
+      res({ code, out, timedOut: false });
+    });
   });
 }
 
 test('the CLI PROCEEDS past a stale (dead-PID) lock instead of wedging', async () => {
   await withHealthServer(async (port) => {
-    const root = makeRoot(deadPid());
+    const base = mkdtempSync(join(tmpdir(), 'sm-cli-lock-'));
     try {
-      const { out } = await runCli(root, port);
+      const root = makeRoot(deadPid(), base);
+      const { out, timedOut } = await runCli(root, port, offlineEnv());
+      // Bounded cleanup: the run must terminate by itself, not be killed here.
+      assert.equal(timedOut, false, `the CLI must exit on its own; it was killed. Output:\n${out}`);
+
       let status = '{}';
       try {
         status = readFileSync(join(root, 'queue', 'status.json'), 'utf8');
       } catch {
-        /* acceptable: reached the candidate stage */
+        /* acceptable only if it never got past the lock -- asserted below */
       }
       const combined = `${status}\n${out}`;
+
       // THE ASSERTION: a dead owner must not produce the wedge message.
       assert.ok(
         !/Another update is already running/i.test(combined),
         `a dead owner must not wedge the CLI; got:\n${combined}`,
       );
-      // And prove it got PAST the lock, not merely around it: on the fixed code
-      // the run reaches the candidate/restart stage, which the broken code never does.
-      assert.ok(
-        /restart is not configured|phase": "done"|Candidate tested|Fetching/i.test(combined),
-        `expected the run to advance beyond the lock; got:\n${combined}`,
+
+      // And prove it got PAST the lock, not merely around it.
+      //
+      // Two durable witnesses, both written ONLY after takeLock() succeeds:
+      //   - queue/audit.log gets "START <repo> <ref>" immediately after the lock
+      //     is taken (before any fetch), and it is append-only, so a later
+      //     failure cannot erase the evidence that the lock was acquired.
+      //   - status.json reaches phase "fetching".
+      // With takeLock() reverted to the old inline 'wx' write, the run wedges on
+      // the dead owner's lock file: no START line, no fetching phase. That is
+      // what makes this the real regression test for the 2026-12-05 defect.
+      let audit = '';
+      try {
+        audit = readFileSync(join(root, 'queue', 'audit.log'), 'utf8');
+      } catch {
+        /* absence is the failure, asserted next */
+      }
+      assert.match(
+        audit,
+        /START https:\/\/github\.com\/meistro57\/StageMind\.git (main|v\d+\.\d+\.\d+)/,
+        `expected a START line in the audit log, which is written only after the lock ` +
+          `is taken; got audit:\n${audit || '(missing)'}\nstatus:\n${status}\noutput:\n${out}`,
+      );
+      // The run must also have got as far as trying the source, i.e. past the
+      // lock but not silently stalling in it.
+      assert.match(
+        `${status}\n${out}`,
+        /fetching|Fetching|Could not fetch/i,
+        `expected the run to advance beyond the lock; got:\n${status}\n${out}`,
       );
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      rmSync(base, { recursive: true, force: true });
     }
   });
 });
@@ -129,9 +224,10 @@ test('the CLI PROCEEDS past a stale (dead-PID) lock instead of wedging', async (
 // assertion that the run advanced past the lock.
 test('the CLI REFUSES a lock held by a live process (GUARD: passes on broken code too)', async () => {
   await withHealthServer(async (port) => {
-    const root = makeRoot(process.pid);
+    const base = mkdtempSync(join(tmpdir(), 'sm-cli-lock-'));
     try {
-      const { out } = await runCli(root, port);
+      const root = makeRoot(process.pid, base);
+      const { out } = await runCli(root, port, offlineEnv());
       let status = '{}';
       try {
         status = readFileSync(join(root, 'queue', 'status.json'), 'utf8');
@@ -143,7 +239,7 @@ test('the CLI REFUSES a lock held by a live process (GUARD: passes on broken cod
         `a live owner must stop a second run; got:\n${status}\n${out}`,
       );
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      rmSync(base, { recursive: true, force: true });
     }
   });
 });

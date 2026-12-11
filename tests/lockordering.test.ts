@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
@@ -27,16 +27,39 @@ function makeRoot(lockPid: number): string {
   return root;
 }
 
+/**
+ * Run the CLI and settle when it closes.
+ *
+ * Kepler, 2026-12-10: the watchdog below used to be armed and never cleared.
+ * The promise settled in milliseconds, but the live timer kept the event loop
+ * open, so the process sat idle until it fired -- 60s of dead wall time per
+ * test, which the runner reports as "cancelled" on slower machines. The handle
+ * is now kept and cleared on close AND on the fired path, and a watchdog bite
+ * is an explicit error rather than a silent null exit code.
+ */
 function runCli(root: string, url: string): Promise<{ code: number | null; out: string }> {
-  return new Promise((res) => {
+  return new Promise((res, rej) => {
     const child = spawn(process.execPath,
       ['--experimental-strip-types', '--no-warnings', CLI, '--root', root],
       { env: { ...process.env, STAGEMIND_HEALTH_URL: url, STAGEMIND_MIN_IDLE_SECONDS: '0' } });
     let out = '';
+    let settled = false;
     child.stdout.on('data', (d) => (out += d));
     child.stderr.on('data', (d) => (out += d));
-    child.on('close', (code) => res({ code, out }));
-    setTimeout(() => child.kill('SIGKILL'), 60_000);
+
+    const watchdog = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      child.kill('SIGKILL');
+      rej(new Error(`CLI did not exit within 60s; killed. Output so far:\n${out}`));
+    }, 60_000);
+
+    child.on('close', (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(watchdog); // the fix: no armed timer outlives the child
+      res({ code, out });
+    });
   });
 }
 
