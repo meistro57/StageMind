@@ -86,9 +86,20 @@
              ACKNOWLEDGED, never what was merely pressed. -->
         <button class="key music" data-music="play" data-row="4" aria-describedby="music-chip">Music on</button>
         <button class="key music" data-music="stop" data-row="4" aria-describedby="music-chip">Music off</button>
+        <!-- Level, as a discrete pair rather than a slider (issue #11). One
+             press is one intent, so a late acknowledgement cannot fight the
+             operator's thumb and cannot echo a value they did not choose. The
+             server owns the resulting number; this page only asks for a step. -->
+        <button class="key music" data-music="volume-down" data-row="4" aria-describedby="music-chip" aria-label="Volume down">Vol −</button>
+        <button class="key music" data-music="volume-up" data-row="4" aria-describedby="music-chip" aria-label="Volume up">Vol +</button>
       </nav>
 
       <p id="music-chip" class="music-chip" role="status" aria-live="polite" hidden></p>
+      <!-- What a volume press ACTUALLY did: requested, and whether the room
+           would hear it. Kept separate from the chip because "Music playing"
+           and "stored, but silent because the stage is muted" are different
+           facts and an operator must never see one stated as the other. -->
+      <p id="volume-note" class="volume-note" role="status" aria-live="polite" hidden></p>
 
       <button id="unpair" class="unpair" type="button">Unpair this device</button>
       <!-- An unpair that failed must say so here, on the remote screen, rather

@@ -1036,7 +1036,7 @@ export { loadDeck as _loadDeck };
  * not merely that a manifest mentions it. A manifest pointing at a missing bed
  * must report unavailable rather than offering controls that will fail on press.
  */
-async function musicInfo(dir: string): Promise<{
+export async function musicInfo(dir: string): Promise<{
   available: boolean; url?: string; volume?: number; label?: string; problem?: string;
 }> {
   const loaded = await loadMusic(dir);

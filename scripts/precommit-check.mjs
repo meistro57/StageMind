@@ -42,6 +42,11 @@ const LANES = {
     'server/pairing.ts',
     'server/remote.ts',
     'tests/remote.test.ts',
+    // Issue #11: the remote's volume pair. Its gate/acknowledgement logic is a
+    // helper the remote route owns, not stage state, so it belongs here.
+    'server/music-volume.ts',
+    'tests/music-volume.test.ts',
+    'tests/remote-volume.test.ts',
   ],
   'host-guard': [
     'server/http.ts',

@@ -21,7 +21,8 @@ import { readCookie, type Pairing } from './pairing.ts';
 import type { Bus } from './events.ts';
 import type { Settings } from './config.ts';
 import { musicView } from './music-state.ts';
-import { handleStageRoute, type MusicHolder } from './stage-http.ts';
+import { stepVolume, volumeOutcome } from './music-volume.ts';
+import { handleStageRoute, musicInfo, type MusicHolder } from './stage-http.ts';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 
@@ -362,8 +363,54 @@ export async function handleRemoteRoute(
       return { handled: true };
     }
     const action = (payload as { action?: unknown })?.action;
+    // Volume arrives as a DISCRETE step (issue #11), never an absolute slider
+    // value. The phone computes the step it wants (see client/remote.js for the
+    // rationale) but the SERVER decides the resulting number from its own
+    // believed volume, so a stale phone cannot drag the room to a value nobody
+    // chose. The gate check and the requested/effective split live in
+    // music-volume.ts; this route only decides that the caller is a paired
+    // director and that the request is well formed.
+    if (action === 'volume-up' || action === 'volume-down') {
+      if (!music || !settings.directorToken) {
+        json(res, 503, { error: 'The music bed is not available on this server.' });
+        return { handled: true };
+      }
+      const direction = action === 'volume-up' ? 'up' : 'down';
+      const before = music.state().volume;
+      const next = stepVolume(before, direction);
+      // Broadcast the intent first, exactly as the stage route does for volume:
+      // the audience browser may report back before the record below lands, and
+      // a stale write afterwards would undo the acknowledgement.
+      bus.publish({ type: 'music-command', payload: { action: 'volume', volume: next } });
+      const recorded = music.apply({ kind: 'request-volume', volume: next });
+      const now = stage.state();
+      // "Unknown" is not "missing": when the bed's location is not wired into
+      // this server the step is still recorded, and only the STOP/mute/mode
+      // gates (which we DO know) can make it non-audible. Only consult the disk
+      // when this server actually knows where the narration directory is.
+      const available = narrationDir ? (await musicInfo(narrationDir)).available === true : true;
+      const outcome = volumeOutcome(next, {
+        stopped: now.stopped,
+        muted: now.muted,
+        mode: now.mode,
+        musicAvailable: available,
+      });
+      json(res, 200, {
+        ok: true,
+        action,
+        changed: recorded.changed,
+        // The whole point of this route: the phone is told the difference
+        // between what it asked for and what the room would hear. `audible`
+        // here means "this volume is what the room would hear", not "music is
+        // confirmed playing" -- the music view's `audible` still answers that
+        // separate question.
+        volume: outcome,
+        music: musicView(music.state()),
+      });
+      return { handled: true };
+    }
     if (action !== 'play' && action !== 'stop') {
-      json(res, 400, { error: 'action must be "play" or "stop".' });
+      json(res, 400, { error: 'action must be "play", "stop", "volume-up" or "volume-down".' });
       return { handled: true };
     }
     // Reuse the ONE music implementation rather than copying its gate here.

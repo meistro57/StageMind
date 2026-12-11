@@ -28,6 +28,7 @@ const el = {
   badgeStopped: $('badge-stopped'),
   unpair: $('unpair'),
   musicChip: $('music-chip'),
+  volumeNote: $('volume-note'),
   keys: [...document.querySelectorAll('.key')],
 };
 
@@ -316,6 +317,9 @@ function renderMusic(music) {
   if (phase === 'starting') text = 'Music starting — not yet confirmed';
   else if (phase === 'blocked') text = `Music blocked${reason ? ': ' + reason : ''}`;
   else if (phase === 'playing') text = `Music playing · ${Math.round(volume * 100)}%`;
+  // Not playing is not the same as "off": a STOPped or muted stage still has a
+  // level stored for later, and printing "Music off" alone would hide it.
+  else if (volume > 0) text = `${text} · level ${Math.round(volume * 100)}% stored`;
   chip.textContent = text;
   chip.dataset.phase = phase;
   chip.dataset.audible = audible ? 'yes' : 'no';
@@ -324,7 +328,7 @@ function renderMusic(music) {
 
 async function musicAction(what) {
   if (!paired) return;
-  echo(what === 'play' ? 'Music on' : 'Music off');
+  echo(what === 'play' ? 'Music on' : what === 'stop' ? 'Music off' : what === 'volume-up' ? 'Louder' : 'Quieter');
   const { res, body } = await getJson('/api/remote/music/control', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -342,14 +346,42 @@ async function musicAction(what) {
     if (body?.music) renderMusic(body.music);
     return;
   }
+  if (body?.volume) {
+    // A volume step: the server returns both the number the operator asked for
+    // and whether the room would hear it. Say the SERVER's sentence, not one
+    // built here -- the honest copy is tested server-side, and a browser copy
+    // would be the place it silently drifts back to "80%" while muted.
+    showVolumeNote(body.volume);
+  }
   if (body?.music) {
     renderMusic(body.music);
     // Say what was actually achieved. 'accepted' means the verb was broadcast
     // and the server is waiting on the audience client; it does NOT mean sound.
-    if (body.music.phase === 'starting') say('Music requested — waiting for the stage to confirm.', 'pending');
+    if (body.volume) {
+      // The note already carries the sentence; only warn when it cannot sound.
+      say('', body.volume.audible ? '' : 'warn');
+    } else if (body.music.phase === 'starting') say('Music requested — waiting for the stage to confirm.', 'pending');
     else if (body.music.phase === 'stopped' || body.music.phase === 'idle') say('Music off.', '');
     else say('', '');
   }
+}
+
+/**
+ * Print the volume acknowledgement the server produced.
+ *
+ * `audible:false` is shown as a correction, not a success. This is the
+ * regression the issue is really about: a press during STOP/mute must read
+ * "recorded, but silent", never "volume 80%".
+ */
+function showVolumeNote(volume) {
+  const note = el.volumeNote;
+  if (!note) return;
+  note.hidden = false;
+  note.textContent = volume.message;
+  note.dataset.tone = volume.audible ? 'ok' : 'warn';
+  note.dataset.audible = volume.audible ? 'yes' : 'no';
+  note.dataset.requested = String(Math.round(volume.requested * 100));
+  note.dataset.effective = String(Math.round(volume.effective * 100));
 }
 
 /**
