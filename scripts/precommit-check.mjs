@@ -52,6 +52,16 @@ const LANES = {
     'server/stage-http.ts',
     'tests/stage.test.ts',
   ],
+  // Ad-hoc Wi-Fi hotspot (issue #17): the planner/bind-address module, its
+  // test, the operator hotspot script, and the config field it hooks into.
+  'ad-hoc': [
+    'server/ad-hoc.ts',
+    'tests/ad-hoc.test.ts',
+    'scripts/ad-hoc-hotspot.sh',
+    'server/config.ts',
+    'server/index.ts',
+    'package.json',
+  ],
   'docs': ['docs/', 'README.md'],
   // The guard and its test are infrastructure, not a product lane. Claimed so
   // the check does not flag its own files as unclaimed (which it correctly did

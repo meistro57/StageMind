@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
+import { networkInterfaces } from 'node:os';
 import { settingsFromEnv, stageProblems, contextProblems } from './config.ts';
 import { createGateway } from './openai.ts';
 import { createContextGateway } from './context-bridge.ts';
@@ -16,6 +17,25 @@ import { handleHealthAndUpdate } from './health.ts';
 import { readAppVersion } from './stage-http.ts';
 
 const settings = settingsFromEnv();
+
+// Ad-hoc hotspot mode: fail with an actionable message if the bind address is
+// not assigned to any interface yet. The operator must bring the hotspot up
+// first (scripts/ad-hoc-hotspot.sh up); binding to an address that does not
+// exist is otherwise a bare Node EADDRNOTAVAIL with no explanation.
+if (settings.hotspotMode) {
+  const addrs = new Set<string>();
+  for (const list of Object.values(networkInterfaces())) {
+    for (const a of list ?? []) if (a.family === 'IPv4' && !a.internal) addrs.add(a.address);
+  }
+  if (!addrs.has(settings.host)) {
+    console.error(
+      `Ad-hoc hotspot mode: bind address ${settings.host} is not assigned to any interface.`,
+    );
+    console.error('  Bring the hotspot up first:  scripts/ad-hoc-hotspot.sh up');
+    console.error('  Or override the address with HOTSPOT_HOST (a private IPv4 literal).');
+    process.exit(1);
+  }
+}
 
 // Refuse to start with a stage configuration that would expose director
 // controls to the room. This is a startup error, not a warning: a stage that
@@ -167,6 +187,19 @@ server.listen(settings.port, settings.host, () => {
       '',
     ].join('\n'),
   );
+
+  if (settings.hotspotMode) {
+    console.log(
+      [
+        'Ad-hoc hotspot mode (issue #17):',
+        `  Phone joins Wi-Fi SSID and opens  http://${settings.host}:${settings.port}/remote`,
+        '  Create the hotspot FIRST with:  scripts/ad-hoc-hotspot.sh up',
+        '  Then pair the phone from the director console (Pair a phone).',
+        '  STOP, pairing, and director auth are unchanged; the phone is a director.',
+        '',
+      ].join('\n'),
+    );
+  }
 });
 
 let stopping = false;

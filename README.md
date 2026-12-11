@@ -85,6 +85,40 @@ hostname -I
 
 Both devices must be on the same trusted network. Pairing expires on server restart; pair again when needed. Do not expose this port to the public internet.
 
+### 4. No network? Run your own hotspot
+
+When there is no shared Wi-Fi to sit on, the laptop can host a **local Wi-Fi
+hotspot** (Access Point) and the phone joins that. Classic ad-hoc (IBSS) is not
+Android-friendly, so this is an AP, not IBSS. The phone has a point-to-point
+connection to the laptop and nothing else — no path to the public internet.
+
+On Pop!_OS this uses NetworkManager's `nmcli`. The server itself never touches
+the network; you bring the hotspot up and take it down with the helper script.
+
+```bash
+# 1. Create the hotspot (WPA2/WPA3, SHARED mode => no internet route).
+#    The script REFUSES to touch an interface that is currently connected.
+scripts/ad-hoc-hotspot.sh up wlp0s20f3 StageMind 'your-strong-passphrase'
+
+# 2. Start the server in hotspot mode (binds to the AP's own 10.42.0.1).
+DIRECTOR_TOKEN=$(openssl rand -hex 24) npm run stage:adhoc
+
+# 3. On the phone: join the 'StageMind' Wi-Fi, open  http://10.42.0.1:3000/remote
+#    and pair as usual (Pair a phone in the director console).
+
+# 4. When done, tear the hotspot back down.
+scripts/ad-hoc-hotspot.sh down wlp0s20f3
+```
+
+- The bind address is `10.42.0.1` by default (NetworkManager's shared-hotspot
+  address). Override with `HOTSPOT_HOST` if your setup differs.
+- `DIRECTOR_TOKEN` remains mandatory: a non-loopback bind is still remote.
+  Pairing, the director console, STOP, and every auth check are unchanged.
+- A phone on the hotspot gets no internet (that is the point) and will show a
+  "no internet" prompt — that is expected, not a fault; the stage still loads.
+- Rollback is just unsetting `HOTSPOT_MODE` (or setting `HOST=` explicitly),
+  then running `scripts/ad-hoc-hotspot.sh down`.
+
 ## Run the show
 
 | Surface | Purpose |

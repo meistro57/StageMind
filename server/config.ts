@@ -1,3 +1,5 @@
+import { hotspotBindAddress } from './ad-hoc.ts';
+
 export interface Settings {
   apiKey: string;
   liveModel: string;
@@ -58,6 +60,14 @@ export interface Settings {
   directorToken: string;
   /** Minimum length for a director token. Short enough to type, long enough to matter. */
   deckPath?: string;
+  /**
+   * Ad-hoc hotspot mode (issue #17). When true, the server binds to the
+   * laptop's own hotspot address so a phone on the hosted AP reaches the stage
+   * directly, with no shared network. Still requires DIRECTOR_TOKEN (reuses
+   * stageProblems); never touches the network itself — the operator runs
+   * scripts/ad-hoc-hotspot.sh separately. Explicit HOST wins over this mode.
+   */
+  hotspotMode: boolean;
 }
 
 const MODEL_ID = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
@@ -122,7 +132,20 @@ export function settingsFromEnv(env: NodeJS.ProcessEnv = process.env): Settings 
   // Phase 2: a non-loopback HOST is now allowed, but only with a director token.
   // The blanket refusal that used to live here would have made the rule below
   // unreachable; stageProblems() owns that decision now, in one place.
-  const host = env.HOST?.trim() || '127.0.0.1';
+  //
+  // Ad-hoc hotspot (issue #17): with HOTSPOT_MODE on and no explicit HOST, the
+  // server binds to the hosted AP's own address. An explicit HOST always wins,
+  // so stage:lan and stage:adhoc can be told apart and rollback is just unsetting
+  // the mode. hotspotBindAddress() is pure and returns null on an invalid
+  // explicit HOTSPOT_HOST, in which case we fall back to the NM default below.
+  const hotspotRaw = env.HOTSPOT_MODE?.trim().toLowerCase();
+  const hotspotMode = hotspotRaw === '1' || hotspotRaw === 'true';
+  const explicitHost = env.HOST?.trim();
+  const host =
+    explicitHost ||
+    (hotspotMode
+      ? hotspotBindAddress(env) ?? '10.42.0.1'
+      : '127.0.0.1');
   // On by default. Only an explicit 0/false turns the reaper off.
   const reaperRaw = env.MAX_SESSION_REAPER?.trim().toLowerCase();
   const sessionReaper = !(reaperRaw === '0' || reaperRaw === 'false');
@@ -146,6 +169,7 @@ export function settingsFromEnv(env: NodeJS.ProcessEnv = process.env): Settings 
     host,
     directorToken: env.DIRECTOR_TOKEN?.trim() || '',
     deckPath: env.DECK_PATH?.trim() || undefined,
+    hotspotMode,
   };
 }
 
