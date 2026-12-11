@@ -13,6 +13,7 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { readFileSync } from 'node:fs';
+import { lanIPv4 } from './helpers/lan.ts';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 
@@ -130,7 +131,12 @@ function raw(
 // connect to. Kept separate so a wrong Host cannot silently be the reason a
 // test passes.
 const LAN_HOST = (port: number) => `stagemind.local:${port}`;
-const LAN_IP = process.env.STAGEMIND_TEST_LAN_IP ?? '10.0.0.40';
+// Deterministic, validated local non-loopback IPv4 (see helpers/lan.ts).
+// Throws if the host has no usable LAN address — never hardcodes a guess, and
+// never runs these remote-tier cases against loopback, which the server
+// trusts as a director by design (so every "must be refused" case would
+// silently pass as 200).
+const LAN_IP = lanIPv4();
 const LAN = LAN_HOST;
 const TOKEN = 'c'.repeat(24);
 
