@@ -406,3 +406,29 @@ body {
   opacity: 0.85;
   font-style: italic;
 }
+
+/* The volume acknowledgement. Deliberately a separate line from the chip: the
+   chip describes the BED (is it sounding), this describes the PRESS (was the
+   level stored, and would the room hear it). Muted/stopped volumes get the
+   warning treatment, because "recorded, but silent" is a correction rather
+   than a success and must not be dressed up as one. */
+.volume-note {
+  margin: 0.2rem 0 0;
+  padding: 0.4rem 0.7rem;
+  border-radius: 0.5rem;
+  background: var(--panel);
+  border: 1px solid color-mix(in srgb, var(--ink) 12%, transparent);
+  font: 500 0.85rem/1.35 system-ui, sans-serif;
+  color: var(--ink);
+  text-align: center;
+}
+
+.volume-note[data-tone='ok'] {
+  border-color: color-mix(in srgb, var(--ok, #3fb950) 55%, transparent);
+  color: var(--ok, #3fb950);
+}
+
+.volume-note[data-tone='warn'] {
+  border-color: color-mix(in srgb, var(--warn, #d29922) 55%, transparent);
+  color: var(--warn, #d29922);
+}
