@@ -626,3 +626,97 @@ test('the intro is down in every non-slides mode, whatever the index', () => {
     assert.equal(introOf(ctx), 'false', `mode ${mode} must not show the intro`);
   }
 });
+
+// OWNER-REPORTED DEFECT (2026-12-10, real TV rehearsal on v0.1.8):
+// pressing "Enable narration audio" immediately SPOKE the opening slide. The
+// button is a permission grant, not a play command -- on a stage TV it makes
+// audio burst out of a control labelled Enable, in front of an audience.
+//
+// The regression must fail on the old behaviour, so it asserts the NEGATIVE:
+// after the gesture and nothing else, no play() may have been called at all.
+test('unlocking audio is silent: it grants permission and plays nothing', async () => {
+  const { sources, played, buttons, audio, ctx } = bootStage();
+  const source = sources[0]!;
+
+  source.emit('state', JSON.stringify({
+    type: 'state',
+    revision: 1,
+    payload: { mode: 'slides', slide: 0, stopped: false, muted: false, blackout: false },
+  }));
+
+  source.emit('narration-available', JSON.stringify({
+    type: 'narration-available',
+    payload: {
+      enabled: true,
+      count: 1,
+      slides: { '0': { url: '/api/stage/narration/0.audio', label: 'StageMind' } },
+    },
+  }));
+
+  const unlock = buttons.find((b) => b['id'] === 'unlock-audio');
+  assert.ok(unlock, 'the unlock control must be offered once the clip map arrives');
+  assert.equal(
+    String(unlock!['textContent']),
+    'Enable audio',
+    'the control is a permission grant, so it must not promise narration specifically',
+  );
+
+  (unlock as { click: () => void }).click();
+  await new Promise((r) => setTimeout(r, 20));
+
+  assert.equal(played.length, 0, `unlock alone must call play() zero times. Played: ${JSON.stringify(played)}`);
+  const src = String((audio as unknown as { src: string }).src);
+  assert.ok(!src.includes('/api/stage/narration/'), `unlock must not load a clip. src: ${JSON.stringify(src)}`);
+  assert.equal(ctx.__narration.unlocked, true, 'the gesture must still count: permission is granted');
+
+  // And the permission is real -- an explicit play after unlocking must work.
+  // Proving only the silence would let a broken unlock pass this test.
+  source.emit('narration-command', JSON.stringify({ type: 'narration-command', payload: { action: 'play' } }));
+  await new Promise((r) => setTimeout(r, 20));
+  assert.ok(
+    played.some((s) => s.includes('/api/stage/narration/0.audio')),
+    `explicit play after unlock must still start the clip. Played: ${JSON.stringify(played)}`,
+  );
+});
+
+// The same defect, music half: music requested BEFORE the unlock must not be
+// started by the unlock gesture, because that is still playback without intent.
+test('unlocking audio does not start a bed that was requested before the gesture', async () => {
+  const { sources, audios, buttons, ctx } = bootStage();
+  const source = sources[0]!;
+
+  source.emit('state', JSON.stringify({
+    type: 'state',
+    revision: 1,
+    payload: { mode: 'slides', slide: 0, stopped: false, muted: false, blackout: false },
+  }));
+
+  // The unlock control appears with the narration map, so provide one: without
+  // it there is no gesture to press and the test would pass vacuously.
+  source.emit('narration-available', JSON.stringify({
+    type: 'narration-available',
+    payload: {
+      enabled: true,
+      count: 1,
+      slides: { '0': { url: '/api/stage/narration/0.audio', label: 'StageMind' } },
+    },
+  }));
+
+  // Music was asked for while locked (e.g. director pressed play, browser refused).
+  source.emit('music-available', JSON.stringify({
+    type: 'music-available',
+    payload: { available: true, url: '/api/stage/music.ogg', volume: 0.6 },
+  }));
+  source.emit('music-command', JSON.stringify({ type: 'music-command', payload: { action: 'play' } }));
+  await new Promise((r) => setTimeout(r, 20));
+
+  const unlock = buttons.find((b) => b['id'] === 'unlock-audio');
+  assert.ok(unlock, 'the unlock control must still be offered');
+  const musicEl = audios[audios.length - 1] as unknown as { paused: boolean };
+  (unlock as { click: () => void }).click();
+  await new Promise((r) => setTimeout(r, 20));
+
+  assert.equal(ctx.__music.state.playing, false, 'unlock must not start the bed');
+  assert.equal(musicEl.paused, true, 'the music element must still be paused after the gesture');
+  assert.equal(ctx.__narration.unlocked, true, 'the gesture still grants permission');
+});

@@ -378,7 +378,7 @@ function ensureUnlockButton() {
     btn = document.createElement('button');
     btn.id = 'unlock-audio';
     btn.type = 'button';
-    btn.textContent = 'Enable narration audio';
+    btn.textContent = 'Enable audio';
     Object.assign(btn.style, {
       position: 'fixed', left: '50%', bottom: '2rem', transform: 'translateX(-50%)',
       padding: '.7rem 1.2rem', font: '600 16px/1 ui-sans-serif, system-ui, sans-serif',
@@ -389,10 +389,19 @@ function ensureUnlockButton() {
       // One gesture unlocks BOTH streams. A second "enable music" button would
       // be a second consent prompt for the same browser permission, and the
       // operator would reasonably press only one.
+      //
+      // THE UNLOCK IS SILENT. It grants the browser permission and nothing
+      // else: it does not speak the current slide and it does not start the
+      // bed. The operator pressed "can I use audio", not "play something" --
+      // and on a real TV, opening a talk by having audio burst out of a
+      // button labelled Enable was the owner's complaint, not a feature.
+      //
+      // Playback intent is separate and explicit: the director's narration
+      // play/steps, and the explicit music play control, both re-check their
+      // own gate on use. A slide CHANGE after this point still narrates, which
+      // is the intended presentation behaviour and is unchanged here.
       narration.unlocked = true;
       btn.remove();
-      playSlide(narration.slide);
-      if (music.requested) startMusic();
     });
     document.body.appendChild(btn);
   }
