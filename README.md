@@ -9,7 +9,7 @@
 <p align="center">A local-first presentation and rehearsal system with cinematic visuals, scripted narration, ambient music, a dedicated director console, and a pocket-sized remote.</p>
 
 <p align="center">
-  <a href="https://github.com/meistro57/StageMind/releases"><img alt="Version 0.1.5" src="https://img.shields.io/badge/release-v0.1.5-167a8c" /></a>
+  <a href="package.json"><img alt="Main branch version 0.1.8" src="https://img.shields.io/badge/main-v0.1.8-167a8c" /></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-8264ba" /></a>
   <img alt="Node 24.15 or newer" src="https://img.shields.io/badge/Node.js-%E2%89%A524.15-397c45" />
   <img alt="Offline rehearsal" src="https://img.shields.io/badge/rehearsal-offline-167a8c" />
@@ -20,6 +20,7 @@
   <a href="#run-the-show">Run the show</a> ·
   <a href="#audio-packs">Audio packs</a> ·
   <a href="#development">Development</a> ·
+  <a href="ROADMAP.md">Roadmap</a> ·
   <a href="https://github.com/meistro57/StageMind/issues">Issues</a>
 </p>
 
@@ -37,15 +38,15 @@ The presentation and prerecorded audio run locally without an AI service or API 
 | --- | --- |
 | **Animated opening** | Cinematic title glow and cyan/violet ambience on the opening slide, with a reduced-motion fallback. |
 | **Audience stage** | Dedicated clean, fullscreen projection view. |
-| **Director console** | Slide navigation, speaker notes, show state and audio controls. |
-| **Pocket remote** | Pair an Android phone over your trusted local network. Fifteen presentation controls; some modes are reserved for future integration. |
+| **Director console** | Slide navigation, speaker notes, operator modes, remote pairing and audio controls. |
+| **Pocket Remote** | Pair a phone browser over a trusted local network or a laptop-hosted hotspot. Navigate slides, switch operator modes, and control music. A native Android debug build is also available from source. |
 | **Scripted narration** | Optional local per-slide recordings, with play, pause, stop and non-overlapping slide transitions. |
 | **Ambient music** | Optional looping track, independent volume and automatic ducking under narration. |
 | **Emergency STOP** | Latches the show in a stopped, muted and blacked-out state. Clearing it does not automatically resume audio. |
 | **Offline rehearsal** | Run the stage without a provider connection. |
-| **Live AI voice bench** | Experimental, separate from the presentation state. End-to-end live API operation and AI-driven slide control remain unverified. |
+| **Live AI voice bench** | Experimental browser conversation. An owner-run hardware test verified voice and transcripts. Private mode can read the active presentation plan and optionally look up project context. |
 
-**Current release: v0.1.5.** The maintainer has successfully rehearsed the stage, phone remote and local audio on physical hardware. Full live voice integration is not a released presentation feature.
+**Current version on `main` is v0.1.8.** The maintainer has rehearsed the stage, phone remote and local audio on physical hardware. Live voice runs in a separate bench. Presentation control from voice and conversation continuity across provider sessions are on the [roadmap](ROADMAP.md).
 
 ## Quick start
 
@@ -83,7 +84,9 @@ hostname -I
 - On the phone, open `http://YOUR-LAPTOP-IP:3000/remote` and enter the pairing code.
 - Use the remote to navigate the deck and control the supported show modes.
 
-Both devices must be on the same trusted network. Pairing expires on server restart; pair again when needed. Do not expose this port to the public internet.
+Both devices must be on the same trusted network. Pair again after a server restart. Keep this port off the public internet.
+
+The [Android remote](android/README.md) wraps the same `/remote` page in a native app with hardware volume-key slide navigation. The [Android build workflow](https://github.com/meistro57/StageMind/actions/workflows/android-build.yml) builds a debug APK.
 
 ### 4. No network? Run your own hotspot
 
@@ -128,14 +131,12 @@ scripts/ad-hoc-hotspot.sh down wlp0s20f3
 | `/remote` | Paired handheld presentation controls |
 | `/` | Separate experimental GPT-Live voice bench |
 
-1. Open the stage and director windows.
-2. With a local audio pack installed, click the stage's audio unlock control.
-3. Start **Music** in the director to accompany the animated opening.
-4. Select the narration playback controls when you are ready to present.
-5. Advance the slides manually. Narration does not advance the deck.
-6. Use **STOP** whenever you need to cut audio and black out the stage immediately.
+1. Open the stage and director windows before the audience arrives.
+2. With a local audio pack installed, use **Enable narration audio** in the audience window during setup. On current `main`, this click can play narration for the current slide and start previously requested music. [Silent unlock](https://github.com/meistro57/StageMind/pull/23) is in review.
+3. Use the director's **Start music** and narration controls as needed. On an unlocked stage, slide changes can trigger the matching narration clip. The operator advances the deck.
+4. Use **STOP** to cut audio and black out the stage immediately.
 
-The director controls music and narration; the phone remote does not yet expose separate music controls. Discuss, Explore, Private, Eli takeover, Demo, Pause and Break are not wired to stage actions in this release.
+Discuss, Explore and Break are available as operator modes. The remote's **Private** button applies blackout and mute. It is separate from the voice bench's private conversation mode. **Music on**, **Music off**, **Vol −** and **Vol +** are available on the remote, with feedback when a requested setting cannot be heard. **Eli takeover**, **Demo** and the remote's general **Pause** button are reserved. The director has a separate narration pause control.
 
 ## Audio packs
 
@@ -170,7 +171,14 @@ Example `narration/music.json`:
 { "file": "pack/bed.wav", "volume": 0.18 }
 ```
 
-The music level is reduced to 25% of its selected gain during narration, then recovers when speech ends. The stage is still usable when no audio pack is present. Set `NARRATION_DIR` to use a different local pack.
+Generate an original stereo ambient loop locally with Python 3, or point `music.json` at your own track.
+
+```bash
+mkdir -p narration/pack
+python3 tools/make-bed.py narration/pack/bed.wav
+```
+
+Run the generator with a new path if you want to keep an existing `bed.wav`. The music level is reduced to 25% of its selected gain during narration, then recovers when speech ends. The stage can run without an audio pack. Set `NARRATION_DIR` to use a different local pack.
 
 ## How it fits together
 
@@ -190,7 +198,7 @@ The presentation engine is deliberately deterministic: state transitions, slide 
 
 ## Customise your presentation
 
-Edit [client/deck.json](client/deck.json) to provide your own slide titles, bodies and speaker notes. Install matching audio clips if desired. Restart StageMind after editing the deck or audio manifests. The included eight-slide deck is a rehearsal example, not a required presentation format.
+Edit [client/deck.json](client/deck.json) to provide your own slide titles, bodies and speaker notes. Install matching audio clips if desired. Restart StageMind after editing the deck or audio manifests. The included eight-slide deck is a rehearsal example. Production manifest validation and the visual schema, SVG renderer and canvas state are on `main` as foundations. Director import and activation, production-specific remote layouts and audience-side visual cue integration are tracked in the [roadmap](ROADMAP.md).
 
 ## Experimental live voice
 
@@ -198,9 +206,9 @@ StageMind also includes a separate browser voice test bench using the configured
 
 Copy `.env.example` to `.env`, add your own OpenAI project API key, and run `npm run dev`. Never commit the key. Live sessions may incur API charges and require project access. The default server-side session deadline is 120 seconds; it is not a guaranteed billing cap.
 
-**What a real account test has shown.** An owner-run hardware test completed a full live session on a physical laptop: the session started, the microphone and remote audio worked, the data channel opened, transcripts arrived in both directions, and a clean user disconnect was observed in the server log. That run also proved a practical failure mode: with an empty API balance, Connect failed with HTTP `429` and the bench could not say whether it was a depleted balance or a throttle. That diagnosis gap is fixed in this release (see below).
+**What a real account test has shown.** An owner-run hardware test completed a full live session on a physical laptop: the session started, the microphone and remote audio worked, the data channel opened, transcripts arrived in both directions, and a clean user disconnect was observed in the server log. That run also proved a practical failure mode: with an empty API balance, Connect failed with HTTP `429` and the bench could not say whether it was a depleted balance or a throttle. The bench now reports the failure category when the provider supplies enough detail.
 
-Still **not tested**, and not claimed: billing actually stopping at the session deadline from the provider side, deck control from live voice, and any shared memory across sessions. Those remain open.
+Provider-side billing at the session deadline, live voice control of the deck and conversation continuity across sessions still need end-to-end verification.
 
 **Chronological transcript.** Conversation is rendered as stacked turns in the order it happened. When the presenter speaks, the guide answers, the presenter interrupts and the guide resumes, the log shows four separate turns -- not one "you" block followed by one "stagemind" block. An interrupted reply is marked `[interrupted]`. Connection and error diagnostics stay in the same scrollback but never become transcript turns, so the conversation reads as a conversation. See [issue #3](https://github.com/meistro57/StageMind/issues/3).
 
@@ -285,7 +293,7 @@ npm test
 npm run check
 ```
 
-Tests run offline, without a billable provider session. Some audio-pack tests require local fixtures; a clean clone may report a named skip rather than a failure. The suite records 269 passing tests offline (4 named skips: one audio-pack fixture and the three opt-in live-bridge tests), with no provider session and no network call.
+The standard checks do not open a billable provider session. Some tests depend on local audio fixtures or an opt-in live bridge. See [verification and known test issues](ROADMAP.md#verification) for dated results and the pending lock and LAN test harness fixes.
 
 | Path | Purpose |
 | --- | --- |
@@ -303,24 +311,17 @@ git pull --ff-only
 npm ci
 ```
 
-Stop the server before updating, then start it again using your usual launch command. The operator-controlled update manager (`scripts/install-updater.sh`, director-confirmed and local-only) ships in v0.1.5; it is not a phone-installable upgrade.
+Stop the server before updating, then start it again using your usual launch command. The optional [local update manager](docs/update-manager-design.md) uses `scripts/install-updater.sh` and requires director confirmation.
 
 ## Roadmap
 
-- [x] Local browser voice bench implementation
-- [x] Audience stage and director console
-- [x] Paired phone remote
-- [x] Scripted narration and ambient audio
-- [x] Animated pre-show experience
-- [x] Secure operator-controlled update manager
-- [ ] Verified live voice session and presentation integration
-- [ ] Additional audience interaction and show modes
+See the [StageMind roadmap](ROADMAP.md) for the rehearsal milestones, production cartridges, live conversation continuity and audience interaction.
 
 ## Documentation and support
 
 - [Engineering reference and historical release notes](docs/engineering-reference-v0.1.4.md)
 - [Report a bug or suggest a feature](https://github.com/meistro57/StageMind/issues)
-- [Release history](https://github.com/meistro57/StageMind/releases)
+- [Version tags](https://github.com/meistro57/StageMind/tags)
 
 ## License
 
