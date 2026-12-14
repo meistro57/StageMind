@@ -757,3 +757,253 @@ test('a visual-update frame refetches the live canvas and re-renders it', async 
   assert.match(canvas.innerHTML, /revision 2/);
   assert.doesNotMatch(canvas.innerHTML, /revision 1/);
 });
+
+// --- director console boot ---------------------------------------------------
+//
+// The console crashed on load because client/director.js references six
+// control ids that client/director.html never shipped: welcome, start-show,
+// continue, pause, demo and eli. The old assertions only read the HTML source,
+// so they passed while the real module threw at its first top-level
+// addEventListener or render. This boots the shipped file against the ids the
+// shipped markup actually contains, then drives the real click handlers.
+
+interface DirectorElement {
+  id: string;
+  attributes: Record<string, string>;
+  handlers: Record<string, Array<(event?: unknown) => void>>;
+  click: () => void;
+  [key: string]: unknown;
+}
+
+function bootDirector() {
+  const html = readFileSync(resolve('client/director.html'), 'utf8');
+  const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]!);
+  const byId = new Map<string, DirectorElement>();
+  const commands: unknown[] = [];
+
+  const makeElement = (id = ''): DirectorElement => {
+    const attributes: Record<string, string> = {};
+    const handlers: Record<string, Array<(event?: unknown) => void>> = {};
+    const el: DirectorElement = {
+      id,
+      attributes,
+      handlers,
+      style: {},
+      dataset: {},
+      textContent: '',
+      innerHTML: '',
+      value: '',
+      checked: false,
+      disabled: false,
+      hidden: false,
+      title: '',
+      files: [],
+      options: [],
+      classList: { add: () => undefined, remove: () => undefined, toggle: () => undefined },
+      appendChild: (child: unknown) => child,
+      append: (child: unknown) => child,
+      removeChild: () => undefined,
+      remove: () => undefined,
+      addEventListener: (type: string, fn: (event?: unknown) => void) => {
+        (handlers[type] ??= []).push(fn);
+      },
+      removeEventListener: (type: string, fn: (event?: unknown) => void) => {
+        handlers[type] = (handlers[type] ?? []).filter((candidate) => candidate !== fn);
+      },
+      setAttribute: (name: string, value: unknown) => {
+        attributes[name] = String(value);
+      },
+      getAttribute: (name: string) => attributes[name] ?? null,
+      removeAttribute: (name: string) => {
+        delete attributes[name];
+      },
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      focus: () => undefined,
+      click: () => {
+        for (const fn of handlers.click ?? []) fn({});
+      },
+    };
+    if (id) byId.set(id, el);
+    return el;
+  };
+
+  for (const id of ids) makeElement(id);
+  const body = makeElement('body');
+  const head = makeElement('head');
+
+  const doc = {
+    body,
+    head,
+    documentElement: makeElement('html'),
+    activeElement: makeElement('active'),
+    getElementById: (id: string) => byId.get(id) ?? null,
+    createElement: () => makeElement(),
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  };
+
+  const win: Record<string, unknown> = {
+    document: doc,
+    location: { hostname: '127.0.0.1', host: '127.0.0.1:3000', href: 'http://127.0.0.1:3000/director' },
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+    dispatchEvent: () => undefined,
+    prompt: () => '',
+    confirm: () => false,
+    setTimeout,
+    clearTimeout,
+    // Two top-level pollers would otherwise keep the test process alive.
+    setInterval: () => 0,
+    clearInterval: () => undefined,
+  };
+
+  const sources: Array<{
+    url: string;
+    types: string[];
+    addEventListener: (type: string, fn: (event: { data?: string }) => void) => void;
+  }> = [];
+  class StubEventSource {
+    url: string;
+    types: string[] = [];
+    private handlers: Record<string, Array<(event: { data?: string }) => void>> = {};
+    constructor(url: string) {
+      this.url = url;
+      sources.push(this);
+    }
+    addEventListener(type: string, fn: (event: { data?: string }) => void): void {
+      this.types.push(type);
+      (this.handlers[type] ??= []).push(fn);
+    }
+    close(): void {}
+  }
+  class StubCustomEvent {
+    type: string;
+    detail: unknown;
+    constructor(type: string, init?: { detail?: unknown }) {
+      this.type = type;
+      this.detail = init?.detail;
+    }
+  }
+
+  const state = {
+    revision: 3,
+    title: 'Opening',
+    body: 'Welcome',
+    slide: 0,
+    total: 8,
+    stopped: false,
+    muted: false,
+    mode: 'slides',
+  };
+
+  const fetchStub = async (url: string, init?: { body?: string }) => {
+    if (url === '/api/stage/state') {
+      return { ok: true, status: 200, json: async () => state };
+    }
+    if (url === '/api/stage/command') {
+      commands.push(JSON.parse(init?.body ?? '{}'));
+      return { ok: true, status: 200, json: async () => ({ changed: true, state: { ...state, revision: state.revision + 1 } }) };
+    }
+    return { ok: false, status: 404, json: async () => ({}) };
+  };
+
+  const ctx: vm.Context = vm.createContext({
+    ...win,
+    window: win,
+    document: doc,
+    location: win.location,
+    CustomEvent: StubCustomEvent,
+    EventSource: StubEventSource,
+    fetch: fetchStub,
+    URLSearchParams,
+    URL,
+    XMLHttpRequest: function XMLHttpRequestStub() {},
+    HTMLInputElement: function HTMLInputElementStub() {},
+    HTMLTextAreaElement: function HTMLTextAreaElementStub() {},
+    console,
+    JSON,
+    Math,
+    Date,
+    Promise,
+    setTimeout,
+    clearTimeout,
+    setInterval: win.setInterval,
+    clearInterval: win.clearInterval,
+  });
+
+  const source = readFileSync(resolve('client/director.js'), 'utf8')
+    .replace(/^\s*import\s+[^;]+;\s*$/gm, '');
+  vm.runInContext(`const renderVisual = () => '';\n${source}`, ctx);
+
+  return { byId, commands, sources };
+}
+
+test('the shipped director console boots against the shipped HTML', async () => {
+  const { byId } = bootDirector();
+  // Let the initial /api/stage/state fetch resolve and call render().
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  for (const id of ['welcome', 'start-show', 'continue', 'pause', 'demo', 'eli']) {
+    assert.ok(byId.has(id), `director.html must ship the #${id} control the module references`);
+  }
+
+  // render() writes aria-pressed for every mode button. If any of these is
+  // missing the module throws before this runs; reaching here is the point.
+  assert.equal(byId.get('mode-slides')!.attributes['aria-pressed'], 'true');
+  assert.equal(byId.get('pause')!.attributes['aria-pressed'], 'false');
+  assert.equal(byId.get('demo')!.attributes['aria-pressed'], 'false');
+  assert.equal(byId.get('eli')!.attributes['aria-pressed'], 'false');
+});
+
+test('each restored director control sends its stage command', async () => {
+  const { byId, commands } = bootDirector();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  const expected: Array<[string, unknown]> = [
+    ['welcome', { type: 'welcome' }],
+    ['start-show', { type: 'present' }],
+    ['continue', { type: 'continue' }],
+    ['pause', { type: 'mode', mode: 'paused' }],
+    ['demo', { type: 'mode', mode: 'demo' }],
+    ['eli', { type: 'mode', mode: 'eli' }],
+  ];
+
+  for (const [id, command] of expected) {
+    byId.get(id)!.click();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    assert.deepEqual(commands.at(-1), command, `#${id} must send ${JSON.stringify(command)}`);
+  }
+});
+
+test('the pre-show audio gesture arms playback without starting narration', async () => {
+  const { sources, played, ctx, press } = bootStage();
+  const source = sources[0]!;
+  source.emit('state', JSON.stringify({
+    type: 'state',
+    revision: 1,
+    payload: { mode: 'slides', slide: 0, total: 1, stopped: false, muted: false },
+  }));
+  source.emit('narration-available', JSON.stringify({
+    type: 'narration-available',
+    payload: { enabled: true, count: 1, slides: { '0': { url: '/api/stage/narration/0.audio', label: 'StageMind' } } },
+  }));
+
+  const narration = (ctx as unknown as { __narration: { unlocked: boolean; playingSlide: number } }).__narration;
+  press();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  assert.equal(narration.unlocked, true, 'the gesture must arm audio');
+  assert.equal(narration.playingSlide, -1, 'preparing audio must not mark a clip as playing');
+  assert.equal(played.length, 0, 'preparing audio must not call play()');
+
+  // Arming still makes an explicit director Play work when it arrives.
+  source.emit('narration-command', JSON.stringify({ type: 'narration-command', payload: { action: 'play' } }));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.ok(
+    played.some((url) => url.includes('/api/stage/narration/0.audio')),
+    'an explicit Play after arming must still start the clip',
+  );
+});

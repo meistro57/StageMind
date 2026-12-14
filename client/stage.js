@@ -454,7 +454,9 @@ function ensureAudioPrep() {
     narration.unlocked = true;
     strip.remove();
     document.removeEventListener('pointerdown', unlock, true);
-    playSlide(narration.slide);
+    // Preparing audio grants permission; it does not start narration. A clip
+    // may only begin on a slide change or an explicit director Play, otherwise
+    // the pre-show gesture would speak the current slide at the operator.
     if (music.requested) startMusic();
     reportAudio('armed', 'pre-show gesture accepted');
   };
