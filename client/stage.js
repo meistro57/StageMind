@@ -297,6 +297,12 @@ const DUCK_DEPTH = 0.25;
 const MUSIC_RAMP_MS = 120;   // STOP must read as instant; this is below perception-as-lag
 
 let musicRamp = null;
+let musicAttempt = 0;
+
+function invalidateMusicRequest() {
+  music.requested = false;
+  musicAttempt += 1;
+}
 
 function musicAllowed() {
   return mayMakeSound(narration);
@@ -357,10 +363,24 @@ function startMusic() {
     body.dataset.music = 'unavailable';
     return;
   }
-  if (!music.requested || !musicAllowed()) {
+  if (!music.requested) {
     stopMusic(true);
     return;
   }
+  if (!musicAllowed()) {
+    // A play request received while the document is locked, muted, stopped or
+    // off-slides is not queued for later. Preparation or recovery must never
+    // make a stale request audible later.
+    invalidateMusicRequest();
+    music.playing = false;
+    music.problem = 'audio locked';
+    stopMusic(true);
+    body.dataset.music = 'blocked';
+    reportAudio('blocked', 'autoplay blocked');
+    reportMusic();
+    return;
+  }
+  const attempt = ++musicAttempt;
   if (!MUSIC.src) MUSIC.src = music.url;
   MUSIC.volume = 0;               // fade in from silence rather than popping
   applyMusicGain(true);
@@ -368,25 +388,30 @@ function startMusic() {
   if (started && typeof started.then === 'function') {
     started.then(
       () => {
-        // Same race as narration: a STOP between play() and resolve must not
-        // leave the bed audible. This is the fix that already had to be made
-        // once for narration; the gate is shared precisely so it is not missed.
-        if (!musicAllowed() || !music.requested) {
+        // Same race as narration: a STOP or a newer attempt between play() and
+        // resolve must not leave the bed audible. This is the fix that already
+        // had to be made once for narration; the gate is shared precisely so it
+        // is not missed.
+        if (attempt !== musicAttempt || !musicAllowed() || !music.requested) {
           killMusic();
           return;
         }
         music.playing = true;
+        music.problem = '';
         body.dataset.music = 'playing';
         applyMusicGain(false);
         reportAudio('playing', 'music started');
       },
       () => {
-        // Autoplay refused: the operator never unlocked. Do not retry in a
-        // loop -- that is the narration bug, repeated.
+        // Autoplay refused: the explicit request was not honoured. Drop it so
+        // preparation or a later render cannot retry it silently.
+        if (attempt !== musicAttempt) return;
         music.playing = false;
         music.problem = 'audio locked';
+        invalidateMusicRequest();
         body.dataset.music = 'blocked';
         reportAudio('blocked', 'autoplay blocked');
+        reportMusic();
       },
     );
   }
@@ -400,8 +425,11 @@ function startMusic() {
 function applyMusicState() {
   const allowed = musicAllowed();
 
-  // STOP, blackout and mute close the gate for BOTH streams, here.
+  // STOP, blackout, mute and Private close the gate for BOTH streams, here.
+  // They also cancel any operator request: recovery must not start sound that
+  // was requested before the interruption.
   if (!allowed) {
+    if (music.requested || music.playing) invalidateMusicRequest();
     stopMusic(true);
     // STOP, blackout or mute just silenced the bed. The server must hear that:
     // otherwise it keeps telling every reader "playing" while the room is
@@ -467,13 +495,18 @@ function ensureAudioPrep() {
   });
   document.body.appendChild(strip);
   const unlock = () => {
+    if (narration.unlocked) return;
     narration.unlocked = true;
     strip.remove();
     document.removeEventListener('pointerdown', unlock, true);
-    // Preparing audio grants permission; it does not start narration. A clip
-    // may only begin on a slide change or an explicit director Play, otherwise
-    // the pre-show gesture would speak the current slide at the operator.
-    if (music.requested) startMusic();
+    // Preparing audio grants permission; it does not start narration or music.
+    // Any play request that arrived before preparation is invalidated here so
+    // this gesture (or a later state render/recovery) cannot make it audible.
+    if (music.requested || music.playing) {
+      invalidateMusicRequest();
+      stopMusic(true);
+      reportMusic();
+    }
     reportAudio('armed', 'pre-show gesture accepted');
   };
   document.addEventListener('pointerdown', unlock, { once: true, capture: true });
@@ -520,7 +553,7 @@ function applyMusicInfo(detail) {
   if (typeof info.url === 'string' && info.url) music.url = info.url;
   if (typeof info.volume === 'number') setMusicVolume(info.volume);
   if (!music.available) {
-    music.requested = false;
+    invalidateMusicRequest();
     killMusic();
     body.dataset.music = 'unavailable';
   }
@@ -530,13 +563,15 @@ function applyMusicCommand(action) {
   switch (action) {
     case 'play':
       music.requested = true;
+      if (music.playing) break;
+      music.problem = '';
       // An unlock may have been pressed before the operator reached this
       // control; startMusic re-checks the gate itself, so this is safe either
       // way. It never bypasses the gate -- a stopped or muted deck stays silent.
       startMusic();
       break;
     case 'stop':
-      music.requested = false;
+      invalidateMusicRequest();
       stopMusic(false);
       break;
     case 'volume':

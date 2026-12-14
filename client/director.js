@@ -31,6 +31,17 @@ const modeButtons = {
   demo: document.getElementById('demo'),
   eli: document.getElementById('eli'),
 };
+const modeIds = {
+  slides: 'mode-slides',
+  blank: 'mode-blank',
+  blackout: 'mode-blackout',
+  discuss: 'mode-discuss',
+  explore: 'mode-explore',
+  break: 'mode-break',
+  paused: 'pause',
+  demo: 'demo',
+  eli: 'eli',
+};
 const welcomeBtn = document.getElementById('welcome');
 const startShowBtn = document.getElementById('start-show');
 const continueBtn = document.getElementById('continue');
@@ -48,32 +59,89 @@ let current = null;
 let inFlight = false;
 let notesFor = null; // slide index whose notes are on screen
 
+const reportedProblems = new Set();
+
+function reportDirectorProblem(message) {
+  const text = String(message);
+  if (reportedProblems.has(text)) return;
+  reportedProblems.add(text);
+  let alertEl = document.getElementById('director-alert');
+  if (!alertEl) {
+    const host = document.body ?? document.documentElement;
+    if (!host || typeof document.createElement !== 'function') return;
+    alertEl = document.createElement('div');
+    alertEl.id = 'director-alert';
+    alertEl.setAttribute('role', 'alert');
+    alertEl.style.cssText =
+      'position:sticky;top:0;z-index:1000;background:#5a1a1d;color:#fff;padding:.6rem;border-bottom:1px solid #e5484d;font-weight:600;';
+    if (typeof host.prepend === 'function') host.prepend(alertEl);
+    else host.appendChild(alertEl);
+  }
+  if (alertEl) {
+    alertEl.hidden = false;
+    alertEl.textContent = alertEl.textContent ? `${alertEl.textContent} ${text}` : text;
+  }
+}
+
+function requireElement(el, id, purpose) {
+  if (!el) {
+    reportDirectorProblem(
+      `Director console: required element #${id} (${purpose}) is missing. Other ready controls, including STOP when present, remain active.`,
+    );
+    return null;
+  }
+  return el;
+}
+
+function initializePanel(name, fn) {
+  try {
+    const result = fn();
+    if (result && typeof result.catch === 'function') {
+      result.catch((error) => reportDirectorProblem(`Director panel ${name} failed: ${error?.message ?? error}`));
+    }
+    return result;
+  } catch (error) {
+    reportDirectorProblem(`Director panel ${name} failed: ${error?.message ?? error}`);
+    return null;
+  }
+}
+
 function setStatus(text, error = false) {
+  if (!statusEl) {
+    if (error) reportDirectorProblem(text);
+    return;
+  }
   statusEl.textContent = text;
   statusEl.dataset.error = String(error);
 }
 
 function render(state) {
+  if (!state || typeof state !== 'object') return;
   current = state;
-  previewEl.textContent = state.title || '(untitled slide)';
-  previewBodyEl.textContent = state.body || '';
-  counterEl.textContent = `${state.slide + 1} / ${state.total}`;
-  body.dataset.stopped = String(Boolean(state.stopped));
+  if (previewEl) previewEl.textContent = state.title || '(untitled slide)';
+  if (previewBodyEl) previewBodyEl.textContent = state.body || '';
+  if (counterEl) counterEl.textContent = `${state.slide + 1} / ${state.total}`;
+  if (body) body.dataset.stopped = String(Boolean(state.stopped));
 
   for (const [mode, button] of Object.entries(modeButtons)) {
+    if (!button) continue;
     button.setAttribute('aria-pressed', String(state.mode === mode));
-    button.disabled = state.stopped;
+    button.disabled = Boolean(state.stopped);
   }
-  muteBtn.setAttribute('aria-pressed', String(Boolean(state.muted)));
-  muteBtn.textContent = state.muted ? 'Unmute voice' : 'Mute voice';
-  muteBtn.disabled = state.stopped;
-  nextBtn.disabled = state.stopped;
-  prevBtn.disabled = state.stopped;
-  stopBtn.disabled = Boolean(state.stopped);
-  stopBtn.dataset.armed = String(!state.stopped);
-  clearBtn.disabled = !state.stopped;
+  if (muteBtn) {
+    muteBtn.setAttribute('aria-pressed', String(Boolean(state.muted)));
+    muteBtn.textContent = state.muted ? 'Unmute voice' : 'Mute voice';
+    muteBtn.disabled = Boolean(state.stopped);
+  }
+  if (nextBtn) nextBtn.disabled = Boolean(state.stopped);
+  if (prevBtn) prevBtn.disabled = Boolean(state.stopped);
+  if (stopBtn) {
+    stopBtn.disabled = Boolean(state.stopped);
+    stopBtn.dataset.armed = String(!state.stopped);
+  }
+  if (clearBtn) clearBtn.disabled = !state.stopped;
 
-  if (notesFor !== state.slide) void loadNotes(state.slide);
+  if (notesEl && notesFor !== state.slide) void loadNotes(state.slide);
 
   // Let the narration panel re-evaluate its buttons: a stop, mute or blackout
   // makes Play unavailable, and the console should show that rather than
@@ -83,6 +151,7 @@ function render(state) {
 
 async function loadNotes(slide) {
   notesFor = slide;
+  if (!notesEl) return;
   try {
     const response = await fetch(`/api/stage/notes?slide=${slide}`);
     if (!response.ok) {
@@ -112,7 +181,7 @@ async function send(command) {
       // 409 is a legitimate refusal (end of deck, stopped). Show the reason.
       setStatus(data.refused ?? data.error ?? `Refused (${response.status}).`, response.status >= 500);
     } else if (data.changed) {
-      setStatus(`${command.type} ok · rev ${data.state.revision}`);
+      setStatus(`${command.type} ok · rev ${data.state?.revision ?? '?'}`);
     } else {
       setStatus(`No change: ${data.refused ?? 'nothing to do'}.`);
     }
@@ -298,27 +367,50 @@ async function applyProviderKey() {
   }
 }
 
-providerKeyEl?.addEventListener('input', syncProviderButtons);
-providerRevealBtn?.addEventListener('click', () => {
-  if (!providerKeyEl) return;
-  const reveal = providerKeyEl.type === 'password';
-  providerKeyEl.type = reveal ? 'text' : 'password';
-  providerRevealBtn.setAttribute('aria-pressed', String(reveal));
-  providerRevealBtn.textContent = reveal ? 'Hide' : 'Reveal';
+initializePanel('provider', () => {
+  providerKeyEl?.addEventListener('input', syncProviderButtons);
+  providerRevealBtn?.addEventListener('click', () => {
+    if (!providerKeyEl) return;
+    const reveal = providerKeyEl.type === 'password';
+    providerKeyEl.type = reveal ? 'text' : 'password';
+    providerRevealBtn.setAttribute('aria-pressed', String(reveal));
+    providerRevealBtn.textContent = reveal ? 'Hide' : 'Reveal';
+  });
+  providerTestCurrentBtn?.addEventListener('click', () => void testProviderKey(false));
+  providerTestCandidateBtn?.addEventListener('click', () => void testProviderKey(true));
+  providerApplyBtn?.addEventListener('click', () => void applyProviderKey());
+  void loadProviderStatus();
 });
-providerTestCurrentBtn?.addEventListener('click', () => void testProviderKey(false));
-providerTestCandidateBtn?.addEventListener('click', () => void testProviderKey(true));
-providerApplyBtn?.addEventListener('click', () => void applyProviderKey());
-
-void loadProviderStatus();
 
 // --- events ---------------------------------------------------------------
-function connect() {
-  const source = new EventSource('/api/stage/events');
-  source.addEventListener('open', () => {
+let streamRecovered = false;
+let streamWasLost = false;
+
+function markStreamLive() {
+  if (linkEl) {
     linkEl.dataset.live = 'true';
     linkEl.textContent = 'linked';
-  });
+  }
+  if (streamWasLost) {
+    streamWasLost = false;
+    streamRecovered = true;
+    setStatus('Stage stream reconnected.');
+  }
+}
+
+function connect() {
+  let source;
+  try {
+    source = new EventSource('/api/stage/events');
+  } catch (error) {
+    if (linkEl) {
+      linkEl.dataset.live = 'false';
+      linkEl.textContent = 'disconnected';
+    }
+    setStatus(`Could not open the stage stream: ${error?.message ?? 'EventSource unavailable'}.`, true);
+    return { close() {} };
+  }
+  source.addEventListener('open', () => markStreamLive());
   source.addEventListener('state', (event) => {
     try {
       render(JSON.parse(event.data).payload);
@@ -334,34 +426,70 @@ function connect() {
     }
   });
   source.addEventListener('production', () => {
-    void loadActiveProduction();
-    void loadProductions();
+    initializePanel('production-refresh', () => {
+      void loadActiveProduction();
+      void loadProductions();
+    });
   });
   source.addEventListener('error', () => {
-    linkEl.dataset.live = 'false';
-    linkEl.textContent = 'reconnecting';
+    streamWasLost = true;
+    streamRecovered = false;
+    if (linkEl) {
+      linkEl.dataset.live = 'false';
+      linkEl.textContent = 'reconnecting';
+    }
     setStatus('Lost the stage stream; reconnecting.', true);
   });
   return source;
 }
 
 // --- controls -------------------------------------------------------------
-nextBtn.addEventListener('click', () => void send({ type: 'next' }));
-prevBtn.addEventListener('click', () => void send({ type: 'previous' }));
-muteBtn.addEventListener('click', () => void send({ type: 'toggle-mute' }));
-for (const [mode, button] of Object.entries(modeButtons)) {
-  button.addEventListener('click', () => void send({ type: 'mode', mode }));
+initializePanel('core-required-elements', () => {
+  const required = [
+    ['status', statusEl, 'director status'],
+    ['preview', previewEl, 'slide preview'],
+    ['preview-body', previewBodyEl, 'slide preview body'],
+    ['counter', counterEl, 'slide counter'],
+    ['link', linkEl, 'stream link indicator'],
+    ['next', nextBtn, 'next slide'],
+    ['prev', prevBtn, 'previous slide'],
+    ['mute', muteBtn, 'mute voice'],
+    ['stop', stopBtn, 'emergency stop'],
+    ['clear', clearBtn, 'clear emergency stop'],
+    ['welcome', welcomeBtn, 'welcome command'],
+    ['start-show', startShowBtn, 'present command'],
+    ['continue', continueBtn, 'continue command'],
+    ...Object.entries(modeButtons).map(([mode, button]) => [modeIds[mode], button, `${mode} mode`]),
+  ];
+  for (const [id, el, purpose] of required) requireElement(el, id, purpose);
+});
+
+function bindControl(el, id, purpose, handler) {
+  if (!requireElement(el, id, purpose)) return;
+  try {
+    el.addEventListener('click', handler);
+  } catch (error) {
+    reportDirectorProblem(`Director console: could not bind #${id} (${purpose}): ${error?.message ?? error}`);
+  }
 }
-stopBtn.addEventListener('click', () => void send({ type: 'emergency-stop' }));
-clearBtn.addEventListener('click', () => void send({ type: 'clear-emergency' }));
-welcomeBtn?.addEventListener('click', () => void send({ type: 'welcome' }));
-startShowBtn?.addEventListener('click', () => void send({ type: 'present' }));
-continueBtn?.addEventListener('click', () => void send({ type: 'continue' }));
+
+bindControl(nextBtn, 'next', 'next slide', () => void send({ type: 'next' }));
+bindControl(prevBtn, 'prev', 'previous slide', () => void send({ type: 'previous' }));
+bindControl(muteBtn, 'mute', 'mute voice', () => void send({ type: 'toggle-mute' }));
+for (const [mode, button] of Object.entries(modeButtons)) {
+  bindControl(button, modeIds[mode], `${mode} mode`, () => void send({ type: 'mode', mode }));
+}
+bindControl(stopBtn, 'stop', 'emergency stop', () => void send({ type: 'emergency-stop' }));
+bindControl(clearBtn, 'clear', 'clear emergency stop', () => void send({ type: 'clear-emergency' }));
+bindControl(welcomeBtn, 'welcome', 'welcome command', () => void send({ type: 'welcome' }));
+bindControl(startShowBtn, 'start-show', 'present command', () => void send({ type: 'present' }));
+bindControl(continueBtn, 'continue', 'continue command', () => void send({ type: 'continue' }));
 
 window.addEventListener('keydown', (event) => {
   if (event.metaKey || event.ctrlKey || event.altKey) return;
   const target = event.target;
-  if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return;
+  if (typeof HTMLInputElement !== 'undefined' && target instanceof HTMLInputElement) return;
+  if (typeof HTMLTextAreaElement !== 'undefined' && target instanceof HTMLTextAreaElement) return;
   switch (event.key) {
     case 'ArrowRight':
       event.preventDefault();
@@ -395,10 +523,19 @@ window.addEventListener('keydown', (event) => {
 });
 
 const source = connect();
-window.addEventListener('pagehide', () => source.close());
+window.addEventListener('pagehide', () => {
+  try {
+    source.close();
+  } catch {
+    // A failed close during unload has nothing left to recover.
+  }
+});
 
 void fetch('/api/stage/state')
-  .then((r) => (r.ok ? r.json() : null))
+  .then((r) => {
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return r.json();
+  })
   .then((state) => {
     if (state) render(state);
   })
@@ -427,36 +564,43 @@ function clearPairTimer() {
 
 function expirePair() {
   clearPairTimer();
-  pairCodeEl.hidden = true;
-  pairCodeEl.textContent = '';
-  pairTtlEl.textContent = 'Code expired — ask for a new one.';
-  pairBtn.disabled = false;
-  pairBtn.textContent = 'Pair a phone';
+  if (pairCodeEl) {
+    pairCodeEl.hidden = true;
+    pairCodeEl.textContent = '';
+  }
+  if (pairTtlEl) pairTtlEl.textContent = 'Code expired — ask for a new one.';
+  if (pairBtn) {
+    pairBtn.disabled = false;
+    pairBtn.textContent = 'Pair a phone';
+  }
 }
 
 async function pairPhone() {
+  if (!pairBtn) return;
   clearPairTimer();
   pairBtn.disabled = true;
   pairBtn.textContent = 'Getting a code…';
-  pairTtlEl.textContent = '';
+  if (pairTtlEl) pairTtlEl.textContent = '';
   try {
     const response = await fetch('/api/remote/pair-code', { method: 'POST' });
     if (response.status === 401) {
-      pairTtlEl.textContent = 'Director authentication required to mint a code.';
+      if (pairTtlEl) pairTtlEl.textContent = 'Director authentication required to mint a code.';
       pairBtn.textContent = 'Pair a phone';
       pairBtn.disabled = false;
       return;
     }
     if (!response.ok) {
-      pairTtlEl.textContent = `Could not issue a code (HTTP ${response.status}).`;
+      if (pairTtlEl) pairTtlEl.textContent = `Could not issue a code (HTTP ${response.status}).`;
       pairBtn.textContent = 'Pair a phone';
       pairBtn.disabled = false;
       return;
     }
     const data = await response.json();
-    pairCodeEl.textContent = data.code ?? '';
-    pairCodeEl.hidden = false;
-    pairHintEl.textContent = 'Enter this on the phone:';
+    if (pairCodeEl) {
+      pairCodeEl.textContent = data.code ?? '';
+      pairCodeEl.hidden = false;
+    }
+    if (pairHintEl) pairHintEl.textContent = 'Enter this on the phone:';
     pairBtn.textContent = 'Pair a phone';
     pairBtn.disabled = false;
 
@@ -469,19 +613,23 @@ async function pairPhone() {
         expirePair();
         return;
       }
-      pairTtlEl.textContent = `Works once · expires in ${left}s`;
+      if (pairTtlEl) pairTtlEl.textContent = `Works once · expires in ${left}s`;
     };
     tick();
     pairTimer = setInterval(tick, 1000);
   } catch {
-    pairTtlEl.textContent = 'Could not reach the server.';
-    pairBtn.textContent = 'Pair a phone';
-    pairBtn.disabled = false;
+    if (pairTtlEl) pairTtlEl.textContent = 'Could not reach the server.';
+    if (pairBtn) {
+      pairBtn.textContent = 'Pair a phone';
+      pairBtn.disabled = false;
+    }
   }
 }
 
-pairBtn.addEventListener('click', () => { void pairPhone(); });
-clearPairTimer();
+initializePanel('pairing', () => {
+  pairBtn?.addEventListener('click', () => { void pairPhone(); });
+  clearPairTimer();
+});
 
 // --- scripted narration controls -------------------------------------------
 //
@@ -499,6 +647,7 @@ const narrHintEl = document.getElementById('narration-hint');
 const narration = { enabled: false, playing: false, problem: '', count: 0 };
 
 function narrStatus(text, error = false) {
+  if (!narrStatusEl) return;
   narrStatusEl.textContent = text;
   narrStatusEl.dataset.error = String(error);
 }
@@ -537,11 +686,11 @@ async function loadNarration() {
   try {
     const response = await fetch('/api/stage/narration');
     if (response.status === 401) {
-      narrHintEl.textContent = 'Director authentication required to read narration.';
+      if (narrHintEl) narrHintEl.textContent = 'Director authentication required to read narration.';
       return;
     }
     if (!response.ok) {
-      narrHintEl.textContent = `Narration unavailable (HTTP ${response.status}).`;
+      if (narrHintEl) narrHintEl.textContent = `Narration unavailable (HTTP ${response.status}).`;
       return;
     }
     const data = await response.json();
@@ -550,34 +699,42 @@ async function loadNarration() {
     narration.problem = typeof data.problem === 'string' ? data.problem : '';
 
     if (narration.enabled) {
-      narrEnableBtn.setAttribute('aria-pressed', 'true');
-      narrEnableBtn.textContent = 'Narration enabled';
-      narrHintEl.textContent = `${narration.count} narrated slide${narration.count === 1 ? '' : 's'}. Played on the audience laptop only.`;
+      if (narrEnableBtn) {
+        narrEnableBtn.setAttribute('aria-pressed', 'true');
+        narrEnableBtn.textContent = 'Narration enabled';
+      }
+      if (narrHintEl) {
+        narrHintEl.textContent = `${narration.count} narrated slide${narration.count === 1 ? '' : 's'}. Played on the audience laptop only.`;
+      }
       narrStatus(narration.problem ? `Note: ${narration.problem}` : '', Boolean(narration.problem));
     } else {
-      narrEnableBtn.setAttribute('aria-pressed', 'false');
-      narrEnableBtn.textContent = 'Enable narration';
+      if (narrEnableBtn) {
+        narrEnableBtn.setAttribute('aria-pressed', 'false');
+        narrEnableBtn.textContent = 'Enable narration';
+      }
       // Absent audio is the normal state until clips are rendered. Say so, and
       // keep every slide control working.
-      narrHintEl.textContent = 'No narration clips installed. Slides work normally without them.';
+      if (narrHintEl) narrHintEl.textContent = 'No narration clips installed. Slides work normally without them.';
       narrStatus(narration.problem ?? 'No narration.json found in the narration directory.', Boolean(narration.problem));
     }
     narrButtons();
   } catch {
-    narrHintEl.textContent = 'Could not read narration status.';
+    if (narrHintEl) narrHintEl.textContent = 'Could not read narration status.';
   }
 }
 
-narrEnableBtn?.addEventListener('click', () => {
-  if (narration.enabled) {
-    narrStatus('Narration is already available. Use Play.');
-    return;
-  }
-  void loadNarration();
+initializePanel('narration', () => {
+  narrEnableBtn?.addEventListener('click', () => {
+    if (narration.enabled) {
+      narrStatus('Narration is already available. Use Play.');
+      return;
+    }
+    void loadNarration();
+  });
+  narrPlayBtn?.addEventListener('click', () => void narrationCommand('play'));
+  narrPauseBtn?.addEventListener('click', () => void narrationCommand('pause'));
+  narrStopBtn?.addEventListener('click', () => void narrationCommand('stop'));
 });
-narrPlayBtn?.addEventListener('click', () => void narrationCommand('play'));
-narrPauseBtn?.addEventListener('click', () => void narrationCommand('pause'));
-narrStopBtn?.addEventListener('click', () => void narrationCommand('stop'));
 
 // --- ambient score controls ------------------------------------------------
 //
@@ -664,29 +821,31 @@ async function loadMusic() {
   }
 }
 
-musicPlayBtn?.addEventListener('click', () => void musicCommand('play'));
-musicStopBtn?.addEventListener('click', () => void musicCommand('stop'));
-// Live volume: send on input so the operator hears the change while dragging,
-// with the server clamping the value regardless of what the slider emits.
-musicVolumeEl?.addEventListener('input', () => {
-  const v = Number(musicVolumeEl.value) / 100;
-  music.volume = v;
-  void musicCommand('volume', { volume: v });
+initializePanel('music', () => {
+  musicPlayBtn?.addEventListener('click', () => void musicCommand('play'));
+  musicStopBtn?.addEventListener('click', () => void musicCommand('stop'));
+  // Live volume: send on input so the operator hears the change while dragging,
+  // with the server clamping the value regardless of what the slider emits.
+  musicVolumeEl?.addEventListener('input', () => {
+    const v = Number(musicVolumeEl.value) / 100;
+    music.volume = v;
+    void musicCommand('volume', { volume: v });
+  });
+
+  // STOP, mute and blackout must silence immediately: the server already refused
+  // a play command in those states, and the audience client cuts sound on state.
+  // Here we only reflect it so the console cannot offer a control that will fail.
+  const narrSyncOnState = () => narrButtons();
+  window.addEventListener('stagemind:state-changed', narrSyncOnState);
+
+  // The score lives or dies on the same state: a stop, mute or blackout makes
+  // Start unavailable before the operator can press it.
+  const musicSyncOnState = () => musicButtons();
+  window.addEventListener('stagemind:state-changed', musicSyncOnState);
+
+  void loadNarration();
+  void loadMusic();
 });
-
-// STOP, mute and blackout must silence immediately: the server already refused
-// a play command in those states, and the audience client cuts sound on state.
-// Here we only reflect it so the console cannot offer a control that will fail.
-const narrSyncOnState = () => narrButtons();
-window.addEventListener('stagemind:state-changed', narrSyncOnState);
-
-// The score lives or dies on the same state: a stop, mute or blackout makes
-// Start unavailable before the operator can press it.
-const musicSyncOnState = () => musicButtons();
-window.addEventListener('stagemind:state-changed', musicSyncOnState);
-
-void loadNarration();
-void loadMusic();
 
 // --- update panel ----------------------------------------------------------
 //
@@ -785,9 +944,10 @@ async function loadUpdate() {
   }
 }
 
-updRefreshBtn?.addEventListener('click', () => void loadUpdate());
+initializePanel('update', () => {
+  updRefreshBtn?.addEventListener('click', () => void loadUpdate());
 
-updInstallBtn?.addEventListener('click', async () => {
+  updInstallBtn?.addEventListener('click', async () => {
   // Typed confirmation, deliberately not a browser confirm(): this restarts the
   // server and drops every paired phone, so the operator should have to mean it.
   const typed = window.prompt(
@@ -824,15 +984,16 @@ updInstallBtn?.addEventListener('click', async () => {
     }
     return;
   }
-  await loadUpdate();
-});
+    await loadUpdate();
+  });
 
-// Poll while an update is in flight, stop when it reaches a final state.
-void loadUpdate();
-setInterval(() => {
-  const text = updStatusEl?.textContent ?? '';
-  if (/Install|Verifying|Testing|Fetching/i.test(text)) void loadUpdate();
-}, 3000);
+  // Poll while an update is in flight, stop when it reaches a final state.
+  void loadUpdate();
+  setInterval(() => {
+    const text = updStatusEl?.textContent ?? '';
+    if (/Install|Verifying|Testing|Fetching/i.test(text)) void loadUpdate();
+  }, 3000);
+});
 
 // --- audience seat ----------------------------------------------------------
 //
@@ -973,7 +1134,6 @@ if (audAdmitBtn) {
 if (audRefreshBtn) audRefreshBtn.addEventListener('click', () => void loadAudience());
 
 if (audListEl) {
-  // Delegated so a re-render does not orphan the handlers.
   audListEl.addEventListener('click', async (event) => {
     const btn = event.target instanceof HTMLElement ? event.target.closest('[data-revoke]') : null;
     if (!btn) return;
@@ -996,8 +1156,10 @@ if (audListEl) {
   });
 }
 
-void loadAudience();
-setInterval(() => void loadAudience(), 20000);
+initializePanel('audience', () => {
+  void loadAudience();
+  setInterval(() => void loadAudience(), 20000);
+});
 
 // --- continuity controls --------------------------------------------------
 //
@@ -1027,7 +1189,7 @@ function continuitySay(text, error = false) {
 
 function continuityRender(status) {
   continuityState = status;
-  if (!status) {
+  if (!status || typeof status !== 'object' || !status.checkpoint || typeof status.checkpoint !== 'object') {
     continuitySay('Continuity status unavailable.', true);
     return;
   }
@@ -1096,6 +1258,7 @@ async function continuityCommand(path, body) {
       return null;
     }
     if (data.status) continuityRender(data.status);
+    else if (typeof data.retentionEnabled === 'boolean' && data.checkpoint) continuityRender(data);
     return data;
   } catch {
     continuitySay('Could not reach the continuity service.', true);
@@ -1103,67 +1266,75 @@ async function continuityCommand(path, body) {
   }
 }
 
-contRetentionBtn?.addEventListener('click', () => {
-  const enabled = !(continuityState?.retentionEnabled === true);
-  void continuityCommand('/api/continuity/retention', { enabled }).then((data) => {
-    if (data && enabled) continuitySay('Retention on. Completed turns will be checkpointed locally until you clear or disable it.');
+initializePanel('continuity', () => {
+  contRetentionBtn?.addEventListener('click', () => {
+    const enabled = !(continuityState?.retentionEnabled === true);
+    void continuityCommand('/api/continuity/retention', { enabled }).then((data) => {
+      if (!data) return;
+      continuityRender(data.status ?? data);
+      if (enabled) {
+        continuitySay('Retention on. Completed turns will be checkpointed locally until you clear or disable it.');
+      }
+    });
   });
-});
 
-contResumeBtn?.addEventListener('click', () => {
-  void continuityCommand('/api/continuity/resume', {}).then((data) => {
-    if (data?.ok) {
-      continuitySay('Resume armed. Open the voice bench and press Connect; it will receive one bounded briefing.');
-    }
+  contResumeBtn?.addEventListener('click', () => {
+    void continuityCommand('/api/continuity/resume', {}).then((data) => {
+      if (data?.ok) {
+        continuitySay('Resume armed. Open the voice bench and press Connect; it will receive one bounded briefing.');
+      }
+    });
   });
-});
 
-contClearBtn?.addEventListener('click', () => {
-  if (typeof window.confirm === 'function' && !window.confirm('Delete this production checkpoint? This cannot be undone.')) return;
-  void continuityCommand('/api/continuity/clear', {}).then(() => {
-    if (contNotesEl) contNotesEl.value = '';
-    if (contQuestionsEl) contQuestionsEl.textContent = '';
-    if (contFollowUpEl) {
-      contFollowUpEl.hidden = true;
-      contFollowUpEl.textContent = '';
-    }
+  contClearBtn?.addEventListener('click', () => {
+    if (typeof window.confirm === 'function' && !window.confirm('Delete this production checkpoint? This cannot be undone.')) return;
+    void continuityCommand('/api/continuity/clear', {}).then((data) => {
+      if (data?.status) continuityRender(data.status);
+      else if (data?.checkpoint) continuityRender(data);
+      if (contNotesEl) contNotesEl.value = '';
+      if (contQuestionsEl) contQuestionsEl.textContent = '';
+      if (contFollowUpEl) {
+        contFollowUpEl.hidden = true;
+        contFollowUpEl.textContent = '';
+      }
+    });
   });
-});
 
-contSaveBtn?.addEventListener('click', () => {
-  const consent = contConsentEl?.checked === true;
-  void continuityCommand('/api/continuity/notes', {
-    text: contNotesEl?.value ?? '',
-    consent,
-    followUp: false,
-  }).then((data) => {
-    if (!data) return;
-    if (!consent) continuitySay('Notes were not saved: explicit consent is required.', true);
-    else continuitySay('Meeting notes saved for this production.');
+  contSaveBtn?.addEventListener('click', () => {
+    const consent = contConsentEl?.checked === true;
+    void continuityCommand('/api/continuity/notes', {
+      text: contNotesEl?.value ?? '',
+      consent,
+      followUp: false,
+    }).then((data) => {
+      if (!data) return;
+      if (!consent) continuitySay('Notes were not saved: explicit consent is required.', true);
+      else continuitySay('Meeting notes saved for this production.');
+    });
   });
-});
 
-contDraftBtn?.addEventListener('click', () => {
-  const consent = contConsentEl?.checked === true;
-  void continuityCommand('/api/continuity/notes', {
-    text: contNotesEl?.value ?? '',
-    consent,
-    followUp: true,
-  }).then((data) => {
-    if (!data?.ok) {
-      if (!consent) continuitySay('Follow-up draft not made: explicit consent is required.', true);
-      return;
-    }
-    if (contFollowUpEl) {
-      contFollowUpEl.hidden = false;
-      contFollowUpEl.textContent = data.followUpDraft ?? 'No retained decisions or open questions.';
-    }
-    continuitySay('Follow-up draft created locally. Nothing is sent or printed automatically.');
+  contDraftBtn?.addEventListener('click', () => {
+    const consent = contConsentEl?.checked === true;
+    void continuityCommand('/api/continuity/notes', {
+      text: contNotesEl?.value ?? '',
+      consent,
+      followUp: true,
+    }).then((data) => {
+      if (!data?.ok) {
+        if (!consent) continuitySay('Follow-up draft not made: explicit consent is required.', true);
+        return;
+      }
+      if (contFollowUpEl) {
+        contFollowUpEl.hidden = false;
+        contFollowUpEl.textContent = data.followUpDraft ?? 'No retained decisions or open questions.';
+      }
+      continuitySay('Follow-up draft created locally. Nothing is sent or printed automatically.');
+    });
   });
-});
 
-void loadContinuity();
-setInterval(() => void loadContinuity(), 10000);
+  void loadContinuity();
+  setInterval(() => void loadContinuity(), 10000);
+});
 
 
 // --- continuous voice rollover -------------------------------------------
@@ -1188,7 +1359,7 @@ function rolloverSay(text, error = false) {
 
 function renderRollover(rollover) {
   rolloverState = rollover;
-  if (!rollover) {
+  if (!rollover || typeof rollover !== 'object' || typeof rollover.state !== 'string') {
     rolloverSay('Unavailable.', true);
     return;
   }
@@ -1241,24 +1412,26 @@ async function rolloverCommand(path, body) {
   }
 }
 
-rollArmBtn?.addEventListener('click', () => {
-  if (!rollConsentEl?.checked) {
-    rolloverSay('Consent is required before arming continuous voice.', true);
-    return;
-  }
-  const maxSessions = Number(rollMaxEl?.value);
-  void rolloverCommand('/api/continuity/rollover/arm', {
-    consent: true,
-    ...(Number.isInteger(maxSessions) ? { maxSessions } : {}),
+initializePanel('rollover', () => {
+  rollArmBtn?.addEventListener('click', () => {
+    if (!rollConsentEl?.checked) {
+      rolloverSay('Consent is required before arming continuous voice.', true);
+      return;
+    }
+    const maxSessions = Number(rollMaxEl?.value);
+    void rolloverCommand('/api/continuity/rollover/arm', {
+      consent: true,
+      ...(Number.isInteger(maxSessions) ? { maxSessions } : {}),
+    });
   });
-});
 
-rollDisarmBtn?.addEventListener('click', () => {
-  void rolloverCommand('/api/continuity/rollover/disarm', { reason: 'director disarm' });
-});
+  rollDisarmBtn?.addEventListener('click', () => {
+    void rolloverCommand('/api/continuity/rollover/disarm', { reason: 'director disarm' });
+  });
 
-void loadRollover();
-setInterval(() => void loadRollover(), 2000);
+  void loadRollover();
+  setInterval(() => void loadRollover(), 2000);
+});
 
 
 // --- audience audio status -------------------------------------------------
@@ -1279,6 +1452,7 @@ function audioSay(text, error = false) {
 
 function renderAudio(audio) {
   lastAudioState = audio;
+  if (!audAudioStatusEl) return;
   if (!audio || typeof audio.phase !== 'string') {
     audioSay('No audience audio report yet. Open the stage page and prepare it once before the show.', true);
     return;
@@ -1326,7 +1500,9 @@ async function loadAudioStatus() {
   }
 }
 
-void loadAudioStatus();
+initializePanel('audience-audio', () => {
+  void loadAudioStatus();
+});
 
 
 // --- production cartridge selection ---------------------------------------
@@ -1439,6 +1615,7 @@ async function productionCommand(path, body) {
   }
 }
 
+initializePanel('production', () => {
 prodPreflightBtn?.addEventListener('click', async () => {
   const id = prodSelect?.value ?? '';
   if (!id) return productionSay('Select a production first.', true);
@@ -1512,6 +1689,7 @@ aiControlEl?.addEventListener('change', async () => {
 void loadProductions();
 void loadActiveProduction();
 void loadAiControl();
+});
 
 
 // --- portable cartridge import/export -------------------------------------
@@ -1704,6 +1882,7 @@ function exportCartridge() {
     });
 }
 
+initializePanel('cartridge', () => {
 cartPreviewBtn?.addEventListener('click', previewCartridge);
 cartInstallBtn?.addEventListener('click', installCartridge);
 cartCancelBtn?.addEventListener('click', cancelCartridgePreview);
@@ -1711,6 +1890,7 @@ cartExportBtn?.addEventListener('click', exportCartridge);
 cartConflictEl?.addEventListener('change', () => {
   if (cartNewIdEl) cartNewIdEl.disabled = cartConflictEl.value !== 'new-id';
   if (cartConfirmEl) cartConfirmEl.disabled = cartConflictEl.value !== 'replace';
+});
 });
 
 
@@ -1751,14 +1931,14 @@ function liveCanvasFindings(findings) {
   }
 }
 
-function liveCanvasDraw(document, label) {
+function liveCanvasDraw(visualDocument, label) {
   if (!lcPreviewEl) return;
-  if (!document) {
+  if (!visualDocument) {
     lcPreviewEl.textContent = 'No live canvas document.';
     return;
   }
   try {
-    lcPreviewEl.innerHTML = renderVisual(document, { reducedMotion: true });
+    lcPreviewEl.innerHTML = renderVisual(visualDocument, { reducedMotion: true });
     const caption = document.createElement('div');
     caption.className = 'pair-ttl';
     caption.textContent = label;
@@ -1787,7 +1967,7 @@ function renderLiveCanvas(state) {
   if (lcApproveBtn) lcApproveBtn.disabled = state.pendingRevision === null || safety.stopped === true;
   if (lcRejectBtn) lcRejectBtn.disabled = state.pendingRevision === null;
   if (lcUndoBtn) lcUndoBtn.disabled = safety.stopped === true || state.historyLength === 0;
-  const document = state.pending ?? state.approved;
+  const liveDocument = state.pending ?? state.approved;
   if (lcSummaryEl) {
     lcSummaryEl.textContent = state.pending
       ? `Pending revision ${state.pendingRevision} (director-only; not published).`
@@ -1795,7 +1975,7 @@ function renderLiveCanvas(state) {
         ? `Approved revision ${state.approvedRevision} is public.`
         : 'No approved live canvas.';
   }
-  liveCanvasDraw(document, state.pending ? `Pending r${state.pendingRevision} — not published` : state.approved ? `Approved r${state.approvedRevision}` : '');
+  liveCanvasDraw(liveDocument, state.pending ? `Pending r${state.pendingRevision} — not published` : state.approved ? `Approved r${state.approvedRevision}` : '');
   liveCanvasFindings(state.lastFindings ?? []);
 }
 
@@ -1835,6 +2015,7 @@ async function liveCanvasCommand(path, body) {
   }
 }
 
+initializePanel('live-canvas', () => {
 lcApproveBtn?.addEventListener('click', () => {
   if (!liveCanvasState?.pendingRevision) return;
   void liveCanvasCommand('/api/live-canvas/approve', { revision: liveCanvasState.pendingRevision });
@@ -1869,6 +2050,7 @@ lcExportBtn?.addEventListener('click', () => {
 
 void loadLiveCanvas();
 setInterval(() => void loadLiveCanvas(), 2500);
+});
 
 
 // --- rehearsal studio ------------------------------------------------------
@@ -2261,13 +2443,13 @@ async function reassembleRehearsal() {
     return;
   }
   rehearsalFindings([]);
+  rehearsalDraft = null;
+  rehearsalScenes = [];
+  renderRehearsal();
   if (rehPreviewSummaryEl) {
     rehPreviewSummaryEl.textContent = `Installed ${data.installed.id} revision ${data.installed.revision}${data.backup ? `; backup at ${data.backup}` : ''}. Not activated.`;
   }
   rehearsalSay(`Reassembled ${data.installed.id} revision ${data.installed.revision}. The live show was not touched.`);
-  rehearsalDraft = null;
-  rehearsalScenes = [];
-  renderRehearsal();
 }
 
 async function resetRehearsal() {
@@ -2276,12 +2458,13 @@ async function resetRehearsal() {
   if (!data?.ok) return;
   rehearsalDraft = null;
   rehearsalScenes = [];
-  if (rehPreviewSummaryEl) rehPreviewSummaryEl.textContent = 'Draft discarded.';
-  if (rehNarrationEl) rehNarrationEl.textContent = '';
   rehearsalFindings([]);
   renderRehearsal();
+  if (rehPreviewSummaryEl) rehPreviewSummaryEl.textContent = 'Draft discarded.';
+  if (rehNarrationEl) rehNarrationEl.textContent = '';
 }
 
+initializePanel('rehearsal', () => {
 rehStartBtn?.addEventListener('click', startRehearsal);
 rehAddNoteBtn?.addEventListener('click', addRehearsalNote);
 rehAddCorrectionBtn?.addEventListener('click', addRehearsalCorrection);
@@ -2292,3 +2475,4 @@ rehReassembleBtn?.addEventListener('click', reassembleRehearsal);
 rehResetBtn?.addEventListener('click', resetRehearsal);
 
 void loadRehearsalProductions();
+});

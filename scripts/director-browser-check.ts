@@ -1,0 +1,794 @@
+// Real Chromium interaction audit for the Director console (Mission 010).
+//
+// Covers:
+//   Phase A / #40: DOM reference audit, missing optional nodes, required
+//                  fail-visible, independent panel init, STOP under panel
+//                  failure, SSE connect/reconnect, continuity hydration,
+//                  retention, resume preparation/execution, STOP/recovery,
+//                  and deliberate failed API responses.
+//   Phase C:       Rehearsal Studio + Reassemble (#39), Cartridge import/export
+//                  (#37), Continuity + retention (#34), Provider settings
+//                  with mocked responses only (#41), and live canvas
+//                  pending/approved separation.
+//
+// Run with the existing Playwright installation:
+//   PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/director-browser-check.ts
+
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import {
+  FIXTURE_BRIEFING,
+  FIXTURE_DIRECTOR_NOTE,
+  FIXTURE_NOTE,
+  FIXTURE_SCENE_NOTE,
+  api,
+  launchChromium,
+  pageText,
+  postJson,
+  screenshot,
+  startDirectorFixture,
+  waitForText,
+  writeEvidence,
+} from './browser-check-helpers.ts';
+
+const results: Array<{ name: string; status: 'passed' | 'failed'; screenshot?: string; detail: string }> = [];
+const { browser } = await launchChromium();
+
+async function runScenario(name: string, fn: (ctx: { app: Awaited<ReturnType<typeof startDirectorFixture>>; page: any; context: any; events: any }) => Promise<{ screenshot?: string; detail?: string }>) {
+  const app = await startDirectorFixture({ withProduction: true });
+  const context = await browser.newContext({ viewport: { width: 1440, height: 1100 }, acceptDownloads: true });
+  const page = await context.newPage();
+  const events: { pageErrors: string[]; consoleErrors: string[]; console: string[]; failedRequests: string[] } = {
+    pageErrors: [],
+    consoleErrors: [],
+    console: [],
+    failedRequests: [],
+  };
+  page.on('pageerror', (error: Error) => events.pageErrors.push(error.message));
+  page.on('console', (msg: any) => {
+    events.console.push(`${msg.type()}: ${msg.text()}`);
+    if (msg.type() === 'error') events.consoleErrors.push(msg.text());
+  });
+  page.on('requestfailed', (request: any) => {
+    events.failedRequests.push(`${request.method()} ${new URL(request.url()).pathname} ${request.failure()?.errorText ?? ''}`);
+  });
+  try {
+    const outcome = await fn({ app, page, context, events });
+    results.push({ name, status: 'passed', ...(outcome.screenshot ? { screenshot: outcome.screenshot } : {}), detail: outcome.detail ?? 'ok' });
+    console.log(`PASS ${name} — ${outcome.detail ?? 'ok'}`);
+  } catch (error) {
+    results.push({ name, status: 'failed', detail: (error as Error).stack ?? String(error) });
+    console.error(`FAIL ${name}:\n${(error as Error).stack ?? error}`);
+  } finally {
+    await context.close();
+    await app.close();
+  }
+}
+
+async function openDirector(page: any, app: { base: string }) {
+  await page.goto(`${app.base}/director`, { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('#status', { timeout: 5000 });
+}
+
+async function rawHtmlReplacement(page: any, transform: (html: string) => string) {
+  await page.route('**/director', async (route: any) => {
+    const response = await route.fetch();
+    const html = await response.text();
+    await route.fulfill({ response, body: transform(html) });
+  });
+}
+
+// --- Phase A: core boot, SSE, STOP and recovery ---------------------------
+
+await runScenario('phase-a-core-boot-sse-stop-recovery', async ({ app, page, events }) => {
+  await openDirector(page, app);
+  await waitForText(page, '#link', /linked/);
+  await waitForText(page, '#preview', /Opening/);
+  assert.equal(await page.textContent('#counter'), '1 / 2');
+  assert.equal(await page.getAttribute('#mode-slides', 'aria-pressed'), 'true');
+  assert.equal(await page.isDisabled('#clear'), true);
+  assert.equal(await page.isDisabled('#stop'), false);
+
+  // SSE disconnect and reconnect: close every server stream, then let the
+  // browser's EventSource reconnect and resync the state.
+  app.bus.closeAll();
+  await waitForText(page, '#link', /reconnecting/, 4000);
+  await waitForText(page, '#link', /linked/, 6000);
+  await waitForText(page, '#status', /reconnected/i, 4000);
+  await waitForText(page, '#preview', /Opening/);
+
+  // STOP and recovery through the shipped controls.
+  await page.click('#stop');
+  await page.waitForFunction(() => document.body.dataset.stopped === 'true');
+  assert.equal(await page.isDisabled('#stop'), true);
+  assert.equal(await page.isDisabled('#clear'), false);
+  assert.equal(await page.isVisible('#stopped-banner'), true);
+  assert.equal(app.stage.state().stopped, true);
+  assert.equal(app.stage.state().mode, 'blackout');
+  assert.equal(app.stage.state().muted, true);
+
+  await page.click('#clear');
+  await page.waitForFunction(() => document.body.dataset.stopped === 'false');
+  assert.equal(await page.isDisabled('#stop'), false);
+  assert.equal(await page.isDisabled('#clear'), true);
+  assert.equal(app.stage.state().stopped, false);
+
+  // Mute state is rendered and control wiring remains live.
+  await page.click('#mute');
+  await page.waitForFunction(() => document.querySelector('#mute')?.getAttribute('aria-pressed') === 'true');
+  assert.equal(app.stage.state().muted, true);
+  await page.click('#mute');
+  await page.waitForFunction(() => document.querySelector('#mute')?.getAttribute('aria-pressed') === 'false');
+
+  // Mode controls.
+  await page.click('#mode-discuss');
+  await page.waitForFunction(() => document.querySelector('#mode-discuss')?.getAttribute('aria-pressed') === 'true');
+  assert.equal(app.stage.state().mode, 'discuss');
+  await page.click('#mode-slides');
+  await page.waitForFunction(() => document.querySelector('#mode-slides')?.getAttribute('aria-pressed') === 'true');
+
+  assert.deepEqual(events.pageErrors, [], `unexpected page errors: ${events.pageErrors.join('; ')}`);
+  const shot = await screenshot(page, 'director-phase-a-core.png');
+  return { screenshot: shot, detail: 'SSE linked -> reconnecting -> linked; STOP latched and cleared; controls wired' };
+});
+
+// --- Phase A: missing optional nodes, missing required, panel failure ------
+
+await runScenario('phase-a-missing-optional-nodes', async ({ app, page, events }) => {
+  await rawHtmlReplacement(page, (html) =>
+    html
+      .replace(/<div id="provider-status"[^>]*>[\s\S]*?<\/div>/, '<!-- optional provider-status removed -->')
+      .replace(/<button id="pair"[^>]*>[\s\S]*?<\/button>/, '<!-- optional pair button removed -->')
+      .replace(/<div id="rehearsal-status"[^>]*>[\s\S]*?<\/div>/, '<!-- optional rehearsal-status removed -->')
+      .replace(/<div id="live-canvas-preview"[^>]*><\/div>/, '<!-- optional live-canvas-preview removed -->')
+      .replace(/<div id="audio-status"[^>]*>[\s\S]*?<\/div>/, '<!-- optional audio-status removed -->'),
+  );
+  await openDirector(page, app);
+  await waitForText(page, '#link', /linked/);
+  await waitForText(page, '#preview', /Opening/);
+  await waitForText(page, '#continuity-status', /Retention off/);
+  assert.equal(await page.isDisabled('#stop'), false);
+  await page.click('#stop');
+  await page.waitForFunction(() => document.body.dataset.stopped === 'true');
+  assert.equal(app.stage.state().stopped, true);
+  assert.deepEqual(events.pageErrors, [], `missing optional nodes caused page errors: ${events.pageErrors.join('; ')}`);
+  const shot = await screenshot(page, 'director-missing-optional.png');
+  return { screenshot: shot, detail: 'optional panel DOM removed; boot, continuity hydration and STOP still work' };
+});
+
+await runScenario('phase-a-required-control-fails-visibly', async ({ app, page, events }) => {
+  await rawHtmlReplacement(page, (html) =>
+    html.replace(/<button id="next"[^>]*>[\s\S]*?<\/button>/, '<!-- required next control removed -->'),
+  );
+  await openDirector(page, app);
+  await waitForText(page, '#link', /linked/);
+  await waitForText(page, '#director-alert', /#next/);
+  assert.equal(await page.isVisible('#director-alert'), true);
+  assert.equal(await page.isDisabled('#stop'), false);
+  await page.click('#stop');
+  await page.waitForFunction(() => document.body.dataset.stopped === 'true');
+  assert.equal(app.stage.state().stopped, true);
+  assert.deepEqual(events.pageErrors, [], `required missing node threw: ${events.pageErrors.join('; ')}`);
+  const shot = await screenshot(page, 'director-required-missing.png');
+  return { screenshot: shot, detail: 'missing required #next reported visibly; STOP remained operational' };
+});
+
+await runScenario('phase-a-panel-init-failure-stop-survives', async ({ app, page, events }) => {
+  await page.addInitScript(() => {
+    const original = Element.prototype.addEventListener;
+    Element.prototype.addEventListener = function patchedAddEventListener(this: Element, type: string, listener: any, options: any) {
+      if (this && (this.id === 'provider-key' || this.id === 'pair')) {
+        throw new Error(`simulated panel bind failure for #${this.id}`);
+      }
+      return original.call(this, type, listener, options);
+    } as typeof Element.prototype.addEventListener;
+  });
+  await openDirector(page, app);
+  await waitForText(page, '#link', /linked/);
+  await waitForText(page, '#director-alert', /panel|failed/i, 4000);
+  await waitForText(page, '#continuity-status', /Retention off/);
+  await page.click('#stop');
+  await page.waitForFunction(() => document.body.dataset.stopped === 'true');
+  assert.equal(app.stage.state().stopped, true);
+  assert.deepEqual(events.pageErrors, [], `panel failure escaped: ${events.pageErrors.join('; ')}`);
+  const shot = await screenshot(page, 'director-panel-failure-stop.png');
+  return { screenshot: shot, detail: 'simulated provider/pairing bind failure caught; continuity hydrated; STOP latched' };
+});
+
+// --- Phase A: deliberate failed API responses ------------------------------
+
+await runScenario('phase-a-failed-api-responses', async ({ app, page, events }) => {
+  await page.route('**/api/provider/status', (route: any) =>
+    route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'simulated provider outage' }) }),
+  );
+  await page.route('**/api/continuity/status', (route: any) =>
+    route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'simulated continuity outage' }) }),
+  );
+  await page.route('**/api/update/status', (route: any) =>
+    route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'simulated update outage' }) }),
+  );
+  await page.route('**/api/stage/state', (route: any) =>
+    route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'simulated state outage' }) }),
+  );
+  await openDirector(page, app);
+  await waitForText(page, '#provider-status', /unavailable \(HTTP 503\)/i);
+  await waitForText(page, '#continuity-status', /unavailable \(HTTP 500\)/i);
+  await waitForText(page, '#update-status', /unavailable/i);
+  await waitForText(page, '#status', /Could not read the initial stage state/i);
+  // SSE still delivered state, and STOP still works even with every failed GET.
+  await waitForText(page, '#preview', /Opening/);
+  await page.click('#stop');
+  await page.waitForFunction(() => document.body.dataset.stopped === 'true');
+  assert.equal(app.stage.state().stopped, true);
+  assert.deepEqual(events.pageErrors, [], `failed API responses produced page errors: ${events.pageErrors.join('; ')}`);
+  // Error recovery after the failure is lifted.
+  await page.unroute('**/api/provider/status');
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await waitForText(page, '#provider-status', /Configured/i);
+  const shot = await screenshot(page, 'director-failed-api.png');
+  return { screenshot: shot, detail: '500/503 responses rendered visibly; SSE state and STOP stayed operational; reload recovered' };
+});
+
+// --- Phase A + C: continuity status, retention, resume, notes, clear ------
+
+await runScenario('phase-a-c-continuity-retention-resume', async ({ app, page, events }) => {
+  await openDirector(page, app);
+  await waitForText(page, '#link', /linked/);
+  await waitForText(page, '#continuity-status', /Retention off/);
+  assert.equal(await page.getAttribute('#continuity-retention', 'aria-pressed'), 'false');
+  assert.equal(await page.isDisabled('#continuity-resume'), true);
+  assert.equal(await page.isDisabled('#continuity-clear'), true);
+
+  let failRetentionOnce = true;
+  await page.route('**/api/continuity/retention', async (route: any) => {
+    if (failRetentionOnce) {
+      failRetentionOnce = false;
+      await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'simulated retention failure' }) });
+      return;
+    }
+    await route.continue();
+  });
+  await page.click('#continuity-retention');
+  await waitForText(page, '#continuity-status', /simulated retention failure/);
+  assert.equal(await page.getAttribute('#continuity-retention', 'aria-pressed'), 'false');
+  await page.click('#continuity-retention');
+  await waitForText(page, '#continuity-status', /Retention on/);
+  assert.equal(await page.getAttribute('#continuity-retention', 'aria-pressed'), 'true');
+  assert.equal(await page.textContent('#continuity-retention'), 'Retention on');
+
+  // Checkpoint via the real API, then hydrate through a fresh page load.
+  const checkpoint = await postJson(app.base, '/api/continuity/checkpoint', {
+    turns: [{ role: 'user', text: 'Retained fact for browser resume', completed: true }],
+    openQuestions: [{ text: 'Who follows up?' }],
+  });
+  assert.equal(checkpoint.status, 200, JSON.stringify(checkpoint.body));
+  assert.equal(checkpoint.body.stored, true);
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await waitForText(page, '#continuity-status', /Retention on .* resume ready/);
+  assert.equal(await page.isDisabled('#continuity-resume'), false);
+  assert.equal(await page.isDisabled('#continuity-clear'), false);
+
+  // Resume preparation (button) and execution (next session receives briefing).
+  await page.click('#continuity-resume');
+  await waitForText(page, '#continuity-status', /Resume armed/);
+  const session = await postJson(app.base, '/api/sessions', { sdp: `v=0\r\n${'x'.repeat(40)}` });
+  assert.equal(session.status, 201, JSON.stringify(session.body));
+  assert.match(session.body.context.rehydration.briefing, /Retained fact for browser resume/);
+  assert.equal(session.body.context.rehydration.providerConversationIdentity, 'does_not_persist');
+
+  // Notes require consent; saved notes stay director-side and do not reach audience.
+  await page.fill('#continuity-notes', FIXTURE_NOTE);
+  await page.click('#continuity-save-notes');
+  await waitForText(page, '#continuity-status', /consent/i);
+  let storedNotes = await api(app.base, '/api/continuity/notes');
+  assert.doesNotMatch(storedNotes.text, new RegExp(FIXTURE_NOTE));
+  await page.check('#continuity-consent');
+  await page.click('#continuity-save-notes');
+  await waitForText(page, '#continuity-status', /Meeting notes saved/);
+  storedNotes = await api(app.base, '/api/continuity/notes');
+  assert.match(storedNotes.body.meetingNotes, new RegExp(FIXTURE_NOTE));
+
+  const audienceState = await api(app.base, '/api/stage/state');
+  assert.doesNotMatch(audienceState.text, /PRIVATE-REHEARSAL-NOTE|PRIVATE-BRIEFING|PRIVATE-DIRECTOR-NOTE|PRIVATE-SCENE-NOTE/);
+  const audiencePage = await page.context().newPage();
+  await audiencePage.goto(`${app.base}/stage`, { waitUntil: 'domcontentloaded' });
+  const audienceText = await pageText(audiencePage);
+  assert.doesNotMatch(audienceText, /PRIVATE-REHEARSAL-NOTE|PRIVATE-BRIEFING|PRIVATE-DIRECTOR-NOTE|PRIVATE-SCENE-NOTE/);
+  await audiencePage.close();
+
+  // Clear requires confirmation; dismiss keeps it, accept deletes it.
+  let dialogMessage = '';
+  page.once('dialog', async (dialog: any) => {
+    dialogMessage = dialog.message();
+    await dialog.dismiss();
+  });
+  await page.click('#continuity-clear');
+  await page.waitForTimeout(100);
+  let statusNow = await api(app.base, '/api/continuity/status');
+  assert.equal(statusNow.body.checkpoint.exists, true, 'dismissed confirmation must not delete checkpoint');
+  assert.match(dialogMessage, /Delete this production checkpoint/i);
+  page.once('dialog', async (dialog: any) => {
+    await dialog.accept();
+  });
+  await page.click('#continuity-clear');
+  await waitForText(page, '#continuity-status', /no checkpoint/);
+  assert.equal(await page.inputValue('#continuity-notes'), '');
+  statusNow = await api(app.base, '/api/continuity/status');
+  assert.equal(statusNow.body.checkpoint.exists, false);
+  assert.deepEqual(events.pageErrors, [], `continuity flow page errors: ${events.pageErrors.join('; ')}`);
+
+  const shot = await screenshot(page, 'director-continuity.png');
+  return { screenshot: shot, detail: 'status hydrated; retention failed once then succeeded; resume armed and consumed once; notes consent; clear confirmation' };
+});
+
+// --- Phase C: Rehearsal Studio and Reassemble ------------------------------
+
+await runScenario('phase-c-rehearsal-studio-reassemble', async ({ app, page, events }) => {
+  await openDirector(page, app);
+  await waitForText(page, '#link', /linked/);
+  await page.waitForFunction(() => {
+    const select = document.querySelector('#rehearsal-select');
+    return Boolean(select && [...(select as HTMLSelectElement).options].some((o) => o.value === 'alpha'));
+  });
+  await page.selectOption('#rehearsal-select', 'alpha');
+  await page.click('#rehearsal-start');
+  await waitForText(page, '#rehearsal-status', /Draft r0/);
+  assert.match(await page.textContent('#rehearsal-notes'), /No notes yet/);
+  assert.match(await page.textContent('#rehearsal-corrections'), /No corrections yet/);
+
+  // Error recovery on empty note.
+  await page.click('#rehearsal-add-note');
+  await waitForText(page, '#rehearsal-status', /Write a note first/);
+
+  // Add, accept and reject notes.
+  await page.fill('#rehearsal-note-text', FIXTURE_NOTE);
+  await page.click('#rehearsal-add-note');
+  await waitForText(page, '#rehearsal-notes', new RegExp(`${FIXTURE_NOTE} \\[proposed\\]`));
+  await page.locator('#rehearsal-notes > div', { hasText: FIXTURE_NOTE }).getByRole('button', { name: 'Accept' }).click();
+  await waitForText(page, '#rehearsal-notes', new RegExp(`${FIXTURE_NOTE} \\[accepted\\]`));
+  await page.fill('#rehearsal-note-text', 'Rejected rehearsal note');
+  await page.click('#rehearsal-add-note');
+  await waitForText(page, '#rehearsal-notes', /Rejected rehearsal note \[proposed\]/);
+  await page.locator('#rehearsal-notes > div', { hasText: 'Rejected rehearsal note' }).getByRole('button', { name: 'Reject' }).click();
+  await waitForText(page, '#rehearsal-notes', /Rejected rehearsal note \[rejected\]/);
+
+  // Add corrections: one accepted title fix, one rejected body change.
+  await page.selectOption('#rehearsal-correction-kind', 'scene-title');
+  await page.selectOption('#rehearsal-correction-scene', 'opening');
+  await page.fill('#rehearsal-correction-value', 'A better opening');
+  await page.click('#rehearsal-add-correction');
+  await waitForText(page, '#rehearsal-corrections', /scene-title · opening \[proposed\]/);
+  await page.locator('#rehearsal-corrections > div', { hasText: 'scene-title' }).getByRole('button', { name: 'Accept' }).click();
+  await waitForText(page, '#rehearsal-corrections', /scene-title · opening \[accepted\]/);
+
+  await page.selectOption('#rehearsal-correction-kind', 'scene-body');
+  await page.selectOption('#rehearsal-correction-scene', 'problem');
+  await page.fill('#rehearsal-correction-value', 'Do not apply this body change');
+  await page.click('#rehearsal-add-correction');
+  await waitForText(page, '#rehearsal-corrections', /scene-body · problem \[proposed\]/);
+  await page.locator('#rehearsal-corrections > div', { hasText: 'scene-body' }).getByRole('button', { name: 'Reject' }).click();
+  await waitForText(page, '#rehearsal-corrections', /scene-body · problem \[rejected\]/);
+
+  // Local narration audio replacement -> correction -> accepted.
+  await page.selectOption('#rehearsal-correction-scene', 'opening');
+  await page.setInputFiles('#rehearsal-audio-file', {
+    name: 'fresh.wav',
+    mimeType: 'audio/wav',
+    buffer: Buffer.from('RIFF-FRESH-AUDIO'),
+  });
+  await page.click('#rehearsal-upload-audio');
+  await waitForText(page, '#rehearsal-corrections', /narration-audio · opening \[proposed\]/);
+  await page.locator('#rehearsal-corrections > div', { hasText: 'narration-audio' }).getByRole('button', { name: 'Accept' }).click();
+  await waitForText(page, '#rehearsal-corrections', /narration-audio · opening \[accepted\]/);
+
+  // Preview accepted-only diff; reassemble builds a new revision without activation.
+  await page.fill('#rehearsal-new-id', 'alpha-rehearsed');
+  await page.click('#rehearsal-preview');
+  await waitForText(page, '#rehearsal-preview-summary', /Ready: 2 accepted change\(s\) → alpha-rehearsed revision 2/);
+  await waitForText(page, '#rehearsal-narration', /opening · current/);
+  const before = app.stage.state();
+  await page.click('#rehearsal-reassemble');
+  await waitForText(page, '#rehearsal-status', /Reassembled alpha-rehearsed revision 2/);
+  await waitForText(page, '#rehearsal-preview-summary', /Installed alpha-rehearsed revision 2/);
+  assert.deepEqual(app.stage.state(), before, 'reassemble must not touch the live stage');
+  assert.equal(app.runtime.active(), null, 'reassemble must not activate');
+  const installed = JSON.parse(await readFile(join(app.productionsDir, 'alpha-rehearsed', 'production.json'), 'utf8'));
+  assert.equal(installed.revision, 2);
+  assert.equal(installed.scenes[0].title, 'A better opening');
+  assert.equal(installed.scenes[1].body, 'Problem body', 'rejected body correction must not apply');
+  assert.equal(installed.scenes[0].narration.audioState, 'current');
+  assert.equal(installed.scenes[0].notes, FIXTURE_SCENE_NOTE, 'private scene notes remain in the production');
+  // The director-only draft API still holds the private rehearsal note; the
+  // audience state and page do not contain any private material.
+  const draft = await api(app.base, '/api/rehearsal/draft?productionId=alpha&productionRevision=1');
+  assert.equal(draft.status, 200, JSON.stringify(draft.body));
+  assert.match(draft.text, new RegExp(FIXTURE_NOTE));
+  const audienceState = await api(app.base, '/api/stage/state');
+  assert.doesNotMatch(audienceState.text, /PRIVATE-REHEARSAL-NOTE|PRIVATE-BRIEFING|PRIVATE-DIRECTOR-NOTE|PRIVATE-SCENE-NOTE/);
+  const audiencePage = await page.context().newPage();
+  await audiencePage.goto(`${app.base}/stage`, { waitUntil: 'domcontentloaded' });
+  assert.doesNotMatch(await pageText(audiencePage), /PRIVATE-REHEARSAL-NOTE|PRIVATE-BRIEFING|PRIVATE-DIRECTOR-NOTE|PRIVATE-SCENE-NOTE/);
+  await audiencePage.close();
+  assert.deepEqual(events.pageErrors, [], `rehearsal flow page errors: ${events.pageErrors.join('; ')}`);
+  const shot = await screenshot(page, 'director-rehearsal.png');
+  return { screenshot: shot, detail: 'notes/corrections/audio accept-reject; preview 2 accepted changes; commit installed r2 without activation; private notes not in audience' };
+});
+
+// --- Phase C: Cartridge import/export --------------------------------------
+
+await runScenario('phase-c-cartridge-import-export', async ({ app, page, events }) => {
+  await openDirector(page, app);
+  await waitForText(page, '#link', /linked/);
+  await page.waitForFunction(() => {
+    const select = document.querySelector('#cartridge-export-select');
+    return Boolean(select && [...(select as HTMLSelectElement).options].some((o) => o.value === 'alpha'));
+  });
+  assert.match(await page.textContent('#cartridge-status'), /No cartridge selected/);
+
+  // Preview with no file -> visible validation error.
+  await page.click('#cartridge-preview');
+  await waitForText(page, '#cartridge-status', /Choose a \.stagemind file first/);
+
+  // Export sanitized and private through the real UI.
+  let downloadPromise = page.waitForEvent('download');
+  await page.click('#cartridge-export');
+  let download = await downloadPromise;
+  const sanitizedPath = await download.path();
+  const sanitizedBytes = await readFile(sanitizedPath);
+  assert.equal(sanitizedBytes.subarray(0, 2).toString('hex'), '504b', 'cartridge download must be a ZIP');
+  await waitForText(page, '#cartridge-export-status', /Downloaded .*\(sanitized\)/);
+
+  await page.check('#cartridge-include-private');
+  downloadPromise = page.waitForEvent('download');
+  await page.click('#cartridge-export');
+  download = await downloadPromise;
+  const privatePath = await download.path();
+  const privateBytes = await readFile(privatePath);
+  assert.ok(privateBytes.length >= sanitizedBytes.length, 'private export includes authored material');
+  await waitForText(page, '#cartridge-export-status', /private content included/);
+
+  // Upload private cartridge -> preview -> cancel cleanup.
+  await page.setInputFiles('#cartridge-file', {
+    name: 'alpha-r1.stagemind',
+    mimeType: 'application/zip',
+    buffer: privateBytes,
+  });
+  await page.click('#cartridge-preview');
+  await waitForText(page, '#cartridge-status', /Preview ready/);
+  assert.match(await page.textContent('#cartridge-preview-summary'), /alpha show \(alpha\)/);
+  assert.equal(await page.isDisabled('#cartridge-install'), false);
+  assert.equal(await page.isDisabled('#cartridge-conflict'), false);
+  await page.click('#cartridge-cancel');
+  await waitForText(page, '#cartridge-status', /Preview cancelled/);
+  assert.equal(await page.isDisabled('#cartridge-install'), true);
+
+  // Preview again; exercise confirmation / missing new-id guards, then install new ID.
+  await page.setInputFiles('#cartridge-file', {
+    name: 'alpha-r1.stagemind',
+    mimeType: 'application/zip',
+    buffer: privateBytes,
+  });
+  await page.click('#cartridge-preview');
+  await waitForText(page, '#cartridge-status', /Preview ready/);
+  await page.selectOption('#cartridge-conflict', 'replace');
+  await page.click('#cartridge-install');
+  await waitForText(page, '#cartridge-status', /Confirm replacement before installing/);
+  await page.selectOption('#cartridge-conflict', 'new-id');
+  await page.click('#cartridge-install');
+  await waitForText(page, '#cartridge-status', /Enter a new production ID/);
+  await page.fill('#cartridge-new-id', 'alpha-copy');
+  const before = app.stage.state();
+  await page.click('#cartridge-install');
+  await waitForText(page, '#cartridge-status', /Installed alpha-copy revision 1/);
+  assert.match(await page.textContent('#cartridge-status'), /not active/i);
+  assert.deepEqual(app.stage.state(), before, 'cartridge install must not move the live show');
+  assert.equal(app.runtime.active(), null, 'cartridge install must not activate');
+  await page.waitForFunction(() => {
+    const select = document.querySelector('#cartridge-export-select');
+    return Boolean(select && [...(select as HTMLSelectElement).options].some((o) => o.value === 'alpha-copy'));
+  });
+
+  // Invalid upload recovers visibly without breaking the panel.
+  await page.setInputFiles('#cartridge-file', {
+    name: 'broken.stagemind',
+    mimeType: 'application/zip',
+    buffer: Buffer.from('not a valid zip'),
+  });
+  await page.click('#cartridge-preview');
+  await waitForText(page, '#cartridge-status', /refused|invalid/i);
+  assert.equal(await page.isDisabled('#cartridge-install'), true);
+
+  // Activate via the director production panel and verify audience/remote payloads
+  // contain no private material.
+  await page.waitForFunction(() => {
+    const select = document.querySelector('#production-select');
+    return Boolean(select && [...(select as HTMLSelectElement).options].some((o) => o.value === 'alpha'));
+  });
+  await page.selectOption('#production-select', 'alpha');
+  await page.click('#production-activate');
+  await waitForText(page, '#production-status', /Active: alpha show \(alpha\)/);
+  const audienceState = await api(app.base, '/api/stage/state');
+  const remoteLayout = await api(app.base, '/api/remote/layout');
+  assert.doesNotMatch(`${audienceState.text}\n${remoteLayout.text}`, /PRIVATE-REHEARSAL-NOTE|PRIVATE-BRIEFING|PRIVATE-DIRECTOR-NOTE|PRIVATE-SCENE-NOTE/);
+  const audiencePage = await page.context().newPage();
+  await audiencePage.goto(`${app.base}/stage`, { waitUntil: 'domcontentloaded' });
+  const audienceText = await pageText(audiencePage);
+  assert.doesNotMatch(audienceText, /PRIVATE-REHEARSAL-NOTE|PRIVATE-BRIEFING|PRIVATE-DIRECTOR-NOTE|PRIVATE-SCENE-NOTE/);
+  await audiencePage.close();
+  // No credential value is exposed in the director document.
+  assert.doesNotMatch(await pageText(page), /sk-fixture-not-real/);
+  assert.deepEqual(events.pageErrors, [], `cartridge flow page errors: ${events.pageErrors.join('; ')}`);
+  const shot = await screenshot(page, 'director-cartridge.png');
+  return { screenshot: shot, detail: 'sanitized/private download; preview/cancel; replace confirmation + new-id validation; install not active; private content absent from audience/remote; invalid upload recovered; production activation checked' };
+});
+
+// --- Phase C: Provider settings with mocked responses only -----------------
+
+await runScenario('phase-c-provider-settings-mocked', async ({ app, page, events }) => {
+  const secretTest = 'sk-browser-test-secret-1234';
+  const secretApplyFail = 'sk-browser-apply-fail-5678';
+  const secretApplyOk = 'sk-browser-apply-ok-9999';
+  const providerRequests: Array<{ path: string; method: string; body: any; headers: Record<string, string> }> = [];
+  const externalRequests: string[] = [];
+  let applyAttempts = 0;
+  let lastProbe: any = null;
+  const baseStatus = {
+    configured: true,
+    source: 'environment',
+    startupSource: 'environment',
+    model: 'gpt-live-1.1',
+    persistence: 'session-only',
+    restartRestores: 'environment',
+    precedence: 'OPENAI_API_KEY is the startup credential. Restart restores the environment key.',
+    liveReadiness: 'unverified',
+    lastCheckedAt: null,
+    lastProbe: null,
+    replacing: false,
+    activeSessions: 0,
+    rolloverArmed: false,
+    replacementAllowed: true,
+    replacementBlockedReason: null,
+  };
+  const authProbe = {
+    family: 'authenticated',
+    status: 200,
+    code: null,
+    requestId: 'req-mock',
+    retryAfterSeconds: null,
+    checkedAt: Date.now(),
+    latencyMs: 9,
+    model: 'gpt-live-1.1',
+    metadataAuthenticated: true,
+    credentialAccepted: true,
+    modelVisible: true,
+    liveReadiness: 'unverified',
+    message: 'Metadata authenticated. Live readiness is unverified.',
+  };
+  page.on('request', (request: any) => {
+    const url = new URL(request.url());
+    if (!['127.0.0.1', 'localhost'].includes(url.hostname)) externalRequests.push(request.url());
+  });
+  await page.route('**/api/provider/**', async (route: any) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    let body: any = null;
+    try {
+      body = request.postData() ? JSON.parse(request.postData()) : null;
+    } catch {
+      body = request.postData();
+    }
+    providerRequests.push({ path, method: request.method(), body, headers: request.headers() });
+    if (path === '/api/provider/status') {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ provider: { ...baseStatus, lastProbe, lastCheckedAt: lastProbe ? lastProbe.checkedAt : null } }),
+      });
+      return;
+    }
+    if (path === '/api/provider/test') {
+      if (!body?.key) {
+        lastProbe = authProbe;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ probe: authProbe, generation: 0, liveReadiness: 'unverified' }),
+      });
+      return;
+    }
+    if (path === '/api/provider/apply') {
+      applyAttempts += 1;
+      if (applyAttempts === 1) {
+        await route.fulfill({
+          status: 409,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: 'An active live session blocks replacement.' }),
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          applied: true,
+          probe: authProbe,
+          status: { ...baseStatus, source: 'runtime', lastProbe: authProbe, lastCheckedAt: authProbe.checkedAt },
+          liveReadiness: 'unverified',
+        }),
+      });
+      return;
+    }
+    await route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ error: 'not found' }) });
+  });
+
+  await openDirector(page, app);
+  await waitForText(page, '#provider-status', /Configured \(environment\)/);
+  await waitForText(page, '#provider-details', /Live readiness: unverified/);
+  assert.match(await page.textContent('#provider-details'), /Configured: yes \(not proof of validity\)/);
+  assert.equal(await page.inputValue('#provider-key'), '');
+  assert.equal(await page.getAttribute('#provider-key', 'type'), 'password');
+  assert.equal(await page.isDisabled('#provider-test-candidate'), true);
+  assert.equal(await page.isDisabled('#provider-apply'), true);
+  assert.deepEqual(
+    providerRequests.filter((entry) => entry.path !== '/api/provider/status'),
+    [],
+    'loading the panel must only read status, never test or apply',
+  );
+
+  // Reveal/hide is explicit and never prefilled.
+  await page.click('#provider-reveal');
+  assert.equal(await page.getAttribute('#provider-key', 'type'), 'text');
+  assert.equal(await page.getAttribute('#provider-reveal', 'aria-pressed'), 'true');
+  await page.click('#provider-reveal');
+  assert.equal(await page.getAttribute('#provider-key', 'type'), 'password');
+  assert.equal(await page.getAttribute('#provider-reveal', 'aria-pressed'), 'false');
+
+  // Current key test: no candidate secret in the body.
+  await page.click('#provider-test-current');
+  await waitForText(page, '#provider-diag', /Metadata authenticated/);
+  const currentTest = providerRequests.find((entry) => entry.path === '/api/provider/test');
+  assert.deepEqual(currentTest?.body, {});
+
+  // Candidate test: cleared on submission, never echoed or stored.
+  await page.fill('#provider-key', secretTest);
+  assert.equal(await page.isDisabled('#provider-test-candidate'), false);
+  assert.equal(await page.isDisabled('#provider-apply'), false);
+  await page.click('#provider-test-candidate');
+  await waitForText(page, '#provider-diag', /Metadata authenticated/);
+  assert.equal(await page.inputValue('#provider-key'), '', 'candidate is cleared after test');
+  const candidateTest = providerRequests.filter((entry) => entry.path === '/api/provider/test').at(-1);
+  assert.deepEqual(candidateTest?.body, { key: secretTest });
+  assert.equal(await page.isDisabled('#provider-test-candidate'), true);
+
+  // Apply failure keeps previous status and reports visibly.
+  await page.fill('#provider-key', secretApplyFail);
+  await page.click('#provider-apply');
+  await waitForText(page, '#provider-diag', /active live session blocks replacement/);
+  assert.equal(await page.inputValue('#provider-key'), '');
+  assert.match(await page.textContent('#provider-details'), /Effective source: environment/);
+  const failedApply = providerRequests.filter((entry) => entry.path === '/api/provider/apply').at(-1);
+  assert.deepEqual(failedApply?.body, { key: secretApplyFail, confirm: true });
+
+  // Retry succeeds and swaps to runtime.
+  await page.fill('#provider-key', secretApplyOk);
+  await page.click('#provider-apply');
+  await waitForText(page, '#provider-details', /Effective source: runtime/);
+  await waitForText(page, '#provider-diag', /Replacement applied/);
+  assert.equal(await page.inputValue('#provider-key'), '');
+  const okApply = providerRequests.filter((entry) => entry.path === '/api/provider/apply').at(-1);
+  assert.deepEqual(okApply?.body, { key: secretApplyOk, confirm: true });
+
+  // No credential exposure in DOM, storage, URL, resource names or console.
+  const docState = await page.evaluate(() => ({
+    text: `${document.body.innerText}\n${document.body.textContent ?? ''}`,
+    inputs: [...document.querySelectorAll('input')].map((input: any) => input.value),
+    local: JSON.stringify(localStorage),
+    session: JSON.stringify(sessionStorage),
+    url: location.href,
+    resources: performance.getEntriesByType('resource').map((entry: any) => entry.name).join('\n'),
+    title: document.title,
+  }));
+  const secrets = [secretTest, secretApplyFail, secretApplyOk];
+  for (const secret of secrets) {
+    assert.doesNotMatch(docState.text, new RegExp(secret), `secret leaked to DOM: ${secret}`);
+    assert.equal(docState.inputs.some((value: string) => value.includes(secret)), false, 'secret retained in an input');
+    assert.doesNotMatch(docState.local, new RegExp(secret));
+    assert.doesNotMatch(docState.session, new RegExp(secret));
+    assert.doesNotMatch(docState.url, new RegExp(secret));
+    assert.doesNotMatch(docState.resources, new RegExp(secret));
+    assert.doesNotMatch(docState.title, new RegExp(secret));
+    assert.equal(events.console.some((line) => line.includes(secret)), false, 'secret appeared in console');
+  }
+  for (const entry of providerRequests) {
+    assert.doesNotMatch(entry.headers.authorization ?? '', new RegExp('Bearer sk-'));
+  }
+  assert.deepEqual(externalRequests, [], `unexpected external requests: ${externalRequests.join(', ')}`);
+  assert.deepEqual(events.pageErrors, [], `provider flow page errors: ${events.pageErrors.join('; ')}`);
+  const shot = await screenshot(page, 'director-provider.png');
+  return { screenshot: shot, detail: 'mocked status/test/apply; no prefill; candidate cleared; 409 recovery then runtime swap; no secret in DOM/storage/URL/console; zero external requests' };
+});
+
+// --- Phase C / #38 adjacent: live canvas pending vs approved separation ----
+
+await runScenario('phase-c-live-canvas-pending-approved', async ({ app, page, events }) => {
+  const mode = await postJson(app.base, '/api/stage/command', { type: 'mode', mode: 'discuss' });
+  assert.equal(mode.status, 200, JSON.stringify(mode.body));
+  const authoring = await postJson(app.base, '/api/live-canvas/authoring', { enabled: true });
+  assert.equal(authoring.status, 200, JSON.stringify(authoring.body));
+  await openDirector(page, app);
+  await waitForText(page, '#link', /linked/);
+  await waitForText(page, '#live-canvas-status', /Approved r0 · pending none/);
+  assert.equal(await page.isDisabled('#live-approve'), true);
+  assert.equal(await page.isDisabled('#live-reject'), true);
+  assert.equal(await page.isDisabled('#live-undo'), true);
+
+  const audiencePage = await page.context().newPage();
+  await audiencePage.goto(`${app.base}/stage`, { waitUntil: 'domcontentloaded' });
+  const patch = await postJson(app.base, '/api/live-canvas/patch', {
+    baseRevision: 0,
+    requestId: 'browser-pending-1',
+    ops: [{ op: 'add', element: { id: 'pending-box-1', kind: 'rect', x: 20, y: 20, w: 120, h: 80, fill: 'accent' } }],
+  });
+  assert.equal(patch.status, 200, JSON.stringify(patch.body));
+  assert.equal(patch.body.pendingRevision, 1);
+  assert.equal(patch.body.direct, false);
+
+  await waitForText(page, '#live-canvas-status', /pending 1/, 6000);
+  await waitForText(page, '#live-canvas-summary', /Pending revision 1 \(director-only; not published\)/, 6000);
+  await waitForText(page, '#live-canvas-preview', /Pending r1 — not published/, 6000);
+  assert.equal(await page.isDisabled('#live-approve'), false);
+  assert.equal(await page.isDisabled('#live-reject'), false);
+  // Pending content is not public and not on the audience stage.
+  const hiddenPublic = await api(app.base, '/api/stage/visual/live-sketch');
+  assert.equal(hiddenPublic.status, 404, 'pending draft must not be publicly fetchable');
+  const statePending = await api(app.base, '/api/stage/state');
+  assert.equal(statePending.body.canvas, null);
+  assert.doesNotMatch(await pageText(audiencePage), /pending-box-1|Pending revision/i);
+
+  // Approve exact revision; public route now serves it and audience receives it.
+  await page.click('#live-approve');
+  await waitForText(page, '#live-canvas-status', /Approved r1/, 6000);
+  await waitForText(page, '#live-canvas-summary', /Approved revision 1 is public/, 6000);
+  assert.equal(await page.isDisabled('#live-approve'), true);
+  const publicVisual = await api(app.base, '/api/stage/visual/live-sketch');
+  assert.equal(publicVisual.status, 200);
+  assert.equal(publicVisual.body.document.id, 'live-sketch');
+  assert.match(publicVisual.text, /pending-box-1/);
+  const stateApproved = await api(app.base, '/api/stage/state');
+  assert.equal(stateApproved.body.canvas?.documentId, 'live-sketch');
+  await audiencePage.waitForSelector('#canvas svg', { timeout: 6000 });
+  assert.match(await audiencePage.evaluate(() => document.querySelector('#canvas')?.innerHTML ?? ''), /pending-box-1|rect|svg/);
+
+  // STOP blocks approval/undo visually and on the server, clear still works.
+  await page.click('#stop');
+  await page.waitForFunction(() => document.body.dataset.stopped === 'true');
+  await waitForText(page, '#live-canvas-status', /STOP/, 6000);
+  assert.equal(await page.isDisabled('#live-undo'), true);
+  const blockedPatch = await postJson(app.base, '/api/live-canvas/patch', {
+    baseRevision: 1,
+    requestId: 'browser-pending-2',
+    ops: [{ op: 'add', element: { id: 'stopped-box', kind: 'rect', x: 30, y: 30, w: 20, h: 20, fill: 'accent' } }],
+  });
+  assert.equal(blockedPatch.status, 409);
+  assert.equal(await page.isDisabled('#live-clear'), false);
+  await audiencePage.close();
+  assert.deepEqual(events.pageErrors, [], `live canvas flow page errors: ${events.pageErrors.join('; ')}`);
+  const shot = await screenshot(page, 'director-live-canvas.png');
+  return { screenshot: shot, detail: 'pending director-only (public 404, audience absent) -> approve exact revision -> public + audience svg; STOP blocks patch/undo and keeps clear' };
+});
+
+await browser.close();
+const passed = results.filter((entry) => entry.status === 'passed').length;
+const failed = results.filter((entry) => entry.status === 'failed').length;
+const evidencePath = await writeEvidence('director-browser-evidence.json', {
+  generatedAt: new Date().toISOString(),
+  total: results.length,
+  passed,
+  failed,
+  results,
+});
+console.log(`\nDirector browser scenarios: ${passed}/${results.length} passed, ${failed} failed`);
+console.log(`Evidence: ${evidencePath}`);
+if (failed > 0) process.exit(1);

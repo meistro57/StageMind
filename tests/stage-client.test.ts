@@ -168,6 +168,7 @@ function bootStage(options: { fetch?: (url: string) => Promise<{ ok: boolean; st
     document: doc,
     addEventListener: () => undefined,
     removeEventListener: () => undefined,
+    dispatchEvent: () => true,
     location: { href: 'http://audience.local/stage', search: '', host: 'audience.local' },
     localStorage: { getItem: () => null, setItem: () => undefined },
     matchMedia: () => ({ matches: false, addEventListener: () => undefined }),
@@ -1045,7 +1046,7 @@ interface DirectorElement {
   [key: string]: unknown;
 }
 
-function bootDirector() {
+function bootDirector(options: { omitIds?: string[]; failUrls?: Record<string, number> } = {}) {
   const html = readFileSync(resolve('client/director.html'), 'utf8');
   const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]!);
   const byId = new Map<string, DirectorElement>();
@@ -1071,8 +1072,21 @@ function bootDirector() {
       files: [],
       options: [],
       classList: { add: () => undefined, remove: () => undefined, toggle: () => undefined },
-      appendChild: (child: unknown) => child,
-      append: (child: unknown) => child,
+      appendChild: (child: unknown) => {
+        const id = (child as { id?: unknown } | null)?.id;
+        if (typeof id === 'string' && id) byId.set(id, child as DirectorElement);
+        return child;
+      },
+      prepend: (child: unknown) => {
+        const id = (child as { id?: unknown } | null)?.id;
+        if (typeof id === 'string' && id) byId.set(id, child as DirectorElement);
+        return child;
+      },
+      append: (child: unknown) => {
+        const id = (child as { id?: unknown } | null)?.id;
+        if (typeof id === 'string' && id) byId.set(id, child as DirectorElement);
+        return child;
+      },
       removeChild: () => undefined,
       remove: () => undefined,
       addEventListener: (type: string, fn: (event?: unknown) => void) => {
@@ -1099,8 +1113,11 @@ function bootDirector() {
     return el;
   };
 
-  for (const id of ids) makeElement(id);
-  byId.get('provider-key')!.type = 'password';
+  for (const id of ids) {
+    if (options.omitIds?.includes(id)) continue;
+    makeElement(id);
+  }
+  if (byId.get('provider-key')) byId.get('provider-key')!.type = 'password';
   const body = makeElement('body');
   const head = makeElement('head');
 
@@ -1205,6 +1222,10 @@ function bootDirector() {
   };
 
   const fetchStub = async (url: string, init?: { body?: string }) => {
+    const failedStatus = options.failUrls?.[url];
+    if (failedStatus) {
+      return { ok: false, status: failedStatus, json: async () => ({ error: `Simulated HTTP ${failedStatus}` }) };
+    }
     if (url === '/api/stage/state') {
       return { ok: true, status: 200, json: async () => state };
     }
@@ -1303,6 +1324,54 @@ test('each restored director control sends its stage command', async () => {
   }
 });
 
+test('every DOM id referenced by director.js exists in director.html', () => {
+  const html = readFileSync(resolve('client/director.html'), 'utf8');
+  const js = readFileSync(resolve('client/director.js'), 'utf8');
+  const htmlIds = new Set([...html.matchAll(/\sid="([^"]+)"/g)].map((match) => match[1]!));
+  const jsIds = new Set([...js.matchAll(/getElementById\(['"]([^'"]+)['"]\)/g)].map((match) => match[1]!));
+  const missing = [...jsIds].filter((id) => !htmlIds.has(id));
+  assert.deepEqual(missing, [], `director.js references missing DOM ids: ${missing.join(', ')}`);
+});
+
+test('director boots with optional panel nodes missing and keeps STOP operational', async () => {
+  const { byId, commands } = bootDirector({
+    omitIds: ['pair', 'provider-status', 'rehearsal-status', 'live-canvas-status', 'update-status', 'audio-status'],
+  });
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.equal(byId.get('preview')!.textContent, 'Opening', 'core hydration still renders');
+  byId.get('stop')!.click();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(commands.at(-1), { type: 'emergency-stop' });
+});
+
+test('a missing required control fails visibly while STOP stays operational', async () => {
+  const { byId, commands } = bootDirector({ omitIds: ['next'] });
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  const alert = byId.get('director-alert');
+  assert.ok(alert, 'a visible alert element must be created for missing required controls');
+  assert.match(String(alert!.textContent), /#next/);
+  byId.get('stop')!.click();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(commands.at(-1), { type: 'emergency-stop' });
+});
+
+test('failed panel API responses render visibly and do not break controls', async () => {
+  const { byId, commands } = bootDirector({
+    failUrls: {
+      '/api/stage/state': 500,
+      '/api/provider/status': 503,
+      '/api/continuity/status': 500,
+    },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.match(String(byId.get('status')!.textContent), /Could not read the initial stage state/i);
+  assert.match(String(byId.get('provider-status')!.textContent), /unavailable \(HTTP 503\)/i);
+  assert.match(String(byId.get('continuity-status')!.textContent), /unavailable \(HTTP 500\)/i);
+  byId.get('stop')!.click();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(commands.at(-1), { type: 'emergency-stop' });
+});
+
 test('the pre-show audio gesture arms playback without starting narration', async () => {
   const { sources, played, ctx, press } = bootStage();
   const source = sources[0]!;
@@ -1331,6 +1400,209 @@ test('the pre-show audio gesture arms playback without starting narration', asyn
     played.some((url) => url.includes('/api/stage/narration/0.audio')),
     'an explicit Play after arming must still start the clip',
   );
+});
+
+// --- silent audio preparation (Mission 010 / issue #27) --------------------
+//
+// The pre-show gesture arms permission only. It must never call play() for a
+// queued music request, and interruption/recovery (STOP, mute, private,
+// blackout, reconnect) must invalidate requests rather than allowing stale
+// playback to start later.
+
+const musicStateOf = (ctx: unknown) =>
+  (ctx as { __music: { state: { requested: boolean; playing: boolean; problem: string } } }).__music.state;
+
+async function settle(ms = 25) {
+  await new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function emitState(source: StubSource, revision: number, payload: Record<string, unknown>) {
+  source.emit('state', JSON.stringify({ type: 'state', revision, payload }));
+}
+
+function emitMusicFrame(source: StubSource, payload: Record<string, unknown> = {}) {
+  source.emit(
+    'music-available',
+    JSON.stringify({
+      type: 'music-available',
+      payload: { available: true, url: '/api/stage/music/bed.audio', volume: 0.3, ...payload },
+    }),
+  );
+}
+
+test('preparing audio never starts previously queued music and clears the stale request', async () => {
+  const { sources, played, ctx, press } = bootStage();
+  const source = sources[0]!;
+  emitState(source, 1, { mode: 'slides', slide: 0, total: 1, stopped: false, muted: false });
+  emitMusicFrame(source);
+
+  // A play command that arrived before preparation cannot start and is dropped.
+  source.emit('music-command', JSON.stringify({ type: 'music-command', payload: { action: 'play' } }));
+  await settle();
+  assert.equal(played.length, 0, 'play before preparation must not call play()');
+  const music = musicStateOf(ctx);
+  assert.equal(music.requested, false, 'a refused pre-preparation play must not remain queued');
+
+  // Even a queued request held in state is invalidated by the preparation gesture.
+  music.requested = true;
+  press();
+  await settle();
+  assert.equal(played.length, 0, 'preparing audio must never call play() for queued music');
+  assert.equal(music.requested, false, 'preparation must clear the queued music request');
+  assert.equal(music.playing, false);
+
+  // Duplicate gestures, initial-state rerenders, SSE reconnect frames and
+  // music availability frames cannot resurrect that stale request.
+  press();
+  source.emit('error');
+  source.emit('open');
+  emitState(source, 2, { mode: 'slides', slide: 0, total: 1, stopped: false, muted: false });
+  emitMusicFrame(source);
+  await settle();
+  assert.equal(played.length, 0, 'reconnect/hydration frames must not start stale music');
+});
+
+test('STOP and recovery never auto-start music; an explicit post-recovery play still works', async () => {
+  const { sources, played, ctx, press } = bootStage();
+  const source = sources[0]!;
+  emitState(source, 1, { mode: 'slides', slide: 0, total: 1, stopped: false, muted: false });
+  emitMusicFrame(source);
+  press();
+  source.emit('music-command', JSON.stringify({ type: 'music-command', payload: { action: 'play' } }));
+  await settle();
+  const music = musicStateOf(ctx);
+  assert.equal(music.playing, true);
+  assert.equal(played.length, 1);
+
+  emitState(source, 2, { mode: 'blackout', slide: 0, total: 1, stopped: true, muted: true });
+  await settle();
+  assert.equal(music.playing, false, 'STOP must silence the bed');
+  assert.equal(music.requested, false, 'STOP must invalidate the playback request');
+
+  emitState(source, 3, { mode: 'slides', slide: 0, total: 1, stopped: false, muted: false });
+  await settle();
+  assert.equal(played.length, 1, 'clearing STOP must not restart music');
+
+  source.emit('music-command', JSON.stringify({ type: 'music-command', payload: { action: 'play' } }));
+  await settle();
+  assert.equal(played.length, 2, 'an explicit play after recovery is legitimate');
+  assert.equal(music.playing, true);
+});
+
+test('mute/unmute and private/blackout modes cancel the bed and do not auto-resume', async () => {
+  const { sources, played, ctx, press } = bootStage();
+  const source = sources[0]!;
+  emitState(source, 1, { mode: 'slides', slide: 0, total: 1, stopped: false, muted: false });
+  emitMusicFrame(source);
+  press();
+  source.emit('music-command', JSON.stringify({ type: 'music-command', payload: { action: 'play' } }));
+  await settle();
+  const music = musicStateOf(ctx);
+  assert.equal(music.playing, true);
+  assert.equal(played.length, 1);
+
+  emitState(source, 2, { mode: 'slides', slide: 0, total: 1, stopped: false, muted: true });
+  await settle();
+  assert.equal(music.playing, false);
+  assert.equal(music.requested, false);
+  emitState(source, 3, { mode: 'slides', slide: 0, total: 1, stopped: false, muted: false });
+  await settle();
+  assert.equal(played.length, 1, 'unmute must not restart music');
+
+  source.emit('music-command', JSON.stringify({ type: 'music-command', payload: { action: 'play' } }));
+  await settle();
+  assert.equal(played.length, 2);
+  for (const [revision, mode, extra] of [
+    [4, 'blackout', { muted: true }],
+    [5, 'slides', { muted: false }],
+    [6, 'discuss', { muted: false }],
+    [7, 'eli', { muted: false }],
+    [8, 'slides', { muted: false }],
+  ] as Array<[number, string, Record<string, unknown>]>) {
+    emitState(source, revision, { mode, slide: 0, total: 1, stopped: false, ...extra });
+    await settle();
+  }
+  assert.equal(played.length, 2, 'blackout/private/mode transitions must not auto-start music');
+  assert.equal(music.playing, false);
+  assert.equal(music.requested, false);
+});
+
+test('a rejected browser playback promise is dropped and never retried after preparation or recovery', async () => {
+  const { sources, audios, ctx, press } = bootStage();
+  const source = sources[0]!;
+  emitState(source, 1, { mode: 'slides', slide: 0, total: 1, stopped: false, muted: false });
+  emitMusicFrame(source);
+  press();
+
+  const musicEl = audios[1] as { play: () => Promise<void>; paused: boolean };
+  let attempts = 0;
+  const originalPlay = musicEl.play.bind(musicEl);
+  musicEl.play = () => {
+    attempts += 1;
+    return Promise.reject(new Error('NotAllowedError'));
+  };
+  source.emit('music-command', JSON.stringify({ type: 'music-command', payload: { action: 'play' } }));
+  await settle();
+  const music = musicStateOf(ctx);
+  assert.equal(attempts, 1, 'one explicit attempt was made');
+  assert.equal(music.requested, false, 'a rejected request must be dropped');
+  assert.equal(music.playing, false);
+  assert.equal(music.problem, 'audio locked');
+
+  // Preparation/recovery/reconnect frames must not retry the rejected request.
+  source.emit('error');
+  source.emit('open');
+  emitState(source, 2, { mode: 'slides', slide: 0, total: 1, stopped: false, muted: false });
+  await settle();
+  assert.equal(attempts, 1, 'rejected playback must not be retried automatically');
+
+  // A later explicit play works once the browser accepts playback.
+  musicEl.play = () => {
+    attempts += 1;
+    musicEl.paused = false;
+    return Promise.resolve();
+  };
+  source.emit('music-command', JSON.stringify({ type: 'music-command', payload: { action: 'play' } }));
+  await settle();
+  assert.equal(attempts, 2);
+  assert.equal(music.playing, true);
+  assert.ok(typeof originalPlay === 'function');
+});
+
+test('a late playback resolve after STOP cannot mark the bed playing or leave it running', async () => {
+  const { sources, audios, ctx, press } = bootStage();
+  const source = sources[0]!;
+  emitState(source, 1, { mode: 'slides', slide: 0, total: 1, stopped: false, muted: false });
+  emitMusicFrame(source);
+  press();
+
+  const musicEl = audios[1] as { play: () => Promise<void>; pause?: () => void; paused: boolean };
+  let resolvePlay: (() => void) | undefined;
+  let pauseCalls = 0;
+  const originalPause = musicEl.pause?.bind(musicEl) ?? (() => {});
+  musicEl.play = () => {
+    musicEl.paused = false;
+    return new Promise<void>((resolve) => {
+      resolvePlay = resolve;
+    });
+  };
+  musicEl.pause = () => {
+    pauseCalls += 1;
+    musicEl.paused = true;
+    originalPause();
+  };
+  source.emit('music-command', JSON.stringify({ type: 'music-command', payload: { action: 'play' } }));
+  await settle(5);
+  assert.ok(resolvePlay, 'the pending play promise was created');
+
+  emitState(source, 2, { mode: 'blackout', slide: 0, total: 1, stopped: true, muted: true });
+  await settle(5);
+  resolvePlay!();
+  await settle();
+  const music = musicStateOf(ctx);
+  assert.equal(music.playing, false, 'a stale resolve must not mark stopped music playing');
+  assert.equal(music.requested, false);
+  assert.ok(pauseCalls >= 1 || musicEl.paused === true, 'stale resolve must silence the element');
 });
 
 test('the provider settings panel renders status and never retains a submitted key', async () => {
