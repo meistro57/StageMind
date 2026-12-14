@@ -20,6 +20,9 @@ directly:
 
 There is no second drawing engine and no separate validation path.
 
+For the interactive loopback-only browser workspace built on the same engine, see
+[canvas studio](CANVAS-STUDIO.md).
+
 ## Commands
 
 ```sh

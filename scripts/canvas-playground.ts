@@ -578,6 +578,22 @@ export function validateScenario(input: unknown): ScenarioValidation {
   return { ok: true, scenario };
 }
 
+export function validatePatchInput(input: unknown): { ok: true; step: PatchStep } | { ok: false; findings: ValidationFinding[] } {
+  if (!isPlainObject(input)) {
+    return { ok: false, findings: [{ code: 'scenario.invalid_patch', path: 'patch', message: 'patch input must be a JSON object' }] };
+  }
+  const findings: ValidationFinding[] = [];
+  const allowed = new Set(['baseRevision', 'requestId', 'ops', 'scope']);
+  for (const key of Object.keys(input)) {
+    if (!allowed.has(key)) findings.push({ code: 'scenario.unknown_key', path: `patch.${key}`, message: `unknown patch key "${key}"` });
+  }
+  const step = validateStep({ ...input, kind: 'patch' }, 0, findings);
+  if (findings.length > 0 || !step || step.kind !== 'patch') {
+    return { ok: false, findings: findings.length > 0 ? findings : [{ code: 'scenario.invalid_patch', path: 'patch', message: 'patch input could not be validated' }] };
+  }
+  return { ok: true, step };
+}
+
 function elementIds(document: VisualDocument | null): string[] {
   if (!document) return [];
   const component = document.components.find((entry) => entry.kind === 'sketch');
@@ -753,7 +769,7 @@ function evaluateExpectation(expect: StepExpectation | undefined, actual: Actual
   return reasons;
 }
 
-function actionLabel(step: ScenarioStep): string {
+export function actionLabel(step: ScenarioStep): string {
   if (step.label) return step.label;
   switch (step.kind) {
     case 'tool': return `tool ${step.tool}`;
@@ -1295,24 +1311,78 @@ export function builtInScenarios(): PlaygroundScenario[] {
   return cloneJson(BUILT_IN_SCENARIOS);
 }
 
-export function executeScenario(scenario: PlaygroundScenario): ScenarioExecution {
-  const deck = cloneJson(PLAYGROUND_DECK);
-  let stageState = initialStage(deck);
-  const aiEnabled = scenario.initial?.aiEnabled === true;
-  const clock = { value: 1_000_000_000 };
-  const publications: ScenarioResult['publications'] = [];
-  let canvasRef: LiveCanvasController | null = null;
+export interface ActionOutcome {
+  kind: ScenarioStep['kind'];
+  action: string;
+  actual: ActualResult;
+  before: StateSnapshot;
+  after: StateSnapshot;
+}
 
-  const liveSafety = (): LiveSafety => ({
-    stopped: stageState.stopped,
-    muted: stageState.muted,
-    mode: stageState.mode,
-  });
+export class CanvasPlaygroundSession {
+  readonly scenario: PlaygroundScenario;
+  private deck: Deck;
+  private stageState: StageState;
+  private aiEnabled: boolean;
+  private clock = { value: 1_000_000_000 };
+  private publications: ScenarioResult['publications'] = [];
+  private canvasRef: LiveCanvasController | null = null;
+  private liveCanvas: LiveCanvasController;
+  private actionLog: ScenarioStep[] = [];
 
-  const applyStageCommand = (raw: unknown): StageApplyResult => {
+  constructor(scenario: PlaygroundScenario) {
+    this.scenario = scenario;
+    this.deck = cloneJson(PLAYGROUND_DECK);
+    this.stageState = initialStage(this.deck);
+    this.aiEnabled = scenario.initial?.aiEnabled === true;
+    this.liveCanvas = createLiveCanvas({
+      initialScope: {
+        productionId: scenario.initial?.productionId ?? 'playground',
+        productionRevision: scenario.initial?.productionRevision ?? 1,
+        activationEpoch: scenario.initial?.activationEpoch ?? 1,
+        sessionGeneration: scenario.initial?.sessionGeneration ?? 1,
+      },
+      now: () => {
+        const value = this.clock.value;
+        this.clock.value += 1000;
+        return value;
+      },
+      onPublish: (document, revision, scope) => {
+        this.publications.push({ revision, scope, documentPresent: Boolean(document) });
+        if (document) {
+          if (this.stageState.canvas?.documentId !== LIVE_VISUAL_ID) {
+            this.applyStageCommand({ type: 'canvas', command: { type: 'set-document', documentId: LIVE_VISUAL_ID, steps: 1 } });
+          }
+        } else if (this.stageState.canvas?.documentId === LIVE_VISUAL_ID) {
+          this.applyStageCommand({ type: 'canvas', command: { type: 'clear-canvas' } });
+        }
+      },
+    });
+    this.canvasRef = this.liveCanvas;
+    this.liveCanvas.syncSafety(this.liveSafety());
+
+    const initial = scenario.initial ?? {};
+    if (initial.mode && initial.mode !== this.stageState.mode) {
+      this.applyStageCommand({ type: 'mode', mode: initial.mode });
+    }
+    this.liveCanvas.syncSafety(this.liveSafety());
+    this.liveCanvas.setAuthoring(initial.authoring === true);
+    if (initial.directMode === true) this.liveCanvas.setDirectMode(true);
+    if (initial.intent) this.liveCanvas.setIntent(initial.intent);
+  }
+
+  private liveSafety(): LiveSafety {
+    return {
+      stopped: this.stageState.stopped,
+      muted: this.stageState.muted,
+      mode: this.stageState.mode,
+    };
+  }
+
+  private applyStageCommand(raw: unknown): StageApplyResult {
     const command = parseCommand(raw);
     if (!command) return { ok: false, status: 400, body: { error: 'Not a stage command.' } };
-    const result = transition(stageState, deck, command as Command);
+    const result = transition(this.stageState, this.deck, command as Command);
     if (!result.changed) {
       return {
         ok: false,
@@ -1320,65 +1390,32 @@ export function executeScenario(scenario: PlaygroundScenario): ScenarioExecution
         body: { changed: false, refused: result.refused, state: audienceView(result.state) },
       };
     }
-    stageState = result.state;
-    canvasRef?.syncSafety(liveSafety());
-    return { ok: true, status: 200, body: { changed: true, state: audienceView(stageState) } };
-  };
-
-  const liveCanvas = createLiveCanvas({
-    initialScope: {
-      productionId: scenario.initial?.productionId ?? 'playground',
-      productionRevision: scenario.initial?.productionRevision ?? 1,
-      activationEpoch: scenario.initial?.activationEpoch ?? 1,
-      sessionGeneration: scenario.initial?.sessionGeneration ?? 1,
-    },
-    now: () => {
-      const value = clock.value;
-      clock.value += 1000;
-      return value;
-    },
-    onPublish: (document, revision, scope) => {
-      publications.push({ revision, scope, documentPresent: Boolean(document) });
-      if (document) {
-        if (stageState.canvas?.documentId !== LIVE_VISUAL_ID) {
-          applyStageCommand({ type: 'canvas', command: { type: 'set-document', documentId: LIVE_VISUAL_ID, steps: 1 } });
-        }
-      } else if (stageState.canvas?.documentId === LIVE_VISUAL_ID) {
-        applyStageCommand({ type: 'canvas', command: { type: 'clear-canvas' } });
-      }
-    },
-  });
-  canvasRef = liveCanvas;
-  liveCanvas.syncSafety(liveSafety());
-
-  const initial = scenario.initial ?? {};
-  if (initial.mode && initial.mode !== stageState.mode) {
-    applyStageCommand({ type: 'mode', mode: initial.mode });
+    this.stageState = result.state;
+    this.canvasRef?.syncSafety(this.liveSafety());
+    return { ok: true, status: 200, body: { changed: true, state: audienceView(this.stageState) } };
   }
-  liveCanvas.syncSafety(liveSafety());
-  liveCanvas.setAuthoring(initial.authoring === true);
-  if (initial.directMode === true) liveCanvas.setDirectMode(true);
-  if (initial.intent) liveCanvas.setIntent(initial.intent);
 
-  const showDeps = (): ShowToolDeps => ({
-    deck,
-    state: stageState,
-    enabled: aiEnabled,
-    visuals: [],
-    liveCanvas,
-    liveSafety: liveSafety(),
-    apply: (command: Command) => applyStageCommand(command),
-  });
+  private showDeps(): ShowToolDeps {
+    return {
+      deck: this.deck,
+      state: this.stageState,
+      enabled: this.aiEnabled,
+      visuals: [],
+      liveCanvas: this.liveCanvas,
+      liveSafety: this.liveSafety(),
+      apply: (command: Command) => this.applyStageCommand(command),
+    };
+  }
 
-  const executeStep = (step: ScenarioStep): unknown => {
+  private executeStep(step: ScenarioStep): unknown {
     if (step.kind === 'tool') {
-      return executeShowTool(step.tool, JSON.stringify(step.arguments ?? {}), showDeps());
+      return executeShowTool(step.tool, JSON.stringify(step.arguments ?? {}), this.showDeps());
     }
     if (step.kind === 'stage') {
-      return applyStageCommand(step.command);
+      return this.applyStageCommand(step.command);
     }
     if (step.kind === 'patch') {
-      const scope = { ...liveCanvas.scope(), ...(step.scope ?? {}) };
+      const scope = { ...this.liveCanvas.scope(), ...(step.scope ?? {}) };
       const patch: CanvasPatch = {
         productionId: scope.productionId,
         productionRevision: scope.productionRevision,
@@ -1388,87 +1425,129 @@ export function executeScenario(scenario: PlaygroundScenario): ScenarioExecution
         requestId: step.requestId,
         ops: step.ops as CanvasPatch['ops'],
       };
-      const result = liveCanvas.applyPatch(patch, liveSafety());
+      const result = this.liveCanvas.applyPatch(patch, this.liveSafety());
       return { ...result, result };
     }
     if (step.kind === 'director') {
-      const safety = liveSafety();
-      liveCanvas.syncSafety(safety);
+      const safety = this.liveSafety();
+      this.liveCanvas.syncSafety(safety);
       if (step.action === 'authoring') {
-        liveCanvas.setAuthoring(step.enabled === true);
-        return { ok: true, result: directorSummary(liveCanvas) };
+        this.liveCanvas.setAuthoring(step.enabled === true);
+        return { ok: true, result: directorSummary(this.liveCanvas) };
       }
       if (step.action === 'direct') {
-        liveCanvas.setDirectMode(step.enabled === true);
-        return { ok: true, result: directorSummary(liveCanvas) };
+        this.liveCanvas.setDirectMode(step.enabled === true);
+        return { ok: true, result: directorSummary(this.liveCanvas) };
       }
       if (step.action === 'intent') {
-        liveCanvas.setIntent(step.value ?? '');
-        return { ok: true, result: directorSummary(liveCanvas) };
+        this.liveCanvas.setIntent(step.value ?? '');
+        return { ok: true, result: directorSummary(this.liveCanvas) };
       }
       if (step.action === 'approve') {
-        const result = liveCanvas.approve(step.revision ?? -1, safety);
+        const result = this.liveCanvas.approve(step.revision ?? -1, safety);
         return { ...result, result };
       }
       if (step.action === 'reject') {
-        const result = liveCanvas.reject();
+        const result = this.liveCanvas.reject();
         return { ok: true, result };
       }
       if (step.action === 'clear') {
-        const result = liveCanvas.clear();
+        const result = this.liveCanvas.clear();
         return { ok: true, result };
       }
-      const result = liveCanvas.undo(safety);
+      const result = this.liveCanvas.undo(safety);
       return { ...result, result };
     }
-    liveCanvas.setSessionGeneration(step.generation);
+    this.liveCanvas.setSessionGeneration(step.generation);
     const briefing = buildRehydrationBriefing({
       mode: 'public',
       checkpoint: null,
       plan: null,
-      liveCanvas: liveCanvas.briefing(),
+      liveCanvas: this.liveCanvas.briefing(),
       budgetChars: 1600,
     });
-    const director = liveCanvas.directorState();
+    const director = this.liveCanvas.directorState();
     return {
       ok: true,
       result: {
-        generation: liveCanvas.scope().sessionGeneration,
+        generation: this.liveCanvas.scope().sessionGeneration,
         approvedRevision: director.approvedRevision,
         pendingRevision: director.pendingRevision,
         briefing: briefing.text,
         sections: briefing.sections,
       },
     };
-  };
+  }
 
+  snapshot(): StateSnapshot {
+    return snapshot(this.stageState, this.liveCanvas);
+  }
+
+  currentDocuments(): { approved: VisualDocument | null; pending: VisualDocument | null } {
+    const director = this.liveCanvas.directorState();
+    return {
+      approved: director.approved ? cloneJson(director.approved) : null,
+      pending: director.pending ? cloneJson(director.pending) : null,
+    };
+  }
+
+  directorSummary(): Record<string, unknown> {
+    return directorSummary(this.liveCanvas);
+  }
+
+  scope(): LiveScope {
+    return this.liveCanvas.scope();
+  }
+
+  publicationTrace(): ScenarioResult['publications'] {
+    return cloneJson(this.publications);
+  }
+
+  perform(step: ScenarioStep): ActionOutcome {
+    this.actionLog.push(cloneJson(step));
+    const before = this.snapshot();
+    const raw = this.executeStep(step);
+    const actual = normalizeActual(raw);
+    const after = this.snapshot();
+    return { kind: step.kind, action: actionLabel(step), actual, before, after };
+  }
+
+  executeScenarioStep(step: ScenarioStep, stepNumber: number): StepResult {
+    const outcome = this.perform(step);
+    const reasons = evaluateExpectation(step.expect, outcome.actual, outcome.after);
+    return {
+      step: stepNumber,
+      kind: outcome.kind,
+      action: outcome.action,
+      expected: step.expect ?? { ok: true },
+      actual: outcome.actual,
+      passed: reasons.length === 0,
+      failureReasons: reasons,
+      before: outcome.before,
+      after: outcome.after,
+    };
+  }
+
+  dryRunStep(step: ScenarioStep): ActionOutcome {
+    const clone = new CanvasPlaygroundSession(this.scenario);
+    for (const applied of this.actionLog) clone.perform(applied);
+    return clone.perform(step);
+  }
+}
+
+export function executeScenario(scenario: PlaygroundScenario): ScenarioExecution {
+  const session = new CanvasPlaygroundSession(scenario);
   const steps: StepResult[] = [];
   const allFindings: ScenarioResult['findings'] = [];
   for (const [index, step] of scenario.steps.entries()) {
-    const before = snapshot(stageState, liveCanvas);
-    const raw = executeStep(step);
-    const actual = normalizeActual(raw);
-    const after = snapshot(stageState, liveCanvas);
-    const reasons = evaluateExpectation(step.expect, actual, after);
-    steps.push({
-      step: index + 1,
-      kind: step.kind,
-      action: actionLabel(step),
-      expected: step.expect ?? { ok: true },
-      actual,
-      passed: reasons.length === 0,
-      failureReasons: reasons,
-      before,
-      after,
-    });
-    for (const finding of actual.findings) {
+    const stepResult = session.executeScenarioStep(step, index + 1);
+    steps.push(stepResult);
+    for (const finding of stepResult.actual.findings) {
       allFindings.push({ step: index + 1, code: finding.code, message: finding.message });
     }
   }
 
-  const director = liveCanvas.directorState();
-  const approvedDocument = director.approved ? cloneJson(director.approved) : null;
-  const pendingDocument = director.pending ? cloneJson(director.pending) : null;
+  const { approved: approvedDocument, pending: pendingDocument } = session.currentDocuments();
   const documents = [approvedDocument, pendingDocument].filter((entry): entry is VisualDocument => entry !== null);
   const illustrative = scenario.illustrative === true || documents.some((document) => document.components.some((component) => component.illustrative === true));
   const previews: ScenarioPreviews = {};
@@ -1498,9 +1577,9 @@ export function executeScenario(scenario: PlaygroundScenario): ScenarioExecution
     failedSteps: steps.length - passedSteps,
     steps,
     findings: allFindings,
-    final: snapshot(stageState, liveCanvas),
+    final: session.snapshot(),
     previews,
-    publications,
+    publications: session.publicationTrace(),
   };
   return { result, approvedDocument, pendingDocument };
 }

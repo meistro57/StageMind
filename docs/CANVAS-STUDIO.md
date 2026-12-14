@@ -1,0 +1,169 @@
+# Interactive canvas studio
+
+The canvas studio is a loopback-only development workspace around the existing
+live-canvas controller, Mission 003 scenario engine, show tools, stage reducers
+and `client/visual.js` renderer. It is not part of the production server and is
+never exposed to LAN clients.
+
+## Launch
+
+```sh
+npm run canvas:studio
+```
+
+Default URL:
+
+```text
+http://127.0.0.1:3010/studio
+```
+
+Optional port on loopback only:
+
+```sh
+npm run canvas:studio -- --port 3011
+node scripts/canvas-studio.ts --port 0
+```
+
+The CLI accepts `--port <number>` and `--help`. It rejects unknown arguments,
+including any attempt to pass `--host`. The server always binds `127.0.0.1` and
+refuses requests whose socket address or `Host` header is not loopback.
+
+## Workspace
+
+- **Left panel** - all ten built-in scenarios with descriptions, active state,
+  reset, and a custom scenario JSON editor/file loader. Custom scenarios pass
+  through the same `validateScenario` rules as the offline CLI.
+- **Centre viewport** - responsive SVG preview with approved/pending selection,
+  animated/reduced-motion toggle, zoom controls, pointer drag panning, wheel
+  zoom, fit-to-screen, fullscreen preview and an optional coordinate grid.
+- **Right inspector** - current document and revision, sketch element hierarchy
+  and IDs, selected element JSON properties, aggregate validation findings,
+  stage state/visibility, session generation/scope, and pending/approved status.
+- **Bottom execution controls** - Run scenario, Step forward, Reset, Approve,
+  Reject, Undo, Clear, Simulate rollover, STOP, Recover, Authoring/Direct toggles
+  and scrollable event history.
+- **Authoring patch workspace** - editable JSON patch, example patches including
+  an explicitly rejected out-of-bounds path example, Validate and Apply. All
+  patches go through `CanvasPlaygroundSession` / `createLiveCanvas.applyPatch`;
+  validation uses a replayed isolated session and never mutates the live state.
+
+### Patch JSON format
+
+The editor contains a patch envelope without client-supplied production scope.
+The studio controller derives scope from the active session.
+
+```json
+{
+  "baseRevision": 1,
+  "requestId": "studio-patch-1",
+  "ops": [
+    {
+      "op": "add",
+      "element": {
+        "id": "studio-box",
+        "kind": "rect",
+        "x": 40,
+        "y": 40,
+        "w": 180,
+        "h": 100,
+        "fill": "accent"
+      }
+    }
+  ]
+}
+```
+
+Validate reports validation findings and never commits. Apply returns the same
+named findings on rejection and includes the updated studio state. Replayed
+requests, stale revisions, malformed envelopes, unsafe paths and STOP-protected
+patches produce human-readable rejection messages and rejected history entries.
+
+## Architecture
+
+- `scripts/canvas-playground.ts` exposes `CanvasPlaygroundSession` so the CLI,
+  static gallery and studio share the same scenario execution, validation,
+  publication and snapshot logic.
+- `scripts/canvas-studio.ts` is a separate development HTTP server. It serves
+  static studio assets and JSON routes under `/api/studio/*`. Production
+  `server/index.ts` does not import it.
+- `scripts/canvas-studio/` contains the static HTML, CSS and browser module.
+  The browser imports the existing production renderer from
+  `/studio/visual.js` (`client/visual.js`) and uses `mountVisual`.
+- All mutation routes are `POST` and require an exact same-origin `Origin`
+  header matching the loopback `Host` header. Missing or foreign origins are
+  refused with `403`.
+- Request bodies are bounded JSON objects. Custom scenarios are validated as
+  typed data only. Patch operations and stage commands still pass through the
+  production controller and reducers. There is no arbitrary HTML, JavaScript,
+  raw SVG, provider credential or microphone access.
+
+## Studio API
+
+All routes are available only on the loopback studio server:
+
+- `GET /studio`
+- `GET /api/studio/scenarios`
+- `GET /api/studio/state`
+- `POST /api/studio/load` with `{ "scenarioId": "..." }` or `{ "scenario": {...} }`
+- `POST /api/studio/step`
+- `POST /api/studio/run`
+- `POST /api/studio/reset`
+- `POST /api/studio/patch/validate`
+- `POST /api/studio/patch`
+- `POST /api/studio/director`
+- `POST /api/studio/stage`
+- `POST /api/studio/rollover`
+
+`run` resets the active scenario and executes all steps. `step` executes the next
+unexecuted scenario step and returns `409` when the scenario is complete.
+Interactive director, stage and patch actions do not advance the scenario step
+position; they are recorded in event history and included when validating a
+later patch through the isolated replay.
+
+## Offline CLI preservation
+
+The Mission 003 CLI and static gallery are unchanged:
+
+```sh
+npm run canvas:playground
+node scripts/canvas-playground.ts --input my-scenario.json --out /tmp/playground
+```
+
+The studio reuses the same engine and does not replace or alter the generated
+`.stagemind/canvas-playground/` output format.
+
+## Browser verification
+
+Verified in the cached Playwright Chromium browser available in this WSL
+environment without installing packages or modifying Windows configuration.
+Screenshots are written under the ignored directory:
+
+```text
+.stagemind/canvas-studio-screenshots/
+```
+
+The verification exercised scenario loading, running, stepping, pending/approved
+preview switching, element inspection, patch validation/application,
+rollover, STOP visibility and recovery.
+
+## Limitations
+
+- Development workspace only; not a production UI and not accessible remotely.
+- No live provider, microphone, credentials, network calls or paid provider
+  requests are used.
+- Pending previews are development-only director views and must not be copied
+  into the audience stage or production cartridge.
+- The studio does not provide pixel-level geometry measurement, collision
+  testing, text metrics or rendered-pixel self-inspection.
+- Only one active studio session is held in memory per server process.
+- Studio state is in memory and is lost on restart.
+- Runtime changes still require the existing production validation and approval
+  gates; the studio does not create a second renderer or reducer.
+
+## Future geometry inspection
+
+A later geometry-inspection pass could add read-only measurement overlays derived
+from validated sketch elements: bounding boxes, group transforms, path bounds,
+overlap/collision checks, text-fit warnings and visible-element hit testing. Those
+checks should consume the existing validated document model and renderer output
+rather than adding a parallel drawing or rendering engine.

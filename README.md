@@ -518,6 +518,14 @@ npm run canvas:playground
 
 This writes deterministic animated/reduced-motion SVG previews, scenario result JSON, a summary and a static gallery under `.stagemind/canvas-playground/`. See [canvas playground](docs/CANVAS-PLAYGROUND.md).
 
+To inspect and exercise the same scenarios interactively in a loopback-only browser workspace:
+
+```bash
+npm run canvas:studio
+```
+
+Open `http://127.0.0.1:3010/studio`. The studio never binds to LAN interfaces and does not expose production controls. See [canvas studio](docs/CANVAS-STUDIO.md).
+
 | Path | Purpose |
 | --- | --- |
 | `client/` | Browser stage, director, remote and voice bench |
@@ -564,6 +572,7 @@ Stop the server before updating, then start it again using your usual launch com
 - [Production format v1](docs/PRODUCTION-FORMAT.md)
 - [Live AI-authored canvas](docs/LIVE-CANVAS.md)
 - [Offline canvas playground](docs/CANVAS-PLAYGROUND.md)
+- [Interactive canvas studio](docs/CANVAS-STUDIO.md)
 - [Rehearsal studio](docs/REHEARSAL-STUDIO.md)
 - [Rehearsal checklist](docs/REHEARSAL-CHECKLIST.md)
 - [Report a bug or suggest a feature](https://github.com/meistro57/StageMind/issues)

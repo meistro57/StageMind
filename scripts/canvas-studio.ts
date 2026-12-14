@@ -1,0 +1,735 @@
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { isLoopback } from '../server/auth.ts';
+import type { VisualDocument } from '../server/visual.ts';
+import {
+  actionLabel,
+  builtInScenarios,
+  CanvasPlaygroundSession,
+  validatePatchInput,
+  validateScenario,
+  type ActionOutcome,
+  type ActualResult,
+  type NamedFinding,
+  type PatchStep,
+  type PlaygroundScenario,
+  type ScenarioStep,
+  type StateSnapshot,
+  type StepResult,
+  type ValidationFinding,
+} from './canvas-playground.ts';
+
+export const DEFAULT_STUDIO_PORT = 3010;
+const MAX_BODY_BYTES = 256 * 1024;
+const MAX_HISTORY_EVENTS = 200;
+const MAX_FINDINGS = 200;
+const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
+const STUDIO_DIR = resolve(SCRIPT_DIR, 'canvas-studio');
+const VISUAL_JS_PATH = resolve(SCRIPT_DIR, '..', 'client', 'visual.js');
+
+export interface StudioScenarioSummary {
+  id: string;
+  title: string;
+  description: string;
+  illustrative: boolean;
+  disclaimer?: string;
+  stepCount: number;
+}
+
+export interface StudioScenarioStepSummary {
+  index: number;
+  kind: ScenarioStep['kind'];
+  action: string;
+}
+
+export interface StudioEvent {
+  id: number;
+  kind: string;
+  action: string;
+  ok: boolean;
+  summary: string;
+  findings: NamedFinding[];
+  before: StateSnapshot;
+  after: StateSnapshot;
+  result?: unknown;
+}
+
+export interface StudioFinding extends NamedFinding {
+  action?: string;
+}
+
+export interface StudioState {
+  schemaVersion: 1;
+  scenario: StudioScenarioSummary;
+  scenarioSteps: StudioScenarioStepSummary[];
+  position: number;
+  scenarioStatus: 'idle' | 'running' | 'passed' | 'failed';
+  executedSteps: StepResult[];
+  snapshot: StateSnapshot;
+  documents: {
+    approved: VisualDocument | null;
+    pending: VisualDocument | null;
+  };
+  findings: StudioFinding[];
+  history: StudioEvent[];
+  patchExamples: Array<{
+    name: string;
+    patch: { baseRevision: number; requestId: string; ops: unknown[] };
+  }>;
+}
+
+export interface StudioStepResult {
+  ok: boolean;
+  state: StudioState;
+  step?: StepResult;
+  error?: string;
+}
+
+export interface StudioPatchValidation {
+  ok: boolean;
+  findings: NamedFinding[];
+  message: string;
+}
+
+class BodyTooLargeError extends Error {}
+
+function clone<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function formatFindings(findings: Array<{ code: string; message: string }>): string {
+  if (findings.length === 0) return 'No findings.';
+  return findings.map((finding) => `${finding.code}: ${finding.message}`).join('; ');
+}
+
+function firstSketchElementId(document: VisualDocument | null): string | null {
+  if (!document) return null;
+  const component = document.components.find((entry) => entry.kind === 'sketch');
+  if (!component || component.kind !== 'sketch') return null;
+  return component.elements[0]?.id ?? null;
+}
+
+export class CanvasStudioController {
+  private readonly builtIns: PlaygroundScenario[];
+  private active: PlaygroundScenario;
+  private session: CanvasPlaygroundSession;
+  private executedSteps: StepResult[] = [];
+  private history: StudioEvent[] = [];
+  private findings: StudioFinding[] = [];
+  private nextEventId = 1;
+
+  constructor() {
+    this.builtIns = builtInScenarios();
+    this.active = this.builtIns[0]!;
+    this.session = new CanvasPlaygroundSession(this.active);
+    this.recordLoadEvent('Loaded scenario');
+  }
+
+  private scenarioSummary(scenario: PlaygroundScenario): StudioScenarioSummary {
+    return {
+      id: scenario.id,
+      title: scenario.title,
+      description: scenario.description,
+      illustrative: scenario.illustrative === true,
+      ...(scenario.disclaimer ? { disclaimer: scenario.disclaimer } : {}),
+      stepCount: scenario.steps.length,
+    };
+  }
+
+  private recordEvent(
+    kind: string,
+    action: string,
+    actual: ActualResult,
+    before: StateSnapshot,
+    after: StateSnapshot,
+    ok: boolean,
+    summary: string,
+    result?: unknown,
+  ): void {
+    const event: StudioEvent = {
+      id: this.nextEventId++,
+      kind,
+      action,
+      ok,
+      summary,
+      findings: clone(actual.findings),
+      before,
+      after,
+      ...(result !== undefined ? { result } : {}),
+    };
+    this.history.push(event);
+    if (this.history.length > MAX_HISTORY_EVENTS) this.history.splice(0, this.history.length - MAX_HISTORY_EVENTS);
+    for (const finding of actual.findings) {
+      this.findings.push({ ...finding, action });
+    }
+    if (this.findings.length > MAX_FINDINGS) this.findings.splice(0, this.findings.length - MAX_FINDINGS);
+  }
+
+  private recordLoadEvent(action: string): void {
+    const snap = this.session.snapshot();
+    this.recordEvent(
+      'load',
+      `${action}: ${this.active.id}`,
+      { ok: true, findings: [] },
+      snap,
+      snap,
+      true,
+      `Loaded ${this.active.title}.`,
+    );
+  }
+
+  private clearSession(scenario: PlaygroundScenario): void {
+    this.active = scenario;
+    this.session = new CanvasPlaygroundSession(scenario);
+    this.executedSteps = [];
+    this.history = [];
+    this.findings = [];
+    this.nextEventId = 1;
+  }
+
+  listScenarios(): StudioScenarioSummary[] {
+    return this.builtIns.map((scenario) => this.scenarioSummary(scenario));
+  }
+
+  loadBuiltIn(id: string): StudioState | null {
+    const found = this.builtIns.find((scenario) => scenario.id === id);
+    if (!found) return null;
+    this.clearSession(clone(found));
+    this.recordLoadEvent('Loaded scenario');
+    return this.state();
+  }
+
+  loadCustom(input: unknown): { ok: true; state: StudioState } | { ok: false; findings: ValidationFinding[] } {
+    const validation = validateScenario(input);
+    if (!validation.ok) return { ok: false, findings: validation.findings };
+    this.clearSession(validation.scenario);
+    this.recordLoadEvent('Loaded custom scenario');
+    return { ok: true, state: this.state() };
+  }
+
+  reset(): StudioState {
+    this.clearSession(this.active);
+    this.recordLoadEvent('Reset scenario');
+    return this.state();
+  }
+
+  run(): StudioState {
+    this.clearSession(this.active);
+    for (const [index, step] of this.active.steps.entries()) {
+      const stepResult = this.session.executeScenarioStep(step, index + 1);
+      this.executedSteps.push(stepResult);
+      this.recordStepEvent(stepResult);
+    }
+    return this.state();
+  }
+
+  stepForward(): StudioStepResult {
+    if (this.executedSteps.length >= this.active.steps.length) {
+      return { ok: false, error: 'Scenario is complete.', state: this.state() };
+    }
+    const index = this.executedSteps.length;
+    const step = this.active.steps[index]!;
+    const stepResult = this.session.executeScenarioStep(step, index + 1);
+    this.executedSteps.push(stepResult);
+    this.recordStepEvent(stepResult);
+    return { ok: true, state: this.state(), step: stepResult };
+  }
+
+  private recordStepEvent(stepResult: StepResult): void {
+    const ok = stepResult.passed;
+    const summary = ok ? 'Step passed.' : `Step failed: ${stepResult.failureReasons.join('; ')}`;
+    this.recordEvent(
+      'step',
+      `Step ${stepResult.step}: ${stepResult.action}`,
+      stepResult.actual,
+      stepResult.before,
+      stepResult.after,
+      ok,
+      summary,
+      stepResult.actual.result,
+    );
+  }
+
+  performInteractive(step: ScenarioStep): ActionOutcome {
+    const outcome = this.session.perform(step);
+    const summary = outcome.actual.ok
+      ? 'Accepted.'
+      : outcome.actual.refused ?? outcome.actual.error ?? formatFindings(outcome.actual.findings);
+    this.recordEvent(
+      outcome.kind,
+      outcome.action,
+      outcome.actual,
+      outcome.before,
+      outcome.after,
+      outcome.actual.ok,
+      summary,
+      outcome.actual.result,
+    );
+    return outcome;
+  }
+
+  validatePatch(step: PatchStep): StudioPatchValidation {
+    const outcome = this.session.dryRunStep(step);
+    return {
+      ok: outcome.actual.ok,
+      findings: outcome.actual.findings,
+      message: outcome.actual.ok
+        ? 'Patch validates against the current state. It has not been applied.'
+        : `Patch rejected: ${formatFindings(outcome.actual.findings)}`,
+    };
+  }
+
+  private patchExamples(snapshot: StateSnapshot, documents: { approved: VisualDocument | null; pending: VisualDocument | null }): StudioState['patchExamples'] {
+    const baseRevision = snapshot.pendingRevision ?? snapshot.approvedRevision;
+    const prefix = `studio-ex-${this.nextEventId}`;
+    const examples: StudioState['patchExamples'] = [
+      {
+        name: 'Add rectangle',
+        patch: {
+          baseRevision,
+          requestId: `${prefix}-add-rect`,
+          ops: [{ op: 'add', element: { id: `studio-box-${this.nextEventId}`, kind: 'rect', x: 80, y: 80, w: 200, h: 120, fill: 'accent' } }],
+        },
+      },
+      {
+        name: 'Add label',
+        patch: {
+          baseRevision,
+          requestId: `${prefix}-add-label`,
+          ops: [{ op: 'add', element: { id: `studio-label-${this.nextEventId}`, kind: 'text', x: 90, y: 240, text: 'Studio note', size: 20 } }],
+        },
+      },
+      {
+        name: 'Add connector',
+        patch: {
+          baseRevision,
+          requestId: `${prefix}-add-connector`,
+          ops: [{ op: 'add', element: { id: `studio-connector-${this.nextEventId}`, kind: 'path', d: 'M 300 120 L 420 120', fill: 'transparent', stroke: 'ink' } }],
+        },
+      },
+      {
+        name: 'Rejected example: out-of-bounds H path',
+        patch: {
+          baseRevision,
+          requestId: `${prefix}-rejected-h`,
+          ops: [{ op: 'add', element: { id: `studio-bad-${this.nextEventId}`, kind: 'path', d: 'H 2000' } }],
+        },
+      },
+    ];
+    const firstId = firstSketchElementId(documents.pending ?? documents.approved);
+    if (firstId) {
+      examples.splice(2, 0, {
+        name: `Update first element (${firstId})`,
+        patch: {
+          baseRevision,
+          requestId: `${prefix}-update-first`,
+          ops: [{ op: 'update', id: firstId, patch: { fill: 'ok' } }],
+        },
+      });
+    }
+    return examples;
+  }
+
+  state(): StudioState {
+    const snapshot = this.session.snapshot();
+    const documents = this.session.currentDocuments();
+    const scenario = this.active;
+    const position = this.executedSteps.length;
+    const scenarioStatus: StudioState['scenarioStatus'] = position === 0
+      ? 'idle'
+      : this.executedSteps.some((step) => !step.passed)
+        ? 'failed'
+        : position >= scenario.steps.length
+          ? 'passed'
+          : 'running';
+    return {
+      schemaVersion: 1,
+      scenario: this.scenarioSummary(scenario),
+      scenarioSteps: scenario.steps.map((step, index) => ({ index: index + 1, kind: step.kind, action: actionLabel(step) })),
+      position,
+      scenarioStatus,
+      executedSteps: clone(this.executedSteps),
+      snapshot,
+      documents: {
+        approved: documents.approved,
+        pending: documents.pending,
+      },
+      findings: clone(this.findings),
+      history: clone(this.history),
+      patchExamples: this.patchExamples(snapshot, documents),
+    };
+  }
+}
+
+function json(res: ServerResponse, status: number, body: unknown): void {
+  const payload = JSON.stringify(body);
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+    'content-length': Buffer.byteLength(payload),
+  });
+  res.end(payload);
+}
+
+async function readJsonBody(req: IncomingMessage, limit: number): Promise<unknown> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    const buffer = chunk as Buffer;
+    size += buffer.length;
+    if (size > limit) throw new BodyTooLargeError();
+    chunks.push(buffer);
+  }
+  const text = Buffer.concat(chunks).toString('utf8');
+  if (text.trim() === '') return null;
+  return JSON.parse(text) as unknown;
+}
+
+async function readObjectBody(req: IncomingMessage, res: ServerResponse): Promise<Record<string, unknown> | null> {
+  let parsed: unknown;
+  try {
+    parsed = await readJsonBody(req, MAX_BODY_BYTES);
+  } catch (error) {
+    if (error instanceof BodyTooLargeError) {
+      json(res, 413, { error: 'Request body exceeds 256 KiB.' });
+    } else {
+      json(res, 400, { error: 'Request body must be valid JSON.' });
+    }
+    return null;
+  }
+  if (!isPlainObject(parsed)) {
+    json(res, 400, { error: 'A JSON object body is required.' });
+    return null;
+  }
+  return parsed;
+}
+
+function isLoopbackHostHeader(host: string | undefined): boolean {
+  return typeof host === 'string' && /^(127\.0\.0\.1|localhost)(:\d{1,5})?$/.test(host);
+}
+
+function originMatchesHost(req: IncomingMessage): boolean {
+  const host = req.headers.host;
+  const origin = req.headers.origin;
+  return typeof host === 'string' && typeof origin === 'string' && origin === `http://${host}`;
+}
+
+function validateStudioStep(raw: Record<string, unknown>): { ok: true; step: ScenarioStep } | { ok: false; findings: ValidationFinding[] } {
+  const result = validateScenario({
+    schemaVersion: 1,
+    id: 'studio-action',
+    title: 'Studio action',
+    description: 'Studio development action.',
+    steps: [raw],
+  });
+  if (!result.ok) return { ok: false, findings: result.findings };
+  const step = result.scenario.steps[0];
+  if (!step) return { ok: false, findings: [{ code: 'scenario.invalid_step', path: 'steps[0]', message: 'step could not be validated' }] };
+  return { ok: true, step };
+}
+
+function respondInteractive(
+  res: ServerResponse,
+  controller: CanvasStudioController,
+  step: ScenarioStep,
+  successMessage = 'Accepted.',
+): void {
+  const outcome = controller.performInteractive(step);
+  const ok = outcome.actual.ok;
+  json(res, ok ? 200 : 409, {
+    ok,
+    findings: outcome.actual.findings,
+    message: ok ? successMessage : outcome.actual.refused ?? outcome.actual.error ?? formatFindings(outcome.actual.findings),
+    state: controller.state(),
+    outcome,
+  });
+}
+
+async function serveAsset(res: ServerResponse, path: string, contentType: string): Promise<void> {
+  try {
+    const body = await readFile(path);
+    res.writeHead(200, {
+      'content-type': contentType,
+      'cache-control': 'no-store',
+      'content-length': body.length,
+    });
+    res.end(body);
+  } catch {
+    json(res, 404, { error: 'Not found.' });
+  }
+}
+
+export async function handleStudioRequest(
+  req: IncomingMessage,
+  res: ServerResponse,
+  controller: CanvasStudioController,
+): Promise<void> {
+  if (!isLoopback(req.socket.remoteAddress)) {
+    json(res, 403, { error: 'Canvas Studio is available on loopback only.' });
+    return;
+  }
+  if (!isLoopbackHostHeader(req.headers.host)) {
+    json(res, 403, { error: 'Unexpected host.' });
+    return;
+  }
+  const method = req.method ?? 'GET';
+  if (method !== 'GET' && method !== 'POST') {
+    json(res, 405, { error: 'Method not allowed.' });
+    return;
+  }
+  if (method === 'POST' && !originMatchesHost(req)) {
+    json(res, 403, { error: 'Unexpected origin.' });
+    return;
+  }
+  const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+
+  if (method === 'GET') {
+    if (url.pathname === '/' || url.pathname === '/studio' || url.pathname === '/studio/') {
+      await serveAsset(res, join(STUDIO_DIR, 'index.html'), 'text/html; charset=utf-8');
+      return;
+    }
+    if (url.pathname === '/studio.css') {
+      await serveAsset(res, join(STUDIO_DIR, 'studio.css'), 'text/css; charset=utf-8');
+      return;
+    }
+    if (url.pathname === '/studio.js') {
+      await serveAsset(res, join(STUDIO_DIR, 'studio.js'), 'text/javascript; charset=utf-8');
+      return;
+    }
+    if (url.pathname === '/studio/visual.js') {
+      await serveAsset(res, VISUAL_JS_PATH, 'text/javascript; charset=utf-8');
+      return;
+    }
+    if (url.pathname === '/api/studio/scenarios') {
+      json(res, 200, { scenarios: controller.listScenarios() });
+      return;
+    }
+    if (url.pathname === '/api/studio/state') {
+      json(res, 200, controller.state());
+      return;
+    }
+    json(res, 404, { error: 'Not found.' });
+    return;
+  }
+
+  if (url.pathname === '/api/studio/load') {
+    const body = await readObjectBody(req, res);
+    if (!body) return;
+    if (typeof body.scenarioId === 'string') {
+      const state = controller.loadBuiltIn(body.scenarioId);
+      if (!state) {
+        json(res, 404, { ok: false, error: 'Unknown built-in scenario.' });
+        return;
+      }
+      json(res, 200, { ok: true, state });
+      return;
+    }
+    const candidate = body.scenario !== undefined ? body.scenario : body;
+    const outcome = controller.loadCustom(candidate);
+    if (!outcome.ok) {
+      json(res, 400, { ok: false, findings: outcome.findings, message: formatFindings(outcome.findings) });
+      return;
+    }
+    json(res, 200, { ok: true, state: outcome.state });
+    return;
+  }
+
+  if (url.pathname === '/api/studio/step') {
+    const result = controller.stepForward();
+    json(res, result.ok ? 200 : 409, result);
+    return;
+  }
+
+  if (url.pathname === '/api/studio/run') {
+    json(res, 200, { ok: true, state: controller.run() });
+    return;
+  }
+
+  if (url.pathname === '/api/studio/reset') {
+    json(res, 200, { ok: true, state: controller.reset() });
+    return;
+  }
+
+  if (url.pathname === '/api/studio/patch/validate') {
+    const body = await readObjectBody(req, res);
+    if (!body) return;
+    const parsed = validatePatchInput(body);
+    if (!parsed.ok) {
+      json(res, 200, { ok: false, findings: parsed.findings, message: formatFindings(parsed.findings) });
+      return;
+    }
+    const validation = controller.validatePatch(parsed.step);
+    json(res, 200, validation);
+    return;
+  }
+
+  if (url.pathname === '/api/studio/patch') {
+    const body = await readObjectBody(req, res);
+    if (!body) return;
+    const parsed = validatePatchInput(body);
+    if (!parsed.ok) {
+      json(res, 400, { ok: false, findings: parsed.findings, message: formatFindings(parsed.findings) });
+      return;
+    }
+    respondInteractive(res, controller, parsed.step, 'Patch applied.');
+    return;
+  }
+
+  if (url.pathname === '/api/studio/director') {
+    const body = await readObjectBody(req, res);
+    if (!body) return;
+    const parsed = validateStudioStep({ ...body, kind: 'director' });
+    if (!parsed.ok) {
+      json(res, 400, { ok: false, findings: parsed.findings, message: formatFindings(parsed.findings) });
+      return;
+    }
+    respondInteractive(res, controller, parsed.step);
+    return;
+  }
+
+  if (url.pathname === '/api/studio/stage') {
+    const body = await readObjectBody(req, res);
+    if (!body) return;
+    const parsed = validateStudioStep({ kind: 'stage', command: body.command });
+    if (!parsed.ok) {
+      json(res, 400, { ok: false, findings: parsed.findings, message: formatFindings(parsed.findings) });
+      return;
+    }
+    respondInteractive(res, controller, parsed.step);
+    return;
+  }
+
+  if (url.pathname === '/api/studio/rollover') {
+    const body = await readObjectBody(req, res);
+    if (!body) return;
+    const currentGeneration = controller.state().snapshot.scope.sessionGeneration;
+    const generation = body.generation !== undefined ? body.generation : currentGeneration + 1;
+    const parsed = validateStudioStep({ kind: 'rollover', generation });
+    if (!parsed.ok) {
+      json(res, 400, { ok: false, findings: parsed.findings, message: formatFindings(parsed.findings) });
+      return;
+    }
+    respondInteractive(res, controller, parsed.step);
+    return;
+  }
+
+  json(res, 404, { error: 'Not found.' });
+}
+
+export function createCanvasStudioServer(controller = new CanvasStudioController()): { server: Server; controller: CanvasStudioController } {
+  const server = createServer((req, res) => {
+    void handleStudioRequest(req, res, controller).catch((error) => {
+      console.error('Canvas Studio request failed:', error);
+      if (!res.headersSent) json(res, 500, { error: 'Studio request failed.' });
+      else res.end();
+    });
+  });
+  return { server, controller };
+}
+
+export interface CanvasStudioServer {
+  server: Server;
+  controller: CanvasStudioController;
+  port: number;
+  host: '127.0.0.1';
+  url: string;
+  close: () => Promise<void>;
+}
+
+export async function startCanvasStudio(options: { port?: number; controller?: CanvasStudioController } = {}): Promise<CanvasStudioServer> {
+  const controller = options.controller ?? new CanvasStudioController();
+  const { server } = createCanvasStudioServer(controller);
+  const port = options.port ?? DEFAULT_STUDIO_PORT;
+  await new Promise<void>((resolveListen, rejectListen) => {
+    const onError = (error: Error) => {
+      server.off('listening', onListening);
+      rejectListen(error);
+    };
+    const onListening = () => {
+      server.off('error', onError);
+      resolveListen();
+    };
+    server.once('error', onError);
+    server.once('listening', onListening);
+    server.listen(port, '127.0.0.1');
+  });
+  const address = server.address();
+  const actualPort = typeof address === 'object' && address ? address.port : port;
+  return {
+    server,
+    controller,
+    port: actualPort,
+    host: '127.0.0.1',
+    url: `http://127.0.0.1:${actualPort}/studio`,
+    close: () => new Promise<void>((resolveClose) => {
+      server.close(() => resolveClose());
+      server.closeAllConnections?.();
+    }),
+  };
+}
+
+function parseArgs(argv: string[]): { ok: true; port: number; help: boolean } | { ok: false; error: string } {
+  let port = DEFAULT_STUDIO_PORT;
+  let help = false;
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index]!;
+    if (arg === '--help' || arg === '-h') {
+      help = true;
+    } else if (arg === '--port') {
+      const value = argv[index + 1];
+      if (!value || !/^\d+$/.test(value)) return { ok: false, error: '--port requires an integer from 0 to 65535' };
+      const parsed = Number(value);
+      if (!Number.isInteger(parsed) || parsed < 0 || parsed > 65535) return { ok: false, error: '--port requires an integer from 0 to 65535' };
+      port = parsed;
+      index += 1;
+    } else {
+      return { ok: false, error: `unknown argument: ${arg}` };
+    }
+  }
+  return { ok: true, port, help };
+}
+
+function usage(): string {
+  return [
+    'Usage: node scripts/canvas-studio.ts [--port <number>]',
+    '',
+    'Starts the loopback-only StageMind Canvas Studio development workspace.',
+    'The server binds 127.0.0.1 only and refuses non-loopback clients.',
+    '',
+    'Options:',
+    `  --port <number>  TCP port on 127.0.0.1 (default: ${DEFAULT_STUDIO_PORT})`,
+    '  --help           Show this help',
+  ].join('\n');
+}
+
+async function main(): Promise<void> {
+  const parsed = parseArgs(process.argv.slice(2));
+  if (!parsed.ok) {
+    console.error(`canvas-studio: ${parsed.error}`);
+    console.error(usage());
+    process.exitCode = 2;
+    return;
+  }
+  if (parsed.help) {
+    console.log(usage());
+    return;
+  }
+  const studio = await startCanvasStudio({ port: parsed.port });
+  console.log('StageMind Canvas Studio');
+  console.log(`URL: ${studio.url}`);
+  console.log('Loopback-only development workspace. Press Ctrl+C to stop.');
+}
+
+const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  main().catch((error) => {
+    console.error(`canvas-studio: unexpected failure: ${error instanceof Error ? error.stack ?? error.message : String(error)}`);
+    process.exitCode = 1;
+  });
+}

@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>StageMind Canvas Studio</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/studio.css">
+</head>
+<body>
+<div class="studio-shell">
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <div>
+        <h1>StageMind Canvas Studio</h1>
+        <p>Offline live-canvas engineering workspace</p>
+      </div>
+    </div>
+    <div class="top-status" aria-live="polite">
+      <span class="pill" id="top-scenario">Loading...</span>
+      <span class="pill" id="top-approval">Approved r0 / Pending none</span>
+      <span class="pill" id="top-stage">Mode slides</span>
+      <span class="pill" id="top-scope">Generation 1</span>
+      <span class="pill dev-only">LOOPBACK DEV</span>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <aside class="panel left-panel">
+      <div class="panel-head">
+        <h2>Scenarios</h2>
+        <button id="reset-scenario" class="btn ghost small" type="button">Reset scenario</button>
+      </div>
+      <div id="scenario-list" class="scenario-list"></div>
+      <div class="panel-section">
+        <h3>Load custom JSON</h3>
+        <textarea id="custom-scenario-json" class="json-editor" spellcheck="false" placeholder='{"schemaVersion":1,"id":"custom-example","title":"Custom","description":"...","initial":{"mode":"explore","authoring":true,"aiEnabled":true},"steps":[]}'></textarea>
+        <div class="row">
+          <button id="load-custom-scenario" class="btn primary small" type="button">Load validated JSON</button>
+          <input id="custom-scenario-file" type="file" accept=".json,application/json" class="file-input" aria-label="Load scenario JSON file">
+        </div>
+        <div id="scenario-message" class="message" role="status"></div>
+      </div>
+    </aside>
+
+    <section class="panel center-panel" id="center-panel">
+      <div class="canvas-toolbar">
+        <div class="segmented" role="group" aria-label="Document source">
+          <button id="source-approved" class="seg-btn active" type="button">Approved</button>
+          <button id="source-pending" class="seg-btn" type="button">Pending</button>
+        </div>
+        <div class="toolbar-group">
+          <button id="toggle-motion" class="btn small" type="button">Animation: On</button>
+          <button id="zoom-out" class="btn small icon-btn" type="button" title="Zoom out" aria-label="Zoom out">-</button>
+          <span id="zoom-label" class="zoom-label">100%</span>
+          <button id="zoom-in" class="btn small icon-btn" type="button" title="Zoom in" aria-label="Zoom in">+</button>
+          <button id="fit-canvas" class="btn small" type="button">Fit</button>
+          <button id="grid-toggle" class="btn small" type="button" aria-pressed="false">Grid</button>
+          <button id="fullscreen-canvas" class="btn small" type="button">Fullscreen</button>
+        </div>
+      </div>
+      <div class="canvas-viewport" id="canvas-viewport" tabindex="0">
+        <div class="stage-transform" id="canvas-stage">
+          <div class="grid-layer" id="grid-layer" hidden></div>
+          <div class="canvas-mount" id="canvas-mount"></div>
+        </div>
+        <div class="canvas-empty" id="canvas-empty">No approved drawing yet. Load a scenario and run or step through it.</div>
+        <div class="visibility-banner" id="visibility-banner" hidden></div>
+      </div>
+      <div class="canvas-statusbar">
+        <span id="canvas-doc-label">No document</span>
+        <span id="canvas-selection-label">No element selected</span>
+        <span id="canvas-hint">Drag to pan. Wheel to zoom. Click a sketch element or hierarchy item to inspect.</span>
+      </div>
+    </section>
+
+    <aside class="panel right-panel">
+      <div class="panel-head">
+        <h2>Inspector</h2>
+        <span id="inspector-source" class="badge">Approved</span>
+      </div>
+      <div class="inspect-card" id="inspector-document"></div>
+      <div class="inspect-block">
+        <h3>Element hierarchy</h3>
+        <div id="element-tree" class="element-tree"></div>
+      </div>
+      <div class="inspect-block">
+        <h3>Selected element</h3>
+        <pre id="element-properties" class="code-block"></pre>
+      </div>
+      <div class="inspect-block">
+        <h3>Validation findings</h3>
+        <div id="findings-list" class="findings-list"></div>
+      </div>
+      <div class="inspect-block">
+        <h3>Stage state and visibility</h3>
+        <div id="stage-state" class="kv"></div>
+      </div>
+      <div class="inspect-block">
+        <h3>Session generation and scope</h3>
+        <div id="scope-state" class="kv"></div>
+      </div>
+      <div class="inspect-block">
+        <h3>Pending and approved status</h3>
+        <div id="approval-state" class="kv"></div>
+      </div>
+    </aside>
+  </main>
+
+  <section class="bottom-panel">
+    <div class="bottom-left">
+      <div class="panel-head">
+        <h2>Execution controls</h2>
+        <span id="scenario-status" class="badge">IDLE</span>
+      </div>
+      <div class="control-grid">
+        <button id="run-scenario" class="btn primary" type="button">Run scenario</button>
+        <button id="step-scenario" class="btn" type="button">Step forward</button>
+        <button id="reset-run" class="btn" type="button">Reset</button>
+        <button id="approve-pending" class="btn good" type="button">Approve</button>
+        <button id="reject-pending" class="btn warning" type="button">Reject</button>
+        <button id="undo-canvas" class="btn" type="button">Undo</button>
+        <button id="clear-canvas" class="btn danger" type="button">Clear</button>
+        <button id="simulate-rollover" class="btn" type="button">Simulate rollover</button>
+        <button id="stop-show" class="btn danger" type="button">STOP</button>
+        <button id="recover-show" class="btn good" type="button">Recover</button>
+        <label class="toggle-inline"><input type="checkbox" id="authoring-toggle"> Authoring</label>
+        <label class="toggle-inline"><input type="checkbox" id="direct-toggle"> Direct</label>
+      </div>
+      <div id="control-message" class="message" role="status"></div>
+      <div class="panel-head history-head">
+        <h3>Event history</h3>
+        <button id="scroll-history" class="btn ghost small" type="button">Scroll to latest</button>
+      </div>
+      <div id="event-history" class="event-history" aria-live="polite"></div>
+    </div>
+
+    <div class="bottom-right">
+      <div class="panel-head">
+        <h2>Authoring - JSON patch</h2>
+        <span class="badge">Existing controller</span>
+      </div>
+      <div id="patch-examples" class="example-row"></div>
+      <textarea id="patch-json" class="json-editor patch-editor" spellcheck="false" placeholder='{"baseRevision":0,"requestId":"studio-1","ops":[]}'></textarea>
+      <div class="row">
+        <button id="validate-patch" class="btn" type="button">Validate</button>
+        <button id="apply-patch" class="btn primary" type="button">Apply patch</button>
+      </div>
+      <div id="patch-message" class="message" role="status"></div>
+      <div id="patch-findings" class="findings-list"></div>
+    </div>
+  </section>
+</div>
+<script type="module" src="/studio.js"></script>
+</body>
+</html>
