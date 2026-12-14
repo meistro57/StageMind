@@ -367,7 +367,7 @@ export async function handleRemoteRoute(
       json(res, 401, { error: 'Pairing required.' });
       return { handled: true };
     }
-    bus.subscribe(res, { privileged: true, ...(who.sessionId ? { sessionId: who.sessionId } : {}) });
+    bus.subscribe(res, { privileged: true, role: 'remote', ...(who.sessionId ? { sessionId: who.sessionId } : {}) });
     const now = stage.state();
     res.write(
       `event: state\ndata: ${JSON.stringify({ type: 'state', revision: now.revision, payload: audienceView(now) })}\n\n`,

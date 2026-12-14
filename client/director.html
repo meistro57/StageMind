@@ -159,20 +159,82 @@
           <div class="row">
             <label class="pair-hint"><input id="live-authoring" type="checkbox"> Allow authoring in Discuss/Explore/Eli</label>
             <label class="pair-hint"><input id="live-direct" type="checkbox"> Direct mode (commit without approval)</label>
+            <label class="pair-hint"><input id="live-draft-inspection" type="checkbox"> Authorize working-draft inspection</label>
           </div>
           <div id="live-canvas-summary" class="pair-ttl"></div>
           <div id="live-canvas-preview" class="audience-list" style="max-height:280px;overflow:auto;background:#0b0d12;border:1px solid var(--line);border-radius:.4rem;padding:.5rem"></div>
           <div class="row" style="margin-top:.5rem">
             <button id="live-approve" type="button" class="primary" disabled>Approve pending revision</button>
             <button id="live-reject" type="button" disabled>Reject</button>
+            <button id="live-pending-undo" type="button" disabled>Undo pending</button>
             <button id="live-clear" type="button">Clear canvas</button>
-            <button id="live-undo" type="button">Undo</button>
+            <button id="live-undo" type="button">Undo approved</button>
             <button id="live-export" type="button">Export approved visual</button>
           </div>
           <label class="pair-hint" for="live-intent">Retained unfinished intent (optional, summary only)</label>
           <input id="live-intent" type="text" maxlength="500" placeholder="e.g. connect the arrow to the second box">
           <button id="live-save-intent" type="button">Save intent</button>
           <div id="live-canvas-findings" class="audience-list" aria-live="polite"></div>
+        </div>
+        <div class="panel" id="live-conversation-panel">
+          <h2>Conversational canvas (typed GPT-Live)</h2>
+          <p class="pair-hint">
+            Microphone-free typed GPT-Live session using the active production's single
+            live canvas. Pending edits stay director-only until exact approval. Speech
+            output has one explicit owner (Director browser or audience stage) and is
+            always cut by STOP, mute, blackout and Private. Approval never starts playback.
+          </p>
+          <div id="live-conv-status" class="update-status" aria-live="polite">Disconnected.</div>
+          <div class="row">
+            <button id="live-conv-connect" type="button" class="primary">Connect GPT-Live</button>
+            <button id="live-conv-disconnect" type="button" disabled>Disconnect</button>
+            <button id="live-conv-terminate" type="button" disabled>End session</button>
+            <button id="live-conv-interrupt" type="button" disabled>Interrupt speech</button>
+          </div>
+          <div class="row">
+            <label class="pair-hint" for="live-conv-audio-owner">Speech output owner</label>
+            <select id="live-conv-audio-owner">
+              <option value="off">Off (no playback)</option>
+              <option value="director">Director browser</option>
+              <option value="stage">Audience stage</option>
+            </select>
+            <label class="pair-hint"><input id="live-conv-speak" type="checkbox"> Reply with audio</label>
+          </div>
+          <div id="live-conv-messages" class="audience-list" style="max-height:220px;overflow:auto;background:#0b0d12;border:1px solid var(--line);border-radius:.4rem;padding:.5rem" aria-live="polite"></div>
+          <div class="row" style="margin-top:.5rem">
+            <textarea id="live-conv-input" rows="2" style="flex:1;min-width:180px" placeholder="Type a drawing request, inspection or correction."></textarea>
+          </div>
+          <div class="row">
+            <button id="live-conv-send" type="button" class="primary" disabled>Send typed request</button>
+            <button id="live-conv-refresh" type="button">Refresh status</button>
+          </div>
+          <div class="pair-ttl" style="margin-top:.4rem">Tool activity</div>
+          <div id="live-conv-tools" class="audience-list" style="max-height:180px;overflow:auto"></div>
+          <div id="live-conv-usage" class="pair-ttl"></div>
+          <div id="live-conv-message" class="update-status" aria-live="polite"></div>
+        </div>
+        <div class="panel" id="live-memory-panel">
+          <h2>Visual memory</h2>
+          <p class="pair-hint">
+            Opt-in local approved-drawing history for this active production. Restore
+            creates a pending preview only; approval is still required before the
+            audience sees it. No remote service is required.
+          </p>
+          <div id="live-memory-status" class="update-status" aria-live="polite">Visual memory status loading...</div>
+          <div class="row">
+            <input id="live-memory-title" type="text" maxlength="120" placeholder="Optional title">
+            <input id="live-memory-tags" type="text" maxlength="240" placeholder="tags, comma separated">
+          </div>
+          <div class="row" style="margin-top:.4rem">
+            <button id="live-memory-save" type="button" class="primary">Save approved drawing</button>
+            <button id="live-memory-save-new" type="button">Save as new</button>
+          </div>
+          <div class="row" style="margin-top:.4rem">
+            <input id="live-memory-search" type="search" maxlength="120" placeholder="Search drawings, tags, labels...">
+            <button id="live-memory-refresh" type="button">Refresh memory</button>
+          </div>
+          <div id="live-memory-list" class="audience-list" style="max-height:260px;overflow:auto;margin-top:.4rem"></div>
+          <div id="live-memory-message" class="update-status" aria-live="polite"></div>
         </div>
         <div class="panel" id="cartridge-panel">
           <h2>Cartridge import/export</h2>

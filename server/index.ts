@@ -27,6 +27,10 @@ import { createCartridgeService } from './cartridge.ts';
 import { handleCartridgeRoute } from './cartridge-http.ts';
 import { createLiveCanvas, LIVE_VISUAL_ID } from './live-visual.ts';
 import { handleLiveCanvasRoute } from './live-canvas-http.ts';
+import { createProductionConversation } from './production-conversation.ts';
+import { createProductionCanvasMemory } from './production-canvas-memory.ts';
+import { handleProductionConversationRoute } from './production-conversation-http.ts';
+import { createVisualMemoryServiceFromEnv } from './visual-memory.ts';
 import { createRehearsalService } from './rehearsal.ts';
 import { handleRehearsalRoute } from './rehearsal-http.ts';
 import { handleProductionRoute } from './production-http.ts';
@@ -87,12 +91,14 @@ const deckPath = settings.deckPath ?? resolve(fileURLToPath(new URL('../', impor
 const narrationDir = process.env.NARRATION_DIR?.trim() || resolve(fileURLToPath(new URL('../', import.meta.url)), 'narration');
 const deck = await loadDeck(deckPath);
 let liveCanvasNotifier: ReturnType<typeof createLiveCanvas> | undefined;
+let productionConversationRef: ReturnType<typeof createProductionConversation> | undefined;
 const stage = createStage({
   settings,
   bus,
   deck,
   onChange: (state) => {
     liveCanvasNotifier?.syncSafety({ stopped: state.stopped, mode: state.mode });
+    productionConversationRef?.onSafetyChange({ stopped: state.stopped, muted: state.muted, mode: state.mode });
   },
 });
 const defaultDeck = deck;
@@ -227,10 +233,53 @@ runtimeRef = createProductionRuntime({
       stage.apply({ type: 'canvas', command: { type: 'clear-canvas' } }, { privileged: true });
     }
     liveCanvas.setSessionGeneration(sessionGeneration);
+    await productionConversationRef?.onProductionChange();
     qdrant = createQdrant(scope);
   },
 });
 const productionRuntime = runtimeRef;
+const visualMemory = createVisualMemoryServiceFromEnv();
+const productionConversation = createProductionConversation({
+  apiKey: () => settings.apiKey,
+  liveModel: settings.liveModel,
+  backendModel: settings.backendModel,
+  voice: settings.voice,
+  registry: showToolRegistry,
+  showControl,
+  bus,
+  liveSafety,
+  resolveContext: () => {
+    const state = stage.state();
+    const active = productionRuntime.active();
+    const safety = liveSafety();
+    const deps = {
+      deck: stage.deck(),
+      state,
+      enabled: showControl.enabled(),
+      visuals: active?.visuals ?? [],
+      liveCanvas,
+      liveSafety: safety,
+      apply: (command: Parameters<typeof stage.apply>[0]) => stage.apply(command, { privileged: true }),
+    };
+    return { deps, scope: liveCanvas.scope(), safety };
+  },
+  beforeConnect: () => {
+    sessionGeneration += 1;
+    liveCanvas.syncSafety(liveSafety());
+    liveCanvas.setSessionGeneration(sessionGeneration);
+  },
+});
+productionConversationRef = productionConversation;
+const productionCanvasMemory = createProductionCanvasMemory({
+  liveCanvas,
+  visualMemory,
+  safety: liveSafety,
+  conversationReferences: () => productionConversation.state().live.messages.slice(-4).map((entry) => ({
+    excerpt: entry.content.slice(0, 200),
+    role: entry.role,
+    timestamp: entry.timestamp,
+  })),
+});
 const cartridgeService = createCartridgeService({ productionsDir, runtime: productionRuntime });
 const rehearsalDir = process.env.REHEARSAL_DIR?.trim() || resolve(fileURLToPath(new URL('../', import.meta.url)), '.stagemind', 'rehearsal');
 const rehearsalService = createRehearsalService({ productionsDir, dir: rehearsalDir, runtime: productionRuntime, liveCanvas });
@@ -371,6 +420,14 @@ const server = createServer(
       // correctness of ownership, not for behaviour.
       const rehearsalResult = await handleRehearsalRoute(req, res, { service: rehearsalService, settings });
       if (rehearsalResult.handled) return rehearsalResult;
+      const productionConversationResult = await handleProductionConversationRoute(req, res, {
+        conversation: productionConversation,
+        memory: productionCanvasMemory,
+        liveCanvas,
+        settings,
+        safety: liveSafety,
+      });
+      if (productionConversationResult.handled) return productionConversationResult;
       const liveResult = await handleLiveCanvasRoute(req, res, { liveCanvas, settings, safety: liveSafety });
       if (liveResult.handled) return liveResult;
       const cartridgeResult = await handleCartridgeRoute(req, res, { service: cartridgeService, settings });
@@ -473,6 +530,14 @@ async function shutdown(signal: string) {
   // Close the audience and director streams: an open SSE connection is not an
   // idle connection, so the server would otherwise wait for it forever.
   bus.closeAll();
+
+  if (productionConversationRef) {
+    try {
+      await productionConversationRef.shutdown();
+    } catch {
+      // Best-effort shutdown; existing voice-session drain still runs below.
+    }
+  }
 
   // Drain live sessions BEFORE exiting. A restart is exactly when an open
   // session is most likely to be orphaned and left billing; the in-memory

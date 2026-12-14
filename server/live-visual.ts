@@ -83,6 +83,7 @@ export interface LiveCanvasController {
   directorState(): LiveCanvasDirectorState;
   applyPatch(patch: CanvasPatch, safety: LiveSafety): PatchResult;
   proposeDocument(document: VisualDocument, safety: LiveSafety): PatchResult;
+  proposeRestoredDocument(document: VisualDocument, safety: LiveSafety): PatchResult;
   approve(revision: number, safety: LiveSafety): PatchResult;
   reject(): { ok: true; pendingRevision: null };
   clear(): { ok: true; approvedRevision: number };
@@ -433,6 +434,30 @@ export function createLiveCanvas(options: {
       if (pendingHistory.length > MAX_HISTORY) pendingHistory.shift();
       pending = clone(validation.document);
       pendingRevision = currentBase + 1;
+      lastFindings = [];
+      return resultFrom(controller, safety);
+    },
+    proposeRestoredDocument(document, safety) {
+      syncSafetyState(safety);
+      if (safety.stopped) {
+        return resultFrom(controller, safety, [finding('STOP is latched; restoring a saved drawing is not allowed.', 'safety.stop')]);
+      }
+      if (pendingRevision !== null) {
+        return resultFrom(controller, safety, [finding('A pending draft already exists; resolve it before restoring a saved drawing.', 'pending.exists')]);
+      }
+      const validation = validateVisual(document);
+      if (!validation.ok || validation.document.id !== LIVE_VISUAL_ID) {
+        lastFindings = validation.ok ? [] : validation.findings;
+        return resultFrom(controller, safety, (validation.ok ? [] : validation.findings).map((entry) => ({ code: entry.code, message: entry.message })));
+      }
+      pendingHistory.push({
+        document: pending ? clone(pending) : null,
+        revision: pendingRevision,
+        summary: summaryOf(pending, 'no pending draft'),
+      });
+      if (pendingHistory.length > MAX_HISTORY) pendingHistory.shift();
+      pending = clone(validation.document);
+      pendingRevision = approvedRevision + 1;
       lastFindings = [];
       return resultFrom(controller, safety);
     },

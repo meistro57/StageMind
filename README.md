@@ -69,6 +69,14 @@ Open the [audience stage](http://127.0.0.1:3000/stage) and the [director console
 
 To project, move the stage window to your second display and press **F11**. No API key is required for an offline rehearsal.
 
+For the production typed GPT-Live canvas: copy `.env.example` to `.env`, set
+`OPENAI_API_KEY` server-side, restart `npm run stage`, open the Director
+console, enable **Allow AI show actions** and **Authoring**, then use the
+**Conversational canvas (typed GPT-Live)** panel. Speech output has an explicit
+owner (Off / Director browser / Audience stage). No Ollama, Qdrant, HiveMind or
+GPU is required for production operation; Canvas Studio remains a separate
+loopback development workspace. See [conversational canvas](docs/CONVERSATIONAL-CANVAS.md).
+
 ### 3. Use your phone
 
 Stop the local server first with Ctrl+C, then launch with LAN access:
@@ -459,8 +467,14 @@ request Clear. Approved canvas and revision survive voice disconnect and Aâ†’Bâ†
 rollover, and new sessions get a bounded revision/summary/intent briefing. A
 server restart does not restore the live canvas.
 
-See [live canvas](docs/LIVE-CANVAS.md) for the schema, patch contract, safety
-rules and the Reassemble export hook.
+Production Director includes a microphone-free typed GPT-Live conversational
+panel, explicit Director-authorized working-draft inspection, pending revision
+undo, local visual memory save/recall/restore and explicit speech output
+ownership routed to either the Director browser or the audience stage. Canvas
+Studio remains an independent development workspace. See
+[conversational canvas](docs/CONVERSATIONAL-CANVAS.md) and
+[live canvas](docs/LIVE-CANVAS.md) for the schema, patch contract, safety rules
+and the Reassemble export hook.
 
 ## Rehearsal studio and reassemble
 

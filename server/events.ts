@@ -12,6 +12,35 @@
 
 import type { ServerResponse } from 'node:http';
 
+export type LiveSpeechOwner = 'director' | 'stage';
+export type LiveSpeechPayload =
+  | {
+      action: 'start';
+      owner: LiveSpeechOwner;
+      utteranceId: string;
+      sessionGeneration: number;
+      format: 'audio/pcm';
+      rate: number;
+      chunkCount: number;
+      bytes: number;
+      transcript?: string;
+      timestamp: number;
+    }
+  | { action: 'chunk'; owner: LiveSpeechOwner; utteranceId: string; seq: number; data: string }
+  | {
+      action: 'end';
+      owner: LiveSpeechOwner;
+      utteranceId: string;
+      chunkCount: number;
+      bytes: number;
+      transcript?: string;
+      latencyMs?: number;
+      timestamp: number;
+    }
+  | { action: 'cancel'; owner: LiveSpeechOwner; utteranceId?: string; reason: string; timestamp: number };
+
+export type SubscriberRole = 'stage' | 'director' | 'remote';
+
 export type StageEvent =
   | { type: 'state'; revision: number; payload: unknown }
   | { type: 'notes'; revision: number; payload: unknown }
@@ -54,6 +83,7 @@ export type StageEvent =
   | { type: 'audio-state'; payload: { phase: 'unknown' | 'locked' | 'armed' | 'playing' | 'idle' | 'blocked'; reason?: string; at?: number } }
   | { type: 'production'; payload: { active: boolean; id?: string; revision?: number; title?: string } }
   | { type: 'visual-update'; payload: { documentId: string; revision: number } }
+  | { type: 'live-speech'; payload: LiveSpeechPayload }
   /**
    * Whether a score exists. A single availability flag, an initial volume and
    * the bed's fixed URL -- it cannot carry notes, so unlike the clip map there
@@ -104,6 +134,9 @@ const AUDIENCE_VISIBLE: Record<StageEvent['type'], boolean> = {
   // The document id and revision are public canvas metadata; the document itself
   // is fetched from the approved visual route and is already audience-safe.
   'visual-update': true,
+  // Routed by explicit owner below so a director-owned utterance never reaches
+  // the stage and a stage-owned utterance never reaches the director console.
+  'live-speech': true,
   notes: false, // speaker notes are director-only
 };
 
@@ -112,12 +145,14 @@ interface Subscriber {
   res: ServerResponse;
   /** Director connections may receive notes; audience connections never do. */
   privileged: boolean;
+  /** Explicit display role for targeted live speech output ownership. */
+  role: SubscriberRole;
   /** The paired-remote session that owns this stream, when one does. */
   sessionId?: string;
 }
 
 export interface Bus {
-  subscribe(res: ServerResponse, options: { privileged: boolean; sessionId?: string }): number;
+  subscribe(res: ServerResponse, options: { privileged: boolean; sessionId?: string; role?: SubscriberRole }): number;
   unsubscribe(id: number): void;
   /** Close every stream owned by a revoked paired-remote session. */
   revokeSession(sessionId: string): number;
@@ -136,8 +171,9 @@ export function createBus(): Bus {
   let nextId = 1;
 
   const bus: Bus = {
-    subscribe(res, { privileged, sessionId }) {
+    subscribe(res, { privileged, sessionId, role }) {
       const id = nextId++;
+      const resolvedRole: SubscriberRole = role ?? (privileged ? 'director' : 'stage');
       res.writeHead(200, {
         'content-type': 'text/event-stream; charset=utf-8',
         'cache-control': 'no-store',
@@ -148,7 +184,7 @@ export function createBus(): Bus {
       // Comment frame opens the stream immediately so a client knows it is live
       // before the first real event arrives.
       res.write(': connected\n\n');
-      subs.set(id, { id, res, privileged, ...(sessionId ? { sessionId } : {}) });
+      subs.set(id, { id, res, privileged, role: resolvedRole, ...(sessionId ? { sessionId } : {}) });
       res.on('close', () => bus.unsubscribe(id));
       return id;
     },
@@ -173,7 +209,13 @@ export function createBus(): Bus {
     },
     publish(event) {
       const data = frame(event);
+      const speechOwner = event.type === 'live-speech' ? event.payload.owner : null;
       for (const sub of [...subs.values()]) {
+        // Live speech has explicit output ownership: only the selected owner
+        // receives its start/chunk/end/cancel frames. Approval of a drawing
+        // never changes this routing by itself.
+        if (speechOwner === 'stage' && sub.role !== 'stage') continue;
+        if (speechOwner === 'director' && sub.role !== 'director') continue;
         // One place decides visibility. A type missing from AUDIENCE_VISIBLE
         // cannot compile, so the default is 'director only', never 'public'.
         if (!sub.privileged && !AUDIENCE_VISIBLE[event.type]) continue;

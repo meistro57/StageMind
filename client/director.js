@@ -1,4 +1,5 @@
 import { renderVisual } from './visual.js';
+import { createLiveSpeechPlayer, liveSpeechAllowedState } from './live-speech-player.js';
 
 // Director console. The only client that sends commands.
 //
@@ -58,6 +59,10 @@ const providerDiagEl = document.getElementById('provider-diag');
 let current = null;
 let inFlight = false;
 let notesFor = null; // slide index whose notes are on screen
+const directorLiveSpeech = createLiveSpeechPlayer({ owner: 'director' });
+window.__directorLiveSpeech = directorLiveSpeech;
+window.addEventListener('pointerdown', () => directorLiveSpeech.arm(), { once: true });
+window.addEventListener('keydown', () => directorLiveSpeech.arm(), { once: true });
 
 const reportedProblems = new Set();
 
@@ -142,6 +147,7 @@ function render(state) {
   if (clearBtn) clearBtn.disabled = !state.stopped;
 
   if (notesEl && notesFor !== state.slide) void loadNotes(state.slide);
+  directorLiveSpeech.setAllowed(liveSpeechAllowedState(state));
 
   // Let the narration panel re-evaluate its buttons: a stop, mute or blackout
   // makes Play unavailable, and the console should show that rather than
@@ -401,7 +407,7 @@ function markStreamLive() {
 function connect() {
   let source;
   try {
-    source = new EventSource('/api/stage/events');
+    source = new EventSource('/api/stage/events?role=director');
   } catch (error) {
     if (linkEl) {
       linkEl.dataset.live = 'false';
@@ -431,9 +437,17 @@ function connect() {
       void loadProductions();
     });
   });
+  source.addEventListener('live-speech', (event) => {
+    try {
+      directorLiveSpeech.handleEvent(JSON.parse(event.data)?.payload ?? {});
+    } catch {
+      // Ignore a malformed speech frame; late packets are dropped by the player.
+    }
+  });
   source.addEventListener('error', () => {
     streamWasLost = true;
     streamRecovered = false;
+    directorLiveSpeech.stop('stream-lost');
     if (linkEl) {
       linkEl.dataset.live = 'false';
       linkEl.textContent = 'reconnecting';
@@ -1912,6 +1926,8 @@ const lcUndoBtn = document.getElementById('live-undo');
 const lcExportBtn = document.getElementById('live-export');
 const lcIntentEl = document.getElementById('live-intent');
 const lcFindingsEl = document.getElementById('live-canvas-findings');
+const lcDraftInspectionEl = document.getElementById('live-draft-inspection');
+const lcPendingUndoBtn = document.getElementById('live-pending-undo');
 let liveCanvasState = null;
 
 function liveCanvasSay(text, error = false) {
@@ -1958,11 +1974,15 @@ function renderLiveCanvas(state) {
   liveCanvasSay(
     `Approved r${state.approvedRevision} · pending ${state.pendingRevision ?? 'none'} · ` +
       `direct ${state.directMode ? 'on' : 'off'} · authoring ${state.authoring ? 'on' : 'off'} · ` +
+      `draft inspection ${state.workingDraftInspection ? 'authorized' : 'off'} · ` +
+      `pending history ${state.pendingHistoryLength ?? 0} · ` +
       `mode ${safety.mode ?? '?'}${safety.stopped ? ' · STOP' : ''} · history ${state.historyLength}`,
     Boolean(safety.stopped),
   );
   if (lcAuthoringEl) lcAuthoringEl.checked = state.authoring === true;
   if (lcDirectEl) lcDirectEl.checked = state.directMode === true;
+  if (lcDraftInspectionEl) lcDraftInspectionEl.checked = state.workingDraftInspection === true;
+  if (lcPendingUndoBtn) lcPendingUndoBtn.disabled = safety.stopped === true || (state.pendingHistoryLength ?? 0) === 0;
   if (lcIntentEl && document.activeElement !== lcIntentEl) lcIntentEl.value = state.intent ?? '';
   if (lcApproveBtn) lcApproveBtn.disabled = state.pendingRevision === null || safety.stopped === true;
   if (lcRejectBtn) lcRejectBtn.disabled = state.pendingRevision === null;
@@ -2023,6 +2043,8 @@ lcApproveBtn?.addEventListener('click', () => {
 lcRejectBtn?.addEventListener('click', () => void liveCanvasCommand('/api/live-canvas/reject', {}));
 lcClearBtn?.addEventListener('click', () => void liveCanvasCommand('/api/live-canvas/clear', {}));
 lcUndoBtn?.addEventListener('click', () => void liveCanvasCommand('/api/live-canvas/undo', {}));
+lcPendingUndoBtn?.addEventListener('click', () => void liveCanvasCommand('/api/live-canvas/pending-undo', {}));
+lcDraftInspectionEl?.addEventListener('change', () => void liveCanvasCommand('/api/live-canvas/working-draft-inspection', { enabled: lcDraftInspectionEl.checked }));
 lcAuthoringEl?.addEventListener('change', () => void liveCanvasCommand('/api/live-canvas/authoring', { enabled: lcAuthoringEl.checked }));
 lcDirectEl?.addEventListener('change', () => void liveCanvasCommand('/api/live-canvas/direct', { enabled: lcDirectEl.checked }));
 document.getElementById('live-save-intent')?.addEventListener('click', () => {
@@ -2475,4 +2497,370 @@ rehReassembleBtn?.addEventListener('click', reassembleRehearsal);
 rehResetBtn?.addEventListener('click', resetRehearsal);
 
 void loadRehearsalProductions();
+});
+
+// --- production conversational canvas (typed GPT-Live) ---------------------
+//
+// One authoritative live canvas per active production. This panel is the
+// production Director surface; Canvas Studio remains a separate loopback
+// development workspace. Speech output is routed to exactly one explicit owner
+// (Director browser or stage) through the SSE stream and is cut by STOP, mute,
+// blackout and Private.
+
+const convStatusEl = document.getElementById('live-conv-status');
+const convConnectBtn = document.getElementById('live-conv-connect');
+const convDisconnectBtn = document.getElementById('live-conv-disconnect');
+const convTerminateBtn = document.getElementById('live-conv-terminate');
+const convInterruptBtn = document.getElementById('live-conv-interrupt');
+const convAudioOwnerEl = document.getElementById('live-conv-audio-owner');
+const convSpeakEl = document.getElementById('live-conv-speak');
+const convMessagesEl = document.getElementById('live-conv-messages');
+const convInputEl = document.getElementById('live-conv-input');
+const convSendBtn = document.getElementById('live-conv-send');
+const convRefreshBtn = document.getElementById('live-conv-refresh');
+const convToolsEl = document.getElementById('live-conv-tools');
+const convUsageEl = document.getElementById('live-conv-usage');
+const convMessageEl = document.getElementById('live-conv-message');
+let productionConversation = null;
+let conversationSending = false;
+
+function conversationSay(text, error = false) {
+  if (!convMessageEl) return;
+  convMessageEl.textContent = text;
+  convMessageEl.dataset.error = String(error);
+}
+
+function renderProductionConversation(state) {
+  if (!state) return;
+  productionConversation = state;
+  const live = state.live ?? {};
+  const status = live.status ?? 'disconnected';
+  if (convStatusEl) {
+    const usage = live.usage ?? {};
+    const metrics = live.metrics ?? {};
+    const aiNote = state.showControlEnabled ? '' : ' AI show actions are disabled (enable Allow AI show actions for drawing tool calls).';
+    convStatusEl.textContent =
+      `GPT-Live ${status} · ${live.model ?? '?'} / backend ${live.backendModel ?? '?'} · ` +
+      `generation ${live.generation ?? 'none'} · session ${live.sessionId ?? 'none'} · ` +
+      `output owner ${state.audioOutput ?? 'off'} · speech ${state.speech?.activeUtteranceId ? 'active' : 'idle'}` +
+      `${live.lastError ? ` · ${live.lastError}` : ''}${aiNote}`;
+    convStatusEl.dataset.error = String(status === 'error' || Boolean(live.lastError));
+  }
+  if (convAudioOwnerEl && state.audioOutput) convAudioOwnerEl.value = state.audioOutput;
+  if (convConnectBtn) convConnectBtn.disabled = conversationSending || status === 'connected' || status === 'connecting';
+  if (convDisconnectBtn) convDisconnectBtn.disabled = conversationSending || (status !== 'connected' && status !== 'connecting');
+  if (convTerminateBtn) convTerminateBtn.disabled = conversationSending || (status !== 'connected' && status !== 'connecting' && status !== 'closing');
+  if (convInterruptBtn) convInterruptBtn.disabled = !(state.speech?.activeUtteranceId || live.turnInFlight);
+  if (convSendBtn) convSendBtn.disabled = conversationSending || status !== 'connected' || !(convInputEl?.value ?? '').trim();
+  if (convMessagesEl) {
+    convMessagesEl.textContent = '';
+    const messages = Array.isArray(live.messages) ? live.messages : [];
+    if (messages.length === 0) {
+      const empty = document.createElement('div');
+      empty.textContent = 'No typed GPT-Live messages yet. Enable Allow AI show actions, connect, then type a request.';
+      convMessagesEl.appendChild(empty);
+    } else {
+      for (const message of messages) {
+        const row = document.createElement('div');
+        row.className = 'pair-ttl';
+        const text = message.role === 'user'
+          ? `You: ${message.content}`
+          : message.role === 'system'
+            ? message.content
+            : `GPT-Live: ${message.content}${message.transcript ? ` [spoken: ${message.transcript}]` : ''}`;
+        row.textContent = text;
+        convMessagesEl.appendChild(row);
+      }
+      convMessagesEl.scrollTop = convMessagesEl.scrollHeight;
+    }
+  }
+  if (convToolsEl) {
+    convToolsEl.textContent = '';
+    const tools = Array.isArray(live.toolActivity) ? live.toolActivity : [];
+    if (tools.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'pair-ttl';
+      empty.textContent = 'No tool calls yet.';
+      convToolsEl.appendChild(empty);
+    } else {
+      for (const entry of tools) {
+        const row = document.createElement('div');
+        row.className = 'pair-ttl';
+        row.textContent =
+          `${entry.tool} ${entry.ok ? 'ok' : 'refused/error'}${entry.code ? ` [${entry.code}]` : ''} · ` +
+          `${entry.summary ?? ''} · ${entry.durationMs ?? '?'}ms` +
+          `${entry.inspectionSource ? ` · source ${entry.inspectionSource} r${entry.inspectionRevision ?? '?'}` : ''}` +
+          `${entry.pendingRevision !== undefined && entry.pendingRevision !== null ? ` · pending r${entry.pendingRevision}` : ''}`;
+        row.dataset.error = String(!entry.ok);
+        convToolsEl.appendChild(row);
+      }
+      convToolsEl.scrollTop = convToolsEl.scrollHeight;
+    }
+  }
+  if (convUsageEl) {
+    const usage = live.usage ?? {};
+    const metrics = live.metrics ?? {};
+    const cost = usage.estimatedCostUsd ?? {};
+    convUsageEl.textContent =
+      `Usage: in ${usage.inputTokens ?? 0} (cached ${usage.cachedInputTokens ?? 0}), out ${usage.outputTokens ?? 0}, ` +
+      `responses ${usage.responses ?? 0}, live ${usage.liveSeconds ?? '?'}s (wall ${usage.liveWallSeconds ?? '?'}s) · ` +
+      `estimated cost $${Number(cost.total ?? 0).toFixed(6)} · ` +
+      `connect ${metrics.connectLatencyMs ?? '?'}ms, first ${metrics.firstResponseLatencyMs ?? '?'}ms, ` +
+      `audio ${metrics.lastAudioResponseLatencyMs ?? '?'}ms, tool avg ${metrics.averageToolRoundTripMs ?? '?'}ms`;
+  }
+  directorLiveSpeech.setAllowed(liveSpeechAllowedState(current));
+}
+
+async function loadProductionConversation() {
+  try {
+    const response = await fetch('/api/live-canvas/conversation/state');
+    if (!response.ok) {
+      if (convStatusEl) convStatusEl.textContent = response.status === 401 ? 'Director authentication required.' : `Conversation unavailable (HTTP ${response.status}).`;
+      return;
+    }
+    const data = await response.json();
+    if (data.canvas) renderLiveCanvas(data.canvas);
+    if (data.conversation) renderProductionConversation(data.conversation);
+  } catch {
+    if (convStatusEl) convStatusEl.textContent = 'Could not reach the conversational canvas service.';
+  }
+}
+
+async function productionConversationCommand(path, body, successMessage = '') {
+  try {
+    const response = await fetch(path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body ?? {}),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (data.canvas) renderLiveCanvas(data.canvas);
+    if (data.conversation) renderProductionConversation(data.conversation);
+    else if (data.state?.conversation) renderProductionConversation(data.state.conversation);
+    else if (data.state?.live) renderProductionConversation(data.state);
+    if (!response.ok || data.ok === false) {
+      conversationSay(data.error ?? data.message ?? `Refused (HTTP ${response.status}).`, true);
+      return null;
+    }
+    if (successMessage) conversationSay(successMessage);
+    return data;
+  } catch {
+    conversationSay('Could not reach the conversational canvas service.', true);
+    return null;
+  }
+}
+
+async function sendProductionConversationMessage() {
+  if (conversationSending || !convInputEl) return;
+  const message = convInputEl.value.trim();
+  if (!message) return;
+  conversationSending = true;
+  directorLiveSpeech.arm();
+  conversationSay('Sending typed request...');
+  if (convSendBtn) convSendBtn.disabled = true;
+  try {
+    const data = await productionConversationCommand(
+      '/api/live-canvas/conversation/message',
+      { message, speak: Boolean(convSpeakEl?.checked) },
+      '',
+    );
+    if (data?.ok) {
+      convInputEl.value = '';
+      const audioNote = data.audio
+        ? data.audio.delivered
+          ? ` Speech routed to ${data.audio.owner}.`
+          : data.audio.suppressedReason
+            ? ` Speech suppressed (${data.audio.suppressedReason}).`
+            : ''
+        : '';
+      conversationSay(`${data.reply ?? 'Response received.'}${audioNote}`);
+      await loadLiveCanvas();
+      await loadProductionMemory();
+    }
+  } finally {
+    conversationSending = false;
+    if (productionConversation) renderProductionConversation(productionConversation);
+  }
+}
+
+initializePanel('live-conversation', () => {
+  convConnectBtn?.addEventListener('click', () => void productionConversationCommand('/api/live-canvas/conversation/connect', {}, 'GPT-Live typed session connected.'));
+  convDisconnectBtn?.addEventListener('click', () => void productionConversationCommand('/api/live-canvas/conversation/disconnect', {}, 'GPT-Live disconnected.'));
+  convTerminateBtn?.addEventListener('click', () => void productionConversationCommand('/api/live-canvas/conversation/terminate', {}, 'GPT-Live session ended cleanly.'));
+  convInterruptBtn?.addEventListener('click', () => void productionConversationCommand('/api/live-canvas/conversation/interrupt', { reason: 'director' }, 'Speech interrupted.'));
+  convAudioOwnerEl?.addEventListener('change', () => {
+    void productionConversationCommand('/api/live-canvas/conversation/audio-output', { owner: convAudioOwnerEl.value }, `Speech output owner: ${convAudioOwnerEl.value}.`);
+  });
+  convSendBtn?.addEventListener('click', () => void sendProductionConversationMessage());
+  convInputEl?.addEventListener('input', () => {
+    if (productionConversation) renderProductionConversation(productionConversation);
+  });
+  convInputEl?.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      void sendProductionConversationMessage();
+    }
+  });
+  convRefreshBtn?.addEventListener('click', () => void loadProductionConversation());
+  void loadProductionConversation();
+  setInterval(() => void loadProductionConversation(), 2500);
+});
+
+// --- production visual memory ----------------------------------------------
+
+const memStatusEl = document.getElementById('live-memory-status');
+const memTitleEl = document.getElementById('live-memory-title');
+const memTagsEl = document.getElementById('live-memory-tags');
+const memSaveBtn = document.getElementById('live-memory-save');
+const memSaveNewBtn = document.getElementById('live-memory-save-new');
+const memSearchEl = document.getElementById('live-memory-search');
+const memRefreshBtn = document.getElementById('live-memory-refresh');
+const memListEl = document.getElementById('live-memory-list');
+const memMessageEl = document.getElementById('live-memory-message');
+let productionMemory = null;
+
+function memorySay(text, error = false) {
+  if (!memMessageEl) return;
+  memMessageEl.textContent = text;
+  memMessageEl.dataset.error = String(error);
+}
+
+function renderProductionMemory() {
+  if (memStatusEl) {
+    const memory = productionMemory;
+    const enabled = memory?.enabled === true;
+    memStatusEl.textContent = memory
+      ? `${enabled ? 'Enabled' : 'Disabled'} · production ${memory.scope?.productionId ?? '?'}#${memory.scope?.productionRevision ?? '?'} · ` +
+        `approved r${memory.approvedRevision ?? '?'} · pending ${memory.pendingRevision === null || memory.pendingRevision === undefined ? 'none' : `r${memory.pendingRevision}`} · ` +
+        `${memory.status?.message ?? ''}`
+      : 'Visual memory status loading...';
+  }
+  const enabled = productionMemory?.enabled === true;
+  if (memSaveBtn) memSaveBtn.disabled = !enabled;
+  if (memSaveNewBtn) memSaveNewBtn.disabled = !enabled;
+  if (!memListEl) return;
+  memListEl.textContent = '';
+  const drawings = Array.isArray(productionMemory?.drawings) ? productionMemory.drawings : [];
+  if (!enabled) {
+    const empty = document.createElement('div');
+    empty.className = 'pair-ttl';
+    empty.textContent = productionMemory?.status?.message ?? 'Visual memory is disabled. Set VISUAL_MEMORY_ENABLED=1 to store approved drawings locally.';
+    memListEl.appendChild(empty);
+    return;
+  }
+  if (drawings.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'pair-ttl';
+    empty.textContent = memSearchEl?.value?.trim() ? 'No saved drawings match that search.' : 'No saved drawings yet.';
+    memListEl.appendChild(empty);
+    return;
+  }
+  for (const drawing of drawings) {
+    const card = document.createElement('div');
+    card.style.cssText = 'border:1px solid var(--line);border-radius:.4rem;padding:.5rem;margin-bottom:.4rem;background:#0b0d12';
+    const title = document.createElement('div');
+    title.textContent = `${drawing.title} · v${drawing.latest?.version ?? '?'} · approved r${drawing.latest?.approvedRevision ?? '?'}`;
+    card.appendChild(title);
+    const meta = document.createElement('div');
+    meta.className = 'pair-ttl';
+    meta.textContent = `${drawing.latest?.semanticDescription ?? ''}${Array.isArray(drawing.tags) && drawing.tags.length ? ` · tags: ${drawing.tags.join(', ')}` : ''}`;
+    card.appendChild(meta);
+    if (drawing.latest?.document) {
+      const thumb = document.createElement('div');
+      thumb.style.cssText = 'max-height:110px;overflow:hidden;margin-top:.3rem';
+      try {
+        thumb.innerHTML = renderVisual(drawing.latest.document, { reducedMotion: true });
+      } catch {
+        thumb.textContent = 'Thumbnail unavailable.';
+      }
+      card.appendChild(thumb);
+    }
+    const row = document.createElement('div');
+    row.className = 'row';
+    const restore = document.createElement('button');
+    restore.type = 'button';
+    restore.textContent = 'Restore into pending preview';
+    restore.addEventListener('click', () => void restoreProductionMemory({ drawingId: drawing.drawingId, recordId: drawing.latest?.recordId }));
+    row.appendChild(restore);
+    for (const version of (Array.isArray(drawing.versions) ? drawing.versions : []).slice(0, 6)) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = `Restore v${version.version}`;
+      button.addEventListener('click', () => void restoreProductionMemory({ drawingId: drawing.drawingId, recordId: version.recordId }));
+      row.appendChild(button);
+    }
+    card.appendChild(row);
+    memListEl.appendChild(card);
+  }
+}
+
+async function loadProductionMemory(search = memSearchEl?.value ?? '') {
+  try {
+    const query = typeof search === 'string' && search.trim() ? `?q=${encodeURIComponent(search.trim())}` : '';
+    const response = await fetch(`/api/live-canvas/memory${query}`);
+    if (!response.ok) {
+      if (memStatusEl) memStatusEl.textContent = response.status === 401 ? 'Director authentication required.' : `Visual memory unavailable (HTTP ${response.status}).`;
+      return;
+    }
+    const data = await response.json();
+    productionMemory = data.memory;
+    renderProductionMemory();
+  } catch {
+    if (memStatusEl) memStatusEl.textContent = 'Could not reach visual memory.';
+  }
+}
+
+async function saveProductionMemory(newDrawing = false) {
+  try {
+    const response = await fetch('/api/live-canvas/memory/save', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        ...(memTitleEl?.value?.trim() ? { title: memTitleEl.value.trim() } : {}),
+        ...(memTagsEl?.value?.trim() ? { tags: memTagsEl.value.trim() } : {}),
+        ...(newDrawing ? { newDrawing: true } : {}),
+      }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (data.canvas) renderLiveCanvas(data.canvas);
+    if (response.ok && data.ok !== false) {
+      memorySay(data.message ?? 'Saved approved drawing.');
+      if (memTitleEl) memTitleEl.value = '';
+      if (memTagsEl) memTagsEl.value = '';
+      await loadProductionMemory();
+    } else {
+      memorySay(data.error ?? data.message ?? 'Visual memory save refused.', true);
+    }
+  } catch {
+    memorySay('Could not reach visual memory.', true);
+  }
+}
+
+async function restoreProductionMemory(payload) {
+  try {
+    const response = await fetch('/api/live-canvas/memory/restore', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload ?? {}),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (data.canvas) renderLiveCanvas(data.canvas);
+    if (response.ok && data.ok !== false) {
+      memorySay(data.message ?? 'Restored into pending preview.');
+      await loadLiveCanvas();
+      await loadProductionMemory();
+    } else {
+      memorySay(data.error ?? data.message ?? 'Restore refused.', true);
+    }
+  } catch {
+    memorySay('Could not reach visual memory.', true);
+  }
+}
+
+initializePanel('live-memory', () => {
+  memSaveBtn?.addEventListener('click', () => void saveProductionMemory(false));
+  memSaveNewBtn?.addEventListener('click', () => void saveProductionMemory(true));
+  memRefreshBtn?.addEventListener('click', () => void loadProductionMemory());
+  memSearchEl?.addEventListener('input', () => void loadProductionMemory(memSearchEl.value));
+  void loadProductionMemory();
 });

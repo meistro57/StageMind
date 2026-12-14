@@ -167,6 +167,7 @@ export interface GptLiveAudioResult {
   transcript: string;
   latencyMs: number;
   timedOut: boolean;
+  cancelled: boolean;
 }
 
 export interface GptLiveSendResult {
@@ -189,7 +190,7 @@ export interface GptLiveSendResult {
 }
 
 export interface GptLiveSessionOptions {
-  apiKey?: string;
+  apiKey?: string | (() => string | undefined);
   liveModel?: string;
   backendModel?: string;
   voice?: string;
@@ -219,6 +220,7 @@ export interface GptLiveSession {
   connect(): Promise<{ ok: boolean; error?: string; state: GptLiveState }>;
   disconnect(): Promise<{ ok: boolean; state: GptLiveState }>;
   terminate(): Promise<{ ok: boolean; error?: string; state: GptLiveState }>;
+  interruptSpeech(reason?: string): boolean;
   sendMessage(text: string, options?: { speak?: boolean; timeoutMs?: number }): Promise<GptLiveSendResult>;
 }
 
@@ -241,6 +243,7 @@ interface SpeakAccumulator {
   firstNonSilentAt: number | null;
   thinkingAck: boolean;
   timedOut: boolean;
+  cancelled: boolean;
   audioDone: boolean;
   transcriptDone: boolean;
   quietTimer: ReturnType<typeof setTimeout> | null;
@@ -368,7 +371,7 @@ export function createGptLiveSession(options: GptLiveSessionOptions): GptLiveSes
   const silentFrameIntervalMs = options.silentFrameIntervalMs ?? 80;
   const silentFrameBytes = options.silentFrameBytes ?? SILENT_CHUNK_BYTES_DEFAULT;
   const maxAudioBytes = options.maxAudioBytes ?? MAX_AUDIO_BYTES_DEFAULT;
-  const speakQuietMs = options.speakQuietMs ?? 700;
+  const speakQuietMs = options.speakQuietMs ?? 1500;
 
   let status: GptLiveStatus = 'disconnected';
   let sessionId: string | null = null;
@@ -430,7 +433,8 @@ export function createGptLiveSession(options: GptLiveSessionOptions): GptLiveSes
   let sessionWallStart: number | null = null;
 
   function apiKey(): string {
-    return (options.apiKey ?? process.env.OPENAI_API_KEY ?? process.env.TEXT_PROVIDER_API_KEY ?? '').trim();
+    const configured = typeof options.apiKey === 'function' ? options.apiKey() : options.apiKey;
+    return (configured ?? process.env.OPENAI_API_KEY ?? process.env.TEXT_PROVIDER_API_KEY ?? '').trim();
   }
 
   function nextEventId(prefix: string): string {
@@ -752,14 +756,15 @@ export function createGptLiveSession(options: GptLiveSessionOptions): GptLiveSes
     const audio: GptLiveAudioResult = {
       format: 'audio/pcm',
       rate: GPT_LIVE_AUDIO_FORMAT.rate,
-      chunks: [...speak.chunks],
-      bytes: speak.bytes,
-      nonSilentChunks: speak.nonSilent,
+      chunks: speak.cancelled ? [] : [...speak.chunks],
+      bytes: speak.cancelled ? 0 : speak.bytes,
+      nonSilentChunks: speak.cancelled ? 0 : speak.nonSilent,
       peak: speak.peak,
       rms: speak.sampleCount > 0 ? Math.round(Math.sqrt(speak.squaredSum / speak.sampleCount) * 100) / 100 : 0,
       transcript: speak.transcript.trim(),
       latencyMs,
       timedOut: speak.timedOut,
+      cancelled: speak.cancelled,
     };
     audioState.lastChunkCount = audio.chunks.length;
     audioState.lastBytes = audio.bytes;
@@ -788,6 +793,7 @@ export function createGptLiveSession(options: GptLiveSessionOptions): GptLiveSes
       firstNonSilentAt: null,
       thinkingAck: false,
       timedOut: false,
+      cancelled: false,
       audioDone: false,
       transcriptDone: false,
       quietTimer: null,
@@ -810,15 +816,16 @@ export function createGptLiveSession(options: GptLiveSessionOptions): GptLiveSes
           transcript: '',
           latencyMs: Math.max(0, now() - acc.startedAt),
           timedOut: acc.timedOut,
+          cancelled: acc.cancelled,
         });
       };
       turn.speakFinish = finish;
       turn.speakCheck = () => {
         if (!acc.thinkingAck) return;
-        if ((acc.audioDone || acc.transcriptDone) && acc.nonSilent > 0) {
-          finish();
-          return;
-        }
+        // Provider output_transcript.done can arrive for an opening fragment
+        // (for example "Mm-hmm.") before the full spoken answer has streamed.
+        // Finish only after a quiet gap following real non-silent audio/last
+        // transcript activity, or when the audio timeout elapses.
         if (acc.nonSilent > 0) scheduleSpeakQuietFinish(turn);
       };
       const userSnippet = userText.slice(0, 240);
@@ -1266,6 +1273,20 @@ export function createGptLiveSession(options: GptLiveSessionOptions): GptLiveSes
       metrics.connectLatencyMs = Math.max(0, now() - connectStarted);
       appendMessage({ role: 'system', content: `Connected GPT-Live session (generation ${generation ?? '?'}, ${liveModel}, backend ${backendModel}).` });
       return { ok: true, state: state() };
+    },
+    interruptSpeech(reason = 'interrupted'): boolean {
+      const turn = activeTurn;
+      if (!turn?.speak) return false;
+      turn.speak.cancelled = true;
+      turn.speak.transcript = '';
+      turn.speak.chunks.length = 0;
+      turn.speak.bytes = 0;
+      const finish = turn.speakFinish;
+      if (finish) {
+        finish();
+        return true;
+      }
+      return false;
     },
     async disconnect() {
       const current = socket;

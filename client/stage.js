@@ -6,6 +6,7 @@
 
 import { mayPlayNarration, onPlayResolved, mayMakeSound, shouldDuck, musicGain } from './narration-rules.js';
 import { renderVisual } from './visual.js';
+import { createLiveSpeechPlayer, liveSpeechAllowedState } from './live-speech-player.js';
 
 const body = document.body;
 const titleEl = document.getElementById('title');
@@ -17,6 +18,7 @@ const canvasEl = document.getElementById('canvas');
 
 let lastRevision = -1;
 let lastState = null;
+const liveSpeechPlayer = createLiveSpeechPlayer({ owner: 'stage' });
 
 function render(state) {
   if (typeof state.revision === 'number') {
@@ -47,12 +49,17 @@ function render(state) {
   const WORD = { discuss: 'Discuss', explore: 'Explore', break: 'Break', paused: 'Paused', demo: 'Demo', eli: 'Eli takeover' };
   if (modeWord) modeWord.textContent = WORD[state.mode ?? ''] ?? '';
 
+  syncLiveSpeechGate();
   void renderCanvas(state);
   applyNarrationState(state);
   // Music is re-derived from the same authoritative state, in the same render,
   // so a STOP can never close the gate for one stream and leave the other
   // sounding. This call is the reason the gate is shared.
   applyMusicState();
+}
+
+function syncLiveSpeechGate() {
+  liveSpeechPlayer.setAllowed(liveSpeechAllowedState(lastState) && narration.unlocked === true);
 }
 
 const visualCache = new Map();
@@ -507,6 +514,8 @@ function ensureAudioPrep() {
       stopMusic(true);
       reportMusic();
     }
+    liveSpeechPlayer.arm();
+    syncLiveSpeechGate();
     reportAudio('armed', 'pre-show gesture accepted');
   };
   document.addEventListener('pointerdown', unlock, { once: true, capture: true });
@@ -749,15 +758,18 @@ window.addEventListener('stagemind:music', (event) => {
 // Expose the engine for the director console when it shares this page. The
 // director usually talks over the event stream instead; this is the same state.
 window.__narration = { state: narration, cancel: cancelClip, play: playSlide };
+window.__liveSpeech = liveSpeechPlayer;
+window.__syncLiveSpeechGate = syncLiveSpeechGate;
 ensureAudioPrep();
 window.__music = { state: music, start: startMusic, stop: stopMusic, setVolume: setMusicVolume };
 window.__applyMusicGain = applyMusicGain;
 window.__setSlide = (n) => { narration.playingSlide = n; };
 
 function connect() {
-  const source = new EventSource('/api/stage/events');
+  const source = new EventSource('/api/stage/events?role=stage');
   source.addEventListener('open', () => {
     body.dataset.link = 'live';
+    syncLiveSpeechGate();
   });
   source.addEventListener('state', (event) => {
     try {
@@ -811,6 +823,13 @@ function connect() {
       // Ignore; a bad verb must not throw inside the stream handler.
     }
   });
+  source.addEventListener('live-speech', (event) => {
+    try {
+      liveSpeechPlayer.handleEvent(JSON.parse(event.data)?.payload ?? {});
+    } catch {
+      // A malformed speech frame is ignored; late frames are dropped by the player.
+    }
+  });
 
   source.addEventListener('narration-command', (event) => {
     try {
@@ -841,6 +860,7 @@ function connect() {
   source.addEventListener('error', () => {
     // EventSource retries on its own. We only report the gap honestly.
     body.dataset.link = 'lost';
+    liveSpeechPlayer.stop('stream-lost');
   });
   return source;
 }

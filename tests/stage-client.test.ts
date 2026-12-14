@@ -217,12 +217,14 @@ function bootStage(options: { fetch?: (url: string) => Promise<{ ok: boolean; st
   // `export` keywords. The shipped files are otherwise run verbatim.
   const rules = readFileSync(resolve('client/narration-rules.js'), 'utf8')
     .replace(/^export\s+/gm, '');
+  const liveSpeech = readFileSync(resolve('client/live-speech-player.js'), 'utf8')
+    .replace(/^export\s+/gm, '');
   const visual = readFileSync(resolve('client/visual.js'), 'utf8')
     .replace(/^export\s+/gm, '');
   const stage = readFileSync(resolve('client/stage.js'), 'utf8')
     .replace(/^\s*import\s+[^;]+;\s*$/gm, '');
   // Expose narration for assertions; otherwise it is module-private.
-  const code = rules + '\n' + visual + '\n' + stage + '\n;globalThis.__narration = narration; globalThis.__narrationCtl = { play: playSlide, cancel: cancelClip }; globalThis.__music = { state: music, start: startMusic, stop: stopMusic }; globalThis.__applyMusicGain = applyMusicGain; globalThis.__setSlide = (n) => { narration.playingSlide = n; }; globalThis.__forceGain = () => musicGain({ volume: music.volume, ducking: shouldDuck(narration.playingSlide >= 0 && !AUDIO.paused), duckDepth: DUCK_DEPTH }); globalThis.musicGain = musicGain; globalThis.shouldDuck = shouldDuck;';
+  const code = rules + '\n' + liveSpeech + '\n' + visual + '\n' + stage + '\n;globalThis.__narration = narration; globalThis.__narrationCtl = { play: playSlide, cancel: cancelClip }; globalThis.__music = { state: music, start: startMusic, stop: stopMusic }; globalThis.__applyMusicGain = applyMusicGain; globalThis.__setSlide = (n) => { narration.playingSlide = n; }; globalThis.__forceGain = () => musicGain({ volume: music.volume, ducking: shouldDuck(narration.playingSlide >= 0 && !AUDIO.paused), duckDepth: DUCK_DEPTH }); globalThis.musicGain = musicGain; globalThis.shouldDuck = shouldDuck;';
   try {
     vm.runInContext(code, ctx);
   } catch (err) {
@@ -1280,9 +1282,11 @@ function bootDirector(options: { omitIds?: string[]; failUrls?: Record<string, n
     clearInterval: win.clearInterval,
   });
 
+  const liveSpeech = readFileSync(resolve('client/live-speech-player.js'), 'utf8')
+    .replace(/^export\s+/gm, '');
   const source = readFileSync(resolve('client/director.js'), 'utf8')
     .replace(/^\s*import\s+[^;]+;\s*$/gm, '');
-  vm.runInContext(`const renderVisual = () => '';\n${source}`, ctx);
+  vm.runInContext(`const renderVisual = () => '';\n${liveSpeech}\n${source}`, ctx);
 
   return { byId, commands, sources, providerRequests };
 }

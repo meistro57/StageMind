@@ -397,3 +397,89 @@ overlapping labels, add observer, reinspect, Director approval, audience
 publication, audible explanation, visual-memory save/clear/restore, session
 rollover and clean termination) and writes sanitized evidence under
 `.stagemind/mission-013/live-e2e-evidence.json`.
+
+## Production Director integration (Mission 014)
+
+Canvas Studio remains an independent loopback development workspace. The
+production server also wires conversational drawing into the real Director and
+stage workflow through the **same** production objects: one live canvas per
+active production, one authoritative show-tool registry, the real stage reducer
+and SSE bus, and the active production runtime. No Studio routes are exposed on
+the production server.
+
+### Production Director controls and routes
+
+The real `director.html` / `director.js` now includes:
+
+- **Conversational canvas (typed GPT-Live)** panel: Connect / Disconnect /
+  End session / Interrupt speech, typed request input, explicit speech output
+  owner (`off`, `Director browser`, or `Audience stage`), optional Reply with
+  audio, message transcript, tool activity, usage and estimated cost. The
+  session is microphone-free and uses the existing server-side GPT-Live
+  WebSocket manager with the production tool registry and stage/canvas
+  controller.
+- **Live canvas** additions: `Authorize working-draft inspection` toggle,
+  `Undo pending` button (pending revision history), exact-revision approval,
+  reject, clear, undo approved, export and retained intent.
+- **Visual memory** panel: local opt-in approved-drawing search/list with SVG
+  thumbnails, Save approved drawing / Save as new, and Restore into pending
+  preview. Restore never overwrites approved content; exact Director approval
+  is still required before publication.
+
+Director-gated production routes (same loopback/director-token and Origin checks
+as `/api/live-canvas/*`; absent from Canvas Studio's dev-only `/api/studio/*`):
+
+- `GET /api/live-canvas/conversation/state`
+- `POST /api/live-canvas/conversation/connect`
+- `POST /api/live-canvas/conversation/disconnect`
+- `POST /api/live-canvas/conversation/terminate`
+- `POST /api/live-canvas/conversation/interrupt` `{reason?}`
+- `POST /api/live-canvas/conversation/audio-output` `{owner:"off"|"director"|"stage"}`
+- `POST /api/live-canvas/conversation/message` `{message, speak?}`
+- `GET /api/live-canvas/memory?q=`
+- `POST /api/live-canvas/memory/save` `{title?, tags?, newDrawing?}`
+- `POST /api/live-canvas/memory/restore` `{recordId?, drawingId?, version?, query?}`
+- `POST /api/live-canvas/memory/compare` and `.../delete`
+
+Activation of a production cartridge updates the same single live canvas scope
+and disconnects any stale conversational session; production changes reset
+working-draft authorization and pending drafts while preserving existing
+production/remote/cartridge behavior.
+
+### Speech output ownership and safety
+
+GPT-Live spoken output is delivered on the SSE bus as `live-speech` frames
+(`start`, `chunk`, `end`, `cancel`) and is explicitly owned by exactly one
+consumer role:
+
+- `director` — only the Director console EventSource (`?role=director`) receives
+  and plays the PCM16 Web Audio buffer.
+- `stage` — only the audience stage EventSource (`?role=stage`) receives and
+  plays it; the audience page must have taken its audio preparation gesture.
+- `off` — no audio is delivered or played.
+
+The server never sends director-owned speech to the stage or stage-owned speech
+to the Director/remote, and audio is not returned as raw chunks in the message
+HTTP response for production playback. `client/live-speech-player.js` is shared
+by Director and stage; it ignores wrong-owner/unknown-utterance/late/duplicate
+chunks, plays ordered chunks once, cancels on interrupt/owner change/generation
+change/session end, and stops immediately on STOP, mute, blackout or Private.
+Speech is suppressed while STOP/muted/blackout/blank or when output owner is
+off; clearing safety never auto-resumes old audio. Approval of a drawing only
+applies the exact-revision canvas change and never changes output ownership or
+starts speech.
+
+Production operation requires Node.js 24+, a browser, internet access to
+`api.openai.com` for GPT-Live (server-side `OPENAI_API_KEY`), microphone
+(optional existing WebRTC voice workflow), projector and speakers. Ollama,
+Qdrant, HiveMind and workstation GPUs are not required: Ollama is Canvas Studio
+development-only, Qdrant/HiveMind continuity/context are optional and absent by
+default, and visual memory is opt-in local JSON.
+
+### Real multi-browser rehearsal evidence
+
+`PLAYWRIGHT_MODULE=... node --env-file=/home/mark/.env scripts/mission-014-rehearsal-check.ts`
+starts an isolated loopback production fixture with real Director, `/stage` and
+paired remote Chromium pages and bounded real GPT-Live calls. Evidence and
+synchronized Director/stage screenshots are written under
+`.stagemind/mission-014/`.

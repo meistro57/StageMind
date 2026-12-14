@@ -880,7 +880,13 @@ export async function handleStageRoute(
     // on the stream, and the bus drops note events for everyone else anyway.
     const privileged =
       authorizeDirector({ token: settings.directorToken, loopback, authorization: req.headers.authorization }) === 'director';
-    bus.subscribe(res, { privileged });
+    const roleParam = url.searchParams.get('role');
+    const role = roleParam === 'stage' || roleParam === 'director' || roleParam === 'remote'
+      ? roleParam
+      : privileged
+        ? 'director'
+        : 'stage';
+    bus.subscribe(res, { privileged, role });
     // Send the current state first so a late joiner renders immediately instead
     // of showing a blank stage until the next command.
     const now = stage.state();
@@ -1120,6 +1126,12 @@ export async function handleStageRoute(
   // name only -- no directory walk, no user-supplied path segment.
   if (req.method === 'GET' && path === '/narration-rules.js') {
     const js = await readFile(resolve(root, 'client/narration-rules.js'), 'utf8');
+    res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' });
+    res.end(js);
+    return { handled: true };
+  }
+  if (req.method === 'GET' && path === '/live-speech-player.js') {
+    const js = await readFile(resolve(root, 'client/live-speech-player.js'), 'utf8');
     res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' });
     res.end(js);
     return { handled: true };

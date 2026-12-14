@@ -21,9 +21,13 @@ import { handleRehearsalRoute } from '../server/rehearsal-http.ts';
 import { createCartridgeService } from '../server/cartridge.ts';
 import { handleCartridgeRoute } from '../server/cartridge-http.ts';
 import { handleProductionRoute } from '../server/production-http.ts';
-import { createShowControl } from '../server/show-tools.ts';
+import { createShowControl, createShowToolRegistry } from '../server/show-tools.ts';
 import { createLiveCanvas, LIVE_VISUAL_ID } from '../server/live-visual.ts';
 import { handleLiveCanvasRoute } from '../server/live-canvas-http.ts';
+import { createProductionConversation } from '../server/production-conversation.ts';
+import { createProductionCanvasMemory } from '../server/production-canvas-memory.ts';
+import { handleProductionConversationRoute } from '../server/production-conversation-http.ts';
+import { createVisualMemoryServiceFromEnv } from '../server/visual-memory.ts';
 import { createContinuity } from '../server/continuity.ts';
 import { createMemoryCheckpointStore } from '../server/checkpoint-store.ts';
 import { handleContinuityRoute } from '../server/continuity-http.ts';
@@ -127,6 +131,18 @@ export interface DirectorFixtureOptions {
   retentionDefault?: boolean;
   withProduction?: boolean;
   withNarration?: boolean;
+  visualMemory?: { enabled?: boolean; dir?: string };
+  gptLive?: {
+    apiKey?: string | (() => string | undefined);
+    createSocket?: (url: string, options: { headers: Record<string, string> }) => unknown;
+    silentFrameCount?: number;
+    silentFrameIntervalMs?: number;
+    speakQuietMs?: number;
+    connectTimeoutMs?: number;
+    messageTimeoutMs?: number;
+    audioTimeoutMs?: number;
+    terminateTimeoutMs?: number;
+  };
 }
 
 const AUTHENTICATED_PROBE = {
@@ -176,13 +192,38 @@ export async function startDirectorFixture(options: DirectorFixtureOptions = {})
 
   const deck: Deck = { slides: [{ title: 'Opening', body: 'Default deck' }, { title: 'Second', body: 'Second slide' }] };
   const bus = createBus();
-  const stage = createStage({ settings, bus, deck });
+  const stage = createStage({
+    settings,
+    bus,
+    deck,
+    onChange: (state) => {
+      liveCanvasNotifier?.syncSafety({ stopped: state.stopped, mode: state.mode });
+      productionConversationRef?.onSafetyChange({ stopped: state.stopped, muted: state.muted, mode: state.mode });
+    },
+  });
   const music = createMusicHolder(bus);
   const audio = createAudioHolder(bus);
   const witness = createWitnessIssuer();
   const admission = createAdmissionDesk();
   const pairing = createPairing();
-  const runtime = createProductionRuntime({ directory: productionsDir, stage, bus, defaultDeck: deck });
+  let productionConversationRef: ReturnType<typeof createProductionConversation> | undefined;
+  let activationEpoch = 1;
+  let fixtureSessionGeneration = 1;
+  const runtime = createProductionRuntime({
+    directory: productionsDir,
+    stage,
+    bus,
+    defaultDeck: deck,
+    onActivate: async (summary) => {
+      activationEpoch += 1;
+      liveCanvas.setProduction(summary?.id ?? 'alpha', summary?.revision ?? 1, activationEpoch);
+      if (stage.state().canvas?.documentId === LIVE_VISUAL_ID) {
+        stage.apply({ type: 'canvas', command: { type: 'clear-canvas' } }, { privileged: true });
+      }
+      liveCanvas.setSessionGeneration(fixtureSessionGeneration);
+      await productionConversationRef?.onProductionChange();
+    },
+  });
   let liveCanvasNotifier: ReturnType<typeof createLiveCanvas> | undefined;
   const liveCanvas = createLiveCanvas({
     initialScope: { productionId: 'alpha', productionRevision: 1, activationEpoch: 1, sessionGeneration: 1 },
@@ -206,6 +247,53 @@ export async function startDirectorFixture(options: DirectorFixtureOptions = {})
   const rehearsalService = createRehearsalService({ productionsDir, dir: rehearsalDir, runtime, liveCanvas });
   const cartridgeService = createCartridgeService({ productionsDir, runtime });
   const showControl = createShowControl(false);
+  const showToolRegistry = createShowToolRegistry();
+  const visualMemory = createVisualMemoryServiceFromEnv({
+    enabled: options.visualMemory?.enabled === true,
+    ...(options.visualMemory?.dir ? { dir: options.visualMemory.dir } : {}),
+  });
+  const productionConversation = createProductionConversation({
+    apiKey: options.gptLive?.apiKey ?? (() => settings.apiKey),
+    liveModel: settings.liveModel,
+    backendModel: settings.backendModel,
+    voice: settings.voice,
+    registry: showToolRegistry,
+    showControl,
+    bus,
+    liveSafety,
+    resolveContext: () => {
+      const state = stage.state();
+      const active = runtime.active();
+      const safety = liveSafety();
+      const deps = {
+        deck: stage.deck(),
+        state,
+        enabled: showControl.enabled(),
+        visuals: active?.visuals ?? [],
+        liveCanvas,
+        liveSafety: safety,
+        apply: (command: Parameters<typeof stage.apply>[0]) => stage.apply(command, { privileged: true }),
+      };
+      return { deps, scope: liveCanvas.scope(), safety };
+    },
+    beforeConnect: () => {
+      fixtureSessionGeneration += 1;
+      liveCanvas.syncSafety(liveSafety());
+      liveCanvas.setSessionGeneration(fixtureSessionGeneration);
+    },
+    ...(options.gptLive ? { gptLive: options.gptLive as any } : {}),
+  });
+  productionConversationRef = productionConversation;
+  const productionCanvasMemory = createProductionCanvasMemory({
+    liveCanvas,
+    visualMemory,
+    safety: liveSafety,
+    conversationReferences: () => productionConversation.state().live.messages.slice(-4).map((entry) => ({
+      excerpt: entry.content.slice(0, 200),
+      role: entry.role,
+      timestamp: entry.timestamp,
+    })),
+  });
   const continuity = createContinuity({
     store: createMemoryCheckpointStore(),
     mode: 'private',
@@ -262,6 +350,14 @@ export async function startDirectorFixture(options: DirectorFixtureOptions = {})
     stage: async (req, res) => {
       const rehearsal = await handleRehearsalRoute(req, res, { service: rehearsalService, settings });
       if (rehearsal.handled) return rehearsal;
+      const productionConversationResult = await handleProductionConversationRoute(req, res, {
+        conversation: productionConversation,
+        memory: productionCanvasMemory,
+        liveCanvas,
+        settings,
+        safety: liveSafety,
+      });
+      if (productionConversationResult.handled) return productionConversationResult;
       const live = await handleLiveCanvasRoute(req, res, { liveCanvas, settings, safety: liveSafety });
       if (live.handled) return live;
       const cartridge = await handleCartridgeRoute(req, res, { service: cartridgeService, settings });
@@ -273,6 +369,7 @@ export async function startDirectorFixture(options: DirectorFixtureOptions = {})
         showControl,
         liveCanvas,
         liveSafety,
+        toolRegistry: showToolRegistry,
       });
       if (productionResult.handled) return productionResult;
       const continuityResult = await handleContinuityRoute(req, res, {
@@ -343,8 +440,14 @@ export async function startDirectorFixture(options: DirectorFixtureOptions = {})
     rehearsalService,
     cartridgeService,
     provider,
+    showControl,
+    showToolRegistry,
+    productionConversation,
+    productionCanvasMemory,
+    visualMemory,
     port,
     async close() {
+      await productionConversation.shutdown();
       bus.closeAll();
       await new Promise<void>((done) => {
         server.close(() => done());
