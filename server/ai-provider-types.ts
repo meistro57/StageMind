@@ -82,7 +82,7 @@ export interface ProviderChatResponse {
 export interface ProviderStatus {
   id: string;
   label: string;
-  kind: 'simulated' | 'local' | 'remote';
+  kind: 'simulated' | 'local' | 'remote' | 'live';
   state: ProviderState;
   message: string;
   simulated: boolean;
@@ -99,7 +99,7 @@ export interface ProviderStatus {
 export interface AiProvider {
   readonly id: 'simulator' | 'ollama' | 'remote';
   readonly label: string;
-  readonly kind: 'simulated' | 'local' | 'remote';
+  readonly kind: 'simulated' | 'local' | 'remote' | 'live';
   readonly simulated: boolean;
   readonly defaultModel: string;
   status(options?: { refresh?: boolean; model?: string }): Promise<ProviderStatus>;

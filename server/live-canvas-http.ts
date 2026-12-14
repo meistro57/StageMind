@@ -109,6 +109,20 @@ export async function handleLiveCanvasRoute(
     json(res, 200, { ok: true, state: liveCanvas.directorState() });
     return { handled: true };
   }
+  if (req.method === 'POST' && url.pathname === '/api/live-canvas/working-draft-inspection') {
+    if (typeof record.enabled !== 'boolean') {
+      json(res, 400, { error: 'enabled must be a boolean.' });
+      return { handled: true };
+    }
+    liveCanvas.setWorkingDraftInspection(record.enabled);
+    json(res, 200, { ok: true, state: liveCanvas.directorState() });
+    return { handled: true };
+  }
+  if (req.method === 'POST' && url.pathname === '/api/live-canvas/pending-undo') {
+    const result = liveCanvas.undoPending(safety());
+    json(res, result.ok ? 200 : 409, result);
+    return { handled: true };
+  }
   if (req.method === 'POST' && url.pathname === '/api/live-canvas/intent') {
     liveCanvas.setIntent(typeof record.intent === 'string' ? record.intent : '');
     json(res, 200, { ok: true, state: liveCanvas.directorState() });

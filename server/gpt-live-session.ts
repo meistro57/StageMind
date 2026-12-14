@@ -1,0 +1,1480 @@
+import { randomBytes } from 'node:crypto';
+import {
+  EVENTS,
+  SHOW_TOOLS_BACKEND_INSTRUCTIONS,
+  responseCreateEvent,
+  type LiveAssistantEvent,
+} from './protocol.ts';
+import {
+  SHOW_TOOL_DEFINITIONS,
+  SHOW_TOOL_NAMES,
+  toResponsesToolDefinitions,
+  type ShowToolDispatchInput,
+  type ShowToolRegistry,
+  type ShowToolResult,
+} from './show-tools.ts';
+import {
+  createLiveVoiceToolAdapter,
+  type LiveVoiceAdapterOptions,
+} from './live-voice-tools.ts';
+import type { LiveSafety, LiveScope } from './live-visual.ts';
+
+export const GPT_LIVE_WS_URL = 'wss://api.openai.com/v1/live/sessions';
+export const DEFAULT_GPT_LIVE_MODEL = 'gpt-live-1.1';
+export const DEFAULT_GPT_LIVE_BACKEND_MODEL = 'gpt-5.4-mini';
+export const DEFAULT_GPT_LIVE_VOICE = 'halo';
+export const GPT_LIVE_AUDIO_FORMAT = { type: 'audio/pcm', rate: 24000 } as const;
+export const GPT_LIVE_PRICING = {
+  source: 'https://developers.openai.com/api/docs/pricing.md',
+  liveActiveUsdPerMinute: 0.05,
+  liveStandbyUsdPerMinute: 0.02,
+  backend: { inputUsdPerMillion: 0.75, cachedInputUsdPerMillion: 0.075, outputUsdPerMillion: 4.5 },
+} as const;
+
+const MAX_MESSAGE_CHARS = 4000;
+const MAX_MESSAGES = 60;
+const MAX_TOOL_ACTIVITY = 80;
+const MAX_AUDIO_BYTES_DEFAULT = 960_000;
+const SILENT_CHUNK_BYTES_DEFAULT = 4800;
+const SOCKET_OPEN = 1;
+
+export type GptLiveStatus = 'disconnected' | 'connecting' | 'connected' | 'closing' | 'error';
+
+export interface LiveSocketLike {
+  readyState: number;
+  send(data: string): void;
+  close(code?: number, reason?: string): void;
+  addEventListener(type: string, listener: (event: any) => void): void;
+}
+
+export interface GptLiveContext {
+  deps: import('./show-tools.ts').ShowToolDeps;
+  scope: LiveScope;
+  safety: LiveSafety;
+}
+
+export interface GptLiveToolActivity {
+  id: number;
+  turnId: string;
+  callId: string;
+  tool: string;
+  ok: boolean;
+  status: string;
+  code?: string;
+  summary: string;
+  argumentsPreview: string;
+  durationMs: number;
+  requestId?: string;
+  baseRevision?: number;
+  approvedRevision?: number;
+  pendingRevision?: number | null;
+  direct?: boolean;
+  approvalRequired?: boolean;
+  affectedIds?: string[];
+  inspectionSource?: 'approved' | 'pending';
+  inspectionRevision?: number | null;
+  findingCodes?: string[];
+  timestamp: number;
+}
+
+export interface GptLiveMessage {
+  id: string;
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+  timestamp: number;
+  turnId?: string;
+  transcript?: string;
+  audioBytes?: number;
+  audioChunks?: number;
+  nonSilentAudioChunks?: number;
+  latencyMs?: number;
+  error?: boolean;
+}
+
+export interface GptLiveUsage {
+  liveSeconds: number | null;
+  liveWallSeconds: number | null;
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  cachedInputTokens: number;
+  responses: number;
+  estimatedCostUsd: {
+    liveDuration: number | null;
+    backendTokens: number | null;
+    total: number | null;
+    estimateLabel: 'estimated';
+  };
+}
+
+export interface GptLiveState {
+  status: GptLiveStatus;
+  model: string;
+  backendModel: string;
+  voice: string;
+  sessionId: string | null;
+  configured: boolean;
+  generation: number | null;
+  connectedAt: number | null;
+  lastActivityAt: number | null;
+  lastError: string | null;
+  closeReason: string | null;
+  sessionClosed: boolean;
+  closeUsage: Record<string, unknown> | null;
+  terminatedAt: number | null;
+  turnInFlight: boolean;
+  messages: GptLiveMessage[];
+  toolActivity: GptLiveToolActivity[];
+  usage: GptLiveUsage;
+  metrics: {
+    connectLatencyMs: number | null;
+    firstResponseLatencyMs: number | null;
+    lastMessageLatencyMs: number | null;
+    lastToolRoundTripMs: number | null;
+    averageToolRoundTripMs: number | null;
+    maxToolRoundTripMs: number | null;
+    lastAudioResponseLatencyMs: number | null;
+    lastDrawingGenerationMs: number | null;
+  };
+  audio: {
+    format: string;
+    rate: number;
+    lastChunkCount: number;
+    lastBytes: number;
+    lastNonSilentChunks: number;
+    lastTranscript: string;
+    lastLatencyMs: number | null;
+  };
+  counters: {
+    events: number;
+    responseCreated: number;
+    responseCompleted: number;
+    functionCalls: number;
+    toolResults: number;
+    audioChunks: number;
+    errors: number;
+  };
+}
+
+export interface GptLiveAudioResult {
+  format: 'audio/pcm';
+  rate: number;
+  chunks: string[];
+  bytes: number;
+  nonSilentChunks: number;
+  peak: number;
+  rms: number;
+  transcript: string;
+  latencyMs: number;
+  timedOut: boolean;
+}
+
+export interface GptLiveSendResult {
+  ok: boolean;
+  busy?: boolean;
+  error?: string;
+  reply: string;
+  toolCalls: number;
+  tools: GptLiveToolActivity[];
+  turnUsage: {
+    inputTokens: number;
+    outputTokens: number;
+    cachedInputTokens: number;
+    responses: number;
+  };
+  usage: GptLiveUsage;
+  audio: GptLiveAudioResult | null;
+  latencyMs: number;
+  state: GptLiveState;
+}
+
+export interface GptLiveSessionOptions {
+  apiKey?: string;
+  liveModel?: string;
+  backendModel?: string;
+  voice?: string;
+  registry: ShowToolRegistry;
+  resolveContext: () => GptLiveContext;
+  beforeConnect?: () => void | Promise<void>;
+  dispatch?: (input: ShowToolDispatchInput) => ShowToolResult;
+  onToolResult?: (info: { callId: string; name: string; ok: boolean; code?: string; durationMs: number }) => void;
+  createSocket?: (url: string, options: { headers: Record<string, string> }) => LiveSocketLike;
+  now?: () => number;
+  connectTimeoutMs?: number;
+  messageTimeoutMs?: number;
+  audioTimeoutMs?: number;
+  terminateTimeoutMs?: number;
+  silentFrameCount?: number;
+  silentFrameIntervalMs?: number;
+  silentFrameBytes?: number;
+  defaultSpeak?: boolean;
+  maxAudioBytes?: number;
+  speakQuietMs?: number;
+  audioDone?: boolean;
+}
+
+export interface GptLiveSession {
+  state(): GptLiveState;
+  isConfigured(): boolean;
+  connect(): Promise<{ ok: boolean; error?: string; state: GptLiveState }>;
+  disconnect(): Promise<{ ok: boolean; state: GptLiveState }>;
+  terminate(): Promise<{ ok: boolean; error?: string; state: GptLiveState }>;
+  sendMessage(text: string, options?: { speak?: boolean; timeoutMs?: number }): Promise<GptLiveSendResult>;
+}
+
+interface TurnUsage {
+  inputTokens: number;
+  outputTokens: number;
+  cachedInputTokens: number;
+  responses: number;
+}
+
+interface SpeakAccumulator {
+  startedAt: number;
+  transcript: string;
+  chunks: string[];
+  bytes: number;
+  nonSilent: number;
+  peak: number;
+  squaredSum: number;
+  sampleCount: number;
+  firstNonSilentAt: number | null;
+  thinkingAck: boolean;
+  timedOut: boolean;
+  audioDone: boolean;
+  transcriptDone: boolean;
+  quietTimer: ReturnType<typeof setTimeout> | null;
+}
+
+interface ActiveTurn {
+  id: string;
+  text: string;
+  startedAt: number;
+  speakRequested: boolean;
+  resolve: (value: {
+    reply: string;
+    tools: GptLiveToolActivity[];
+    toolCalls: number;
+    turnUsage: TurnUsage;
+    audio: GptLiveAudioResult | null;
+  }) => void;
+  reject: (error: Error) => void;
+  timer: ReturnType<typeof setTimeout> | null;
+  speakTimer: ReturnType<typeof setTimeout> | null;
+  speakInterval: ReturnType<typeof setInterval> | null;
+  speakResult: GptLiveAudioResult | null;
+  backendDone: boolean;
+  responseTexts: Map<string, string>;
+  currentResponseId: string | null;
+  lastResponseText: string;
+  firstResponseAt: number | null;
+  tools: GptLiveToolActivity[];
+  toolCalls: number;
+  turnUsage: TurnUsage;
+  speak: SpeakAccumulator | null;
+  speakCheck: (() => void) | null;
+  speakFinish: (() => void) | null;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function numberOr(value: unknown, fallback = 0): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+function round6(value: number): number {
+  return Math.round(value * 1_000_000) / 1_000_000;
+}
+
+function sanitizeErrorText(value: unknown): string | null {
+  if (typeof value !== 'string' || !value) return null;
+  return value.replace(/sk-[A-Za-z0-9_-]+/g, '[redacted]').slice(0, 220);
+}
+
+function classifyLiveError(error: unknown): string {
+  const text = JSON.stringify(error ?? {}).toLowerCase();
+  const status = typeof (error as { status?: unknown })?.status === 'number' ? (error as { status: number }).status : null;
+  if (text.includes('insufficient_quota') || text.includes('no credits remaining')) return 'insufficient_credits';
+  if (status === 401 || text.includes('invalid_api_key') || text.includes('authentication')) return 'authentication';
+  if (status === 404 || text.includes('model_not_found') || text.includes('does not have access')) return 'model_access';
+  if (status === 429 || text.includes('rate_limit')) return 'rate_limit';
+  return 'other';
+}
+
+function responseIdFrom(inner: Record<string, unknown>, envelope: Record<string, unknown>, fallback: string | null): string | null {
+  if (typeof envelope.response_id === 'string' && envelope.response_id) return envelope.response_id;
+  if (typeof inner.response_id === 'string' && inner.response_id) return inner.response_id;
+  const response = isRecord(inner.response) ? inner.response : null;
+  if (response && typeof response.id === 'string' && response.id) return response.id;
+  return fallback;
+}
+
+function outputTextFromResponse(inner: Record<string, unknown>): string {
+  const response = isRecord(inner.response) ? inner.response : null;
+  const output = Array.isArray(response?.output)
+    ? response.output
+    : Array.isArray(inner.output)
+      ? inner.output
+      : [];
+  let text = '';
+  for (const raw of output.slice(0, 40)) {
+    if (!isRecord(raw) || raw.type !== 'message' || !Array.isArray(raw.content)) continue;
+    for (const rawContent of raw.content.slice(0, 20)) {
+      if (isRecord(rawContent) && (rawContent.type === 'output_text' || rawContent.type === 'text') && typeof rawContent.text === 'string') {
+        text += rawContent.text;
+      }
+    }
+  }
+  return text;
+}
+
+function toolResultSummary(name: string, parsed: Record<string, unknown>): string {
+  const ok = parsed.ok === true;
+  const refused = typeof parsed.refused === 'string' ? parsed.refused : typeof parsed.error === 'string' ? parsed.error : '';
+  const code = typeof parsed.code === 'string' ? parsed.code : '';
+  if (!ok) return `${name} ${code ? `${code}: ` : ''}${refused || 'refused'}`.slice(0, 300);
+  const result = isRecord(parsed.result) ? parsed.result : {};
+  if (name === 'read_live_canvas') {
+    const source = result.source === 'pending' ? 'pending' : 'approved';
+    const revision = source === 'pending' ? result.pendingRevision : result.approvedRevision;
+    const inspection = isRecord(result.inspection) ? result.inspection : null;
+    const findings = inspection && Array.isArray(inspection.findings) ? inspection.findings.length : 0;
+    return `Read ${source} r${String(revision ?? '?')}; ${String(result.summary ?? 'no summary')}; findings ${findings}`.slice(0, 300);
+  }
+  if (name === 'canvas-patch') {
+    const nested = isRecord(result.result) ? result.result : result;
+    const pending = nested.pendingRevision;
+    return `Patch ${nested.direct === true ? 'published directly' : 'accepted as pending preview'}; approved r${String(nested.approvedRevision ?? result.approvedRevision ?? '?')}, pending ${pending === null ? 'none' : `r${String(pending ?? result.pendingRevision ?? '?')}`}${nested.approvalRequired === true || result.approvalRequired === true ? '; approval required' : ''}`.slice(0, 300);
+  }
+  if (name === 'request_show_action') {
+    const action = isRecord(result.result) ? result.result : result;
+    return `Action accepted${typeof action.approvedRevision === 'number' ? `; approved r${action.approvedRevision}` : ''}`.slice(0, 200);
+  }
+  return `${name} ok`.slice(0, 200);
+}
+
+export function createGptLiveSession(options: GptLiveSessionOptions): GptLiveSession {
+  const now = options.now ?? Date.now;
+  const liveModel = options.liveModel ?? DEFAULT_GPT_LIVE_MODEL;
+  const backendModel = options.backendModel ?? DEFAULT_GPT_LIVE_BACKEND_MODEL;
+  const voice = options.voice ?? DEFAULT_GPT_LIVE_VOICE;
+  const connectTimeoutMs = options.connectTimeoutMs ?? 20_000;
+  const messageTimeoutMs = options.messageTimeoutMs ?? 60_000;
+  const audioTimeoutMs = options.audioTimeoutMs ?? 20_000;
+  const terminateTimeoutMs = options.terminateTimeoutMs ?? 8_000;
+  const silentFrameCount = options.silentFrameCount ?? 20;
+  const silentFrameIntervalMs = options.silentFrameIntervalMs ?? 80;
+  const silentFrameBytes = options.silentFrameBytes ?? SILENT_CHUNK_BYTES_DEFAULT;
+  const maxAudioBytes = options.maxAudioBytes ?? MAX_AUDIO_BYTES_DEFAULT;
+  const speakQuietMs = options.speakQuietMs ?? 700;
+
+  let status: GptLiveStatus = 'disconnected';
+  let sessionId: string | null = null;
+  let generation: number | null = null;
+  let connectedAt: number | null = null;
+  let lastActivityAt: number | null = null;
+  let lastError: string | null = null;
+  let closeReason: string | null = null;
+  let sessionClosed = false;
+  let closeUsage: Record<string, unknown> | null = null;
+  let terminatedAt: number | null = null;
+  let socket: LiveSocketLike | null = null;
+  let grantId: string | null = null;
+  let adapter: ReturnType<typeof createLiveVoiceToolAdapter> | null = null;
+  let activeTurn: ActiveTurn | null = null;
+  let eventSequence = 0;
+  let toolSequence = 0;
+  let turnSequence = 0;
+  const messages: GptLiveMessage[] = [];
+  const toolActivity: GptLiveToolActivity[] = [];
+  const counters = { events: 0, responseCreated: 0, responseCompleted: 0, functionCalls: 0, toolResults: 0, audioChunks: 0, errors: 0 };
+  const metrics: GptLiveState['metrics'] = {
+    connectLatencyMs: null,
+    firstResponseLatencyMs: null,
+    lastMessageLatencyMs: null,
+    lastToolRoundTripMs: null,
+    averageToolRoundTripMs: null,
+    maxToolRoundTripMs: null,
+    lastAudioResponseLatencyMs: null,
+    lastDrawingGenerationMs: null,
+  };
+  const usage: GptLiveUsage = {
+    liveSeconds: null,
+    liveWallSeconds: null,
+    inputTokens: 0,
+    outputTokens: 0,
+    totalTokens: 0,
+    cachedInputTokens: 0,
+    responses: 0,
+    estimatedCostUsd: { liveDuration: null, backendTokens: null, total: null, estimateLabel: 'estimated' },
+  };
+  const audioState: GptLiveState['audio'] = {
+    format: 'audio/pcm',
+    rate: GPT_LIVE_AUDIO_FORMAT.rate,
+    lastChunkCount: 0,
+    lastBytes: 0,
+    lastNonSilentChunks: 0,
+    lastTranscript: '',
+    lastLatencyMs: null,
+  };
+
+  let openWaiter: { resolve: () => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> } | null = null;
+  let startedWaiter: { resolve: () => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> } | null = null;
+  let terminatedWaiter: { resolve: () => void; timer: ReturnType<typeof setTimeout> } | null = null;
+  let terminating = false;
+  let completedLiveSeconds = 0;
+  let sessionLiveSeconds: number | null = null;
+  let completedWallSeconds = 0;
+  let sessionWallStart: number | null = null;
+
+  function apiKey(): string {
+    return (options.apiKey ?? process.env.OPENAI_API_KEY ?? process.env.TEXT_PROVIDER_API_KEY ?? '').trim();
+  }
+
+  function nextEventId(prefix: string): string {
+    eventSequence += 1;
+    return `${prefix}_${eventSequence}_${randomBytes(3).toString('hex')}`;
+  }
+
+  function messageId(prefix: string): string {
+    return `${prefix}-${randomBytes(5).toString('hex')}`;
+  }
+
+  function appendMessage(message: Omit<GptLiveMessage, 'id' | 'timestamp'>): GptLiveMessage {
+    const entry: GptLiveMessage = { id: messageId('live-msg'), timestamp: now(), ...message };
+    messages.push(entry);
+    if (messages.length > MAX_MESSAGES) messages.splice(0, messages.length - MAX_MESSAGES);
+    return entry;
+  }
+
+  function recomputeLiveUsage(): void {
+    const wallNow = sessionWallStart !== null ? Math.max(0, (now() - sessionWallStart) / 1000) : 0;
+    usage.liveSeconds = Math.round((completedLiveSeconds + (sessionLiveSeconds ?? 0)) * 1000) / 1000;
+    usage.liveWallSeconds = Math.round((completedWallSeconds + wallNow) * 1000) / 1000;
+    recomputeCost();
+  }
+
+  function foldLiveUsage(): void {
+    if (sessionLiveSeconds !== null) {
+      completedLiveSeconds += sessionLiveSeconds;
+      sessionLiveSeconds = null;
+    }
+    if (sessionWallStart !== null) {
+      completedWallSeconds += Math.max(0, (now() - sessionWallStart) / 1000);
+      sessionWallStart = null;
+    }
+    recomputeLiveUsage();
+  }
+
+  function recomputeCost(): void {
+    const nonCached = Math.max(0, usage.inputTokens - usage.cachedInputTokens);
+    const backendTokens = usage.responses > 0
+      ? round6(
+          (nonCached * GPT_LIVE_PRICING.backend.inputUsdPerMillion
+            + usage.cachedInputTokens * GPT_LIVE_PRICING.backend.cachedInputUsdPerMillion
+            + usage.outputTokens * GPT_LIVE_PRICING.backend.outputUsdPerMillion) / 1_000_000,
+        )
+      : null;
+    const effectiveLiveSeconds = usage.liveSeconds !== null && usage.liveSeconds > 0
+      ? usage.liveSeconds
+      : usage.liveWallSeconds;
+    const liveDuration = effectiveLiveSeconds !== null
+      ? round6((effectiveLiveSeconds / 60) * GPT_LIVE_PRICING.liveActiveUsdPerMinute)
+      : null;
+    const total = liveDuration === null && backendTokens === null
+      ? null
+      : round6((liveDuration ?? 0) + (backendTokens ?? 0));
+    usage.estimatedCostUsd = { liveDuration, backendTokens, total, estimateLabel: 'estimated' };
+  }
+
+  function recordNestedUsage(raw: unknown): void {
+    if (!isRecord(raw)) return;
+    const input = numberOr(raw.input_tokens);
+    const output = numberOr(raw.output_tokens);
+    const total = typeof raw.total_tokens === 'number' && Number.isFinite(raw.total_tokens) ? raw.total_tokens : input + output;
+    const details = isRecord(raw.input_tokens_details) ? raw.input_tokens_details : null;
+    const cached = details ? Math.min(input, numberOr(details.cached_tokens)) : 0;
+    usage.inputTokens += input;
+    usage.outputTokens += output;
+    usage.totalTokens += total;
+    usage.cachedInputTokens += cached;
+    usage.responses += 1;
+    if (activeTurn) {
+      activeTurn.turnUsage.inputTokens += input;
+      activeTurn.turnUsage.outputTokens += output;
+      activeTurn.turnUsage.cachedInputTokens += cached;
+      activeTurn.turnUsage.responses += 1;
+    }
+    recomputeCost();
+  }
+
+  function recordLiveSeconds(seconds: unknown): void {
+    if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0) return;
+    sessionLiveSeconds = seconds;
+    recomputeLiveUsage();
+  }
+
+  function state(): GptLiveState {
+    return {
+      status,
+      model: liveModel,
+      backendModel,
+      voice,
+      sessionId,
+      configured: Boolean(apiKey()),
+      generation,
+      connectedAt,
+      lastActivityAt,
+      lastError,
+      closeReason,
+      sessionClosed,
+      closeUsage: closeUsage ? { ...closeUsage } : null,
+      terminatedAt,
+      turnInFlight: activeTurn !== null,
+      messages: messages.map((entry) => ({ ...entry })),
+      toolActivity: toolActivity.map((entry) => ({ ...entry })),
+      usage: {
+        ...usage,
+        estimatedCostUsd: { ...usage.estimatedCostUsd },
+      },
+      metrics: { ...metrics },
+      audio: { ...audioState },
+      counters: { ...counters },
+    };
+  }
+
+  function sendRaw(payload: Record<string, unknown>): boolean {
+    if (!socket || socket.readyState !== SOCKET_OPEN) return false;
+    try {
+      socket.send(JSON.stringify(payload));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function clearTurnTimers(turn: ActiveTurn): void {
+    if (turn.timer) {
+      clearTimeout(turn.timer);
+      turn.timer = null;
+    }
+    if (turn.speakTimer) {
+      clearTimeout(turn.speakTimer);
+      turn.speakTimer = null;
+    }
+    if (turn.speakInterval) {
+      clearInterval(turn.speakInterval);
+      turn.speakInterval = null;
+    }
+    if (turn.speak?.quietTimer) {
+      clearTimeout(turn.speak.quietTimer);
+      turn.speak.quietTimer = null;
+    }
+  }
+
+  function rejectActiveTurn(error: Error): void {
+    const turn = activeTurn;
+    if (!turn) return;
+    activeTurn = null;
+    clearTurnTimers(turn);
+    turn.speakFinish = null;
+    turn.reject(error);
+  }
+
+  function handleToolResult(info: { callId: string; name: string; ok: boolean; code?: string; status: string; output: string; result?: unknown; argumentsPreview: string; durationMs: number }): void {
+    counters.toolResults += 1;
+    metrics.lastToolRoundTripMs = info.durationMs;
+    metrics.maxToolRoundTripMs = Math.max(metrics.maxToolRoundTripMs ?? 0, info.durationMs);
+    const previousTotal = metrics.averageToolRoundTripMs === null ? 0 : metrics.averageToolRoundTripMs * (counters.toolResults - 1);
+    metrics.averageToolRoundTripMs = Math.round(((previousTotal + info.durationMs) / counters.toolResults) * 100) / 100;
+    let parsed: Record<string, unknown> = {};
+    try {
+      const value = JSON.parse(info.output);
+      if (isRecord(value)) parsed = value;
+    } catch {
+      parsed = { ok: info.ok, error: 'unreadable tool output' };
+    }
+    const result = isRecord(parsed.result) ? parsed.result : {};
+    const nested = isRecord(result.result) ? result.result : result;
+    const affectedIds = Array.isArray(nested.affectedIds)
+      ? nested.affectedIds.filter((entry): entry is string => typeof entry === 'string').slice(0, 20)
+      : Array.isArray(result.affectedIds)
+        ? result.affectedIds.filter((entry): entry is string => typeof entry === 'string').slice(0, 20)
+        : undefined;
+    const pendingRevision = typeof nested.pendingRevision === 'number' || nested.pendingRevision === null
+      ? nested.pendingRevision as number | null
+      : typeof result.pendingRevision === 'number' || result.pendingRevision === null
+        ? result.pendingRevision as number | null
+        : undefined;
+    const approvedRevision = typeof nested.approvedRevision === 'number'
+      ? nested.approvedRevision
+      : typeof result.approvedRevision === 'number'
+        ? result.approvedRevision
+        : undefined;
+    const direct = typeof nested.direct === 'boolean' ? nested.direct : typeof result.direct === 'boolean' ? result.direct : undefined;
+    const approvalRequired = typeof nested.approvalRequired === 'boolean'
+      ? nested.approvalRequired
+      : typeof result.approvalRequired === 'boolean'
+        ? result.approvalRequired
+        : undefined;
+    const inspectionSource = info.name === 'read_live_canvas' && result.source === 'pending'
+      ? 'pending'
+      : info.name === 'read_live_canvas' && result.source === 'approved'
+        ? 'approved'
+        : undefined;
+    const inspectionRevision = inspectionSource === 'pending'
+      ? (typeof result.pendingRevision === 'number' || result.pendingRevision === null ? result.pendingRevision as number | null : undefined)
+      : inspectionSource === 'approved'
+        ? (typeof result.approvedRevision === 'number' ? result.approvedRevision : undefined)
+        : undefined;
+    const inspectionFindings = isRecord(result.inspection) && Array.isArray(result.inspection.findings)
+      ? result.inspection.findings
+          .map((entry) => (isRecord(entry) && typeof entry.code === 'string' ? entry.code : null))
+          .filter((entry): entry is string => Boolean(entry))
+          .slice(0, 12)
+      : undefined;
+    toolSequence += 1;
+    const turnId = activeTurn?.id ?? 'session';
+    const entry: GptLiveToolActivity = {
+      id: toolSequence,
+      turnId,
+      callId: info.callId,
+      tool: info.name,
+      ok: info.ok,
+      status: info.status,
+      ...(info.code ? { code: info.code } : {}),
+      summary: toolResultSummary(info.name, parsed),
+      argumentsPreview: info.argumentsPreview,
+      durationMs: info.durationMs,
+      ...(typeof nested.requestId === 'string' ? { requestId: nested.requestId } : {}),
+      ...(typeof nested.baseRevision === 'number' ? { baseRevision: nested.baseRevision } : {}),
+      ...(approvedRevision !== undefined ? { approvedRevision } : {}),
+      ...(pendingRevision !== undefined ? { pendingRevision } : {}),
+      ...(direct !== undefined ? { direct } : {}),
+      ...(approvalRequired !== undefined ? { approvalRequired } : {}),
+      ...(affectedIds ? { affectedIds } : {}),
+      ...(inspectionSource ? { inspectionSource } : {}),
+      ...(inspectionRevision !== undefined ? { inspectionRevision } : {}),
+      ...(inspectionFindings ? { findingCodes: inspectionFindings } : {}),
+      timestamp: now(),
+    };
+    toolActivity.push(entry);
+    if (toolActivity.length > MAX_TOOL_ACTIVITY) toolActivity.splice(0, toolActivity.length - MAX_TOOL_ACTIVITY);
+    if (activeTurn) {
+      activeTurn.tools.push(entry);
+      activeTurn.toolCalls += 1;
+      if (info.name === 'canvas-patch' && info.ok) {
+        metrics.lastDrawingGenerationMs = Math.max(0, now() - activeTurn.startedAt);
+      }
+    }
+    try {
+      options.onToolResult?.({ callId: info.callId, name: info.name, ok: info.ok, ...(info.code ? { code: info.code } : {}), durationMs: info.durationMs });
+    } catch {
+      // Observation callbacks cannot break tool dispatch.
+    }
+  }
+
+  function handleAudioDelta(delta: unknown): void {
+    counters.audioChunks += 1;
+    if (typeof delta !== 'string') return;
+    const speak = activeTurn?.speak;
+    if (!speak) return;
+    let buffer: Buffer;
+    try {
+      buffer = Buffer.from(delta, 'base64');
+    } catch {
+      return;
+    }
+    if (buffer.length === 0) return;
+    if (speak.bytes + buffer.length > maxAudioBytes) return;
+    speak.chunks.push(delta);
+    speak.bytes += buffer.length;
+    let chunkPeak = 0;
+    for (let offset = 0; offset + 1 < buffer.length; offset += 2) {
+      const sample = buffer.readInt16LE(offset);
+      const abs = Math.abs(sample);
+      if (abs > chunkPeak) chunkPeak = abs;
+      if (abs > speak.peak) speak.peak = abs;
+      speak.squaredSum += sample * sample;
+      speak.sampleCount += 1;
+    }
+    if (chunkPeak > 500) {
+      speak.nonSilent += 1;
+      if (speak.firstNonSilentAt === null) speak.firstNonSilentAt = now();
+      activeTurn?.speakCheck?.();
+    }
+  }
+
+  function handleOutputTranscript(delta: unknown): void {
+    if (typeof delta !== 'string' || !delta) return;
+    const speak = activeTurn?.speak;
+    if (!speak) return;
+    speak.transcript += delta;
+    activeTurn?.speakCheck?.();
+  }
+
+  function markSpeakDone(done: 'audio' | 'transcript'): void {
+    const speak = activeTurn?.speak;
+    if (!speak) return;
+    if (done === 'audio') speak.audioDone = true;
+    else speak.transcriptDone = true;
+    activeTurn?.speakCheck?.();
+  }
+
+  function scheduleSpeakQuietFinish(turn: ActiveTurn): void {
+    const speak = turn.speak;
+    if (!speak) return;
+    if (speak.quietTimer) clearTimeout(speak.quietTimer);
+    if (speakQuietMs <= 0) {
+      turn.speakFinish?.();
+      return;
+    }
+    speak.quietTimer = setTimeout(() => {
+      speak.quietTimer = null;
+      turn.speakFinish?.();
+    }, speakQuietMs);
+    (speak.quietTimer as { unref?: () => void }).unref?.();
+  }
+
+  function finishSpeak(turn: ActiveTurn): void {
+    const speak = turn.speak;
+    if (!speak) return;
+    if (speak.quietTimer) {
+      clearTimeout(speak.quietTimer);
+      speak.quietTimer = null;
+    }
+    clearTurnTimers(turn);
+    const latencyMs = speak.firstNonSilentAt !== null
+      ? Math.max(0, speak.firstNonSilentAt - speak.startedAt)
+      : Math.max(0, now() - speak.startedAt);
+    const audio: GptLiveAudioResult = {
+      format: 'audio/pcm',
+      rate: GPT_LIVE_AUDIO_FORMAT.rate,
+      chunks: [...speak.chunks],
+      bytes: speak.bytes,
+      nonSilentChunks: speak.nonSilent,
+      peak: speak.peak,
+      rms: speak.sampleCount > 0 ? Math.round(Math.sqrt(speak.squaredSum / speak.sampleCount) * 100) / 100 : 0,
+      transcript: speak.transcript.trim(),
+      latencyMs,
+      timedOut: speak.timedOut,
+    };
+    audioState.lastChunkCount = audio.chunks.length;
+    audioState.lastBytes = audio.bytes;
+    audioState.lastNonSilentChunks = audio.nonSilentChunks;
+    audioState.lastTranscript = audio.transcript;
+    audioState.lastLatencyMs = audio.latencyMs;
+    metrics.lastAudioResponseLatencyMs = audio.latencyMs;
+    turn.speak = null;
+    turn.speakResult = audio;
+    const finish = turn.speakFinish;
+    turn.speakFinish = null;
+    turn.speakCheck = null;
+    if (finish) finish();
+  }
+
+  async function speakReply(turn: ActiveTurn, userText: string, reply: string): Promise<GptLiveAudioResult> {
+    const acc: SpeakAccumulator = {
+      startedAt: now(),
+      transcript: '',
+      chunks: [],
+      bytes: 0,
+      nonSilent: 0,
+      peak: 0,
+      squaredSum: 0,
+      sampleCount: 0,
+      firstNonSilentAt: null,
+      thinkingAck: false,
+      timedOut: false,
+      audioDone: false,
+      transcriptDone: false,
+      quietTimer: null,
+    };
+    turn.speak = acc;
+    return new Promise<GptLiveAudioResult>((resolve) => {
+      let finished = false;
+      const finish = () => {
+        if (finished) return;
+        finished = true;
+        finishSpeak(turn);
+        resolve(turn.speakResult ?? {
+          format: 'audio/pcm',
+          rate: GPT_LIVE_AUDIO_FORMAT.rate,
+          chunks: [],
+          bytes: 0,
+          nonSilentChunks: 0,
+          peak: 0,
+          rms: 0,
+          transcript: '',
+          latencyMs: Math.max(0, now() - acc.startedAt),
+          timedOut: acc.timedOut,
+        });
+      };
+      turn.speakFinish = finish;
+      turn.speakCheck = () => {
+        if (!acc.thinkingAck) return;
+        if ((acc.audioDone || acc.transcriptDone) && acc.nonSilent > 0) {
+          finish();
+          return;
+        }
+        if (acc.nonSilent > 0) scheduleSpeakQuietFinish(turn);
+      };
+      const userSnippet = userText.slice(0, 240);
+      const replySnippet = reply.slice(0, 500);
+      sendRaw({
+        type: 'session.thinking.append',
+        event_id: nextEventId('thinking'),
+        delegation_id: null,
+        content: `The caller typed "${userSnippet}". The StageMind answer is: ${replySnippet || 'No answer text was returned; reply briefly.'} Reply aloud now in one or two short sentences.`,
+      });
+      if (silentFrameCount > 0 && silentFrameIntervalMs >= 0) {
+        const silence = Buffer.alloc(silentFrameBytes).toString('base64');
+        let sent = 0;
+        const sendFrame = () => {
+          if (finished) return;
+          if (sent >= silentFrameCount) return;
+          sendRaw({ type: 'session.input_audio.append', audio: silence });
+          sent += 1;
+          if (sent >= silentFrameCount && turn.speakInterval) {
+            clearInterval(turn.speakInterval);
+            turn.speakInterval = null;
+          }
+        };
+        sendFrame();
+        if (sent < silentFrameCount) {
+          turn.speakInterval = setInterval(sendFrame, Math.max(1, silentFrameIntervalMs));
+          (turn.speakInterval as { unref?: () => void }).unref?.();
+        }
+      }
+      turn.speakTimer = setTimeout(() => {
+        acc.timedOut = true;
+        finish();
+      }, audioTimeoutMs);
+      (turn.speakTimer as { unref?: () => void }).unref?.();
+    });
+  }
+
+  async function completeBackendTurn(turn: ActiveTurn): Promise<void> {
+    if (turn.backendDone) return;
+    turn.backendDone = true;
+    if (turn.timer) {
+      clearTimeout(turn.timer);
+      turn.timer = null;
+    }
+    let reply = turn.lastResponseText.trim();
+    if (!reply) {
+      for (const value of turn.responseTexts.values()) {
+        if (value.trim()) reply = value.trim();
+      }
+    }
+    if (!reply) reply = 'The StageMind backend returned no text.';
+    let audio: GptLiveAudioResult | null = null;
+    if (turn.speakRequested && socket && socket.readyState === SOCKET_OPEN) {
+      try {
+        audio = await speakReply(turn, turn.text, reply);
+      } catch {
+        audio = null;
+      }
+    }
+    if (activeTurn !== turn) return;
+    const latencyMs = Math.max(0, now() - turn.startedAt);
+    metrics.lastMessageLatencyMs = latencyMs;
+    appendMessage({
+      role: 'assistant',
+      content: reply,
+      turnId: turn.id,
+      ...(audio?.transcript ? { transcript: audio.transcript } : {}),
+      ...(audio ? { audioBytes: audio.bytes, audioChunks: audio.chunks.length, nonSilentAudioChunks: audio.nonSilentChunks } : {}),
+      latencyMs,
+    });
+    activeTurn = null;
+    clearTurnTimers(turn);
+    turn.resolve({ reply, tools: turn.tools, toolCalls: turn.toolCalls, turnUsage: turn.turnUsage, audio });
+  }
+
+  function handleResponseEvent(envelope: Record<string, unknown>): void {
+    const inner = isRecord(envelope.event) ? envelope.event : null;
+    if (!inner || typeof inner.type !== 'string') return;
+    const turn = activeTurn;
+    const responseId = responseIdFrom(inner, envelope, turn?.currentResponseId ?? null);
+
+    const adapterEvent = envelope as LiveAssistantEvent;
+    const adapterResult = adapter?.handleEvent(adapterEvent);
+    if (adapterResult?.actions?.length) {
+      for (const action of adapterResult.actions) sendRaw(action as Record<string, unknown>);
+    }
+
+    if (turn && turn.firstResponseAt === null && inner.type.startsWith('response.')) {
+      turn.firstResponseAt = now();
+      metrics.firstResponseLatencyMs = Math.max(0, turn.firstResponseAt - turn.startedAt);
+    }
+    if (inner.type === 'response.created') {
+      counters.responseCreated += 1;
+      if (responseId && turn) turn.currentResponseId = responseId;
+      return;
+    }
+    if (inner.type === 'response.output_text.delta') {
+      if (turn && responseId) {
+        const existing = turn.responseTexts.get(responseId) ?? '';
+        const delta = typeof inner.delta === 'string' ? inner.delta : '';
+        const next = existing + delta;
+        turn.responseTexts.set(responseId, next);
+        turn.lastResponseText = next;
+      }
+      return;
+    }
+    if (inner.type === 'response.output_text.done') {
+      if (turn && responseId) {
+        const text = typeof inner.text === 'string' && inner.text.trim() ? inner.text : turn.responseTexts.get(responseId) ?? '';
+        turn.responseTexts.set(responseId, text);
+        turn.lastResponseText = text;
+      }
+      return;
+    }
+    if (inner.type === 'response.output_item.done') {
+      const item = isRecord(inner.item) ? inner.item : null;
+      if (item && item.type === 'function_call') counters.functionCalls += 1;
+      return;
+    }
+    if (inner.type === 'response.completed' || inner.type === 'response.incomplete') {
+      counters.responseCompleted += 1;
+      if (responseId && turn) turn.currentResponseId = responseId;
+      const response = isRecord(inner.response) ? inner.response : null;
+      if (response && isRecord(response.usage)) {
+        recordNestedUsage(response.usage);
+      }
+      const fallbackText = outputTextFromResponse(inner);
+      if (fallbackText && turn && responseId) {
+        const existing = turn.responseTexts.get(responseId) ?? '';
+        if (!existing.trim()) {
+          turn.responseTexts.set(responseId, fallbackText);
+          turn.lastResponseText = fallbackText;
+        }
+      }
+      const willContinue = Boolean(adapterResult?.actions?.some((action) => action.type === EVENTS.responseCreate));
+      if (turn && !willContinue) {
+        void completeBackendTurn(turn);
+      }
+    }
+  }
+
+  function handleMessageEvent(event: any): void {
+    lastActivityAt = now();
+    let parsed: Record<string, unknown>;
+    try {
+      const raw = typeof event?.data === 'string' ? event.data : String(event?.data ?? '');
+      const value = JSON.parse(raw) as unknown;
+      if (!isRecord(value)) return;
+      parsed = value;
+    } catch {
+      return;
+    }
+    counters.events += 1;
+    const type = typeof parsed.type === 'string' ? parsed.type : 'unknown';
+    if (type === 'session.started') {
+      const session = isRecord(parsed.session) ? parsed.session : null;
+      sessionId = session && typeof session.id === 'string' ? session.id : null;
+      status = 'connected';
+      connectedAt = now();
+      sessionWallStart = connectedAt;
+      const waiter = startedWaiter;
+      startedWaiter = null;
+      if (waiter) {
+        clearTimeout(waiter.timer);
+        waiter.resolve();
+      }
+      return;
+    }
+    if (type === 'response.event') {
+      handleResponseEvent(parsed);
+      return;
+    }
+    if (type === 'session.output_transcript.delta') {
+      handleOutputTranscript(parsed.delta);
+      return;
+    }
+    if (type === 'session.output_transcript.done') {
+      markSpeakDone('transcript');
+      return;
+    }
+    if (type === 'session.output_audio.delta') {
+      handleAudioDelta(parsed.delta);
+      return;
+    }
+    if (type === 'session.output_audio.done') {
+      markSpeakDone('audio');
+      return;
+    }
+    if (type === 'session.thinking.appended') {
+      const turn = activeTurn;
+      if (turn?.speak) {
+        turn.speak.thinkingAck = true;
+        turn.speakCheck?.();
+      }
+      return;
+    }
+    if (type === 'session.usage.updated') {
+      const sessionUsage = isRecord(parsed.usage) ? parsed.usage : null;
+      if (sessionUsage) recordLiveSeconds(sessionUsage.seconds);
+      return;
+    }
+    if (type === 'session.closed') {
+      sessionClosed = true;
+      closeReason = typeof parsed.reason === 'string' ? parsed.reason : null;
+      const rawUsage = isRecord(parsed.usage) ? parsed.usage : null;
+      closeUsage = rawUsage
+        ? Object.fromEntries(Object.entries(rawUsage).filter(([key]) => /^[a-z0-9_]{1,40}$/i.test(key)).map(([key, value]) => [
+            key,
+            typeof value === 'number' || typeof value === 'boolean' || typeof value === 'string' ? value : null,
+          ]))
+        : null;
+      if (closeUsage && typeof closeUsage.seconds === 'number') recordLiveSeconds(closeUsage.seconds);
+      foldLiveUsage();
+      const waiter = terminatedWaiter;
+      terminatedWaiter = null;
+      if (waiter) {
+        clearTimeout(waiter.timer);
+        waiter.resolve();
+      }
+      return;
+    }
+    if (type === 'error') {
+      counters.errors += 1;
+      const error = isRecord(parsed.error) ? parsed.error : parsed;
+      const message = sanitizeErrorText(error.message) ?? sanitizeErrorText(error.type) ?? 'GPT-Live provider error.';
+      lastError = `${classifyLiveError(error)}: ${message}`;
+      if (status === 'connecting') {
+        const waiter = startedWaiter;
+        startedWaiter = null;
+        if (waiter) {
+          clearTimeout(waiter.timer);
+          waiter.reject(new Error(lastError));
+        }
+      }
+      if (activeTurn) {
+        rejectActiveTurn(new Error(lastError));
+      }
+    }
+  }
+
+  function cleanupSession(reason: string): void {
+    const currentGrant = grantId;
+    grantId = null;
+    if (currentGrant) {
+      try {
+        options.registry.revoke(currentGrant, reason);
+      } catch {
+        // ignore
+      }
+    }
+    if (adapter) {
+      adapter.expire(reason);
+      adapter = null;
+    }
+    if (openWaiter) {
+      clearTimeout(openWaiter.timer);
+      openWaiter.reject(new Error(`GPT-Live connection failed: ${reason}`));
+      openWaiter = null;
+    }
+    if (startedWaiter) {
+      clearTimeout(startedWaiter.timer);
+      startedWaiter.reject(new Error(`GPT-Live session did not start: ${reason}`));
+      startedWaiter = null;
+    }
+    if (activeTurn) rejectActiveTurn(new Error(`GPT-Live session ended: ${reason}`));
+    foldLiveUsage();
+    socket = null;
+    status = 'disconnected';
+  }
+
+  function attachSocketListeners(ws: LiveSocketLike): void {
+    ws.addEventListener('open', () => {
+      if (socket !== ws) return;
+      const waiter = openWaiter;
+      openWaiter = null;
+      if (waiter) {
+        clearTimeout(waiter.timer);
+        waiter.resolve();
+      }
+    });
+    ws.addEventListener('message', (event: any) => {
+      if (socket !== ws) return;
+      handleMessageEvent(event);
+    });
+    ws.addEventListener('error', (event: any) => {
+      if (socket !== ws) return;
+      counters.errors += 1;
+      const rawMessage = typeof event?.message === 'string' ? event.message : 'WebSocket error';
+      lastError = sanitizeErrorText(rawMessage) ?? 'WebSocket error';
+      if (status === 'connecting') {
+        const waiter = startedWaiter;
+        startedWaiter = null;
+        if (waiter) {
+          clearTimeout(waiter.timer);
+          waiter.reject(new Error(lastError));
+        }
+        const open = openWaiter;
+        openWaiter = null;
+        if (open) {
+          clearTimeout(open.timer);
+          open.reject(new Error(lastError));
+        }
+      }
+      if (activeTurn) rejectActiveTurn(new Error(lastError));
+    });
+    ws.addEventListener('close', (event: any) => {
+      if (socket !== ws) return;
+      const code = typeof event?.code === 'number' ? event.code : null;
+      const reason = typeof event?.reason === 'string' && event.reason ? event.reason : 'socket closed';
+      if (terminating) return;
+      if (status !== 'disconnected') {
+        if (!lastError && status !== 'closing') lastError = `GPT-Live socket closed (${code ?? 'unknown'}: ${reason}).`;
+        cleanupSession('socket closed');
+      }
+    });
+  }
+
+  function sessionStartPayload(): Record<string, unknown> {
+    return {
+      type: 'session.start',
+      event_id: nextEventId('session_start'),
+      session: {
+        model: liveModel,
+        instructions: 'You are a concise StageMind guide. When the caller asks about the drawing or show, delegate to the StageMind backend. Keep spoken replies short.',
+        audio: { format: { ...GPT_LIVE_AUDIO_FORMAT }, output: { voice } },
+        delegation: {
+          type: 'responses',
+          responses: {
+            model: backendModel,
+            instructions: SHOW_TOOLS_BACKEND_INSTRUCTIONS,
+            tools: toResponsesToolDefinitions(SHOW_TOOL_DEFINITIONS),
+            tool_choice: 'auto',
+            parallel_tool_calls: true,
+            max_output_tokens: 4096,
+          },
+        },
+      },
+    };
+  }
+
+  function createSocketDefault(url: string, init: { headers: Record<string, string> }): LiveSocketLike {
+    if (options.createSocket) return options.createSocket(url, init);
+    return new WebSocket(url, { headers: init.headers } as any) as unknown as LiveSocketLike;
+  }
+
+  const session: GptLiveSession = {
+    state,
+    isConfigured() {
+      return Boolean(apiKey());
+    },
+    async connect() {
+      if (status === 'connected' || status === 'connecting') {
+        return { ok: false, error: 'A GPT-Live session is already active.', state: state() };
+      }
+      const key = apiKey();
+      if (!key) {
+        status = 'disconnected';
+        lastError = 'OPENAI_API_KEY is not configured on the server. Set it and restart Canvas Studio.';
+        return { ok: false, error: lastError, state: state() };
+      }
+      status = 'connecting';
+      lastError = null;
+      closeReason = null;
+      closeUsage = null;
+      sessionClosed = false;
+      terminatedAt = null;
+      sessionLiveSeconds = null;
+      sessionWallStart = null;
+      terminating = false;
+      const connectStarted = now();
+      let context: GptLiveContext;
+      try {
+        if (options.beforeConnect) await options.beforeConnect();
+        context = options.resolveContext();
+      } catch (error) {
+        status = 'disconnected';
+        lastError = error instanceof Error ? error.message : String(error);
+        return { ok: false, error: lastError, state: state() };
+      }
+      generation = context.scope.sessionGeneration;
+      const grant = options.registry.issueGrant({
+        sessionGeneration: context.scope.sessionGeneration,
+        productionId: context.scope.productionId,
+        productionRevision: context.scope.productionRevision,
+        activationEpoch: context.scope.activationEpoch,
+        allowedTools: SHOW_TOOL_NAMES,
+        showControlEnabled: true,
+      });
+      grantId = grant.id;
+      const adapterOptions: LiveVoiceAdapterOptions = {
+        registry: options.registry,
+        grantId,
+        resolveDeps: options.resolveContext,
+        ...(options.dispatch ? { dispatch: options.dispatch } : {}),
+        onToolResult: (info) => handleToolResult(info),
+      };
+      adapter = createLiveVoiceToolAdapter(adapterOptions);
+
+      let ws: LiveSocketLike;
+      try {
+        ws = createSocketDefault(GPT_LIVE_WS_URL, { headers: { Authorization: `Bearer ${key}` } });
+      } catch (error) {
+        cleanupSession('socket creation failed');
+        lastError = error instanceof Error ? error.message : String(error);
+        return { ok: false, error: lastError, state: state() };
+      }
+      socket = ws;
+      attachSocketListeners(ws);
+
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error('Timed out opening GPT-Live WebSocket.')), connectTimeoutMs);
+          (timer as { unref?: () => void }).unref?.();
+          if (ws.readyState === SOCKET_OPEN) {
+            clearTimeout(timer);
+            resolve();
+            return;
+          }
+          openWaiter = {
+            resolve: () => resolve(),
+            reject: (error) => reject(error),
+            timer,
+          };
+        });
+        const started = new Promise<void>((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error('Timed out waiting for GPT-Live session.started.')), connectTimeoutMs);
+          (timer as { unref?: () => void }).unref?.();
+          startedWaiter = {
+            resolve: () => resolve(),
+            reject: (error) => reject(error),
+            timer,
+          };
+        });
+        if (!sendRaw(sessionStartPayload())) throw new Error('GPT-Live WebSocket is not open for session.start.');
+        await started;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        lastError = sanitizeErrorText(message) ?? 'GPT-Live connection failed.';
+        try { ws.close(); } catch { /* ignore */ }
+        cleanupSession('connect failed');
+        status = 'error';
+        lastError = sanitizeErrorText(message) ?? 'GPT-Live connection failed.';
+        return { ok: false, error: lastError, state: state() };
+      }
+      metrics.connectLatencyMs = Math.max(0, now() - connectStarted);
+      appendMessage({ role: 'system', content: `Connected GPT-Live session (generation ${generation ?? '?'}, ${liveModel}, backend ${backendModel}).` });
+      return { ok: true, state: state() };
+    },
+    async disconnect() {
+      const current = socket;
+      if (current && current.readyState === SOCKET_OPEN) {
+        try {
+          sendRaw({ type: 'session.close', event_id: nextEventId('session_close') });
+        } catch {
+          // Best-effort close hint; local cleanup still revokes the capability.
+        }
+      }
+      cleanupSession('disconnected by director');
+      if (current) {
+        try { current.close(1000, 'disconnect'); } catch { /* ignore */ }
+      }
+      return { ok: true, state: state() };
+    },
+    async terminate() {
+      const current = socket;
+      if (!current || current.readyState !== SOCKET_OPEN) {
+        cleanupSession('terminated');
+        if (current) {
+          try { current.close(1000, 'terminate'); } catch { /* ignore */ }
+        }
+        return { ok: true, state: state() };
+      }
+      status = 'closing';
+      terminating = true;
+      const closed = new Promise<void>((resolve) => {
+        const timer = setTimeout(() => {
+          terminatedWaiter = null;
+          resolve();
+        }, terminateTimeoutMs);
+        (timer as { unref?: () => void }).unref?.();
+        terminatedWaiter = {
+          resolve: () => resolve(),
+          timer,
+        };
+      });
+      const sent = sendRaw({ type: 'session.close', event_id: nextEventId('session_close') });
+      if (!sent) {
+        const waiter = terminatedWaiter;
+        terminatedWaiter = null;
+        if (waiter) clearTimeout(waiter.timer);
+        closed.then(() => undefined);
+      } else {
+        await closed;
+      }
+      const clean = sessionClosed;
+      cleanupSession('terminated');
+      terminating = false;
+      terminatedAt = now();
+      if (!clean) {
+        lastError = lastError ?? 'Timed out waiting for GPT-Live session.closed.';
+      }
+      try { current.close(1000, 'terminate'); } catch { /* ignore */ }
+      return clean
+        ? { ok: true, state: state() }
+        : { ok: false, error: lastError ?? 'Termination did not receive session.closed.', state: state() };
+    },
+    async sendMessage(text, sendOptions = {}) {
+      const messageText = typeof text === 'string' ? text.trim() : '';
+      if (!messageText) {
+        return {
+          ok: false,
+          error: 'A message is required.',
+          reply: '',
+          toolCalls: 0,
+          tools: [],
+          turnUsage: { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, responses: 0 },
+          usage: { ...usage },
+          audio: null,
+          latencyMs: 0,
+          state: state(),
+        };
+      }
+      if (messageText.length > MAX_MESSAGE_CHARS) {
+        return {
+          ok: false,
+          error: `Message exceeds ${MAX_MESSAGE_CHARS} characters.`,
+          reply: '',
+          toolCalls: 0,
+          tools: [],
+          turnUsage: { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, responses: 0 },
+          usage: { ...usage },
+          audio: null,
+          latencyMs: 0,
+          state: state(),
+        };
+      }
+      if (status !== 'connected' || !socket || socket.readyState !== SOCKET_OPEN) {
+        return {
+          ok: false,
+          error: 'GPT-Live session is not connected. Connect first.',
+          reply: '',
+          toolCalls: 0,
+          tools: [],
+          turnUsage: { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, responses: 0 },
+          usage: { ...usage },
+          audio: null,
+          latencyMs: 0,
+          state: state(),
+        };
+      }
+      if (activeTurn) {
+        return {
+          ok: false,
+          busy: true,
+          error: 'A GPT-Live turn is already in progress.',
+          reply: '',
+          toolCalls: 0,
+          tools: [],
+          turnUsage: { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, responses: 0 },
+          usage: { ...usage },
+          audio: null,
+          latencyMs: 0,
+          state: state(),
+        };
+      }
+      turnSequence += 1;
+      const turnId = `live-turn-${turnSequence}`;
+      const speakRequested = sendOptions.speak === true;
+      const timeoutMs = sendOptions.timeoutMs ?? messageTimeoutMs;
+      let resolveTurn!: ActiveTurn['resolve'];
+      let rejectTurn!: ActiveTurn['reject'];
+      const turnPromise = new Promise<Parameters<ActiveTurn['resolve']>[0]>((resolve, reject) => {
+        resolveTurn = resolve;
+        rejectTurn = reject;
+      });
+      const turn: ActiveTurn = {
+        id: turnId,
+        text: messageText,
+        startedAt: now(),
+        speakRequested,
+        resolve: resolveTurn,
+        reject: rejectTurn,
+        timer: null,
+        speakTimer: null,
+        speakInterval: null,
+        speakResult: null,
+        backendDone: false,
+        responseTexts: new Map(),
+        currentResponseId: null,
+        lastResponseText: '',
+        firstResponseAt: null,
+        tools: [],
+        toolCalls: 0,
+        turnUsage: { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, responses: 0 },
+        speak: null,
+        speakCheck: null,
+        speakFinish: null,
+      };
+      activeTurn = turn;
+      turn.timer = setTimeout(() => {
+        if (activeTurn === turn) rejectActiveTurn(new Error(`GPT-Live response timed out after ${timeoutMs}ms.`));
+      }, timeoutMs);
+      (turn.timer as { unref?: () => void }).unref?.();
+      appendMessage({ role: 'user', content: messageText, turnId });
+      try {
+        const userEventId = nextEventId('typed_user');
+        const sentUser = sendRaw({
+          type: EVENTS.responseItemCreate,
+          event_id: userEventId,
+          item: {
+            type: 'message',
+            role: 'user',
+            content: [{ type: 'input_text', text: messageText }],
+          },
+        });
+        const sentCreate = sentUser && sendRaw(responseCreateEvent(nextEventId('typed_create')));
+        if (!sentCreate) throw new Error('GPT-Live WebSocket was not open when sending the typed message.');
+        const completed = await turnPromise;
+        return {
+          ok: true,
+          reply: completed.reply,
+          toolCalls: completed.toolCalls,
+          tools: completed.tools,
+          turnUsage: completed.turnUsage,
+          usage: { ...usage, estimatedCostUsd: { ...usage.estimatedCostUsd } },
+          audio: completed.audio,
+          latencyMs: Math.max(0, now() - turn.startedAt),
+          state: state(),
+        };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (activeTurn === turn) {
+          activeTurn = null;
+          clearTurnTimers(turn);
+        }
+        appendMessage({ role: 'assistant', content: `GPT-Live error: ${message}`, turnId, error: true });
+        lastError = sanitizeErrorText(message) ?? message;
+        return {
+          ok: false,
+          error: lastError,
+          reply: '',
+          toolCalls: turn.toolCalls,
+          tools: turn.tools,
+          turnUsage: turn.turnUsage,
+          usage: { ...usage, estimatedCostUsd: { ...usage.estimatedCostUsd } },
+          audio: null,
+          latencyMs: Math.max(0, now() - turn.startedAt),
+          state: state(),
+        };
+      } finally {
+        if (activeTurn === turn) {
+          activeTurn = null;
+          clearTurnTimers(turn);
+        }
+      }
+    },
+  };
+  return session;
+}

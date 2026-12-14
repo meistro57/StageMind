@@ -5,7 +5,25 @@ import {
   type LiveAssistantEvent,
 } from './protocol.ts';
 import type { LiveSafety, LiveScope } from './live-visual.ts';
-import { boundToolResult, type ShowToolDeps, type ShowToolRegistry } from './show-tools.ts';
+import {
+  boundToolResult,
+  type ShowToolDeps,
+  type ShowToolDispatchInput,
+  type ShowToolRegistry,
+  type ShowToolResult,
+} from './show-tools.ts';
+
+export interface LiveToolResultInfo {
+  callId: string;
+  name: string;
+  ok: boolean;
+  code?: string;
+  status: string;
+  output: string;
+  result?: unknown;
+  argumentsPreview: string;
+  durationMs: number;
+}
 
 export interface LiveVoiceAdapterOptions {
   registry: ShowToolRegistry;
@@ -16,6 +34,10 @@ export interface LiveVoiceAdapterOptions {
     safety: LiveSafety;
   };
   maxResponseCreatePerResponse?: number;
+  /** Optional override used by the controller to record events through the shared path. */
+  dispatch?: (input: ShowToolDispatchInput) => ShowToolResult;
+  /** Called once per dispatched provider tool call with bounded metadata. */
+  onToolResult?: (info: LiveToolResultInfo) => void;
 }
 
 export interface LiveVoiceActionResult {
@@ -109,7 +131,7 @@ export function createLiveVoiceToolAdapter(options: LiveVoiceAdapterOptions) {
 
   function dispatchCall(call: FunctionCallItem): PendingToolResult {
     const resolved = options.resolveDeps();
-    const result = registry.dispatch({
+    const dispatchInput: ShowToolDispatchInput = {
       tool: call.name,
       arguments: call.arguments,
       callId: call.call_id,
@@ -117,7 +139,9 @@ export function createLiveVoiceToolAdapter(options: LiveVoiceAdapterOptions) {
       deps: resolved.deps,
       safety: resolved.safety,
       currentScope: resolved.scope,
-    });
+    };
+    const startedAt = Date.now();
+    const result = options.dispatch ? options.dispatch(dispatchInput) : registry.dispatch(dispatchInput);
     const bounded = boundToolResult({
       ok: result.ok,
       tool: result.tool ?? call.name,
@@ -133,6 +157,21 @@ export function createLiveVoiceToolAdapter(options: LiveVoiceAdapterOptions) {
       ...(result.direct !== undefined ? { direct: result.direct } : {}),
       ...(result.approvalRequired !== undefined ? { approvalRequired: result.approvalRequired } : {}),
     }, 6000);
+    try {
+      options.onToolResult?.({
+        callId: call.call_id,
+        name: call.name,
+        ok: result.ok,
+        ...(result.code ? { code: result.code } : {}),
+        status: result.status ?? (result.ok ? 'ok' : result.refused ? 'refused' : 'error'),
+        output: JSON.stringify(bounded.value),
+        ...(bounded.value !== undefined ? { result: bounded.value } : {}),
+        argumentsPreview: call.arguments.slice(0, 200),
+        durationMs: Math.max(0, Date.now() - startedAt),
+      });
+    } catch {
+      // Observation callbacks must not break tool result delivery.
+    }
     return {
       callId: call.call_id,
       name: call.name,

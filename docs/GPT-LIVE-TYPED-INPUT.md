@@ -75,3 +75,16 @@ speaking and typing in the same session.
   timeline. No private reasoning or raw audio was stored.
 - Remaining blocker: physical microphone capture/playback paths on this
   workstation (no microphone available) remain unverified.
+
+## Mission 013 integration (Canvas Studio)
+
+The verified primary WebSocket typed transport is now implemented as
+`server/gpt-live-session.ts` and wired to the running Canvas Studio controller
+and shared show-tool registry (`scripts/canvas-studio.ts`). Canvas Studio shows
+a `GPT-Live (typed WebSocket)` provider option with Connect/Disconnect/End
+session controls, typed conversation input, optional PCM audio playback, session
+status, tool activity, usage and estimated cost. No microphone permission is
+requested; typed input and tool results use the real provider events and the
+authoritative dispatcher rather than predefined results. See
+[CONVERSATIONAL-CANVAS.md](CONVERSATIONAL-CANVAS.md) for routes, rollover policy
+and the bounded live verification script.

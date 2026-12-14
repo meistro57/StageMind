@@ -619,3 +619,15 @@ h3 { margin: 0 0 7px; font-size: 11px; text-transform: uppercase; letter-spacing
 .memory-versions { display: flex; flex-direction: column; gap: 4px; }
 .memory-version-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 10px; color: var(--muted); }
 .memory-actions { display: flex; flex-wrap: wrap; gap: 5px; }
+
+.live-panel { display: flex; flex-direction: column; gap: 8px; }
+.live-panel[hidden] { display: none; }
+.live-status-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.live-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.live-transcript { max-height: 220px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
+.live-metrics { color: var(--muted); font-size: 0.78rem; line-height: 1.45; }
+.chat-panel.live-mode .chat-conversation,
+.chat-panel.live-mode .chat-meta-row,
+.chat-panel.live-mode .chat-tool-activity-wrap { display: none; }
+
+.live-tool-activity { overflow: auto; display: flex; flex-direction: column; gap: 4px; padding-right: 3px; max-height: 190px; }

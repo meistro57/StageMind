@@ -210,7 +210,7 @@ async function main(): Promise<void> {
       try {
         await openStudio(page, studio.port);
         const providerOptions = await page.$$eval('#chat-provider-select option', (nodes: any[]) => nodes.map((node) => node.textContent));
-        assert.deepEqual(providerOptions, ['Offline Simulator', 'Local Ollama', 'Remote Text Provider']);
+        assert.deepEqual(providerOptions, ['Offline Simulator', 'Local Ollama', 'Remote Text Provider', 'GPT-Live (typed WebSocket)']);
         const exampleButtons = await page.$$eval('.chat-example-btn', (nodes: any[]) => nodes.map((node) => node.textContent));
         assert.deepEqual(exampleButtons, [
           'Draw a rectangle.',

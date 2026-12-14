@@ -90,7 +90,7 @@ export interface ToolStep {
 export interface DirectorStep {
   kind: 'director';
   label?: string;
-  action: 'authoring' | 'direct' | 'approve' | 'reject' | 'clear' | 'undo' | 'intent';
+  action: 'authoring' | 'direct' | 'working-draft-inspection' | 'approve' | 'reject' | 'clear' | 'undo' | 'pending-undo' | 'intent';
   enabled?: boolean;
   revision?: number;
   value?: string;
@@ -164,6 +164,8 @@ export interface StateSnapshot {
   pendingElementIds: string[];
   directMode: boolean;
   authoring: boolean;
+  workingDraftInspection: boolean;
+  pendingHistoryLength: number;
   scope: LiveScope;
   intent: string;
 }
@@ -427,12 +429,12 @@ function validateStep(raw: unknown, index: number, findings: ValidationFinding[]
 
   if (raw.kind === 'director') {
     checkStepKeys(raw, new Set([...common, 'action', 'enabled', 'revision', 'value']), path, findings);
-    const actions = ['authoring', 'direct', 'approve', 'reject', 'clear', 'undo', 'intent'];
+    const actions = ['authoring', 'direct', 'working-draft-inspection', 'approve', 'reject', 'clear', 'undo', 'pending-undo', 'intent'];
     if (typeof raw.action !== 'string' || !actions.includes(raw.action)) {
       findings.push({ code: 'scenario.unknown_director_action', path: `${path}.action`, message: `action must be one of ${actions.join(', ')}` });
       return null;
     }
-    if (raw.action === 'authoring' || raw.action === 'direct') {
+    if (raw.action === 'authoring' || raw.action === 'direct' || raw.action === 'working-draft-inspection') {
       if (typeof raw.enabled !== 'boolean') findings.push({ code: 'scenario.invalid_director_action', path: `${path}.enabled`, message: `${raw.action} requires a boolean enabled flag` });
     }
     if (raw.action === 'approve' && !isNonNegativeInteger(raw.revision)) findings.push({ code: 'scenario.invalid_director_action', path: `${path}.revision`, message: 'approve requires a non-negative integer revision' });
@@ -638,6 +640,8 @@ function snapshot(state: StageState, liveCanvas: LiveCanvasController): StateSna
     pendingElementIds: elementIds(director.pending),
     directMode: director.directMode,
     authoring: director.authoring,
+    workingDraftInspection: director.workingDraftInspection === true,
+    pendingHistoryLength: director.pendingHistoryLength ?? 0,
     scope: director.scope,
     intent: director.intent,
   };
@@ -650,8 +654,11 @@ function directorSummary(liveCanvas: LiveCanvasController): Record<string, unkno
     pendingRevision: director.pendingRevision,
     directMode: director.directMode,
     authoring: director.authoring,
+    workingDraftInspection: director.workingDraftInspection === true,
     scope: director.scope,
     historyLength: director.historyLength,
+    pendingHistoryLength: director.pendingHistoryLength ?? 0,
+    pendingHistory: director.pendingHistory ?? [],
     intent: director.intent,
     lastFindings: director.lastFindings,
   };
@@ -1439,6 +1446,10 @@ export class CanvasPlaygroundSession {
         this.liveCanvas.setDirectMode(step.enabled === true);
         return { ok: true, result: directorSummary(this.liveCanvas) };
       }
+      if (step.action === 'working-draft-inspection') {
+        this.liveCanvas.setWorkingDraftInspection(step.enabled === true);
+        return { ok: true, result: directorSummary(this.liveCanvas) };
+      }
       if (step.action === 'intent') {
         this.liveCanvas.setIntent(step.value ?? '');
         return { ok: true, result: directorSummary(this.liveCanvas) };
@@ -1454,6 +1465,10 @@ export class CanvasPlaygroundSession {
       if (step.action === 'clear') {
         const result = this.liveCanvas.clear();
         return { ok: true, result };
+      }
+      if (step.action === 'pending-undo') {
+        const result = this.liveCanvas.undoPending(safety);
+        return { ...result, result };
       }
       const result = this.liveCanvas.undo(safety);
       return { ...result, result };
@@ -1501,6 +1516,26 @@ export class CanvasPlaygroundSession {
 
   publicationTrace(): ScenarioResult['publications'] {
     return cloneJson(this.publications);
+  }
+
+  audienceState(): {
+    document: VisualDocument | null;
+    approvedRevision: number;
+    stageCanvasId: string | null;
+    canvasVisible: boolean;
+    stageRevision: number;
+    publications: ScenarioResult['publications'];
+  } {
+    const publicState = this.liveCanvas.publicState();
+    const canvas = audienceCanvas(this.stageState.canvas, { stopped: this.stageState.stopped, mode: this.stageState.mode });
+    return {
+      document: publicState.document ? cloneJson(publicState.document) : null,
+      approvedRevision: publicState.revision,
+      stageCanvasId: this.stageState.canvas?.documentId ?? null,
+      canvasVisible: canvas?.visible ?? false,
+      stageRevision: this.stageState.revision,
+      publications: this.publicationTrace(),
+    };
   }
 
   perform(step: ScenarioStep): ActionOutcome {
@@ -1814,6 +1849,8 @@ export async function runPlayground(scenarios: PlaygroundScenario[], options: { 
         pendingElementIds: [],
         directMode: false,
         authoring: false,
+        workingDraftInspection: false,
+        pendingHistoryLength: 0,
         scope: { productionId: 'playground', productionRevision: 1, activationEpoch: 1, sessionGeneration: 1 },
         intent: '',
       };

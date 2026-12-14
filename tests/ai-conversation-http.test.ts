@@ -25,7 +25,7 @@ test('studio conversation HTTP routes expose providers, chat, selection, approva
   const base = `http://127.0.0.1:${studio.port}`;
   try {
     const providers = await (await fetch(`${base}/api/studio/ai/providers`)).json();
-    assert.equal(providers.providers.length, 2);
+    assert.equal(providers.providers.length, 3);
     const simulator = providers.providers.find((entry: any) => entry.id === 'simulator');
     assert.equal(simulator.state, 'ready');
     assert.equal(simulator.simulated, true);
@@ -33,6 +33,10 @@ test('studio conversation HTTP routes expose providers, chat, selection, approva
     const remote = providers.providers.find((entry: any) => entry.id === 'remote');
     assert.equal(remote.state, 'not-configured');
     assert.match(remote.message, /server-side|TEXT_PROVIDER_API_KEY/i);
+    const live = providers.providers.find((entry: any) => entry.id === 'gpt-live');
+    assert.equal(live.kind, 'live');
+    assert.equal(live.state, 'not-configured');
+    assert.match(live.message, /OPENAI_API_KEY|not configured/i);
 
     const selectedRemote = await post(base, '/api/studio/ai/provider', { providerId: 'remote', model: 'gpt-5.4-mini' });
     assert.equal(selectedRemote.status, 200);

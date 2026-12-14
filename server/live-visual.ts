@@ -46,6 +46,9 @@ export interface LiveCanvasDirectorState {
   directMode: boolean;
   authoring: boolean;
   historyLength: number;
+  pendingHistoryLength: number;
+  pendingHistory: Array<{ revision: number | null; summary: string }>;
+  workingDraftInspection: boolean;
   intent: string;
   lastFindings: VisualFinding[];
 }
@@ -72,6 +75,8 @@ export interface LiveCanvasController {
   syncSafety(safety: Pick<LiveSafety, 'stopped' | 'mode'>): void;
   setDirectMode(value: boolean): void;
   setAuthoring(value: boolean): void;
+  setWorkingDraftInspection(value: boolean): void;
+  workingDraftInspection(): boolean;
   setIntent(value: string): void;
   scope(): LiveScope;
   publicState(): LiveCanvasPublicState;
@@ -82,6 +87,7 @@ export interface LiveCanvasController {
   reject(): { ok: true; pendingRevision: null };
   clear(): { ok: true; approvedRevision: number };
   undo(safety: LiveSafety): PatchResult;
+  undoPending(safety: LiveSafety): PatchResult;
   exportVisual(): VisualDocument | null;
   briefing(): { revision: number; summary: string; intent: string } | null;
 }
@@ -161,8 +167,8 @@ function updateElement(elements: SketchElement[], id: string, patch: Record<stri
   return true;
 }
 
-function summaryOf(document: VisualDocument | null): string {
-  if (!document) return 'no approved live canvas';
+function summaryOf(document: VisualDocument | null, emptyLabel = 'no approved live canvas'): string {
+  if (!document) return emptyLabel;
   const elements = sketchElements(document);
   const counts: Record<string, number> = {};
   let text = '';
@@ -213,11 +219,13 @@ export function createLiveCanvas(options: {
   let pendingRevision: number | null = null;
   let directMode = false;
   let authoring = false;
+  let workingDraftInspection = false;
   let stopped = false;
   let authoringMode = true;
   let intent = '';
   let lastFindings: VisualFinding[] = [];
   const history: Array<{ document: VisualDocument | null; revision: number }> = [];
+  const pendingHistory: Array<{ document: VisualDocument | null; revision: number | null; summary: string }> = [];
   const requestIds = new Map<string, number>();
   const patchTimes: number[] = [];
 
@@ -241,9 +249,11 @@ export function createLiveCanvas(options: {
       pendingRevision = null;
       directMode = false;
       authoring = false;
+      workingDraftInspection = false;
       intent = '';
       lastFindings = [];
       history.length = 0;
+      pendingHistory.length = 0;
       requestIds.clear();
     },
     setSessionGeneration(generation) {
@@ -251,6 +261,7 @@ export function createLiveCanvas(options: {
       if (next !== scope.sessionGeneration) {
         pending = null;
         pendingRevision = null;
+        pendingHistory.length = 0;
         lastFindings = [];
       }
       scope = { ...scope, sessionGeneration: next };
@@ -264,6 +275,12 @@ export function createLiveCanvas(options: {
     setAuthoring(value) {
       authoring = value === true;
       if (!authoring) directMode = false;
+    },
+    setWorkingDraftInspection(value) {
+      workingDraftInspection = value === true;
+    },
+    workingDraftInspection() {
+      return workingDraftInspection;
     },
     setIntent(value) {
       intent = sanitiseText(value, 500);
@@ -279,6 +296,9 @@ export function createLiveCanvas(options: {
       directMode,
       authoring,
       historyLength: history.length,
+      pendingHistoryLength: pendingHistory.length,
+      pendingHistory: pendingHistory.map((entry) => ({ revision: entry.revision, summary: entry.summary })),
+      workingDraftInspection,
       intent,
       lastFindings: clone(lastFindings),
     }),
@@ -316,6 +336,8 @@ export function createLiveCanvas(options: {
       while (patchTimes.length > 0 && at - patchTimes[0]! > 60_000) patchTimes.shift();
       if (patchTimes.length >= MAX_PATCHES_PER_MINUTE) return resultFrom(controller, safety, [finding('Canvas patch rate limit reached.', 'patch.rate')]);
 
+      const previousPending = pending ? clone(pending) : null;
+      const previousPendingRevision = pendingRevision;
       const working = pending ? clone(pending) : approved ? clone(approved) : emptyDocument();
       const elements = sketchElements(working);
       for (const [index, op] of patch.ops.entries()) {
@@ -371,9 +393,16 @@ export function createLiveCanvas(options: {
         approvedRevision = currentBase + 1;
         pending = null;
         pendingRevision = null;
+        pendingHistory.length = 0;
         options.onPublish?.(approved, approvedRevision, { ...scope });
         return resultFrom(controller, safety, undefined, true);
       }
+      pendingHistory.push({
+        document: previousPending,
+        revision: previousPendingRevision,
+        summary: summaryOf(previousPending, 'no pending draft'),
+      });
+      if (pendingHistory.length > MAX_HISTORY) pendingHistory.shift();
       pending = validation.document;
       pendingRevision = currentBase + 1;
       return resultFrom(controller, safety);
@@ -396,6 +425,12 @@ export function createLiveCanvas(options: {
         return resultFrom(controller, safety, (validation.ok ? [] : validation.findings).map((entry) => ({ code: entry.code, message: entry.message })));
       }
       const currentBase = pendingRevision ?? approvedRevision;
+      pendingHistory.push({
+        document: pending ? clone(pending) : null,
+        revision: pendingRevision,
+        summary: summaryOf(pending, 'no pending draft'),
+      });
+      if (pendingHistory.length > MAX_HISTORY) pendingHistory.shift();
       pending = clone(validation.document);
       pendingRevision = currentBase + 1;
       lastFindings = [];
@@ -419,12 +454,14 @@ export function createLiveCanvas(options: {
       approvedRevision = revision;
       pending = null;
       pendingRevision = null;
+      pendingHistory.length = 0;
       options.onPublish?.(approved, approvedRevision, { ...scope });
       return resultFrom(controller, safety);
     },
     reject() {
       pending = null;
       pendingRevision = null;
+      pendingHistory.length = 0;
       lastFindings = [];
       return { ok: true, pendingRevision: null };
     },
@@ -436,6 +473,7 @@ export function createLiveCanvas(options: {
       approved = null;
       pending = null;
       pendingRevision = null;
+      pendingHistory.length = 0;
       approvedRevision += 1;
       lastFindings = [];
       options.onPublish?.(null, approvedRevision, { ...scope });
@@ -452,7 +490,33 @@ export function createLiveCanvas(options: {
       approvedRevision += 1;
       pending = null;
       pendingRevision = null;
+      pendingHistory.length = 0;
       options.onPublish?.(approved, approvedRevision, { ...scope });
+      return resultFrom(controller, safety);
+    },
+    undoPending(safety) {
+      syncSafetyState(safety);
+      if (safety.stopped) {
+        return resultFrom(controller, safety, [finding('STOP is latched; pending draft undo is not allowed.', 'safety.stop')]);
+      }
+      if (!authoring) return resultFrom(controller, safety, [finding('Live canvas authoring is disabled.', 'authoring.disabled')]);
+      const previous = pendingHistory.pop();
+      if (!previous) {
+        return resultFrom(controller, safety, [finding('There is no pending revision to undo.', 'undo.pending_empty')]);
+      }
+      if (previous.document) {
+        const validation = validateVisual(previous.document);
+        if (!validation.ok) {
+          pendingHistory.push(previous);
+          return resultFrom(controller, safety, validation.findings.map((entry) => ({ code: entry.code, message: entry.message })));
+        }
+        pending = clone(validation.document);
+        pendingRevision = previous.revision;
+      } else {
+        pending = null;
+        pendingRevision = null;
+      }
+      lastFindings = [];
       return resultFrom(controller, safety);
     },
     exportVisual: () => (approved ? clone(approved) : null),

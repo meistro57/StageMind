@@ -177,6 +177,12 @@ call fencing. All drawing changes still go through the existing validated
 3. **Remote Text Provider** - optional server-side OpenAI Responses API adapter
    with server-only credentials, explicit connection state and mock-tested
    fixtures.
+4. **GPT-Live (typed WebSocket)** - microphone-free server-side GPT-Live session
+   with Connect/Disconnect/End session, typed input, optional audio playback,
+   working-draft inspection authorization, tool activity, usage and estimated
+   cost. Pending drafts remain director-only and can be inspected only after
+   explicit Director authorization; see
+   [conversational canvas](CONVERSATIONAL-CANVAS.md).
 
 Conversation continuity reconciles references against the authoritative canvas
 before every model turn and after every tool result; deleted elements, manual
@@ -189,7 +195,9 @@ search, compare, explicit delete and pending-only restore; see
 `GET /api/studio/ai/providers`, `GET /api/studio/conversation`,
 `POST /api/studio/ai/provider`, `POST /api/studio/chat`,
 `POST /api/studio/chat/cancel`, `POST /api/studio/conversation/clear` and
-`POST /api/studio/selection`. See [conversational canvas](CONVERSATIONAL-CANVAS.md)
+`POST /api/studio/selection`, plus microphone-free GPT-Live routes under
+`/api/studio/live/*` and working-draft/pending-undo Director actions. See
+[conversational canvas](CONVERSATIONAL-CANVAS.md)
 for launch details, example commands, provider environment variables, measured
 local Ollama results and browser verification evidence.
 

@@ -407,7 +407,9 @@ function toolResultSummary(tool: string, result: ShowToolResult): string {
   if (tool === 'read_live_canvas') {
     const nested = result.result && typeof result.result === 'object' ? result.result as Record<string, unknown> : {};
     const inspection = nested.inspection && typeof nested.inspection === 'object' ? nested.inspection as { elementCount?: number; findings?: unknown[] } : null;
-    return `Read approved r${String(nested.approvedRevision ?? '?')}, pending ${nested.pendingRevision === null ? 'none' : `r${String(nested.pendingRevision ?? '?')}`}; ${String(nested.summary ?? 'no summary')}${inspection ? `; findings ${Array.isArray(inspection.findings) ? inspection.findings.length : 0}` : ''}`.slice(0, 300);
+    const source = nested.source === 'pending' ? 'pending' : 'approved';
+    const sourceRevision = source === 'pending' ? nested.pendingRevision : nested.approvedRevision;
+    return `Read ${source} r${String(sourceRevision ?? '?')} (approved r${String(nested.approvedRevision ?? '?')}, pending ${nested.pendingRevision === null ? 'none' : `r${String(nested.pendingRevision ?? '?')}`}); ${String(nested.summary ?? 'no summary')}${inspection ? `; findings ${Array.isArray(inspection.findings) ? inspection.findings.length : 0}` : ''}`.slice(0, 300);
   }
   if (tool === 'request_show_action') {
     const nested = result.result && typeof result.result === 'object' ? result.result as Record<string, unknown> : {};
@@ -491,6 +493,7 @@ export interface AiConversation {
   clear(): ConversationState;
   revokeGrants(reason?: string): number;
   resolveReference(message: string): ReferenceResolution;
+  sync(): ConversationState;
 }
 
 function stableId(prefix: string): string {
@@ -970,13 +973,13 @@ export function createAiConversation(options: CreateAiConversationOptions): AiCo
       resolved,
       matchedIds.length > 0 ? `Referenced element detail: ${JSON.stringify(matchedIds)}` : '',
       `Approved canvas elements (bounded, read-only): ${JSON.stringify(boundedElements)}.`,
-      'The read_live_canvas tool returns approved state, bounded spatial inspection and findings; it never returns pending draft contents.',
+      'The read_live_canvas tool defaults to approved state with explicit source and revision identity, bounded spatial inspection and findings. It can inspect the pending working draft only with {"source":"pending"} when the director has explicitly authorized working-draft inspection; otherwise pending draft contents are refused. Stale expected revisions are refused as inspection.stale.',
       `Canvas patch contract for canvas-patch: arguments are {"baseRevision": number, "requestId": string, "ops": [...]}. Use op "add" with element {id, kind, ...geometry} (never op "draw" and never flatten element fields onto the op), op "update" with id and patch, op "remove" with id, or op "reorder" with id and toIndex. The baseRevision for a new patch is ${snap.pendingRevision !== null ? `pendingRevision ${snap.pendingRevision}` : `approvedRevision ${snap.approvedRevision}`}.`,
       'Element kinds and fields: rect {x,y,w,h}, circle {cx,cy,r}, ellipse {cx,cy,rx,ry}, line {x1,y1,x2,y2}, polyline {points:[{x,y}]}, path {d}, text {x,y,text,size,align} where align is only start, middle or end (never center), group {children,transform}. Colours (fill/stroke/color): accent, ok, danger, paper, dim, ink, muted, transparent. Canvas bounds are 1280x400; keep all geometry inside.',
-      'request_show_action examples: {"action":"next"}; {"action":"previous"}; {"action":"goto-scene","sceneId":"<scene-id>"}; {"action":"mode","mode":"discuss"}; {"action":"canvas-set","documentId":"<visual-id>"}; {"action":"canvas-reveal"}; {"action":"canvas-clear"}; {"action":"live-canvas-undo"}; {"action":"live-canvas-clear"}. Never include fields that the chosen action does not use and never use mode "explore" here.',
+      'request_show_action examples: {"action":"next"}; {"action":"previous"}; {"action":"goto-scene","sceneId":"<scene-id>"}; {"action":"mode","mode":"discuss"}; {"action":"canvas-set","documentId":"<visual-id>"}; {"action":"canvas-reveal"}; {"action":"canvas-clear"}; {"action":"live-canvas-undo"}; {"action":"live-canvas-pending-undo"}; {"action":"live-canvas-clear"}. Never include fields that the chosen action does not use and never use mode "explore" here.',
       'Correct shape examples: add rectangle {"op":"add","element":{"id":"rect1","kind":"rect","x":100,"y":100,"w":220,"h":130,"fill":"accent"}}; add labelled circle uses cx/cy (never x/y) {"op":"add","element":{"id":"circle1","kind":"circle","cx":400,"cy":200,"r":60,"fill":"accent"}} plus {"op":"add","element":{"id":"label1","kind":"text","x":400,"y":285,"text":"Circle","size":18,"align":"middle"}}; update {"op":"update","id":"circle1","patch":{"fill":"ok"}}.',
-      'When the user asks to inspect, explain, describe, read or report what is on the drawing, call read_live_canvas first and base your answer on its approved state and inspection findings.',
-      'When the user asks to suggest or preview corrections, inspect with read_live_canvas first and propose any needed improvements through a canvas-patch pending preview; never approve or publish it yourself.',
+      'When the user asks to inspect, explain, describe, read or report what is on the drawing, call read_live_canvas first and base your answer on the returned source, revision and inspection findings.',
+      'When the user asks to inspect or modify a pending working draft and the director has authorized working-draft inspection, call read_live_canvas with {"source":"pending"} (optionally with expected revision) and base your answer on the returned source/revision; if unauthorized or stale, report that plainly. When the user asks to suggest or preview corrections, inspect first and propose improvements through a canvas-patch pending preview; never approve or publish it yourself.',
       'Every element added by canvas-patch MUST have a unique lowercase id and kind, including every rectangle, circle, text label, line, arrow path and group child. Keep all geometry inside 1280x400. If a canvas-patch is refused by validation, read the specific error and submit a corrected pending patch in the same turn instead of stopping; never omit an element id.',
     ].filter(Boolean).join('\n');
   }
@@ -1138,6 +1141,11 @@ export function createAiConversation(options: CreateAiConversationOptions): AiCo
       activeTurn.controller.abort();
       generationState = 'cancelled';
       return { cancelled: true, state: buildState() };
+    },
+    sync() {
+      const snap = snapshot();
+      syncScope(snap);
+      return buildState(snap);
     },
     clear() {
       if (activeTurn) activeTurn.controller.abort();

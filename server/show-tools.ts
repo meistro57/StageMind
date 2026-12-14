@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { canvasStepsFor } from './canvas.ts';
 import { inspectDrawing } from './drawing-inspection.ts';
 import type { Deck, StageState } from './stage.ts';
@@ -20,6 +20,7 @@ export const SHOW_ACTION_NAMES = [
   'canvas-reveal',
   'canvas-clear',
   'live-canvas-undo',
+  'live-canvas-pending-undo',
   'live-canvas-clear',
 ] as const;
 export type ShowActionName = (typeof SHOW_ACTION_NAMES)[number];
@@ -50,8 +51,15 @@ export const SHOW_TOOL_DEFINITIONS = [
     type: 'function' as const,
     name: 'read_live_canvas',
     strict: true,
-    description: 'Read the approved live canvas scope, revision, bounded drawing inspection and component summary. No pending draft contents or private notes.',
-    parameters: { type: 'object', properties: {}, additionalProperties: false },
+    description: 'Read the live canvas scope, explicit source and revision, bounded drawing inspection and summary. Defaults to the approved source. Pending working-draft inspection requires explicit Director authorization and is refused otherwise. Private notes are never returned.',
+    parameters: {
+      type: 'object',
+      properties: {
+        source: { type: 'string', enum: ['approved', 'pending'], description: 'Document source to inspect. Defaults to approved. Pending requires Director-authorized working-draft inspection.' },
+        revision: { type: 'number', description: 'Expected revision of the selected source. If the source has moved, the read is refused as stale.' },
+      },
+      additionalProperties: false,
+    },
   },
   {
     type: 'function' as const,
@@ -189,8 +197,17 @@ export function validateShowToolArguments(name: string, argumentsValue: unknown)
   }
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return { ok: false, error: 'Arguments must be an object.' };
   const record = value as Record<string, unknown>;
-  if (name === 'read_show_state' || name === 'read_show_outline' || name === 'read_live_canvas') {
+  if (name === 'read_show_state' || name === 'read_show_outline') {
     if (Object.keys(record).length > 0) return { ok: false, error: `${name} takes no arguments.` };
+    return { ok: true, value: record };
+  }
+  if (name === 'read_live_canvas') {
+    const extras = Object.keys(record).filter((key) => !['source', 'revision'].includes(key));
+    if (extras.length > 0) return { ok: false, error: 'Only source and revision may be supplied to read_live_canvas.' };
+    if (record.source !== undefined && record.source !== 'approved' && record.source !== 'pending')
+      return { ok: false, error: 'source must be approved or pending.' };
+    if (record.revision !== undefined && (!Number.isInteger(record.revision) || (record.revision as number) < 0))
+      return { ok: false, error: 'revision must be a non-negative integer.' };
     return { ok: true, value: record };
   }
   if (name === 'canvas-patch') {
@@ -288,17 +305,58 @@ export function executeShowTool(name: string, rawArguments: string, deps: ShowTo
   if (name === 'read_live_canvas') {
     if (!deps.liveCanvas) return { ok: false, error: 'Live canvas is not wired.', code: 'canvas.unwired' };
     const state = deps.liveCanvas.directorState();
-    const approvedDocument = state.approved;
+    const args = validated.value;
+    const source: 'approved' | 'pending' = args.source === 'pending' ? 'pending' : 'approved';
+    const expectedRevision = typeof args.revision === 'number' ? args.revision : undefined;
+    if (source === 'pending' && !deps.liveCanvas.workingDraftInspection()) {
+      return {
+        ok: false,
+        refused: 'Working-draft inspection is not authorized by the director.',
+        code: 'draft.unauthorized',
+        result: {
+          source,
+          approvedRevision: state.approvedRevision,
+          pendingRevision: state.pendingRevision,
+        },
+      };
+    }
+    const document = source === 'pending' ? state.pending : state.approved;
+    const revision = source === 'pending' ? state.pendingRevision : state.approvedRevision;
+    if (expectedRevision !== undefined && expectedRevision !== revision) {
+      return {
+        ok: false,
+        refused: `The ${source} canvas inspection is stale: expected revision ${expectedRevision}, current revision ${revision === null ? 'none' : revision}.`,
+        code: 'inspection.stale',
+        result: {
+          source,
+          revision,
+          expectedRevision,
+          approvedRevision: state.approvedRevision,
+          pendingRevision: state.pendingRevision,
+        },
+      };
+    }
+    const inspection = inspectDrawing(document);
+    const summary = source === 'pending'
+      ? (document
+          ? `pending draft r${revision}: ${inspection.elementCount} element(s)${inspection.elements.some((entry) => typeof entry.text === 'string') ? `; labels: ${inspection.elements.filter((entry) => typeof entry.text === 'string').map((entry) => entry.text!.slice(0, 40)).slice(0, 6).join(', ')}` : ''}`
+          : 'no pending draft')
+      : deps.liveCanvas.briefing()?.summary ?? 'no approved live canvas';
     return {
       ok: true,
       result: {
         scope: state.scope,
+        source,
+        revision,
         approvedRevision: state.approvedRevision,
         pendingRevision: state.pendingRevision,
         hasPending: state.pending !== null,
-        summary: deps.liveCanvas.briefing()?.summary ?? 'no approved live canvas',
-        intent: state.intent,
-        inspection: inspectDrawing(approvedDocument),
+        documentId: document ? document.id : null,
+        documentDigest: document ? createHash('sha256').update(JSON.stringify(document)).digest('hex').slice(0, 16) : null,
+        summary,
+        ...(source === 'approved' ? { intent: state.intent } : {}),
+        inspection,
+        ...(source === 'pending' ? { pendingHistory: state.pendingHistory } : {}),
       },
     };
   }
@@ -381,6 +439,24 @@ export function executeShowTool(name: string, rawArguments: string, deps: ShowTo
           : {
               refused: result.findings?.[0]?.message ?? result.findings?.[0]?.code ?? 'undo refused',
               code: result.findings?.[0]?.code ?? 'undo.refused',
+            }),
+      };
+    }
+    case 'live-canvas-pending-undo': {
+      if (!deps.liveCanvas || !deps.liveSafety) return { ok: false, error: 'Live canvas is not wired.', code: 'canvas.unwired' };
+      const result = deps.liveCanvas.undoPending(deps.liveSafety);
+      return {
+        ok: result.ok,
+        result: {
+          ...result,
+          affectedIds: [],
+          approvalRequired: result.ok,
+        },
+        ...(result.ok
+          ? {}
+          : {
+              refused: result.findings?.[0]?.message ?? result.findings?.[0]?.code ?? 'pending undo refused',
+              code: result.findings?.[0]?.code ?? 'undo.pending_refused',
             }),
       };
     }

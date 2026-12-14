@@ -135,6 +135,16 @@ export function inspectDrawing(document: VisualDocument | null): DrawingInspecti
         }
       }
     }
+    const labels = elements.filter((entry) => entry.bounds && entry.kind === 'text' && typeof entry.text === 'string');
+    for (let index = 0; index < labels.length && findings.length < MAX_INSPECT_FINDINGS; index += 1) {
+      for (let other = index + 1; other < labels.length && findings.length < MAX_INSPECT_FINDINGS; other += 1) {
+        const left = labels[index]!;
+        const right = labels[other]!;
+        if (left.bounds && right.bounds && overlaps(left.bounds, right.bounds)) {
+          findings.push({ code: 'inspection.overlap', message: `Labels ${left.id} and ${right.id} overlap.` });
+        }
+      }
+    }
   }
 
   return {

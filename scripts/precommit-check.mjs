@@ -127,6 +127,7 @@ const LANES = {
     'tests/live-visual.test.ts',
     'tests/live-canvas-http.test.ts',
     'tests/show-tools.test.ts',
+    'tests/working-draft-inspection.test.ts',
     'tests/visual.test.ts',
     'tests/canvas.test.ts',
     'tests/rehearsal.test.ts',
@@ -139,6 +140,7 @@ const LANES = {
     'server/conversation-simulator.ts',
     'server/drawing-inspection.ts',
     'server/live-voice-tools.ts',
+    'server/gpt-live-session.ts',
     'server/ollama-provider.ts',
     'server/remote-text-provider.ts',
     'server/protocol.ts',
@@ -147,6 +149,7 @@ const LANES = {
     'tests/ai-tools.test.ts',
     'tests/app-live-tools.test.ts',
     'tests/live-voice-tools.test.ts',
+    'tests/gpt-live-session.test.ts',
   ],
   'visual-memory': [
     'server/visual-memory.ts',

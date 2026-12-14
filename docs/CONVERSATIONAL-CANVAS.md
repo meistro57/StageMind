@@ -319,3 +319,81 @@ microphone/camera requests, zero page errors and zero external requests.
 - Live voice provider integration is verified offline with mocked events; a real
   GPT-Live session remains an owner-gated verification step.
 - Live canvas and conversation state are in memory and do not survive restart.
+
+## Working-draft inspection and pending history (Mission 013)
+
+The Director can explicitly authorize working-draft inspection from Canvas Studio
+(`Authorize draft inspection`, also `POST /api/studio/director` action
+`working-draft-inspection` and `POST /api/live-canvas/working-draft-inspection`).
+Authorization is off by default and is revoked on production change; it does not
+publish anything. `read_live_canvas` accepts optional `{"source":"approved"|"pending","revision":number}`:
+
+- `source` defaults to `approved`. Approved inspections remain the default and
+  never include pending draft contents.
+- `source: "pending"` is refused with `draft.unauthorized` unless the Director
+  authorized working-draft inspection. Authorized results identify
+  `source: "pending"`, `revision`, `approvedRevision`, `pendingRevision`,
+  `documentId`, a bounded `documentDigest`, bounded inspection elements and
+  `findings` (including overlapping shape and overlapping label findings).
+- Supplying `revision` detects stale inspection results: a mismatch is refused
+  with `inspection.stale` and the current revisions, so a model must inspect
+  again before patching.
+- Iterative pending revisions use `canvas-patch` with `baseRevision` equal to the
+  current `pendingRevision`. Approved audience state is untouched until exact
+  Director approval.
+- Pending drafts keep bounded revision history (`pendingHistory`) and
+  `request_show_action {"action":"live-canvas-pending-undo"}` (or Director
+  action `pending-undo`) restores the previous pending revision, or clears the
+  first pending draft, without publishing. Pending history clears on
+  approval/rejection/clear/production change/rollover. STOP blocks pending undo.
+- Audience state (`publicState`, `/stage`, remote/SSE payloads) still only ever
+  exposes the approved document; pending draft contents are never sent to the
+  audience or to providers that have not been explicitly authorized.
+
+## GPT-Live typed mode in Canvas Studio (Mission 013)
+
+Canvas Studio exposes a microphone-free GPT-Live provider option
+(`GPT-Live (typed WebSocket)`) using the verified primary server-side WebSocket
+transport `wss://api.openai.com/v1/live/sessions`. The API key stays in the
+server process and is never returned to the browser. No `getUserMedia` or
+microphone permission is requested.
+
+- Select `GPT-Live (typed WebSocket)` in the provider selector, then
+  **Connect**. Connecting rolls the Studio session generation and issues a new
+  session-scoped show-tool grant.
+- Typed input uses `response.item.create` (user message) plus `response.create`.
+  Genuine provider-generated `response.output_item.done` function calls are
+  dispatched synchronously through the same authoritative `show-tools` registry
+  and running Canvas Studio controller (recording Studio events), never through
+  predefined/fabricated tool results. Correlated `function_call_output` items and
+  exactly one continuation `response.create` are sent when the response completes.
+- Optional **Reply with audio** uses `session.thinking.append`
+  (`delegation_id: null`) plus bounded synthetic silent input frames to obtain a
+  spoken reply; PCM16 24 kHz chunks are decoded and played with Web Audio without
+  microphone capture. Only chunk/byte/transcript/peak/RMS/latency metrics are
+  exposed in state.
+- The panel shows session status, generation/session id, model/backend model,
+  typed messages/spoken transcripts, tool activity (with call ids, source,
+  revision, finding codes, revision metadata and round-trip timing), input/output
+  usage and estimated cost (live duration at $0.05/min active plus
+  `gpt-5.4-mini` token pricing: $0.75 input, $0.075 cached input, $4.50 output
+  per million tokens; labelled estimated).
+- **Disconnect** sends a best-effort close and revokes the grant; **End session**
+  performs explicit graceful termination with `session.close`, waits for
+  `session.closed` (bounded timeout), records close reason/usage and rejects
+  late events. Reconnecting preserves the approved canvas and historical
+  references, drops pending drafts through session-generation rollover and
+  fences/finishes old-session calls as stale/expired.
+
+Routes (loopback/host/origin protected): `GET /api/studio/live/state`,
+`POST /api/studio/live/connect`, `POST /api/studio/live/disconnect`,
+`POST /api/studio/live/terminate`, `POST /api/studio/live/message`
+(`{message, speak?}`). `GET /api/studio/ai/providers` includes the `gpt-live`
+provider status when configured or not configured.
+
+Bounded live verification: `node --env-file=/home/mark/.env scripts/mission-013-live-check.ts`
+runs an isolated rehearsal production end-to-end (inspect pending, correct
+overlapping labels, add observer, reinspect, Director approval, audience
+publication, audible explanation, visual-memory save/clear/restore, session
+rollover and clean termination) and writes sanitized evidence under
+`.stagemind/mission-013/live-e2e-evidence.json`.

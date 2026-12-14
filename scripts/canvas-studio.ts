@@ -6,6 +6,18 @@ import { isLoopback } from '../server/auth.ts';
 import type { VisualDocument } from '../server/visual.ts';
 import type { AiProvider, ProviderStatus } from '../server/ai-provider-types.ts';
 import {
+  createGptLiveSession,
+  DEFAULT_GPT_LIVE_BACKEND_MODEL,
+  DEFAULT_GPT_LIVE_MODEL,
+  GPT_LIVE_PRICING,
+  type GptLiveAudioResult,
+  type GptLiveSession,
+  type GptLiveState,
+  type GptLiveToolActivity,
+  type GptLiveUsage,
+  type LiveSocketLike,
+} from '../server/gpt-live-session.ts';
+import {
   createAiConversation,
   type AiConversation,
   type ConversationChatResult,
@@ -30,6 +42,7 @@ import {
 } from '../server/visual-memory.ts';
 import {
   createShowToolRegistry,
+  type ShowToolDispatchInput,
   type ShowToolRegistry,
   type ShowToolResult,
 } from '../server/show-tools.ts';
@@ -111,6 +124,8 @@ export interface StudioState {
     patch: { baseRevision: number; requestId: string; ops: unknown[] };
   }>;
   conversation: ConversationState;
+  liveSelected: boolean;
+  live: GptLiveState;
 }
 
 export interface StudioStepResult {
@@ -176,6 +191,21 @@ export interface CanvasStudioControllerOptions {
     now?: () => number;
     service?: VisualMemoryService;
   };
+  gptLive?: {
+    apiKey?: string;
+    liveModel?: string;
+    backendModel?: string;
+    voice?: string;
+    createSocket?: (url: string, options: { headers: Record<string, string> }) => LiveSocketLike;
+    connectTimeoutMs?: number;
+    messageTimeoutMs?: number;
+    audioTimeoutMs?: number;
+    terminateTimeoutMs?: number;
+    silentFrameCount?: number;
+    silentFrameIntervalMs?: number;
+    silentFrameBytes?: number;
+    defaultSpeak?: boolean;
+  };
 }
 
 export interface StudioVisualMemoryView extends VisualMemoryListResult {
@@ -194,6 +224,8 @@ export class CanvasStudioController {
   private readonly toolRegistry: ShowToolRegistry;
   private readonly conversation: AiConversation;
   private readonly visualMemory: VisualMemoryService;
+  private readonly liveSession: GptLiveSession;
+  private liveSelected = false;
 
   constructor(options: CanvasStudioControllerOptions = {}) {
     this.builtIns = builtInScenarios();
@@ -218,6 +250,42 @@ export class CanvasStudioController {
         snapshot: () => this.conversationSnapshot(),
         dispatchTool: (input) => this.dispatchConversationTool(input),
       },
+    });
+    const liveOptions = options.gptLive ?? {};
+    this.liveSession = createGptLiveSession({
+      ...(liveOptions.apiKey !== undefined
+        ? { apiKey: liveOptions.apiKey }
+        : process.env.OPENAI_API_KEY || process.env.TEXT_PROVIDER_API_KEY
+          ? { apiKey: process.env.OPENAI_API_KEY || process.env.TEXT_PROVIDER_API_KEY }
+          : {}),
+      liveModel: liveOptions.liveModel ?? process.env.OPENAI_LIVE_MODEL?.trim() ?? DEFAULT_GPT_LIVE_MODEL,
+      backendModel: liveOptions.backendModel ?? process.env.OPENAI_BACKEND_MODEL?.trim() ?? DEFAULT_GPT_LIVE_BACKEND_MODEL,
+      ...(liveOptions.voice ?? process.env.OPENAI_LIVE_VOICE?.trim() ? { voice: liveOptions.voice ?? process.env.OPENAI_LIVE_VOICE?.trim() } : {}),
+      registry: this.toolRegistry,
+      resolveContext: () => {
+        const deps = this.session.toolDeps();
+        const snap = this.session.snapshot();
+        return {
+          deps,
+          scope: this.session.scope(),
+          safety: deps.liveSafety ?? { stopped: snap.stageStopped, muted: snap.stageMuted, mode: snap.stageMode },
+        };
+      },
+      beforeConnect: () => {
+        const current = this.session.snapshot().scope.sessionGeneration;
+        this.performInteractive({ kind: 'rollover', generation: current + 1 });
+        this.conversation.sync();
+      },
+      dispatch: (input) => this.dispatchLiveTool(input),
+      ...(liveOptions.createSocket ? { createSocket: liveOptions.createSocket } : {}),
+      ...(liveOptions.connectTimeoutMs !== undefined ? { connectTimeoutMs: liveOptions.connectTimeoutMs } : {}),
+      ...(liveOptions.messageTimeoutMs !== undefined ? { messageTimeoutMs: liveOptions.messageTimeoutMs } : {}),
+      ...(liveOptions.audioTimeoutMs !== undefined ? { audioTimeoutMs: liveOptions.audioTimeoutMs } : {}),
+      ...(liveOptions.terminateTimeoutMs !== undefined ? { terminateTimeoutMs: liveOptions.terminateTimeoutMs } : {}),
+      ...(liveOptions.silentFrameCount !== undefined ? { silentFrameCount: liveOptions.silentFrameCount } : {}),
+      ...(liveOptions.silentFrameIntervalMs !== undefined ? { silentFrameIntervalMs: liveOptions.silentFrameIntervalMs } : {}),
+      ...(liveOptions.silentFrameBytes !== undefined ? { silentFrameBytes: liveOptions.silentFrameBytes } : {}),
+      ...(liveOptions.defaultSpeak !== undefined ? { defaultSpeak: liveOptions.defaultSpeak } : {}),
     });
     this.recordLoadEvent('Loaded scenario');
   }
@@ -318,15 +386,31 @@ export class CanvasStudioController {
   }
 
   async conversationProviders(options: { refresh?: boolean } = {}): Promise<ProviderStatus[]> {
-    return this.conversation.providers(options);
+    const providers = await this.conversation.providers(options);
+    return [...providers, this.liveProviderStatus()];
   }
 
-  async selectConversationProvider(providerId: string, model?: string): Promise<{ ok: boolean; error?: string; conversation: ConversationState }> {
+  async selectConversationProvider(providerId: string, model?: string): Promise<{ ok: boolean; error?: string; conversation: ConversationState; live: GptLiveState }> {
+    if (providerId === 'gpt-live') {
+      const live = this.liveSession.state();
+      if (model && model !== live.model) {
+        return {
+          ok: false,
+          error: `GPT-Live typed mode uses the configured model ${live.model}.`,
+          conversation: this.conversation.state(),
+          live,
+        };
+      }
+      this.liveSelected = true;
+      return { ok: true, conversation: this.conversation.state(), live };
+    }
+    this.liveSelected = false;
     const result = await this.conversation.selectProvider(providerId, model);
     return {
       ok: result.ok,
       ...(result.error ? { error: result.error } : {}),
       conversation: this.conversation.state(),
+      live: this.liveSession.state(),
     };
   }
 
@@ -367,6 +451,150 @@ export class CanvasStudioController {
 
   conversationState(): ConversationState {
     return this.conversation.state();
+  }
+
+  liveState(): GptLiveState {
+    return this.liveSession.state();
+  }
+
+  audienceState() {
+    return this.session.audienceState();
+  }
+
+  publicationTrace() {
+    return this.session.publicationTrace();
+  }
+
+  liveProviderStatus(): ProviderStatus {
+    const live = this.liveSession.state();
+    const configured = live.configured;
+    const stateValue: ProviderStatus['state'] = !configured
+      ? 'not-configured'
+      : live.status === 'connected'
+        ? 'connected'
+        : live.status === 'connecting' || live.status === 'closing'
+          ? 'ready'
+          : live.status === 'error'
+            ? 'error'
+            : 'ready';
+    const message = !configured
+      ? 'GPT-Live typed WebSocket is not configured. Set OPENAI_API_KEY on the server; keys never reach the browser.'
+      : live.status === 'connected'
+        ? `GPT-Live typed session connected (${live.model}, backend ${live.backendModel}). No microphone permission is used.`
+        : live.status === 'connecting'
+          ? 'Connecting GPT-Live typed WebSocket session...'
+          : live.status === 'closing'
+            ? 'Closing GPT-Live typed session...'
+            : live.status === 'error'
+              ? live.lastError ?? 'GPT-Live session error.'
+              : 'GPT-Live typed WebSocket is ready. Connect to start a microphone-free session.';
+    return {
+      id: 'gpt-live',
+      label: 'GPT-Live (typed WebSocket)',
+      kind: 'live',
+      state: stateValue,
+      message,
+      simulated: false,
+      selectedModel: live.model,
+      models: [
+        {
+          id: live.model,
+          name: `${live.model} · typed tools`,
+          local: false,
+          capabilities: ['typed', 'tools', 'audio-output'],
+          toolsCapable: true,
+          selectable: true,
+        },
+      ],
+      toolsCapable: true,
+      capabilities: ['typed', 'tools', 'audio-output'],
+      lastCheckedAt: Date.now(),
+      metadata: {
+        backendModel: live.backendModel,
+        voice: live.voice,
+        status: live.status,
+        generation: live.generation,
+        usage: live.usage,
+        metrics: live.metrics,
+        audio: live.audio,
+        pricing: GPT_LIVE_PRICING,
+      },
+      ...(live.lastError ? { error: live.lastError } : {}),
+    };
+  }
+
+  private dispatchLiveTool(input: ShowToolDispatchInput): ShowToolResult {
+    let args: Record<string, unknown> | string = input.arguments;
+    if (typeof input.arguments === 'string') {
+      try {
+        const parsed = JSON.parse(input.arguments) as unknown;
+        if (isPlainObject(parsed)) args = parsed;
+      } catch {
+        args = input.arguments;
+      }
+    }
+    const deps = this.session.toolDeps();
+    const currentScope = input.currentScope ?? this.session.scope();
+    const safety = input.safety ?? deps.liveSafety ?? { stopped: false, muted: false, mode: 'discuss' };
+    const result = this.dispatchConversationTool({
+      tool: input.tool,
+      arguments: args,
+      callId: input.callId ?? `live-call-${Date.now()}`,
+      grantId: input.grantId,
+      safety,
+      currentScope,
+    });
+    this.conversation.sync();
+    return result;
+  }
+
+  async liveConnect(): Promise<{ ok: boolean; error?: string; live: GptLiveState; state: StudioState }> {
+    const result = await this.liveSession.connect();
+    if (result.ok) this.liveSelected = true;
+    return { ...result, live: this.liveSession.state(), state: this.state() };
+  }
+
+  async liveDisconnect(): Promise<{ ok: boolean; live: GptLiveState; state: StudioState }> {
+    const result = await this.liveSession.disconnect();
+    return { ok: result.ok, live: result.state, state: this.state() };
+  }
+
+  async liveTerminate(): Promise<{ ok: boolean; error?: string; live: GptLiveState; state: StudioState }> {
+    const result = await this.liveSession.terminate();
+    return { ...result, live: result.state, state: this.state() };
+  }
+
+  async liveMessage(input: { message: string; speak?: boolean }): Promise<{
+    ok: boolean;
+    busy?: boolean;
+    error?: string;
+    reply: string;
+    toolCalls: number;
+    tools: GptLiveToolActivity[];
+    turnUsage: { inputTokens: number; outputTokens: number; cachedInputTokens: number; responses: number };
+    usage: GptLiveUsage;
+    audio: GptLiveAudioResult | null;
+    latencyMs: number;
+    live: GptLiveState;
+    state: StudioState;
+    conversation: ConversationState;
+  }> {
+    const result = await this.liveSession.sendMessage(input.message, { ...(input.speak !== undefined ? { speak: input.speak } : {}) });
+    return {
+      ok: result.ok,
+      ...(result.busy ? { busy: true } : {}),
+      ...(result.error ? { error: result.error } : {}),
+      reply: result.reply,
+      toolCalls: result.toolCalls,
+      tools: result.tools,
+      turnUsage: result.turnUsage,
+      usage: result.usage,
+      audio: result.audio,
+      latencyMs: result.latencyMs,
+      live: result.state,
+      state: this.state(),
+      conversation: this.conversation.state(),
+    };
   }
 
   revokeConversationGrants(reason = 'revoked'): number {
@@ -427,6 +655,7 @@ export class CanvasStudioController {
   }
 
   private clearSession(scenario: PlaygroundScenario): void {
+    void this.liveSession.disconnect();
     this.toolRegistry.revokeAll('scenario session replaced');
     this.conversation.clear();
     this.active = scenario;
@@ -1145,6 +1374,8 @@ export class CanvasStudioController {
       history: clone(this.history),
       patchExamples: this.patchExamples(snapshot, documents),
       conversation: this.conversation.state(),
+      liveSelected: this.liveSelected,
+      live: this.liveSession.state(),
     };
   }
 }
@@ -1315,7 +1546,18 @@ export async function handleStudioRequest(
     if (url.pathname === '/api/studio/ai/providers') {
       const refresh = url.searchParams.get('refresh') === '1' || url.searchParams.get('refresh') === 'true';
       const providers = await controller.conversationProviders({ refresh });
-      json(res, 200, { providers, conversation: controller.conversationState() });
+      const state = controller.state();
+      json(res, 200, {
+        providers,
+        conversation: controller.conversationState(),
+        live: controller.liveState(),
+        liveSelected: state.liveSelected,
+      });
+      return;
+    }
+    if (url.pathname === '/api/studio/live/state') {
+      const state = controller.state();
+      json(res, 200, { ok: true, live: controller.liveState(), liveSelected: state.liveSelected, state });
       return;
     }
     if (url.pathname === '/api/studio/memory') {
@@ -1340,8 +1582,51 @@ export async function handleStudioRequest(
     );
     json(res, result.ok ? 200 : 409, {
       ...result,
+      live: controller.liveState(),
+      liveSelected: controller.state().liveSelected,
       state: controller.state(),
     });
+    return;
+  }
+
+  if (url.pathname === '/api/studio/live/connect') {
+    try { await readJsonBody(req, MAX_BODY_BYTES); } catch { /* optional body */ }
+    const result = await controller.liveConnect();
+    json(res, result.ok ? 200 : 409, { ...result, conversation: controller.conversationState() });
+    return;
+  }
+
+  if (url.pathname === '/api/studio/live/disconnect') {
+    try { await readJsonBody(req, MAX_BODY_BYTES); } catch { /* optional body */ }
+    const result = await controller.liveDisconnect();
+    json(res, 200, { ...result, conversation: controller.conversationState() });
+    return;
+  }
+
+  if (url.pathname === '/api/studio/live/terminate') {
+    try { await readJsonBody(req, MAX_BODY_BYTES); } catch { /* optional body */ }
+    const result = await controller.liveTerminate();
+    json(res, result.ok ? 200 : 409, { ...result, conversation: controller.conversationState() });
+    return;
+  }
+
+  if (url.pathname === '/api/studio/live/message') {
+    const body = await readObjectBody(req, res);
+    if (!body) return;
+    if (typeof body.message !== 'string' || !body.message.trim()) {
+      json(res, 400, { ok: false, error: 'message is required.' });
+      return;
+    }
+    if (body.message.length > 4000) {
+      json(res, 400, { ok: false, error: 'message exceeds 4000 characters.' });
+      return;
+    }
+    const result = await controller.liveMessage({
+      message: body.message,
+      ...(typeof body.speak === 'boolean' ? { speak: body.speak } : {}),
+    });
+    const status = result.busy ? 409 : result.ok ? 200 : 502;
+    json(res, status, result);
     return;
   }
 

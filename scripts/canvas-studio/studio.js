@@ -92,6 +92,7 @@ const patchMessage = $('patch-message');
 const patchFindings = $('patch-findings');
 const authoringToggle = $('authoring-toggle');
 const directToggle = $('direct-toggle');
+const draftInspectionToggle = $('draft-inspection-toggle');
 const chatPanel = $('chat-panel');
 const chatProviderBadge = $('chat-provider-badge');
 const toggleChat = $('toggle-chat');
@@ -111,6 +112,20 @@ const chatStop = $('chat-stop');
 const chatClear = $('chat-clear');
 const chatMessage = $('chat-message');
 const chatExamples = $('chat-examples');
+const livePanel = $('live-panel');
+const liveStatusBadge = $('live-status-badge');
+const liveSessionStatus = $('live-session-status');
+const liveConnect = $('live-connect');
+const liveDisconnect = $('live-disconnect');
+const liveTerminate = $('live-terminate');
+const liveSpeakToggle = $('live-speak-toggle');
+const liveMessage = $('live-message');
+const liveMessageCount = $('live-message-count');
+const liveTranscript = $('live-transcript');
+const liveToolActivity = $('live-tool-activity');
+const liveToolCount = $('live-tool-count');
+const liveUsage = $('live-usage');
+const liveMetrics = $('live-metrics');
 const memoryPanel = $('memory-panel');
 const memoryStatusBadge = $('memory-status-badge');
 const memoryMessage = $('memory-message');
@@ -163,7 +178,10 @@ let correctionAcceptedBaselineRevision = null;
 let correctionBaselineDocument = null;
 let providerStatuses = [];
 let conversationState = null;
+let liveState = null;
+let liveSelected = false;
 let chatSending = false;
+let liveAudioContext = null;
 let chatCollapsed = false;
 let memoryState = null;
 let memorySearchTimer = null;
@@ -1821,6 +1839,8 @@ function renderInspector() {
     ['Authoring', snapshot.authoring],
     ['Approved summary', snapshot.approvedSummary],
     ['Pending summary', snapshot.pendingSummary],
+    ['Draft inspection authorized', snapshot.workingDraftInspection === true],
+    ['Pending history entries', snapshot.pendingHistoryLength ?? 0],
   ]);
   renderSpatialInspector();
   renderOverlay();
@@ -1838,10 +1858,12 @@ function renderControls() {
   $('step-scenario').disabled = state.position >= state.scenario.stepCount;
   $('approve-pending').disabled = snapshot.pendingRevision === null;
   $('reject-pending').disabled = snapshot.pendingRevision === null;
+  $('undo-pending').disabled = (snapshot.pendingHistoryLength ?? 0) === 0;
   $('stop-show').disabled = snapshot.stageStopped;
   $('recover-show').disabled = !snapshot.stageStopped;
   authoringToggle.checked = snapshot.authoring === true;
   directToggle.checked = snapshot.directMode === true;
+  if (draftInspectionToggle) draftInspectionToggle.checked = snapshot.workingDraftInspection === true;
   toggleMotion.textContent = `Animation: ${reducedMotion ? 'Reduced' : 'On'}`;
   gridToggle.setAttribute('aria-pressed', String(gridVisible));
   gridToggle.classList.toggle('active', gridVisible);
@@ -1966,6 +1988,8 @@ function applyState(next, messageText, tone = '') {
   renderHistory();
   renderPatchExamples();
   if (state.conversation) conversationState = state.conversation;
+  if (state.live) liveState = state.live;
+  if (typeof state.liveSelected === 'boolean') liveSelected = state.liveSelected;
   renderChat();
   if (messageText !== undefined) setMessage(controlMessage, messageText, tone);
 }
@@ -1994,9 +2018,11 @@ function activeProviderStatus() {
 
 function updateChatButtons() {
   if (!chatSend || !chatStop || !chatClear) return;
-  chatSend.disabled = chatSending || chatInput.value.trim() === '';
-  chatStop.disabled = !chatSending;
+  const liveBlocked = activeInputMode() === 'gpt-live' && liveState?.status !== 'connected';
+  chatSend.disabled = chatSending || liveBlocked || chatInput.value.trim() === '';
+  chatStop.disabled = !chatSending || activeInputMode() === 'gpt-live';
   chatClear.disabled = chatSending;
+  renderLive();
 }
 
 function addChatBadge(container, text, extraClass = '') {
@@ -2006,25 +2032,207 @@ function addChatBadge(container, text, extraClass = '') {
   container.appendChild(badge);
 }
 
+function activeInputMode() {
+  if (liveSelected) return 'gpt-live';
+  return conversationState?.providerId ?? (chatProviderSelect ? chatProviderSelect.value : 'simulator');
+}
+
+function formatCost(value) {
+  if (value === null || value === undefined || !Number.isFinite(value)) return 'pending';
+  return `$${value.toFixed(6)}`;
+}
+
+function playPcmAudioChunks(chunks) {
+  if (!Array.isArray(chunks) || chunks.length === 0) return false;
+  const AudioContextCtor = window.AudioContext || window.webkitAudioContext;
+  if (!AudioContextCtor) return false;
+  try {
+    if (!liveAudioContext) liveAudioContext = new AudioContextCtor();
+    const decoded = [];
+    let totalSamples = 0;
+    for (const chunk of chunks) {
+      if (typeof chunk !== 'string' || !chunk) continue;
+      const binary = atob(chunk);
+      const bytes = new Uint8Array(binary.length);
+      for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+      const sampleBytes = bytes.length - (bytes.length % 2);
+      const samples = new Int16Array(bytes.buffer, 0, sampleBytes / 2);
+      decoded.push(samples);
+      totalSamples += samples.length;
+    }
+    if (totalSamples === 0) return false;
+    const buffer = liveAudioContext.createBuffer(1, totalSamples, 24000);
+    const channel = buffer.getChannelData(0);
+    let offset = 0;
+    for (const samples of decoded) {
+      for (let index = 0; index < samples.length; index += 1) channel[offset + index] = samples[index] / 32768;
+      offset += samples.length;
+    }
+    const source = liveAudioContext.createBufferSource();
+    source.buffer = buffer;
+    source.connect(liveAudioContext.destination);
+    source.start();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function renderLive() {
+  const live = liveState;
+  const isLive = activeInputMode() === 'gpt-live';
+  if (livePanel) livePanel.hidden = !isLive;
+  if (chatPanel) chatPanel.classList.toggle('live-mode', isLive);
+  if (!isLive) return;
+  const status = live?.status ?? 'disconnected';
+  if (liveStatusBadge) {
+    liveStatusBadge.textContent = status.toUpperCase();
+    liveStatusBadge.className = `badge${status === 'connected' ? ' ok' : status === 'error' ? ' bad' : ''}`;
+  }
+  if (liveSessionStatus) {
+    const configured = live?.configured === true;
+    const sessionText = live?.sessionId ? `session ${live.sessionId}` : 'no session';
+    liveSessionStatus.textContent = `${live?.model ?? 'gpt-live-1.1'} · backend ${live?.backendModel ?? 'gpt-5.4-mini'} · generation ${live?.generation ?? 'none'} · ${sessionText}${configured ? '' : ' · OPENAI_API_KEY not configured'}`;
+  }
+  if (liveConnect) liveConnect.disabled = chatSending || !(live?.configured === true) || status === 'connected' || status === 'connecting';
+  if (liveDisconnect) liveDisconnect.disabled = chatSending || (status !== 'connected' && status !== 'connecting');
+  if (liveTerminate) liveTerminate.disabled = chatSending || (status !== 'connected' && status !== 'connecting' && status !== 'closing');
+
+  if (liveTranscript) {
+    liveTranscript.textContent = '';
+    const entries = Array.isArray(live?.messages) ? live.messages : [];
+    if (liveMessageCount) liveMessageCount.textContent = String(entries.length);
+    if (entries.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'chat-empty';
+      empty.textContent = 'No GPT-Live messages yet. Connect, then type a request. No microphone permission is requested.';
+      liveTranscript.appendChild(empty);
+    } else {
+      for (const entry of entries) {
+        const item = document.createElement('div');
+        item.className = `chat-message ${entry.role}${entry.error ? ' error' : ''}`;
+        const head = document.createElement('div');
+        head.className = 'chat-message-head';
+        const who = document.createElement('span');
+        who.textContent = entry.role === 'user' ? 'You' : entry.role === 'assistant' ? 'GPT-Live' : 'Session';
+        head.appendChild(who);
+        if (entry.role === 'assistant') addChatBadge(head, 'typed');
+        if (entry.audioChunks) addChatBadge(head, `audio ${entry.audioChunks} chunks`, 'ok');
+        if (entry.error) addChatBadge(head, 'Error', 'warn');
+        const content = document.createElement('div');
+        content.className = 'chat-message-content';
+        content.textContent = entry.content ?? '';
+        item.append(head, content);
+        if (entry.transcript) {
+          const transcript = document.createElement('div');
+          transcript.className = 'chat-tool-args';
+          transcript.textContent = `Spoken: ${entry.transcript}`;
+          item.appendChild(transcript);
+        }
+        liveTranscript.appendChild(item);
+      }
+      liveTranscript.scrollTop = liveTranscript.scrollHeight;
+    }
+  }
+
+  if (liveToolActivity) {
+    liveToolActivity.textContent = '';
+    const tools = Array.isArray(live?.toolActivity) ? live.toolActivity : [];
+    if (liveToolCount) liveToolCount.textContent = String(tools.length);
+    if (tools.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'findings-empty';
+      empty.textContent = 'No GPT-Live tool calls yet.';
+      liveToolActivity.appendChild(empty);
+    } else {
+      for (const entry of tools) {
+        const item = document.createElement('div');
+        item.className = `chat-tool-item${entry.ok ? '' : ' bad'}`;
+        const head = document.createElement('div');
+        head.className = 'chat-tool-head';
+        const name = document.createElement('span');
+        name.className = 'chat-tool-name';
+        name.textContent = entry.tool;
+        head.appendChild(name);
+        addChatBadge(head, entry.status, entry.ok ? '' : ' warn');
+        const summary = document.createElement('div');
+        summary.className = 'chat-tool-summary';
+        summary.textContent = `${entry.summary}${entry.code ? ` [${entry.code}]` : ''}`;
+        const args = document.createElement('div');
+        args.className = 'chat-tool-args';
+        args.textContent = `${entry.turnId} · ${entry.callId} · ${entry.durationMs}ms${entry.argumentsPreview ? ` · ${entry.argumentsPreview}` : ''}`;
+        item.append(head, summary, args);
+        const refs = document.createElement('div');
+        refs.className = 'chat-tool-refs';
+        if (entry.requestId) addChatBadge(refs, `request ${entry.requestId}`);
+        if (entry.baseRevision !== undefined) addChatBadge(refs, `base r${entry.baseRevision}`);
+        if (entry.approvedRevision !== undefined) addChatBadge(refs, `approved r${entry.approvedRevision}`);
+        if (entry.pendingRevision !== undefined && entry.pendingRevision !== null) addChatBadge(refs, `pending r${entry.pendingRevision}`, 'warn');
+        if (entry.approvalRequired) addChatBadge(refs, 'approval required', 'warn');
+        if (Array.isArray(entry.affectedIds) && entry.affectedIds.length > 0) addChatBadge(refs, `ids ${entry.affectedIds.join(', ')}`);
+        if (refs.childElementCount > 0) item.appendChild(refs);
+        liveToolActivity.appendChild(item);
+      }
+      liveToolActivity.scrollTop = liveToolActivity.scrollHeight;
+    }
+  }
+
+  if (liveUsage) {
+    const usage = live?.usage ?? {};
+    const cost = usage.estimatedCostUsd ?? {};
+    createKV(liveUsage, [
+      ['Live duration', usage.liveSeconds === null || usage.liveSeconds === undefined ? 'pending' : `${usage.liveSeconds}s`],
+      ['Input tokens', usage.inputTokens ?? 0],
+      ['Cached input', usage.cachedInputTokens ?? 0],
+      ['Output tokens', usage.outputTokens ?? 0],
+      ['Total tokens', usage.totalTokens ?? 0],
+      ['Backend responses', usage.responses ?? 0],
+      ['Estimated live cost', formatCost(cost.liveDuration)],
+      ['Estimated backend cost', formatCost(cost.backendTokens)],
+      ['Estimated total', formatCost(cost.total)],
+    ]);
+  }
+  if (liveMetrics) {
+    const metrics = live?.metrics ?? {};
+    const audio = live?.audio ?? {};
+    const parts = [
+      `Connect ${metrics.connectLatencyMs ?? '?'}ms`,
+      `first response ${metrics.firstResponseLatencyMs ?? '?'}ms`,
+      `last message ${metrics.lastMessageLatencyMs ?? '?'}ms`,
+      `drawing ${metrics.lastDrawingGenerationMs ?? '?'}ms`,
+      `tool RTT last/avg/max ${metrics.lastToolRoundTripMs ?? '?'}/${metrics.averageToolRoundTripMs ?? '?'}/${metrics.maxToolRoundTripMs ?? '?'}ms`,
+      `audio ${metrics.lastAudioResponseLatencyMs ?? '?'}ms (${audio.lastNonSilentChunks ?? 0} non-silent chunks, ${audio.lastBytes ?? 0} bytes)`,
+    ];
+    liveMetrics.textContent = parts.join(' · ');
+  }
+}
+
 function renderChat() {
   if (!chatConversation || !chatToolActivity) return;
-  const provider = activeProviderStatus();
-  const activeId = conversationState?.providerId ?? (chatProviderSelect ? chatProviderSelect.value : 'simulator');
+  const activeId = activeInputMode();
+  const provider = activeId === 'gpt-live'
+    ? providerStatuses.find((entry) => entry.id === 'gpt-live') ?? null
+    : activeProviderStatus();
   if (chatProviderSelect && activeId) chatProviderSelect.value = activeId;
-  const activeLabel = provider?.label ?? conversationState?.providerLabel ?? activeId;
-  const simulated = provider ? provider.simulated === true : conversationState?.simulated === true;
-  const stateLabel = provider ? provider.state : conversationState?.generationState ?? 'unknown';
+  const activeLabel = activeId === 'gpt-live' ? provider?.label ?? 'GPT-Live (typed WebSocket)' : provider?.label ?? conversationState?.providerLabel ?? activeId;
+  const simulated = activeId === 'gpt-live' ? false : provider ? provider.simulated === true : conversationState?.simulated === true;
+  const stateLabel = activeId === 'gpt-live'
+    ? liveState?.status === 'connected' ? 'connected' : liveState?.status === 'error' ? 'error' : liveState?.configured === false ? 'not-configured' : liveState?.status ?? 'disconnected'
+    : provider ? provider.state : conversationState?.generationState ?? 'unknown';
   if (chatProviderBadge) {
     chatProviderBadge.textContent = simulated ? 'SIMULATED' : String(stateLabel).toUpperCase();
     chatProviderBadge.className = `badge${simulated ? '' : stateLabel === 'error' || stateLabel === 'unavailable' || stateLabel === 'not-configured' ? ' bad' : stateLabel === 'connected' || stateLabel === 'ready' ? ' ok' : ''}`;
   }
   if (chatProviderStatus) {
-    const statusMessage = provider?.message ?? 'Provider status not loaded yet.';
+    const statusMessage = activeId === 'gpt-live'
+      ? provider?.message ?? 'GPT-Live typed WebSocket. No microphone permission is used.'
+      : provider?.message ?? 'Provider status not loaded yet.';
     const toolsNote = provider && provider.toolsCapable === false && provider.kind !== 'simulated' ? ' Tools are not advertised by this model.' : '';
-    chatProviderStatus.textContent = `${activeLabel} · ${stateLabel} · model ${conversationState?.model ?? provider?.selectedModel ?? 'none'}. ${statusMessage}${toolsNote}`;
+    const modelLabel = activeId === 'gpt-live' ? liveState?.model ?? provider?.selectedModel ?? 'none' : conversationState?.model ?? provider?.selectedModel ?? 'none';
+    chatProviderStatus.textContent = `${activeLabel} · ${stateLabel} · model ${modelLabel}. ${statusMessage}${toolsNote}`;
   }
   if (chatModelSelect) {
-    const currentModel = conversationState?.model ?? provider?.selectedModel ?? '';
+    const currentModel = activeId === 'gpt-live' ? liveState?.model ?? provider?.selectedModel ?? '' : conversationState?.model ?? provider?.selectedModel ?? '';
     const models = Array.isArray(provider?.models) ? provider.models : [];
     const desiredKey = `${activeId}:${models.map((entry) => `${entry.id}:${entry.selectable === false ? '0' : '1'}`).join(',')}:${currentModel}`;
     if (chatModelSelect.dataset.optionsKey !== desiredKey) {
@@ -2153,6 +2361,7 @@ function renderChat() {
     }
     chatToolActivity.scrollTop = chatToolActivity.scrollHeight;
   }
+  renderLive();
   updateChatButtons();
 }
 
@@ -2182,6 +2391,8 @@ async function loadProviderStatuses(refresh = false) {
     }
     providerStatuses = Array.isArray(data.providers) ? data.providers : [];
     if (data.conversation) conversationState = data.conversation;
+    if (data.live) liveState = data.live;
+    if (typeof data.liveSelected === 'boolean') liveSelected = data.liveSelected;
     renderChat();
   } catch (error) {
     setMessage(chatMessage, error instanceof Error ? error.message : String(error), 'error');
@@ -2195,9 +2406,14 @@ async function selectChatProvider(providerId, model) {
       body: { providerId, ...(model ? { model } : {}) },
     });
     if (data?.conversation) conversationState = data.conversation;
+    if (data?.live) liveState = data.live;
+    if (typeof data?.liveSelected === 'boolean') liveSelected = data.liveSelected;
     if (data?.state) applyState(data.state);
     if (!ok || data?.ok === false) {
       setMessage(chatMessage, responseMessage(data, 'Provider selection was refused.'), 'error');
+    } else if (providerId === 'gpt-live') {
+      chatModelSelections[providerId] = liveState?.model ?? model ?? '';
+      setMessage(chatMessage, 'Input mode: GPT-Live (typed WebSocket). No microphone permission is used.', 'ok');
     } else {
       chatModelSelections[providerId] = conversationState?.model ?? model ?? '';
       setMessage(chatMessage, `Input mode: ${conversationState?.providerLabel ?? providerId} · ${conversationState?.model ?? model ?? ''}.`, 'ok');
@@ -2208,10 +2424,68 @@ async function selectChatProvider(providerId, model) {
   }
 }
 
+async function sendLiveMessage(message) {
+  chatInput.value = '';
+  chatSending = true;
+  setMessage(liveMessage, 'Sending typed message to GPT-Live...', '');
+  updateChatButtons();
+  try {
+    const speak = Boolean(liveSpeakToggle && liveSpeakToggle.checked);
+    const { data, ok } = await http('/api/studio/live/message', { method: 'POST', body: { message, speak } });
+    if (data?.live) liveState = data.live;
+    if (data?.state) applyState(data.state);
+    if (data?.conversation) conversationState = data.conversation;
+    const accepted = ok && data?.ok !== false;
+    if (accepted && data?.audio && Array.isArray(data.audio.chunks) && data.audio.chunks.length > 0 && speak) {
+      const played = playPcmAudioChunks(data.audio.chunks);
+      setMessage(liveMessage, `${data.reply ?? 'Response received.'}${played ? ' (audio playing)' : ''}`, 'ok');
+    } else {
+      setMessage(liveMessage, accepted ? (data?.reply ?? 'Response received.') : responseMessage(data, 'GPT-Live request failed.'), accepted ? 'ok' : 'error');
+    }
+    await loadProviderStatuses();
+    renderChat();
+  } catch (error) {
+    setMessage(liveMessage, error instanceof Error ? error.message : String(error), 'error');
+  } finally {
+    chatSending = false;
+    renderChat();
+  }
+}
+
+async function connectLive() {
+  setMessage(liveMessage, 'Connecting GPT-Live typed WebSocket...', '');
+  try {
+    const { data, ok } = await http('/api/studio/live/connect', { method: 'POST', body: {} });
+    if (data?.live) liveState = data.live;
+    if (data?.state) applyState(data.state);
+    setMessage(liveMessage, ok && data?.ok !== false ? 'GPT-Live typed session connected.' : responseMessage(data, 'Could not connect GPT-Live.'), ok && data?.ok !== false ? 'ok' : 'error');
+    await loadProviderStatuses();
+  } catch (error) {
+    setMessage(liveMessage, error instanceof Error ? error.message : String(error), 'error');
+  }
+}
+
+async function disconnectLive(terminate = false) {
+  setMessage(liveMessage, terminate ? 'Ending GPT-Live session...' : 'Disconnecting GPT-Live...', '');
+  try {
+    const { data, ok } = await http(terminate ? '/api/studio/live/terminate' : '/api/studio/live/disconnect', { method: 'POST', body: {} });
+    if (data?.live) liveState = data.live;
+    if (data?.state) applyState(data.state);
+    setMessage(liveMessage, ok && data?.ok !== false ? (terminate ? 'GPT-Live session ended cleanly.' : 'GPT-Live disconnected.') : responseMessage(data, 'Session close failed.'), ok && data?.ok !== false ? 'ok' : 'error');
+    await loadProviderStatuses();
+  } catch (error) {
+    setMessage(liveMessage, error instanceof Error ? error.message : String(error), 'error');
+  }
+}
+
 async function sendChatMessage() {
   if (chatSending) return;
   const message = chatInput.value.trim();
   if (!message) return;
+  if (activeInputMode() === 'gpt-live') {
+    await sendLiveMessage(message);
+    return;
+  }
   const elementId = selectedElementIdForChat();
   const body = {
     message,
@@ -2787,6 +3061,8 @@ function bindEvents() {
   });
   $('reject-pending').addEventListener('click', () => void directorAction('reject', {}, 'Rejected the pending draft.'));
   $('undo-canvas').addEventListener('click', () => void directorAction('undo', {}, 'Undid the previous approved revision.'));
+  $('undo-pending').addEventListener('click', () => void directorAction('pending-undo', {}, 'Undid the last pending revision.'));
+  if (draftInspectionToggle) draftInspectionToggle.addEventListener('change', () => void directorAction('working-draft-inspection', { enabled: draftInspectionToggle.checked }, `Working-draft inspection ${draftInspectionToggle.checked ? 'authorized' : 'revoked'}.`));
   $('clear-canvas').addEventListener('click', () => void directorAction('clear', {}, 'Cleared the live canvas.'));
   authoringToggle.addEventListener('change', () => void directorAction('authoring', { enabled: authoringToggle.checked }, `Authoring ${authoringToggle.checked ? 'enabled' : 'disabled'}.`));
   directToggle.addEventListener('change', () => void directorAction('direct', { enabled: directToggle.checked }, `Direct mode ${directToggle.checked ? 'enabled' : 'disabled'}.`));
@@ -2817,6 +3093,9 @@ function bindEvents() {
   if (chatSend) chatSend.addEventListener('click', () => void sendChatMessage());
   if (chatStop) chatStop.addEventListener('click', () => void stopChatGeneration());
   if (chatClear) chatClear.addEventListener('click', () => void clearChatConversation());
+  if (liveConnect) liveConnect.addEventListener('click', () => void connectLive());
+  if (liveDisconnect) liveDisconnect.addEventListener('click', () => void disconnectLive(false));
+  if (liveTerminate) liveTerminate.addEventListener('click', () => void disconnectLive(true));
   if (chatRefreshModels) chatRefreshModels.addEventListener('click', () => void loadProviderStatuses(true));
   if (memorySave) memorySave.addEventListener('click', () => void saveMemory(false));
   if (memorySaveNew) memorySaveNew.addEventListener('click', () => void saveMemory(true));

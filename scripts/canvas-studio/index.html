@@ -126,6 +126,7 @@
               <option value="simulator">Offline Simulator</option>
               <option value="ollama">Local Ollama</option>
               <option value="remote">Remote Text Provider</option>
+              <option value="gpt-live">GPT-Live (typed WebSocket)</option>
             </select>
           </label>
           <label class="chat-field">Model
@@ -135,6 +136,35 @@
         </div>
       </div>
       <div id="chat-body" class="chat-body">
+        <div id="live-panel" class="live-panel" hidden aria-label="GPT-Live typed session">
+          <div class="live-status-row">
+            <span id="live-status-badge" class="badge">DISCONNECTED</span>
+            <span id="live-session-status" class="doc-sub">GPT-Live is not connected.</span>
+          </div>
+          <div class="live-actions">
+            <button id="live-connect" class="btn primary small" type="button">Connect</button>
+            <button id="live-disconnect" class="btn small" type="button">Disconnect</button>
+            <button id="live-terminate" class="btn danger small" type="button">End session</button>
+            <label class="toggle-inline"><input type="checkbox" id="live-speak-toggle"> Reply with audio</label>
+          </div>
+          <div id="live-message" class="message" role="status"></div>
+          <div class="chat-section-head">
+            <h3>GPT-Live conversation</h3>
+            <span id="live-message-count" class="badge">0</span>
+          </div>
+          <div id="live-transcript" class="live-transcript" aria-live="polite"></div>
+          <div class="chat-section-head">
+            <h3>GPT-Live tool activity</h3>
+            <span id="live-tool-count" class="badge">0</span>
+          </div>
+          <div id="live-tool-activity" class="live-tool-activity" aria-live="polite"></div>
+          <div class="chat-section-head">
+            <h3>Usage and metrics</h3>
+            <span class="badge">Estimated</span>
+          </div>
+          <div id="live-usage" class="kv"></div>
+          <div id="live-metrics" class="live-metrics"></div>
+        </div>
         <div id="chat-conversation" class="chat-conversation" aria-live="polite" aria-label="Conversation history"></div>
         <div class="chat-meta-row">
           <span id="chat-pending-indicator" class="chat-pill">No pending approval</span>
@@ -284,13 +314,15 @@
         <button id="reset-run" class="btn" type="button">Reset</button>
         <button id="approve-pending" class="btn good" type="button">Approve</button>
         <button id="reject-pending" class="btn warning" type="button">Reject</button>
-        <button id="undo-canvas" class="btn" type="button">Undo</button>
+        <button id="undo-canvas" class="btn" type="button">Undo approved</button>
+        <button id="undo-pending" class="btn" type="button">Undo pending</button>
         <button id="clear-canvas" class="btn danger" type="button">Clear</button>
         <button id="simulate-rollover" class="btn" type="button">Simulate rollover</button>
         <button id="stop-show" class="btn danger" type="button">STOP</button>
         <button id="recover-show" class="btn good" type="button">Recover</button>
         <label class="toggle-inline"><input type="checkbox" id="authoring-toggle"> Authoring</label>
         <label class="toggle-inline"><input type="checkbox" id="direct-toggle"> Direct</label>
+        <label class="toggle-inline"><input type="checkbox" id="draft-inspection-toggle"> Authorize draft inspection</label>
       </div>
       <div id="control-message" class="message" role="status"></div>
       <div class="panel-head history-head">
