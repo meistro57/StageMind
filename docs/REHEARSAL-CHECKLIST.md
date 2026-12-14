@@ -36,6 +36,26 @@ audio reporting and the kiosk argument guard.
 10. Clear STOP. Confirm the stage returns to a visible slide at the same index
     and audio does not restart by itself.
 
+## Provider credential preflight (before live voice)
+
+1. Open the director **Provider / API settings** panel on the laptop. Confirm it
+   reports configured or not configured, the effective credential source and
+   "live readiness: unverified"; this panel must not contact the provider on load.
+2. Press **Test current key**. Confirm a metadata-only result appears with time,
+   latency, authentication and model visibility. Confirm no live session, SDP or
+   microphone activity occurred.
+3. Paste a deliberately invalid replacement key and press **Test replacement
+   key**. Confirm the candidate is rejected, the input is cleared, no part of the
+   key is echoed, and the existing key still connects.
+4. Open `/director` from a paired phone or another LAN device. Confirm the panel
+   refuses secret submission and still refuses it with a director token.
+5. Apply a known-good replacement on loopback only. Confirm later sessions use it,
+   the panel says session-only, and restarting restores `OPENAI_API_KEY` from the
+   environment. Do not claim persistence.
+6. Arrange an active live session (or arm continuous voice) and confirm **Apply
+   replacement** is refused until the session is disconnected or rollover is
+   disarmed.
+
 ## Android remote on trusted LAN
 
 1. Start with a token: `DIRECTOR_TOKEN=$(openssl rand -hex 24) npm run stage:lan`.

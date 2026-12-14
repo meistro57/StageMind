@@ -780,6 +780,7 @@ function bootDirector() {
   const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]!);
   const byId = new Map<string, DirectorElement>();
   const commands: unknown[] = [];
+  const providerRequests: Array<{ url: string; body: unknown }> = [];
 
   const makeElement = (id = ''): DirectorElement => {
     const attributes: Record<string, string> = {};
@@ -829,6 +830,7 @@ function bootDirector() {
   };
 
   for (const id of ids) makeElement(id);
+  byId.get('provider-key')!.type = 'password';
   const body = makeElement('body');
   const head = makeElement('head');
 
@@ -899,6 +901,39 @@ function bootDirector() {
     mode: 'slides',
   };
 
+  const providerStatus = {
+    configured: true,
+    source: 'environment',
+    startupSource: 'environment',
+    model: 'gpt-live-1.1',
+    persistence: 'session-only',
+    restartRestores: 'environment',
+    precedence: 'OPENAI_API_KEY is the startup credential. Restart restores the environment key.',
+    liveReadiness: 'unverified',
+    lastCheckedAt: null,
+    lastProbe: null,
+    replacing: false,
+    activeSessions: 0,
+    rolloverArmed: false,
+    replacementAllowed: true,
+    replacementBlockedReason: null,
+  };
+  const providerProbe = {
+    family: 'authenticated',
+    status: 200,
+    code: null,
+    requestId: null,
+    retryAfterSeconds: null,
+    checkedAt: Date.now(),
+    latencyMs: 14,
+    model: 'gpt-live-1.1',
+    metadataAuthenticated: true,
+    credentialAccepted: true,
+    modelVisible: true,
+    liveReadiness: 'unverified',
+    message: 'Metadata authenticated. Live readiness is unverified.',
+  };
+
   const fetchStub = async (url: string, init?: { body?: string }) => {
     if (url === '/api/stage/state') {
       return { ok: true, status: 200, json: async () => state };
@@ -906,6 +941,26 @@ function bootDirector() {
     if (url === '/api/stage/command') {
       commands.push(JSON.parse(init?.body ?? '{}'));
       return { ok: true, status: 200, json: async () => ({ changed: true, state: { ...state, revision: state.revision + 1 } }) };
+    }
+    if (url === '/api/provider/status') {
+      return { ok: true, status: 200, json: async () => ({ provider: providerStatus }) };
+    }
+    if (url === '/api/provider/test') {
+      providerRequests.push({ url, body: JSON.parse(init?.body ?? '{}') });
+      return { ok: true, status: 200, json: async () => ({ probe: providerProbe, generation: 0, liveReadiness: 'unverified' }) };
+    }
+    if (url === '/api/provider/apply') {
+      providerRequests.push({ url, body: JSON.parse(init?.body ?? '{}') });
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          applied: true,
+          probe: providerProbe,
+          status: { ...providerStatus, source: 'runtime' },
+          liveReadiness: 'unverified',
+        }),
+      };
     }
     return { ok: false, status: 404, json: async () => ({}) };
   };
@@ -938,7 +993,7 @@ function bootDirector() {
     .replace(/^\s*import\s+[^;]+;\s*$/gm, '');
   vm.runInContext(`const renderVisual = () => '';\n${source}`, ctx);
 
-  return { byId, commands, sources };
+  return { byId, commands, sources, providerRequests };
 }
 
 test('the shipped director console boots against the shipped HTML', async () => {
@@ -1006,4 +1061,49 @@ test('the pre-show audio gesture arms playback without starting narration', asyn
     played.some((url) => url.includes('/api/stage/narration/0.audio')),
     'an explicit Play after arming must still start the clip',
   );
+});
+
+test('the provider settings panel renders status and never retains a submitted key', async () => {
+  const { byId, providerRequests } = bootDirector();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  assert.match(String(byId.get('provider-status')!.textContent), /Configured/i, 'the status is rendered, not just fetched');
+  assert.match(String(byId.get('provider-details')!.textContent), /Live readiness: unverified/i);
+  assert.match(String(byId.get('provider-details')!.textContent), /Configured is not the same as valid|not proof of validity/i);
+  assert.equal(providerRequests.length, 0, 'loading the panel must not test a key or create a session');
+
+  byId.get('provider-test-current')!.click();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(providerRequests.at(-1)?.url, '/api/provider/test');
+  assert.deepEqual(providerRequests.at(-1)?.body, {}, 'testing the current key sends no candidate secret');
+
+  const input = byId.get('provider-key')!;
+  assert.equal(input.value, '', 'the existing key must never be prefilled');
+  assert.equal(input.type, 'password', 'the input starts masked');
+  byId.get('provider-reveal')!.click();
+  assert.equal(input.type, 'text', 'reveal is an explicit operator action');
+  byId.get('provider-reveal')!.click();
+  assert.equal(input.type, 'password');
+  assert.equal(byId.get('provider-reveal')!.attributes['aria-pressed'], 'false');
+
+  input.value = 'sk-candidate-secret';
+  for (const fn of input.handlers.input ?? []) fn();
+  assert.equal(byId.get('provider-test-candidate')!.disabled, false);
+  assert.equal(byId.get('provider-apply')!.disabled, false);
+
+  byId.get('provider-test-candidate')!.click();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(input.value, '', 'the candidate is cleared after submission');
+  assert.equal(providerRequests.at(-1)?.url, '/api/provider/test');
+  assert.deepEqual(providerRequests.at(-1)?.body, { key: 'sk-candidate-secret' });
+  assert.doesNotMatch(String(byId.get('provider-diag')!.textContent), /sk-candidate-secret/);
+
+  input.value = 'sk-new-secret';
+  for (const fn of input.handlers.input ?? []) fn();
+  byId.get('provider-apply')!.click();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(input.value, '', 'the candidate is cleared after apply');
+  assert.equal(providerRequests.at(-1)?.url, '/api/provider/apply');
+  assert.deepEqual(providerRequests.at(-1)?.body, { key: 'sk-new-secret', confirm: true });
+  assert.match(String(byId.get('provider-details')!.textContent), /Effective source: runtime/i);
 });

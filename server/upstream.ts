@@ -35,20 +35,64 @@ export interface UpstreamDiagnosis {
   status: number | null;
   /** Upstream request id (safe to log: it is an opaque handle, not a secret). */
   requestId: string | null;
+  /** True when an allowlisted code or a decisive status established the cause. */
+  causeKnown: boolean;
+  /** Bounded Retry-After in whole seconds, when the provider supplied one. */
+  retryAfterSeconds: number | null;
   /**
    * Which failure family the operator should act on.
    * 'quota'   — the account cannot spend; top up or raise the limit. Retrying is pointless.
-   * 'rate'    — throttled; wait then retry once, manually. No automatic retry loop.
-   * 'auth'    — the key is wrong or revoked.
+   * 'rate'    — throttled or limited by rate/quota; a bare 429 leaves the cause unknown.
+   * 'auth'    — the key is wrong, revoked, or lacks permission.
    * 'server'  — provider 5xx; a later manual retry may work.
    * 'unknown' — we do not have a code that tells us; say so.
    */
   family: 'quota' | 'rate' | 'auth' | 'server' | 'unknown';
 }
 
+function headerValue(headers: unknown, name: string): string | null {
+  if (!headers) return null;
+  const getter = (headers as { get?: unknown }).get;
+  if (typeof getter === 'function') {
+    try {
+      const value = (getter as (key: string) => unknown).call(headers, name);
+      return typeof value === 'string' ? value : null;
+    } catch {
+      return null;
+    }
+  }
+  if (typeof headers === 'object') {
+    for (const [key, value] of Object.entries(headers as Record<string, unknown>)) {
+      if (key.toLowerCase() === name && typeof value === 'string') return value;
+    }
+  }
+  return null;
+}
+
+function sanitisedRequestId(value: unknown): string | null {
+  return typeof value === 'string' && /^[\w.:-]{4,160}$/.test(value) ? value : null;
+}
+
+function boundedRetryAfter(headers: unknown): number | null {
+  const raw = headerValue(headers, 'retry-after');
+  if (!raw) return null;
+  const seconds = Number(raw);
+  if (Number.isInteger(seconds) && seconds >= 0) return Math.min(seconds, 3600);
+  const at = Date.parse(raw);
+  if (!Number.isFinite(at)) return null;
+  return Math.min(Math.max(0, Math.ceil((at - Date.now()) / 1000)), 3600);
+}
+
+const ALLOWED_CODES = new Set([...QUOTA_CODES, ...RATE_CODES, ...AUTH_CODES]);
+
 /**
  * Extract an allowlisted diagnosis from an SDK error. Never reads the API key,
  * the request body (SDP), response body text, or arbitrary headers.
+ *
+ * Code lookup scans every candidate field in order and accepts the FIRST
+ * allowlisted value, so an unknown top-level code cannot mask a known nested
+ * one. Request ids are read from both SDK spellings and the safe response
+ * header, then shape-checked again.
  */
 export function diagnoseUpstreamError(error: unknown): UpstreamDiagnosis {
   const e = error as Partial<OpenAIError> & {
@@ -56,8 +100,9 @@ export function diagnoseUpstreamError(error: unknown): UpstreamDiagnosis {
     code?: unknown;
     type?: unknown;
     request_id?: unknown;
-    error?: { code?: unknown; type?: unknown };
-    message?: unknown;
+    requestID?: unknown;
+    error?: { code?: unknown; type?: unknown } | unknown;
+    headers?: unknown;
   };
 
   // Status: numeric only. Some shapes put it under status, some under statusCode.
@@ -71,35 +116,45 @@ export function diagnoseUpstreamError(error: unknown): UpstreamDiagnosis {
     code?: unknown;
     type?: unknown;
   };
-  const rawCode =
-    [e.code, e.type, nested.code, nested.type].find(
-      (v): v is string => typeof v === 'string' && v.length > 0,
-    ) ?? null;
+  const candidates = [e.code, e.type, nested.code, nested.type].filter(
+    (v): v is string => typeof v === 'string' && v.length > 0,
+  );
+  const rawCode = candidates.find((value) => ALLOWED_CODES.has(value)) ?? null;
 
   let family: UpstreamDiagnosis['family'] = 'unknown';
   let code: string | null = null;
+  let causeKnown = false;
   if (rawCode && QUOTA_CODES.has(rawCode)) {
     code = rawCode;
     family = 'quota';
+    causeKnown = true;
   } else if (rawCode && RATE_CODES.has(rawCode)) {
     code = rawCode;
     family = 'rate';
+    causeKnown = true;
   } else if (rawCode && AUTH_CODES.has(rawCode)) {
     code = rawCode;
     family = 'auth';
+    causeKnown = true;
   } else if (status === 401 || status === 403) {
     family = 'auth';
+    causeKnown = true;
   } else if (status === 429) {
-    // 429 without a known code: throttling by status alone, but say it is unproven.
+    // 429 without a known code: a rate/quota family, but the exact cause is
+    // unproven. The message must say "unknown", not "throttled" as a fact.
     family = 'rate';
+    causeKnown = false;
   } else if (typeof status === 'number' && status >= 500) {
     family = 'server';
+    causeKnown = true;
   }
 
   const requestId =
-    typeof e.request_id === 'string' && /^[\w-]{4,128}$/.test(e.request_id) ? e.request_id : null;
+    sanitisedRequestId(e.requestID) ??
+    sanitisedRequestId(e.request_id) ??
+    sanitisedRequestId(headerValue(e.headers, 'x-request-id'));
 
-  return { code, status, requestId, family };
+  return { code, status, requestId, causeKnown, retryAfterSeconds: boundedRetryAfter(e.headers), family };
 }
 
 /** A one-sentence, operator-facing explanation. No key, SDP, body or header content. */
@@ -109,12 +164,18 @@ export function operatorMessage(d: UpstreamDiagnosis): string {
     case 'quota':
       return `Live session refused: the OpenAI account looks out of paid quota${why}. Check billing and top up, then Connect again. Retrying will not spend anything until the balance is funded.`;
     case 'rate':
+      if (!d.causeKnown) {
+        return `Live session returned HTTP 429 without a recognised code, so the cause is unknown: throttling is possible, but so is a quota or billing limit. Wait a minute, check limits, then press Connect once. No automatic retries are performed.`;
+      }
       return `Live session throttled${why}${d.status ? ` HTTP ${d.status}` : ''}. Wait a minute, then press Connect once. No automatic retries are performed.`;
     case 'auth':
+      if (d.status === 403) {
+        return `Live session refused: the API key lacks permission for this operation${why}. This is a restricted-key problem, not proof the key is invalid. Check the key's project and model access.`;
+      }
       return `Live session refused: the API key was rejected${why}${d.status ? ` HTTP ${d.status}` : ''}. Check OPENAI_API_KEY on the server.`;
     case 'server':
       return `Live session failed on OpenAI's side${why}${d.status ? ` HTTP ${d.status}` : ''}. A manual retry later may work.`;
     default:
-      return `Live session creation failed${d.status ? ` (HTTP ${d.status})` : ''}. The provider did not say why in a way we can name, so the cause is unknown.${d.requestId ? ` Upstream request id: ${d.requestId}.` : ''}`;
+      return `Live session creation failed${d.status ? ` (HTTP ${d.status})` : ''}. The provider did not say why in a way we can name, so the cause is unknown.${d.requestId ? ` Upstream request id: ${d.requestId}.` : ''}${d.retryAfterSeconds !== null ? ` Retry after ${d.retryAfterSeconds}s.` : ''}`;
   }
 }

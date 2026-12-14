@@ -48,6 +48,8 @@
       .update-note { margin-top:.55rem; font-size:.85rem; color:var(--dim); line-height:1.5; }
       .update-note.is-warn { color:#e8b03a; }
       .pair-ttl { margin-top:.4rem; font-size:.78rem; color:var(--dim); font-variant-numeric:tabular-nums; }
+      #provider-details { white-space: pre-line; line-height:1.5; }
+      #provider-diag[data-error="true"] { color:#ff9a9d; }
       .audience-list { margin-top:.6rem; font-size:.82rem; }
       .audience-row { display:flex; gap:.5rem; align-items:center; justify-content:space-between; padding:.35rem 0; border-top:1px solid var(--line); }
       .audience-row:first-child { border-top:0; }
@@ -92,6 +94,33 @@
             returns to the deck and unmutes. Continue resumes the deck without
             changing mute or STOP.
           </p>
+        </div>
+
+        <div class="panel" id="provider">
+          <h2>Provider / API settings</h2>
+          <p class="pair-hint">
+            Configured is not the same as valid. Testing reads model metadata only:
+            it never opens a microphone, creates a live session or sends an SDP.
+            Secret submission is accepted only in this laptop's loopback document;
+            LAN and paired remotes are refused. A replacement is session-only and
+            never written to <code>.env</code> or browser storage.
+          </p>
+          <div id="provider-status" class="update-status" aria-live="polite">Loading provider status…</div>
+          <div id="provider-details" class="pair-ttl" aria-live="polite"></div>
+          <div class="row" style="margin-top:.6rem">
+            <button id="provider-test-current" type="button">Test current key</button>
+          </div>
+          <label class="pair-hint" for="provider-key" style="display:block;margin-top:.7rem">
+            Replacement key (never prefilled or persisted)
+          </label>
+          <input id="provider-key" type="password" autocomplete="new-password" spellcheck="false"
+                 autocapitalize="off" style="width:100%" placeholder="Paste replacement key">
+          <div class="row" style="margin-top:.4rem">
+            <button id="provider-reveal" type="button" aria-pressed="false">Reveal</button>
+            <button id="provider-test-candidate" type="button" disabled>Test replacement key</button>
+            <button id="provider-apply" type="button" class="primary" disabled>Apply replacement</button>
+          </div>
+          <div id="provider-diag" class="audience-list" aria-live="polite"></div>
         </div>
 
         <div class="panel" id="production-panel">

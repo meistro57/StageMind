@@ -6,6 +6,7 @@ import type { Settings } from './config.ts';
 import { isLoopback } from './auth.ts';
 import { diagnoseUpstreamError, operatorMessage } from './upstream.ts';
 import { openingContext, type ContextGateway } from './context-bridge.ts';
+import { handleProviderRoute, type ProviderService } from './provider.ts';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const indexPath = resolve(root, 'client/index.html');
@@ -121,6 +122,11 @@ export interface HttpDeps {
   /** Optional: when present, every created session gets a server-side deadline. */
   reaper?: Reaper;
   /**
+   * Provider credential settings. Loopback-only; a replacement is refused while
+   * a session exists or continuous voice is armed.
+   */
+  provider?: ProviderService;
+  /**
    * Optional private-mode context gateway. Absent in the shipped public config;
    * when present it is still gated on OPENAI_CONVERSATION_MODE=eli.
    */
@@ -222,7 +228,7 @@ function isLanHost(host: string, port: number): boolean {
   return name.endsWith('.local') || name.endsWith('.lan') || name.endsWith('.home.arpa');
 }
 
-export function createHandler({ settings, createSession, hangupSession, reaper, stage, context, continuity }: HttpDeps) {
+export function createHandler({ settings, createSession, hangupSession, reaper, provider, stage, context, continuity }: HttpDeps) {
   return async function handle(req: IncomingMessage, res: ServerResponse) {
     const url = new URL(req.url ?? '/', settings.origin);
 
@@ -318,10 +324,19 @@ export function createHandler({ settings, createSession, hangupSession, reaper, 
         conversationMode: settings.conversationMode,
         maxSessionSeconds: settings.maxSessionSeconds,
         keyConfigured: Boolean(settings.apiKey),
+        providerSettingsUrl: '/director#provider',
       });
       return;
     }
+    if (provider) {
+      const result = await handleProviderRoute(req, res, provider);
+      if (result.handled) return;
+    }
     if (req.method === 'POST' && url.pathname === '/api/sessions') {
+      if (provider?.busy()) {
+        json(res, 409, { error: 'A credential replacement is in progress. Try again when it finishes.' });
+        return;
+      }
       if (!settings.apiKey) {
         json(res, 503, { error: 'Set OPENAI_API_KEY in .env, then restart the server.' });
         return;

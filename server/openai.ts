@@ -7,6 +7,9 @@ export interface CreatedSession {
   transport: { type: 'webrtc'; sdp: string };
 }
 
+/** The one provider endpoint. A candidate key is never sent anywhere else. */
+export const OFFICIAL_BASE_URL = 'https://api.openai.com/v1';
+
 export interface Gateway {
   client: OpenAI;
   /** Exchange the browser's SDP offer for a session-specific SDP answer. */
@@ -15,15 +18,25 @@ export interface Gateway {
   hangup(id: string): Promise<void>;
 }
 
-export function createGateway(settings: Settings): Gateway {
-  // The SDK exposes post() for supported HTTP transport; the Live wire types
-  // are owned here. See the official sample's server/openai.ts for the same shape.
-  const client = new OpenAI({
-    apiKey: settings.apiKey || 'not-configured',
-    baseURL: 'https://api.openai.com/v1',
+/**
+ * Build an SDK client with the same routing every live session uses. Tests may
+ * inject a fetch implementation, but production callers never pass one: the
+ * only reachable base URL remains the official endpoint above.
+ */
+export function createOpenAIClient(apiKey: string, fetchImpl?: typeof fetch): OpenAI {
+  return new OpenAI({
+    apiKey: apiKey || 'not-configured',
+    baseURL: OFFICIAL_BASE_URL,
     maxRetries: 0,
     timeout: 20000,
+    ...(fetchImpl ? { fetch: fetchImpl } : {}),
   });
+}
+
+export function createGateway(settings: Settings, options?: { fetch?: typeof fetch }): Gateway {
+  // The SDK exposes post() for supported HTTP transport; the Live wire types
+  // are owned here. See the official sample's server/openai.ts for the same shape.
+  const client = createOpenAIClient(settings.apiKey, options?.fetch);
 
   return {
     client,

@@ -9,7 +9,7 @@
 <p align="center">A local-first presentation and rehearsal system with cinematic visuals, scripted narration, ambient music, a dedicated director console, and a pocket-sized remote.</p>
 
 <p align="center">
-  <a href="https://github.com/meistro57/StageMind/releases"><img alt="Version 0.6.0" src="https://img.shields.io/badge/release-v0.6.0-167a8c" /></a>
+  <a href="https://github.com/meistro57/StageMind/releases"><img alt="Version 0.7.0" src="https://img.shields.io/badge/release-v0.7.0-167a8c" /></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-8264ba" /></a>
   <img alt="Node 24.15 or newer" src="https://img.shields.io/badge/Node.js-%E2%89%A524.15-397c45" />
   <img alt="Offline rehearsal" src="https://img.shields.io/badge/rehearsal-offline-167a8c" />
@@ -45,7 +45,7 @@ The presentation and prerecorded audio run locally without an AI service or API 
 | **Offline rehearsal** | Run the stage without a provider connection. |
 | **Live AI voice bench** | Experimental, separate from the presentation state. End-to-end live API operation and AI-driven slide control remain unverified. |
 
-**Current release: v0.6.0.** The maintainer has successfully rehearsed the stage, phone remote and local audio on physical hardware. Full live voice integration is not a released presentation feature.
+**Current release: v0.7.0.** The maintainer has successfully rehearsed the stage, phone remote and local audio on physical hardware. Full live voice integration is not a released presentation feature.
 
 ## Quick start
 
@@ -207,6 +207,40 @@ Still **not tested**, and not claimed: billing actually stopping at the session 
 **When Connect fails.** The server now names the kind of upstream failure instead of only a status code: a depleted balance, an account/document rate limit, a rejected key, or a provider-side error, together with the upstream request id when the provider supplies one. Keys, SDP offers, request bodies and headers are never shown. No automatic retries are performed for session creation, because creating a session is not idempotent. If the provider sends a `429` without a recognised code, the bench says it is throttling and that the exact cause is unknown -- it does not guess.
 
 See the [live conversation verification note](docs/LIVE-VOICE-VERIFICATION.md) for exactly what the transcript and failure-diagnosis changes do -- and what is still untested.
+
+### Provider key preflight and replacement
+
+The director console has a **Provider / API settings** panel near the top. It
+reports whether a key is configured, where the effective credential came from,
+the last metadata check time, latency, credential authentication and model
+visibility separately from **live readiness**. Configured is not the same as
+valid, and a successful metadata check is not proof of live-session entitlement,
+balance or capacity.
+
+- **Test current key** and **Test replacement key** perform one bounded
+  `GET /v1/models/{model}` using the same SDK destination and credential routing
+  as live-session creation. They never create a session, send an SDP, open a
+  microphone or invoke generation. No automatic tests or retry loops run.
+- The replacement input is a masked password field. It is never prefilled, is
+  cleared after submission, and supports a reveal toggle only when the operator
+  asks. Keys are never echoed, logged, placed in a URL, or written to browser
+  storage, transcripts, checkpoints or cartridges.
+- Secret submission is accepted only from this laptop's loopback document. LAN
+  and paired-remote requests are refused even with a valid director token.
+- **Apply replacement** tests the candidate first, refuses while a live session
+  or continuous-voice rollover is active, and swaps the runtime credential only
+  for subsequent sessions. A failed candidate leaves the existing key working.
+  Replacement is deliberately **session-only**: it does not edit `.env`.
+  `OPENAI_API_KEY` is the startup credential, a runtime replacement overrides it
+  until restart, and a restart restores the environment key (or no key).
+- Preflight distinguishes missing configuration, metadata-authenticated,
+  hidden/unavailable model, `401` rejection, `403` restricted permission (not
+  proof the key is invalid), known quota versus rate `429`, unknown bare `429`,
+  timeout/network failure and provider `5xx`. A metadata refusal never
+  hard-blocks an explicit live attempt.
+
+The voice bench shows the configured model and a link to this panel. It does not
+own the key or perform preflight itself.
 
 ### Private mode: the Eli Context Gateway
 

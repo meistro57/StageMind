@@ -159,9 +159,50 @@ test('diagnosis copies only allowlisted fields; bodies, keys and headers are dis
     headers: { authorization: 'Bearer sk-leak-me' },
   });
   const d = diagnoseUpstreamError(leaky);
-  assert.deepEqual(d, { code: 'rate_limit_exceeded', status: 429, requestId: 'req_ok_1', family: 'rate' });
+  assert.deepEqual(d, {
+    code: 'rate_limit_exceeded',
+    status: 429,
+    requestId: 'req_ok_1',
+    causeKnown: true,
+    retryAfterSeconds: null,
+    family: 'rate',
+  });
   const text = operatorMessage(d);
   assert.doesNotMatch(text, /sk-leak-me|secret offer|Bearer/);
+});
+
+test('a bare 429 is described as unknown cause, not proven throttling', () => {
+  const d = diagnoseUpstreamError(providerError({ status: 429 }));
+  assert.equal(d.causeKnown, false);
+  const text = operatorMessage(d);
+  assert.match(text, /unknown/i);
+  assert.match(text, /throttling is possible/i);
+  assert.doesNotMatch(text, /out of paid quota/i);
+});
+
+test('an unknown first code does not mask a known nested code', () => {
+  const d = diagnoseUpstreamError(
+    providerError({ status: 429, code: 'mystery_code', error: { code: 'insufficient_quota' } }),
+  );
+  assert.equal(d.code, 'insufficient_quota');
+  assert.equal(d.family, 'quota');
+  assert.equal(d.causeKnown, true);
+});
+
+test('SDK requestID and the x-request-id header are both accepted, sanitised', () => {
+  const fromSdk = diagnoseUpstreamError(providerError({ status: 500, requestID: 'req_sdk_1' }));
+  assert.equal(fromSdk.requestId, 'req_sdk_1');
+  const fromHeader = diagnoseUpstreamError(
+    providerError({ status: 500, headers: new Headers({ 'x-request-id': 'req_header_2' }) }),
+  );
+  assert.equal(fromHeader.requestId, 'req_header_2');
+});
+
+test('Retry-After is bounded and never copied as arbitrary header text', () => {
+  const bounded = diagnoseUpstreamError(providerError({ status: 429, headers: { 'retry-after': '9000' } }));
+  assert.equal(bounded.retryAfterSeconds, 3600);
+  const junk = diagnoseUpstreamError(providerError({ status: 429, headers: { 'retry-after': 'not a date' } }));
+  assert.equal(junk.retryAfterSeconds, null);
 });
 
 test('an unexpected code string is not echoed; unknown families stay unproven', () => {

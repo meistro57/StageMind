@@ -35,6 +35,15 @@ const welcomeBtn = document.getElementById('welcome');
 const startShowBtn = document.getElementById('start-show');
 const continueBtn = document.getElementById('continue');
 
+const providerStatusEl = document.getElementById('provider-status');
+const providerDetailsEl = document.getElementById('provider-details');
+const providerKeyEl = document.getElementById('provider-key');
+const providerRevealBtn = document.getElementById('provider-reveal');
+const providerTestCurrentBtn = document.getElementById('provider-test-current');
+const providerTestCandidateBtn = document.getElementById('provider-test-candidate');
+const providerApplyBtn = document.getElementById('provider-apply');
+const providerDiagEl = document.getElementById('provider-diag');
+
 let current = null;
 let inFlight = false;
 let notesFor = null; // slide index whose notes are on screen
@@ -113,6 +122,195 @@ async function send(command) {
     inFlight = false;
   }
 }
+
+// --- provider settings ------------------------------------------------------
+//
+// Status is a read: loading this panel never contacts the provider. Testing is
+// an explicit metadata-only request. The input is never prefilled, is cleared
+// the moment a test or apply is submitted, and is never written to storage,
+// logs or a URL. Applied keys are session-only and the panel says so.
+
+let providerState = null;
+
+function providerWhen(ms) {
+  if (typeof ms !== 'number') return 'never';
+  try {
+    return new Date(ms).toISOString();
+  } catch {
+    return 'unknown';
+  }
+}
+
+function providerDiag(text, error = false) {
+  if (!providerDiagEl) return;
+  providerDiagEl.textContent = text;
+  providerDiagEl.dataset.error = String(error);
+}
+
+function providerProbeSummary(probe) {
+  if (!probe) return 'not checked';
+  const bits = [
+    probe.family,
+    probe.status === null ? null : `HTTP ${probe.status}`,
+    probe.code ? `code ${probe.code}` : null,
+    probe.latencyMs === null ? null : `${probe.latencyMs} ms`,
+    probe.requestId ? `req ${probe.requestId}` : null,
+    probe.retryAfterSeconds === null ? null : `retry after ${probe.retryAfterSeconds}s`,
+  ].filter(Boolean);
+  return bits.join(' · ');
+}
+
+function renderProviderProbe(probe) {
+  if (!probe) return;
+  providerDiag(`${probe.message} [${providerProbeSummary(probe)}]`, probe.family !== 'authenticated');
+}
+
+function syncProviderButtons() {
+  const hasCandidate = Boolean(providerKeyEl?.value);
+  const blocked = providerState ? providerState.replacementAllowed === false : false;
+  if (providerTestCandidateBtn) providerTestCandidateBtn.disabled = !hasCandidate;
+  if (providerApplyBtn) providerApplyBtn.disabled = !hasCandidate || blocked;
+}
+
+function renderProviderStatus(status) {
+  providerState = status;
+  if (!providerStatusEl || !providerDetailsEl) return;
+  providerStatusEl.textContent = status.configured
+    ? `Configured (${status.source}). Configured is not the same as valid.`
+    : 'No API key configured in this process.';
+  const probe = status.lastProbe;
+  const lines = [
+    `Configured: ${status.configured ? 'yes (not proof of validity)' : 'no'}`,
+    `Effective source: ${status.source} · startup source: ${status.startupSource}`,
+    `Model: ${status.model}`,
+    `Last checked: ${providerWhen(status.lastCheckedAt)}`,
+    `Latency: ${probe && probe.latencyMs !== null ? `${probe.latencyMs} ms` : 'unknown'}`,
+    `Credential authentication: ${
+      probe ? (probe.metadataAuthenticated ? 'metadata authenticated' : probe.credentialAccepted ? 'accepted but metadata restricted' : 'not authenticated') : 'not checked'
+    }`,
+    `Model visibility: ${probe && probe.modelVisible !== null ? (probe.modelVisible ? 'visible' : 'hidden or unavailable') : 'unknown'}`,
+    `Live readiness: ${status.liveReadiness} (metadata never proves entitlement, balance or capacity)`,
+    `Persistence: ${status.persistence} · restart restores: ${status.restartRestores}`,
+    `Precedence: ${status.precedence}`,
+    `Replacement: ${status.replacementAllowed ? 'allowed' : `blocked — ${status.replacementBlockedReason}`}`,
+    `Sessions: ${status.activeSessions} active or pending · rollover armed: ${status.rolloverArmed ? 'yes' : 'no'}`,
+  ];
+  if (probe) lines.push(`Last result: ${providerProbeSummary(probe)}`);
+  providerDetailsEl.textContent = lines.join('\n');
+  syncProviderButtons();
+}
+
+async function loadProviderStatus() {
+  if (!providerStatusEl) return;
+  try {
+    const response = await fetch('/api/provider/status', { cache: 'no-store' });
+    if (!response.ok) {
+      providerStatusEl.textContent =
+        response.status === 403
+          ? 'Provider settings are available only at the laptop.'
+          : `Provider status unavailable (HTTP ${response.status}).`;
+      return;
+    }
+    const data = await response.json();
+    renderProviderStatus(data.provider);
+  } catch {
+    providerStatusEl.textContent = 'Could not read provider status. The settings panel remains closed.';
+  }
+}
+
+function clearProviderCandidate() {
+  if (!providerKeyEl) return;
+  providerKeyEl.value = '';
+  if (providerKeyEl.type !== 'password') {
+    providerKeyEl.type = 'password';
+    if (providerRevealBtn) {
+      providerRevealBtn.setAttribute('aria-pressed', 'false');
+      providerRevealBtn.textContent = 'Reveal';
+    }
+  }
+  syncProviderButtons();
+}
+
+async function testProviderKey(candidate) {
+  const key = candidate ? providerKeyEl?.value ?? '' : null;
+  if (candidate) {
+    if (!key) {
+      providerDiag('Enter a replacement key before testing it.', true);
+      return;
+    }
+    // Clear immediately after submission. The request keeps its local copy;
+    // the DOM and any later reader do not.
+    clearProviderCandidate();
+  }
+  if (providerTestCurrentBtn) providerTestCurrentBtn.disabled = true;
+  if (providerTestCandidateBtn) providerTestCandidateBtn.disabled = true;
+  if (providerApplyBtn) providerApplyBtn.disabled = true;
+  providerDiag(candidate ? 'Testing replacement key metadata…' : 'Testing current key metadata…');
+  try {
+    const response = await fetch('/api/provider/test', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(candidate ? { key } : {}),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      providerDiag(data.error ?? `The test was refused (HTTP ${response.status}).`, true);
+      return;
+    }
+    renderProviderProbe(data.probe);
+    await loadProviderStatus();
+  } catch {
+    providerDiag('The metadata test could not reach this server. The key was not retained.', true);
+  } finally {
+    if (providerTestCurrentBtn) providerTestCurrentBtn.disabled = false;
+    syncProviderButtons();
+  }
+}
+
+async function applyProviderKey() {
+  const key = providerKeyEl?.value ?? '';
+  if (!key) {
+    providerDiag('Enter a replacement key before applying it.', true);
+    return;
+  }
+  clearProviderCandidate();
+  if (providerApplyBtn) providerApplyBtn.disabled = true;
+  providerDiag('Testing the replacement before swapping the runtime credential…');
+  try {
+    const response = await fetch('/api/provider/apply', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ key, confirm: true }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      providerDiag(data.error ?? `The replacement was refused (HTTP ${response.status}).`, true);
+      if (data.probe) renderProviderProbe(data.probe);
+      return;
+    }
+    if (data.probe) renderProviderProbe(data.probe);
+    providerDiag('Replacement applied to subsequent sessions in this process. A restart restores the startup credential.');
+    if (data.status) renderProviderStatus(data.status);
+  } catch {
+    providerDiag('The replacement request failed. The previous key was not changed by this panel.', true);
+  } finally {
+    syncProviderButtons();
+  }
+}
+
+providerKeyEl?.addEventListener('input', syncProviderButtons);
+providerRevealBtn?.addEventListener('click', () => {
+  if (!providerKeyEl) return;
+  const reveal = providerKeyEl.type === 'password';
+  providerKeyEl.type = reveal ? 'text' : 'password';
+  providerRevealBtn.setAttribute('aria-pressed', String(reveal));
+  providerRevealBtn.textContent = reveal ? 'Hide' : 'Reveal';
+});
+providerTestCurrentBtn?.addEventListener('click', () => void testProviderKey(false));
+providerTestCandidateBtn?.addEventListener('click', () => void testProviderKey(true));
+providerApplyBtn?.addEventListener('click', () => void applyProviderKey());
+
+void loadProviderStatus();
 
 // --- events ---------------------------------------------------------------
 function connect() {

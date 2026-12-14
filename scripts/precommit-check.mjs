@@ -71,6 +71,17 @@ const LANES = {
     'server/config.ts',
     'server/index.ts',
     'package.json',
+    'package-lock.json',
+  ],
+  // Provider credential settings (issue #41): the sanitised upstream diagnosis,
+  // the SDK client factory, the metadata preflight/replacement service and its
+  // offline tests.
+  'provider': [
+    'server/provider.ts',
+    'server/openai.ts',
+    'server/upstream.ts',
+    'tests/provider.test.ts',
+    'tests/upstream.test.ts',
   ],
   // Provider-independent continuity (parent #21): checkpoint contract/store,
   // bounded briefing, handoff state machine, director controls and the

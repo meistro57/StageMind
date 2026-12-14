@@ -31,6 +31,7 @@ import { createRehearsalService } from './rehearsal.ts';
 import { handleRehearsalRoute } from './rehearsal-http.ts';
 import { handleProductionRoute } from './production-http.ts';
 import { createShowControl } from './show-tools.ts';
+import { createProviderService } from './provider.ts';
 
 const settings = settingsFromEnv();
 
@@ -69,7 +70,9 @@ const contextIssue = contextProblems(settings);
 if (contextIssue.length > 0) {
   console.error('Eli Context Gateway not active:\n  ' + contextIssue.join('\n  '));
 }
-const gateway = createGateway(settings);
+let gateway = createGateway(settings);
+const activeSessionIds = new Set<string>();
+let creatingSessions = 0;
 const bus = createBus();
 const deckPath = settings.deckPath ?? resolve(fileURLToPath(new URL('../', import.meta.url)), 'client/deck.json');
 // Scripted narration clips live in a directory that is NOT in the repo (see
@@ -239,10 +242,21 @@ const isDirector = (req: import('node:http').IncomingMessage) =>
     authorization: req.headers.authorization,
   }) === 'director';
 
-const reaper = settings.sessionReaper
+let reaper: ReturnType<typeof createReaper> | undefined;
+
+async function hangupAndForget(id: string): Promise<void> {
+  try {
+    await gateway.hangup(id);
+  } finally {
+    activeSessionIds.delete(id);
+    reaper?.disarm(id);
+  }
+}
+
+reaper = settings.sessionReaper
   ? createReaper({
       maxSessionSeconds: settings.maxSessionSeconds,
-      hangupSession: (id) => gateway.hangup(id),
+      hangupSession: hangupAndForget,
       onReap: (id, outcome) => {
         // Log the id only as a prefix: a session id is not a secret, but the log
         // should not become a directory of live sessions either.
@@ -258,25 +272,54 @@ const reaper = settings.sessionReaper
     })
   : undefined;
 
+// Session-only credential replacement. The status read never probes; the test
+// and apply paths do, through the same SDK factory live sessions use. A swap is
+// refused while a session or rollover is active, and replaces only the key this
+// process will use for later sessions -- never a file or the environment.
+const provider = createProviderService({
+  settings,
+  replaceKey: (key) => {
+    settings.apiKey = key;
+    gateway = createGateway(settings);
+  },
+  activity: () => ({
+    activeSessions: activeSessionIds.size + creatingSessions,
+    rolloverArmed: rollover.status({
+      stopped: stage.state().stopped,
+      muted: stage.state().muted,
+      mode: stage.state().mode,
+      productionId: activeProductionScope(),
+      contextMode: continuityMode,
+    }).armed,
+  }),
+});
+
 const server = createServer(
   createHandler({
     settings,
     createSession: async (sdp) => {
-      const created = await gateway.create(sdp, {
-        liveModel: settings.liveModel,
-        voice: settings.voice,
-        mode: settings.conversationMode,
-        contextMode: context.enabled,
-        delegation: 'client',
-        ...(settings.idleTimeoutSeconds === undefined ? {} : { idleTimeoutSeconds: settings.idleTimeoutSeconds }),
-      });
-      sessionGeneration += 1;
-      liveCanvas.setSessionGeneration(sessionGeneration);
-      rollover.sessionStarted({ sessionId: created.session.id });
-      return { id: created.session.id, sdp: created.transport.sdp };
+      creatingSessions += 1;
+      try {
+        const created = await gateway.create(sdp, {
+          liveModel: settings.liveModel,
+          voice: settings.voice,
+          mode: settings.conversationMode,
+          contextMode: context.enabled,
+          delegation: 'client',
+          ...(settings.idleTimeoutSeconds === undefined ? {} : { idleTimeoutSeconds: settings.idleTimeoutSeconds }),
+        });
+        activeSessionIds.add(created.session.id);
+        sessionGeneration += 1;
+        liveCanvas.setSessionGeneration(sessionGeneration);
+        rollover.sessionStarted({ sessionId: created.session.id });
+        return { id: created.session.id, sdp: created.transport.sdp };
+      } finally {
+        creatingSessions -= 1;
+      }
     },
-    hangupSession: (id) => gateway.hangup(id),
+    hangupSession: hangupAndForget,
     reaper,
+    provider,
     context,
     continuity: { takeOpening: () => continuity.takeOpening() },
     stage: async (req, res) => {
