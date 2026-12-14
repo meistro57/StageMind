@@ -426,6 +426,7 @@ test('local Ollama adapter discovers local models via tags/show, filters cloud m
       assert.equal(body.tools[0].type, 'function');
       assert.equal(body.tools[0].function.name, 'read_show_state');
       assert.equal(body.tools[0].strict, undefined);
+      assert.equal(body.think, 'low', 'thinking-capable local models default to bounded low reasoning when OLLAMA_THINK is unspecified');
       const toolMessage = body.messages.find((entry: any) => entry.role === 'tool');
       assert.equal(toolMessage.content, '{"ok":true}');
       const assistant = body.messages.find((entry: any) => entry.role === 'assistant' && entry.tool_calls);
@@ -491,6 +492,13 @@ test('local Ollama adapter discovers local models via tags/show, filters cloud m
   assert.equal(chat.usage?.completionTokens, 20);
   assert.equal(chat.usage?.loadDurationMs, 500);
   assert.equal(chat.usage?.evalTokensPerSecond, 20);
+  assert.equal(chat.diagnostics?.doneReason, 'stop');
+  assert.equal(chat.diagnostics?.evalCount, 20);
+  assert.equal(chat.diagnostics?.promptEvalCount, 100);
+  assert.equal(chat.diagnostics?.visibleContentLength, 'Proposed.'.length);
+  assert.equal(chat.diagnostics?.toolCallCount, 1);
+  assert.equal(chat.diagnostics?.thinkingPresent, false);
+  assert.deepEqual(chat.diagnostics?.effectiveOptions, { think: 'low', numCtx: 8192, numPredict: 512 });
 
   const cloudSelected = await provider.status({ model: 'glm-4.7:cloud' });
   assert.equal(cloudSelected.state, 'error');
@@ -660,4 +668,312 @@ test('provider selection rejects unavailable models and keeps conversation histo
   const back = await controller.selectConversationProvider('simulator');
   assert.equal(back.ok, true);
   assert.equal(back.conversation.messages.length, 2);
+});
+
+
+test('ollama provider returns sanitized diagnostics without reasoning content and defaults max output budget to a bounded larger allowance', async () => {
+  const seenBodies: any[] = [];
+  const fetchStub: typeof fetch = async (input, init) => {
+    const url = String(input);
+    if (url.endsWith('/api/show')) {
+      return new Response(JSON.stringify({ capabilities: ['completion', 'tools', 'thinking'], thinking: { values: ['low', 'medium', 'high'], default: 'medium' } }), { status: 200 });
+    }
+    if (url.endsWith('/api/chat')) {
+      const body = JSON.parse(String(init?.body));
+      seenBodies.push(body);
+      return new Response(JSON.stringify({
+        model: 'gpt-oss:20b',
+        message: { role: 'assistant', content: '', thinking: 'private chain of thought that must never be exposed', tool_calls: [] },
+        done: true,
+        done_reason: 'length',
+        prompt_eval_count: 1237,
+        eval_count: 4096,
+      }), { status: 200 });
+    }
+    return new Response('{}', { status: 404 });
+  };
+  const provider = createOllamaProvider({ baseUrl: 'http://127.0.0.1:11434', defaultModel: 'gpt-oss:20b', fetch: fetchStub, contextTokens: 8192 });
+  const chat = await provider.chat({
+    model: 'gpt-oss:20b',
+    system: 'Use tools.',
+    messages: [{ role: 'user', content: 'Draw a diagram.' }],
+    tools: [],
+    maxOutputTokens: 4096,
+    contextTokens: 8192,
+    timeoutMs: 5000,
+  });
+  assert.equal(seenBodies[0].think, 'low');
+  assert.equal(seenBodies[0].options.num_predict, 4096);
+  assert.equal(seenBodies[0].options.num_ctx, 8192);
+  assert.equal(chat.text, '');
+  assert.equal(chat.toolCalls.length, 0);
+  assert.equal(chat.finishReason, 'length');
+  assert.equal(chat.diagnostics?.doneReason, 'length');
+  assert.equal(chat.diagnostics?.evalCount, 4096);
+  assert.equal(chat.diagnostics?.promptEvalCount, 1237);
+  assert.equal(chat.diagnostics?.visibleContentLength, 0);
+  assert.equal(chat.diagnostics?.toolCallCount, 0);
+  assert.equal(chat.diagnostics?.thinkingPresent, true);
+  assert.ok((chat.diagnostics?.thinkingLength ?? 0) > 0);
+  assert.equal(JSON.stringify(chat.diagnostics).includes('private chain of thought'), false, 'diagnostics never include reasoning content');
+
+  const explicitHigh = createOllamaProvider({ baseUrl: 'http://127.0.0.1:11434', defaultModel: 'gpt-oss:20b', fetch: fetchStub, think: 'high' });
+  await explicitHigh.chat({
+    model: 'gpt-oss:20b', system: '', messages: [{ role: 'user', content: 'x' }], tools: [], maxOutputTokens: 100, contextTokens: 8192, timeoutMs: 5000,
+  });
+  assert.equal(seenBodies[1].think, 'high', 'an explicit reasoning effort still overrides the default');
+});
+
+test('empty length-limited responses return actionable diagnostic errors instead of the generic empty message', async () => {
+  const provider = mockProvider(async () => ({
+    model: 'gpt-oss:20b',
+    text: '',
+    toolCalls: [],
+    finishReason: 'length',
+    diagnostics: {
+      doneReason: 'length',
+      evalCount: 1024,
+      promptEvalCount: 1237,
+      visibleContentLength: 0,
+      toolCallCount: 0,
+      thinkingPresent: true,
+      thinkingLength: 3942,
+      effectiveOptions: { think: 'medium', numCtx: 8192, numPredict: 1024 },
+    },
+  }), { id: 'ollama', simulated: false, label: 'Local Ollama', model: 'gpt-oss:20b' });
+  const controller = new CanvasStudioController({
+    providers: [createSimulatorProvider(), provider],
+    defaultProviderId: 'ollama',
+    defaultModel: 'gpt-oss:20b',
+  });
+  const result = await controller.chat({ message: 'Draw a diagram.' });
+  assert.equal(result.ok, false);
+  assert.equal(result.reply, result.error);
+  assert.match(result.reply, /done_reason=length/);
+  assert.match(result.reply, /eval_count=1024\/1024/);
+  assert.match(result.reply, /prompt_eval_count=1237/);
+  assert.match(result.reply, /visible content 0 chars/);
+  assert.match(result.reply, /tool calls 0/);
+  assert.match(result.reply, /thinking output present \(3942 chars\)/);
+  assert.match(result.reply, /reasoning effort medium/);
+  assert.match(result.reply, /OLLAMA_THINK=low/);
+  assert.equal(result.reply.includes('The provider returned no text response.'), false);
+  const conversation = controller.conversationState();
+  assert.equal(conversation.generationState, 'error');
+  assert.equal(conversation.lastProviderDiagnostics?.doneReason, 'length');
+  assert.equal(conversation.lastProviderDiagnostics?.evalCount, 1024);
+  assert.equal(conversation.lastProviderDiagnostics?.thinkingPresent, true);
+  assert.equal(JSON.stringify(conversation).includes('private chain of thought'), false);
+});
+
+test('ollama malformed tool-call parse failures retry once and then return an actionable sanitized provider error', async () => {
+  let chatCalls = 0;
+  const fetchStub: typeof fetch = async (input) => {
+    const url = String(input);
+    if (url.endsWith('/api/show')) return new Response(JSON.stringify({ capabilities: ['completion', 'tools', 'thinking'] }), { status: 200 });
+    if (url.endsWith('/api/chat')) {
+      chatCalls += 1;
+      return new Response(JSON.stringify({ error: 'error parsing tool call: raw=\'{"baseRevision":0,"ops":[' }), { status: 500 });
+    }
+    return new Response('{}', { status: 404 });
+  };
+  const provider = createOllamaProvider({ baseUrl: 'http://127.0.0.1:11434', defaultModel: 'gpt-oss:20b', fetch: fetchStub });
+  await assert.rejects(provider.chat({
+    model: 'gpt-oss:20b', system: '', messages: [{ role: 'user', content: 'x' }], tools: [], maxOutputTokens: 4096, contextTokens: 8192, timeoutMs: 5000,
+  }), (error: unknown) => /malformed tool-call JSON/i.test(error instanceof Error ? error.message : String(error))
+    && !/raw=/.test(error instanceof Error ? error.message : String(error)));
+  assert.equal(chatCalls, 2, 'one bounded retry is attempted for malformed tool-call JSON');
+
+  let retryCalls = 0;
+  const recoverStub: typeof fetch = async (input) => {
+    const url = String(input);
+    if (url.endsWith('/api/show')) return new Response(JSON.stringify({ capabilities: ['completion', 'tools', 'thinking'] }), { status: 200 });
+    if (url.endsWith('/api/chat')) {
+      retryCalls += 1;
+      if (retryCalls === 1) return new Response(JSON.stringify({ error: 'error parsing tool call: raw=\'{' }), { status: 500 });
+      return new Response(JSON.stringify({ model: 'gpt-oss:20b', message: { role: 'assistant', content: 'Recovered.' }, done: true, done_reason: 'stop' }), { status: 200 });
+    }
+    return new Response('{}', { status: 404 });
+  };
+  const recovering = createOllamaProvider({ baseUrl: 'http://127.0.0.1:11434', defaultModel: 'gpt-oss:20b', fetch: recoverStub });
+  const recovered = await recovering.chat({
+    model: 'gpt-oss:20b', system: '', messages: [{ role: 'user', content: 'x' }], tools: [], maxOutputTokens: 4096, contextTokens: 8192, timeoutMs: 5000,
+  });
+  assert.equal(recovered.text, 'Recovered.');
+  assert.equal(retryCalls, 2);
+});
+
+test('manual clear reconciles stale references, reports an empty canvas, and preserves historical drawing info for restoration', async () => {
+  const controller = new CanvasStudioController();
+  await controller.chat({ message: 'Draw a rectangle.' });
+  approvePending(controller);
+  const approvedBefore = controller.state().snapshot.approvedRevision;
+  await controller.chat({ message: "Change the rectangle's colour to red." });
+  approvePending(controller);
+  const rect = sketchElements(controller.state().documents.approved).find((element) => element.kind === 'rect')!;
+  assert.ok(rect);
+  const beforeClearState = controller.conversationState();
+  assert.ok(beforeClearState.references.recentlyModified.some((entry) => entry.id === rect.id));
+
+  const cleared = controller.performInteractive({ kind: 'director', action: 'clear' });
+  assert.equal(cleared.actual.ok, true);
+  assert.equal(controller.state().snapshot.pendingRevision, null);
+  assert.equal(controller.state().documents.approved, null);
+
+  const inspect = await controller.chat({ message: 'What is currently drawn?' });
+  assert.equal(inspect.ok, true);
+  assert.match(inspect.reply, /approved canvas is empty/i);
+  assert.match(inspect.reply, /no drawing elements currently exist/i);
+  assert.equal(inspect.reply.includes(rect.id), false, 'empty-canvas reply must not claim cleared elements currently exist');
+  const afterClear = controller.conversationState();
+  assert.equal(afterClear.references.recentlyModified.some((entry) => entry.id === rect.id), false, 'deleted element references are invalidated');
+  assert.equal(afterClear.references.selectedElementId, null);
+  assert.equal(afterClear.references.resolvedReference, null);
+  assert.equal(afterClear.references.lastDrawingRevision, null);
+  assert.ok(afterClear.references.historicalDrawings.some((entry) => entry.current === false && entry.reason === 'cleared' && entry.elementIds.includes(rect.id)));
+  assert.ok(controller.state().snapshot.approvedRevision > approvedBefore);
+
+  const restore = await controller.chat({ message: 'Restore the previous drawing.' });
+  assert.equal(restore.ok, true);
+  assert.match(restore.reply, /Undid the previous approved canvas revision/i);
+  assert.ok(controller.state().documents.approved, 'restore uses the actual retained canvas history');
+  assert.ok(sketchElements(controller.state().documents.approved).some((element) => element.id === rect.id));
+  const afterRestore = controller.conversationState();
+  assert.equal(afterRestore.references.recentlyModified.some((entry) => entry.id === rect.id), false, 'stale references do not target a restored element that reused the old id');
+  assert.equal(afterRestore.references.selectedElementId, null);
+});
+
+test('ai-initiated clear matches manual clear reconciliation and external approval, rejection and replacements stay synchronized', async () => {
+  const controller = new CanvasStudioController();
+  await controller.chat({ message: 'Draw a rectangle.' });
+  approvePending(controller);
+  const rect = sketchElements(controller.state().documents.approved).find((element) => element.kind === 'rect')!;
+  await controller.chat({ message: "Change the rectangle's colour to red." });
+  approvePending(controller);
+  const clear = await controller.chat({ message: 'Clear the canvas.' });
+  assert.equal(clear.ok, true);
+  assert.equal(controller.state().documents.approved, null);
+  const inspect = await controller.chat({ message: 'What is currently drawn?' });
+  assert.match(inspect.reply, /approved canvas is empty/i);
+  const afterAiClear = controller.conversationState();
+  assert.equal(afterAiClear.references.recentlyModified.length, 0);
+  assert.equal(afterAiClear.references.selectedElementId, null);
+  assert.ok(afterAiClear.references.historicalDrawings.some((entry) => entry.reason === 'cleared' && entry.elementIds.includes(rect.id)));
+
+  await controller.chat({ message: 'Draw a rectangle.' });
+  const pendingRect = sketchElements(controller.state().documents.pending).find((element) => element.kind === 'rect')!;
+  assert.ok(controller.conversationState().references.recentlyModified.some((entry) => entry.id === pendingRect.id && entry.source === 'pending'));
+  const rejected = controller.performInteractive({ kind: 'director', action: 'reject' });
+  assert.equal(rejected.actual.ok, true);
+  const afterReject = await controller.chat({ message: 'What is currently drawn?' });
+  assert.match(afterReject.reply, /approved canvas is empty/i);
+  assert.equal(controller.conversationState().references.recentlyModified.length, 0, 'manual rejection clears pending references');
+
+  await controller.chat({ message: 'Draw a rectangle.' });
+  assert.ok(controller.conversationState().references.recentlyModified.at(-1)?.id);
+  approvePending(controller);
+  const inspectAfterApprove = await controller.chat({ message: 'Inspect the drawing.' });
+  assert.equal(inspectAfterApprove.ok, true);
+  assert.ok(sketchElements(controller.state().documents.approved).some((element) => element.kind === 'rect'));
+  const afterManualApprove = controller.conversationState();
+  assert.equal(afterManualApprove.references.recentlyModified.at(-1)?.source, 'approved', 'manual approval migrates pending references to approved');
+});
+
+test('every provider receives explicit empty-canvas and historical context after a manual clear', async () => {
+  const systems: string[] = [];
+  const provider = mockProvider(async (request) => {
+    systems.push(request.system);
+    return { model: 'mock', text: 'The canvas is empty.', toolCalls: [], simulated: false };
+  }, { id: 'ollama', simulated: false, label: 'Mock Model', model: 'gpt-oss:20b' });
+  const controller = new CanvasStudioController({
+    providers: [createSimulatorProvider(), provider],
+    defaultProviderId: 'simulator',
+    defaultModel: SIMULATOR_MODEL_ID,
+  });
+  await controller.chat({ message: 'Draw a rectangle.' });
+  approvePending(controller);
+  const rect = sketchElements(controller.state().documents.approved).find((element) => element.kind === 'rect')!;
+  await controller.chat({ message: 'Change the rectangle\'s colour to red.' });
+  approvePending(controller);
+  assert.equal(controller.conversationState().references.recentlyModified.some((entry) => entry.id === rect.id), true);
+  controller.performInteractive({ kind: 'director', action: 'clear' });
+  await controller.selectConversationProvider('ollama');
+  const result = await controller.chat({ message: 'What is currently drawn?' });
+  assert.equal(result.ok, true);
+  const system = systems[0] ?? '';
+  assert.match(system, /Current approved canvas state: EMPTY/);
+  assert.match(system, /Historical drawings \(NOT current state/);
+  assert.match(system, /Approved canvas elements \(bounded, read-only\): \[\]/);
+  assert.match(system, /Recently modified current elements: none/);
+  assert.equal(system.includes(rect.id), false, 'stale deleted element id must not appear as current reference context');
+  assert.match(system, /live-canvas-undo/);
+});
+
+test('remote Responses input never contains an orphaned function_call_output after history trimming', async () => {
+  const requests: ProviderChatRequest[] = [];
+  let callSequence = 0;
+  const provider = mockProvider(async (request) => {
+    requests.push(request);
+    const last = request.messages[request.messages.length - 1];
+    if (last?.role === 'tool') {
+      return { model: 'gpt-5.4-mini', text: 'Observed the canvas.', toolCalls: [], simulated: false };
+    }
+    callSequence += 1;
+    return {
+      model: 'gpt-5.4-mini',
+      text: '',
+      toolCalls: [{ id: `call_${callSequence}`, name: 'read_live_canvas', arguments: '{}' }],
+      simulated: false,
+    };
+  }, { id: 'remote', simulated: false, label: 'Remote Text Provider', model: 'gpt-5.4-mini' });
+  const controller = new CanvasStudioController({
+    providers: [createSimulatorProvider(), provider],
+    defaultProviderId: 'remote',
+    defaultModel: 'gpt-5.4-mini',
+    contextTokens: 1024,
+    maxOutputTokens: 512,
+  });
+  for (let index = 0; index < 6; index += 1) {
+    const result = await controller.chat({ message: `Inspect the drawing. ${'padding '.repeat(40)} request ${index}` });
+    assert.equal(result.ok, true);
+  }
+  assert.ok(requests.length >= 12);
+  for (const request of requests) {
+    const declared = new Set<string>();
+    for (const message of request.messages) {
+      if (message.role === 'assistant' && message.toolCalls) {
+        for (const call of message.toolCalls) declared.add(call.id);
+      }
+      if (message.role === 'tool') {
+        assert.ok(message.toolCallId && declared.has(message.toolCallId), 'trimmed history must keep the assistant tool call paired with every tool result');
+      }
+    }
+  }
+
+  const seen: any[] = [];
+  const remote = createRemoteTextProvider({
+    apiKey: 'sk-server-only-fixture',
+    model: 'gpt-5.4-mini',
+    fetch: async (_input, init) => {
+      seen.push(JSON.parse(String(init?.body)));
+      return new Response(JSON.stringify({ model: 'gpt-5.4-mini', output: [{ type: 'message', content: [{ type: 'output_text', text: 'ok' }] }], usage: { input_tokens: 10, output_tokens: 1, total_tokens: 11 } }), { status: 200 });
+    },
+  });
+  await remote.chat({
+    model: 'gpt-5.4-mini',
+    system: 's',
+    messages: [
+      { role: 'tool', toolCallId: 'orphan_call', name: 'read_live_canvas', content: '{"ok":true}' },
+      { role: 'assistant', content: '', toolCalls: [{ id: 'call_keep', name: 'read_live_canvas', arguments: '{}' }] },
+      { role: 'tool', toolCallId: 'call_keep', name: 'read_live_canvas', content: '{"ok":true}' },
+    ],
+    tools: [],
+    maxOutputTokens: 100,
+    contextTokens: 8192,
+    timeoutMs: 1000,
+  });
+  const inputItems = seen[0].input as any[];
+  assert.equal(inputItems.some((item) => item.type === 'function_call_output' && item.call_id === 'orphan_call'), false);
+  assert.equal(inputItems.some((item) => item.type === 'function_call' && item.call_id === 'call_keep'), true);
+  assert.equal(inputItems.some((item) => item.type === 'function_call_output' && item.call_id === 'call_keep'), true);
 });

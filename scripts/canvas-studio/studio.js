@@ -111,6 +111,16 @@ const chatStop = $('chat-stop');
 const chatClear = $('chat-clear');
 const chatMessage = $('chat-message');
 const chatExamples = $('chat-examples');
+const memoryPanel = $('memory-panel');
+const memoryStatusBadge = $('memory-status-badge');
+const memoryMessage = $('memory-message');
+const memoryTitle = $('memory-title');
+const memoryTags = $('memory-tags');
+const memorySave = $('memory-save');
+const memorySaveNew = $('memory-save-new');
+const memorySearch = $('memory-search');
+const memoryRefresh = $('memory-refresh');
+const memoryList = $('memory-list');
 
 let state = null;
 let scenarios = [];
@@ -155,6 +165,8 @@ let providerStatuses = [];
 let conversationState = null;
 let chatSending = false;
 let chatCollapsed = false;
+let memoryState = null;
+let memorySearchTimer = null;
 const chatModelSelections = {};
 const CHAT_EXAMPLE_COMMANDS = [
   'Draw a rectangle.',
@@ -2404,6 +2416,217 @@ async function applyPatch() {
   }
 }
 
+function memoryTime(timestamp) {
+  if (typeof timestamp !== 'number' || !Number.isFinite(timestamp)) return 'unknown time';
+  try {
+    return new Date(timestamp).toISOString().replace('T', ' ').slice(0, 19);
+  } catch {
+    return String(timestamp);
+  }
+}
+
+async function loadMemory(search = memorySearch?.value ?? '') {
+  try {
+    const query = typeof search === 'string' && search.trim() ? `?q=${encodeURIComponent(search.trim())}` : '';
+    const { data, ok } = await http(`/api/studio/memory${query}`);
+    if (!ok || !data.memory) {
+      if (memoryMessage) setMessage(memoryMessage, responseMessage(data, 'Could not read visual memory.'), 'error');
+      return;
+    }
+    memoryState = data.memory;
+    if (memoryMessage) {
+      if (Array.isArray(memoryState.problems) && memoryState.problems.length > 0) setMessage(memoryMessage, memoryState.problems.join(' '), 'error');
+      else if (!memoryState.enabled) setMessage(memoryMessage, memoryState.message, '');
+    }
+    renderMemory();
+  } catch (error) {
+    if (memoryMessage) setMessage(memoryMessage, error instanceof Error ? error.message : String(error), 'error');
+  }
+}
+
+function renderMemory() {
+  if (!memoryList || !memoryStatusBadge) return;
+  const memory = memoryState;
+  const enabled = memory?.enabled === true;
+  memoryStatusBadge.textContent = enabled ? 'ON' : 'OFF';
+  memoryStatusBadge.className = `badge ${enabled ? 'ok' : 'bad'}`;
+  memoryStatusBadge.title = memory?.message ?? '';
+  if (memorySave) memorySave.disabled = !enabled;
+  if (memorySaveNew) memorySaveNew.disabled = !enabled;
+  memoryList.textContent = '';
+  const drawings = Array.isArray(memory?.drawings) ? memory.drawings : [];
+  if (!enabled) {
+    const empty = document.createElement('div');
+    empty.className = 'memory-empty';
+    empty.textContent = memory?.message ?? 'Visual memory is disabled. Set VISUAL_MEMORY_ENABLED=1 to save approved drawings locally.';
+    memoryList.appendChild(empty);
+    return;
+  }
+  if (drawings.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'memory-empty';
+    empty.textContent = memorySearch?.value?.trim() ? 'No saved drawings match that search.' : 'No saved drawings yet. Save an approved drawing to keep a local snapshot.';
+    memoryList.appendChild(empty);
+    return;
+  }
+  for (const drawing of drawings) {
+    const card = document.createElement('div');
+    card.className = `memory-card${drawing.active ? ' active' : ''}`;
+    card.dataset.drawingId = drawing.drawingId;
+    const head = document.createElement('div');
+    head.className = 'memory-card-head';
+    const titleWrap = document.createElement('div');
+    const title = document.createElement('div');
+    title.className = 'memory-card-title';
+    title.textContent = drawing.title;
+    const meta = document.createElement('div');
+    meta.className = 'memory-card-meta';
+    meta.textContent = `v${drawing.latest.version} · approved r${drawing.latest.approvedRevision} · ${memoryTime(drawing.updatedAt)}${drawing.active ? ' · active' : ''}`;
+    titleWrap.append(title, meta);
+    head.appendChild(titleWrap);
+    if (drawing.active) {
+      const badge = document.createElement('span');
+      badge.className = 'badge ok';
+      badge.textContent = 'ACTIVE';
+      head.appendChild(badge);
+    }
+    card.appendChild(head);
+    if (Array.isArray(drawing.tags) && drawing.tags.length > 0) {
+      const tags = document.createElement('div');
+      tags.className = 'memory-card-tags';
+      for (const tag of drawing.tags) {
+        const chip = document.createElement('span');
+        chip.className = 'memory-tag';
+        chip.textContent = tag;
+        tags.appendChild(chip);
+      }
+      card.appendChild(tags);
+    }
+    const thumb = document.createElement('div');
+    thumb.className = 'memory-thumb';
+    try {
+      mountVisual(thumb, drawing.latest.document, { reducedMotion: true });
+    } catch {
+      thumb.textContent = 'Thumbnail could not be rendered.';
+    }
+    card.appendChild(thumb);
+    const desc = document.createElement('div');
+    desc.className = 'memory-desc';
+    desc.textContent = drawing.latest.semanticDescription;
+    card.appendChild(desc);
+    const versions = document.createElement('div');
+    versions.className = 'memory-versions';
+    const versionList = Array.isArray(drawing.versions) ? [...drawing.versions].sort((left, right) => right.version - left.version) : [];
+    for (const entry of versionList) {
+      const row = document.createElement('div');
+      row.className = 'memory-version-row';
+      const label = document.createElement('span');
+      label.textContent = `v${entry.version} · r${entry.approvedRevision} · ${memoryTime(entry.capturedAt)}`;
+      row.appendChild(label);
+      const restore = document.createElement('button');
+      restore.type = 'button';
+      restore.className = 'btn ghost small';
+      restore.textContent = 'Restore';
+      restore.dataset.memoryRecord = entry.recordId;
+      restore.addEventListener('click', () => void restoreMemory({ recordId: entry.recordId, drawingId: drawing.drawingId }));
+      row.appendChild(restore);
+      versions.appendChild(row);
+    }
+    card.appendChild(versions);
+    const actions = document.createElement('div');
+    actions.className = 'memory-actions';
+    const restoreLatest = document.createElement('button');
+    restoreLatest.type = 'button';
+    restoreLatest.className = 'btn primary small';
+    restoreLatest.textContent = 'Restore latest into pending';
+    restoreLatest.addEventListener('click', () => void restoreMemory({ recordId: drawing.latest.recordId, drawingId: drawing.drawingId }));
+    const compare = document.createElement('button');
+    compare.type = 'button';
+    compare.className = 'btn small';
+    compare.textContent = 'Compare';
+    compare.addEventListener('click', () => void compareMemory(drawing.drawingId));
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'btn danger small';
+    remove.textContent = 'Delete';
+    remove.addEventListener('click', () => void deleteMemory({ drawingId: drawing.drawingId }));
+    actions.append(restoreLatest, compare, remove);
+    card.appendChild(actions);
+    memoryList.appendChild(card);
+  }
+}
+
+async function saveMemory(newDrawing = false) {
+  try {
+    const body = {
+      ...(memoryTitle?.value?.trim() ? { title: memoryTitle.value.trim() } : {}),
+      ...(memoryTags?.value?.trim() ? { tags: memoryTags.value.trim() } : {}),
+      ...(newDrawing ? { newDrawing: true } : {}),
+    };
+    const { data, ok } = await http('/api/studio/memory/save', { method: 'POST', body });
+    if (data?.memory) {
+      memoryState = data.memory;
+      renderMemory();
+    }
+    if (data?.state) applyState(data.state);
+    const accepted = ok && data?.ok !== false;
+    setMessage(memoryMessage, accepted ? (data.message ?? 'Saved approved drawing.') : responseMessage(data, 'Visual memory save refused.'), accepted ? 'ok' : 'error');
+    if (accepted) {
+      if (memoryTitle) memoryTitle.value = '';
+      if (memoryTags) memoryTags.value = '';
+      await loadMemory();
+    }
+  } catch (error) {
+    setMessage(memoryMessage, error instanceof Error ? error.message : String(error), 'error');
+  }
+}
+
+async function restoreMemory(payload) {
+  try {
+    const { data, ok } = await http('/api/studio/memory/restore', { method: 'POST', body: payload });
+    if (data?.memory) {
+      memoryState = data.memory;
+      renderMemory();
+    }
+    if (data?.state) {
+      if (data.state.snapshot?.pendingRevision !== null && data.state.snapshot?.pendingRevision !== undefined) selectedSource = 'pending';
+      applyState(data.state);
+    }
+    const accepted = ok && data?.ok !== false;
+    setMessage(memoryMessage, accepted ? (data.message ?? 'Restored snapshot into pending preview.') : responseMessage(data, 'Restore refused.'), accepted ? 'ok' : 'error');
+    await loadMemory();
+    setMessage(memoryMessage, accepted ? (data.message ?? 'Restored snapshot into pending preview.') : responseMessage(data, 'Restore refused.'), accepted ? 'ok' : 'error');
+  } catch (error) {
+    setMessage(memoryMessage, error instanceof Error ? error.message : String(error), 'error');
+  }
+}
+
+async function compareMemory(drawingId) {
+  try {
+    const { data, ok } = await http('/api/studio/memory/compare', { method: 'POST', body: drawingId ? { drawingId } : {} });
+    const accepted = ok && data?.ok !== false;
+    setMessage(memoryMessage, accepted ? (data.summary ?? 'Compared drawing versions.') : responseMessage(data, 'Compare refused.'), accepted ? 'ok' : 'error');
+  } catch (error) {
+    setMessage(memoryMessage, error instanceof Error ? error.message : String(error), 'error');
+  }
+}
+
+async function deleteMemory(payload) {
+  const confirmed = typeof window.confirm === 'function'
+    ? window.confirm('Delete this saved drawing from local visual memory? This cannot be undone.')
+    : false;
+  if (!confirmed) return;
+  try {
+    const { data, ok } = await http('/api/studio/memory/delete', { method: 'POST', body: payload });
+    const accepted = ok && data?.ok !== false;
+    setMessage(memoryMessage, accepted ? (data.message ?? 'Deleted saved drawing.') : responseMessage(data, 'Delete refused.'), accepted ? 'ok' : 'error');
+    await loadMemory();
+    setMessage(memoryMessage, accepted ? (data.message ?? 'Deleted saved drawing.') : responseMessage(data, 'Delete refused.'), accepted ? 'ok' : 'error');
+  } catch (error) {
+    setMessage(memoryMessage, error instanceof Error ? error.message : String(error), 'error');
+  }
+}
+
 function bindEvents() {
   $('reset-scenario').addEventListener('click', () => void resetScenario());
   $('reset-run').addEventListener('click', () => void resetScenario());
@@ -2595,6 +2818,15 @@ function bindEvents() {
   if (chatStop) chatStop.addEventListener('click', () => void stopChatGeneration());
   if (chatClear) chatClear.addEventListener('click', () => void clearChatConversation());
   if (chatRefreshModels) chatRefreshModels.addEventListener('click', () => void loadProviderStatuses(true));
+  if (memorySave) memorySave.addEventListener('click', () => void saveMemory(false));
+  if (memorySaveNew) memorySaveNew.addEventListener('click', () => void saveMemory(true));
+  if (memoryRefresh) memoryRefresh.addEventListener('click', () => void loadMemory(memorySearch?.value ?? ''));
+  if (memorySearch) {
+    memorySearch.addEventListener('input', () => {
+      if (memorySearchTimer) clearTimeout(memorySearchTimer);
+      memorySearchTimer = setTimeout(() => void loadMemory(memorySearch.value), 150);
+    });
+  }
   if (chatProviderSelect) {
     chatProviderSelect.addEventListener('change', () => {
       const nextProvider = chatProviderSelect.value;
@@ -2622,6 +2854,7 @@ async function boot() {
     if (!stateResult.ok) throw new Error(responseMessage(stateResult.data, 'Could not load studio state.'));
     applyState(stateResult.data);
     await loadProviderStatuses();
+    await loadMemory();
   } catch (error) {
     setMessage(controlMessage, error instanceof Error ? error.message : String(error), 'error');
     setMessage(scenarioMessage, 'Canvas Studio could not reach its loopback coordinator.', 'error');

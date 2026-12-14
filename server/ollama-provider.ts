@@ -8,6 +8,7 @@ import {
   type ProviderChatRequest,
   type ProviderChatResponse,
   type ProviderModelInfo,
+  type ProviderDiagnostics,
   type ProviderStatus,
   type ProviderUsage,
   type ToolCallRequest,
@@ -17,6 +18,8 @@ import { toOllamaToolDefinitions } from './show-tools.ts';
 
 export const DEFAULT_OLLAMA_URL = 'http://127.0.0.1:11434';
 export const DEFAULT_OLLAMA_MODEL = 'gpt-oss:20b';
+export const DEFAULT_OLLAMA_THINKING = 'low' as const;
+export const MAX_OLLAMA_NUM_PREDICT = 8192;
 
 export interface OllamaProviderOptions {
   baseUrl?: string;
@@ -27,6 +30,7 @@ export interface OllamaProviderOptions {
   timeoutMs?: number;
   statusTimeoutMs?: number;
   think?: 'low' | 'medium' | 'high' | boolean;
+  maxMalformedToolCallRetries?: number;
 }
 
 interface OllamaTagModel {
@@ -202,13 +206,14 @@ export function createOllamaProvider(options: OllamaProviderOptions = {}): AiPro
     : DEFAULT_CONTEXT_TOKENS;
   const timeoutMs = options.timeoutMs ?? DEFAULT_PROVIDER_TIMEOUT_MS;
   const statusTimeoutMs = options.statusTimeoutMs ?? 4000;
-  const think = options.think ?? (process.env.OLLAMA_THINK === 'low' || process.env.OLLAMA_THINK === 'medium' || process.env.OLLAMA_THINK === 'high'
+  const envThink = process.env.OLLAMA_THINK === 'low' || process.env.OLLAMA_THINK === 'medium' || process.env.OLLAMA_THINK === 'high'
     ? process.env.OLLAMA_THINK
     : process.env.OLLAMA_THINK === 'true'
       ? true
       : process.env.OLLAMA_THINK === 'false'
         ? false
-        : undefined);
+        : undefined;
+  const configuredThink = options.think ?? envThink;
   const showCache = new Map<string, { at: number; data: OllamaShowResponse | null }>();
   let callSequence = 0;
 
@@ -218,6 +223,9 @@ export function createOllamaProvider(options: OllamaProviderOptions = {}): AiPro
       const response = await fetchImpl(`${baseUrl}${path}`, { ...init, signal: combined.signal });
       if (!response.ok) {
         const bodyText = await response.text().catch(() => '');
+        if (/error parsing tool call/i.test(bodyText)) {
+          throw new Error('Ollama could not parse the local model\'s generated tool call (malformed tool-call JSON). Retry once, simplify the request, or lower the reasoning effort.');
+        }
         const detail = bodyText.replace(/\s+/g, ' ').trim().slice(0, 200);
         throw new Error(`Ollama ${path} returned HTTP ${response.status}${detail ? `: ${detail}` : ''}.`);
       }
@@ -456,8 +464,19 @@ export function createOllamaProvider(options: OllamaProviderOptions = {}): AiPro
         ? request.contextTokens
         : contextTokens;
       const maxOutput = Number.isInteger(request.maxOutputTokens) && request.maxOutputTokens > 0
-        ? Math.min(request.maxOutputTokens, DEFAULT_MAX_OUTPUT_TOKENS * 4)
+        ? Math.min(request.maxOutputTokens, MAX_OLLAMA_NUM_PREDICT)
         : DEFAULT_MAX_OUTPUT_TOKENS;
+      let effectiveThink = configuredThink;
+      if (effectiveThink === undefined) {
+        const cachedShow = showCache.get(model);
+        const cachedThinking = cachedShow?.data
+          ? knownCapabilities(cachedShow.data.capabilities).includes('thinking')
+            || (cachedShow.data.thinking !== undefined && cachedShow.data.thinking !== null)
+          : undefined;
+        if (cachedThinking === true || (cachedThinking === undefined && /gpt-oss/i.test(model))) {
+          effectiveThink = DEFAULT_OLLAMA_THINKING;
+        }
+      }
       const body: Record<string, unknown> = {
         model,
         messages: toOllamaMessages(request.system, request.messages),
@@ -468,12 +487,34 @@ export function createOllamaProvider(options: OllamaProviderOptions = {}): AiPro
           num_predict: maxOutput,
         },
       };
-      if (think !== undefined) body.think = think;
-      const response = await fetchJson<OllamaChatResponse>('/api/chat', {
+      if (effectiveThink !== undefined) body.think = effectiveThink;
+      const chatRequest = {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(body),
-      }, request.timeoutMs || timeoutMs, request.signal);
+      };
+      let response: OllamaChatResponse;
+      const malformedRetryLimit = Number.isInteger(options.maxMalformedToolCallRetries)
+        ? Math.max(0, Math.min(options.maxMalformedToolCallRetries as number, 2))
+        : 1;
+      let malformedAttempts = 0;
+      while (true) {
+        try {
+          response = await fetchJson<OllamaChatResponse>('/api/chat', chatRequest, request.timeoutMs || timeoutMs, request.signal);
+          break;
+        } catch (error) {
+          if (
+            error instanceof Error
+            && /malformed tool-call JSON/i.test(error.message)
+            && !request.signal?.aborted
+            && malformedAttempts < malformedRetryLimit
+          ) {
+            malformedAttempts += 1;
+            continue;
+          }
+          throw error;
+        }
+      }
       const latencyMs = Math.max(0, now() - started);
       const message = response.message && typeof response.message === 'object' ? response.message : {};
       const text = typeof message.content === 'string' ? message.content : '';
@@ -500,14 +541,30 @@ export function createOllamaProvider(options: OllamaProviderOptions = {}): AiPro
         }
       }
       const usage = parseUsage(response);
+      const finishReason = typeof response.done_reason === 'string' ? response.done_reason : response.done === true ? 'stop' : 'complete';
+      const diagnostics: ProviderDiagnostics = {
+        doneReason: finishReason,
+        ...(typeof response.eval_count === 'number' && Number.isFinite(response.eval_count) ? { evalCount: response.eval_count } : {}),
+        ...(typeof response.prompt_eval_count === 'number' && Number.isFinite(response.prompt_eval_count) ? { promptEvalCount: response.prompt_eval_count } : {}),
+        visibleContentLength: text.length,
+        toolCallCount: toolCalls.length,
+        thinkingPresent: typeof message.thinking === 'string' && message.thinking.length > 0,
+        ...(typeof message.thinking === 'string' ? { thinkingLength: message.thinking.length } : {}),
+        effectiveOptions: {
+          think: effectiveThink ?? null,
+          numCtx: ctxTokens,
+          numPredict: maxOutput,
+        },
+      };
       return {
         model: typeof response.model === 'string' && response.model ? response.model : model,
         text,
         toolCalls,
         ...(usage ? { usage } : {}),
-        finishReason: typeof response.done_reason === 'string' ? response.done_reason : response.done === true ? 'stop' : 'complete',
+        finishReason,
         latencyMs,
         simulated: false,
+        diagnostics,
       };
     },
   };

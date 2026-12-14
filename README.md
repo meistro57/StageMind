@@ -524,7 +524,7 @@ To inspect and exercise the same scenarios interactively in a loopback-only brow
 npm run canvas:studio
 ```
 
-Open `http://127.0.0.1:3010/studio`. The studio never binds to LAN interfaces and does not expose production controls. It includes a collapsible conversational chat panel with an offline deterministic simulator, local Ollama tool calling (`gpt-oss:20b`, 8192-token context) and an optional server-side remote text provider; see [canvas studio](docs/CANVAS-STUDIO.md) and [conversational canvas](docs/CONVERSATIONAL-CANVAS.md).
+Open `http://127.0.0.1:3010/studio`. The studio never binds to LAN interfaces and does not expose production controls. It includes a collapsible conversational chat panel with an offline deterministic simulator, local Ollama tool calling (`gpt-oss:20b`, 8192-token context, low reasoning default) and an optional server-side remote text provider; opt-in local visual memory (`VISUAL_MEMORY_ENABLED=1`) adds approved-drawing history thumbnails, search, compare and pending-only restore. See [canvas studio](docs/CANVAS-STUDIO.md), [conversational canvas](docs/CONVERSATIONAL-CANVAS.md) and [visual memory](docs/VISUAL-MEMORY.md).
 
 | Path | Purpose |
 | --- | --- |

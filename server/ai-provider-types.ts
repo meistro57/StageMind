@@ -53,6 +53,21 @@ export interface ProviderChatRequest {
   simulatorContext?: unknown;
 }
 
+export interface ProviderDiagnostics {
+  doneReason?: string;
+  evalCount?: number;
+  promptEvalCount?: number;
+  visibleContentLength?: number;
+  toolCallCount?: number;
+  thinkingPresent?: boolean;
+  thinkingLength?: number;
+  effectiveOptions?: {
+    think?: string | boolean | null;
+    numCtx?: number;
+    numPredict?: number;
+  };
+}
+
 export interface ProviderChatResponse {
   model: string;
   text: string;
@@ -61,6 +76,7 @@ export interface ProviderChatResponse {
   simulated?: boolean;
   finishReason?: string;
   latencyMs?: number;
+  diagnostics?: ProviderDiagnostics;
 }
 
 export interface ProviderStatus {
@@ -92,7 +108,7 @@ export interface AiProvider {
 }
 
 export const DEFAULT_CONTEXT_TOKENS = 8192;
-export const DEFAULT_MAX_OUTPUT_TOKENS = 1024;
+export const DEFAULT_MAX_OUTPUT_TOKENS = 4096;
 export const DEFAULT_PROVIDER_TIMEOUT_MS = 90_000;
 export const MAX_TOOL_LOOPS = 5;
 export const MAX_TOOL_CALLS_PER_TURN = 6;

@@ -574,3 +574,48 @@ h3 { margin: 0 0 7px; font-size: 11px; text-transform: uppercase; letter-spacing
 @media (max-width: 760px) {
   .workspace { grid-template-columns: 1fr; }
 }
+
+.memory-panel { margin-top: 14px; }
+.memory-controls { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.memory-search-row { display: flex; gap: 6px; align-items: center; margin-top: 8px; }
+.memory-input {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: #080c13;
+  color: var(--text);
+  padding: 6px 8px;
+  font-size: 11px;
+  outline: none;
+}
+.memory-input:focus { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(91, 140, 255, 0.16); }
+.memory-list { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.memory-empty { color: var(--faint); font-size: 11px; padding: 8px; border: 1px dashed var(--line-soft); border-radius: 8px; }
+.memory-card {
+  border: 1px solid var(--line-soft);
+  border-radius: 9px;
+  background: #0c111a;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.memory-card.active { border-color: rgba(103, 215, 196, 0.55); }
+.memory-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; }
+.memory-card-title { font-weight: 600; font-size: 12px; word-break: break-word; }
+.memory-card-meta { color: var(--faint); font-size: 10px; font-family: var(--mono); margin-top: 2px; }
+.memory-card-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+.memory-tag { border: 1px solid var(--line); border-radius: 999px; padding: 1px 6px; color: var(--muted); font-size: 10px; }
+.memory-thumb {
+  border: 1px solid var(--line-soft);
+  border-radius: 7px;
+  background: #070a10;
+  overflow: hidden;
+  padding: 4px;
+  max-height: 150px;
+}
+.memory-thumb svg { width: 100%; height: auto; display: block; }
+.memory-desc { color: var(--muted); font-size: 10px; line-height: 1.35; }
+.memory-versions { display: flex; flex-direction: column; gap: 4px; }
+.memory-version-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 10px; color: var(--muted); }
+.memory-actions { display: flex; flex-wrap: wrap; gap: 5px; }

@@ -7,6 +7,7 @@ import {
   isCancellationError,
   type AiProvider,
   type ConversationMessage,
+  type ProviderDiagnostics,
   type ProviderStatus,
   type ProviderUsage,
   type ToolCallRequest,
@@ -105,6 +106,17 @@ export interface RecentElementReference {
   revision: number | null;
   summary: string;
   updatedAtTurn: number;
+  /** Internal presence token; invalidates references after clear/replacement. */
+  token?: number;
+}
+
+export interface HistoricalDrawingReference {
+  revision: number;
+  capturedAt: number;
+  reason: 'cleared' | 'replaced' | 'scope-reset';
+  summary: string;
+  elementIds: string[];
+  current: false;
 }
 
 export interface DrawingRevisionReference {
@@ -124,6 +136,7 @@ export interface ConversationReferences {
   lastRequestId: string | null;
   lastActionSummary: string | null;
   resolvedReference: ReferenceResolution | null;
+  historicalDrawings: HistoricalDrawingReference[];
 }
 
 export interface PendingApprovalState {
@@ -156,6 +169,7 @@ export interface ConversationState {
     estimateLabel: 'estimated';
   };
   lastUsage: ProviderUsage | null;
+  lastProviderDiagnostics: ProviderDiagnostics | null;
   historyLength: number;
   providerStatus?: ProviderStatus | null;
 }
@@ -402,6 +416,34 @@ function toolResultSummary(tool: string, result: ShowToolResult): string {
   return `${tool} accepted`.slice(0, 200);
 }
 
+export interface LocalConversationCommandInput {
+  message: string;
+  conversationId: string;
+  snapshot: ConversationSnapshot;
+  references: ConversationReferences;
+  selectedElementId: string | null;
+  selectedSource: 'approved' | 'pending' | null;
+}
+
+export interface LocalConversationCommandOutcome {
+  handled: boolean;
+  ok?: boolean;
+  reply?: string;
+  tool?: string;
+  code?: string;
+  status?: 'ok' | 'refused' | 'error' | 'clarification';
+  summary?: string;
+  result?: unknown;
+  approvedRevision?: number;
+  pendingRevision?: number | null;
+  direct?: boolean;
+  approvalRequired?: boolean;
+}
+
+export type LocalConversationCommand = (
+  input: LocalConversationCommandInput,
+) => Promise<LocalConversationCommandOutcome | null> | LocalConversationCommandOutcome | null;
+
 export interface CreateAiConversationOptions {
   registry: ShowToolRegistry;
   host: ConversationHost;
@@ -412,6 +454,7 @@ export interface CreateAiConversationOptions {
   maxOutputTokens?: number;
   timeoutMs?: number;
   now?: () => number;
+  localCommand?: LocalConversationCommand;
 }
 
 export interface ConversationChatInput {
@@ -486,6 +529,7 @@ export function createAiConversation(options: CreateAiConversationOptions): AiCo
   let generationState: ConversationState['generationState'] = 'idle';
   let lastError: string | null = null;
   let lastUsage: ProviderUsage | null = null;
+  let lastProviderDiagnostics: ProviderDiagnostics | null = null;
   let lastProviderStatus: ProviderStatus | null = null;
   let turnCounter = 0;
   let toolActivitySequence = 0;
@@ -494,6 +538,28 @@ export function createAiConversation(options: CreateAiConversationOptions): AiCo
   let activeGrantKey = '';
   let lastKnownScopeKey = '';
   const grantedScopes = new Map<string, string>();
+  const elementTokens: Record<'approved' | 'pending', Map<string, number>> = {
+    approved: new Map(),
+    pending: new Map(),
+  };
+  let nextElementToken = 0;
+  let selectedElementToken: number | null = null;
+  let lastResolvedReferenceToken: number | null = null;
+  const historicalApprovedDocuments: Array<{
+    revision: number;
+    capturedAt: number;
+    reason: HistoricalDrawingReference['reason'];
+    summary: string;
+    elementIds: string[];
+    document: VisualDocument;
+  }> = [];
+  let lastSeenApprovedDocument: VisualDocument | null = null;
+  let lastSeenPendingDocument: VisualDocument | null = null;
+  let lastSeenApprovedRevision: number | null = null;
+  let lastSeenPendingRevision: number | null = null;
+  let lastSeenApprovedKey = '';
+  let lastSeenPendingKey = '';
+  let lastSeenScopeKey = '';
 
   function provider(): AiProvider {
     return providerMap.get(providerId) ?? providerMap.get('simulator')!;
@@ -511,23 +577,243 @@ export function createAiConversation(options: CreateAiConversationOptions): AiCo
     return inspectDrawing(snap.approved).elements;
   }
 
-  function syncScope(snap: ConversationSnapshot): void {
+  function documentKey(document: VisualDocument | null): string {
+    return document ? JSON.stringify(document) : '';
+  }
+
+  function collectElementIds(document: VisualDocument | null): string[] {
+    if (!document) return [];
+    const component = document.components.find((entry) => entry.kind === 'sketch');
+    if (!component || component.kind !== 'sketch') return [];
+    const ids: string[] = [];
+    const walk = (elements: any[]): void => {
+      for (const element of elements) {
+        if (!element || typeof element !== 'object') continue;
+        if (typeof element.id === 'string' && element.id) ids.push(element.id);
+        if (element.kind === 'group' && Array.isArray(element.children)) walk(element.children);
+      }
+    };
+    walk(component.elements);
+    return [...new Set(ids)].slice(0, 200);
+  }
+
+  function elementSummary(document: VisualDocument | null): string {
+    if (!document) return 'no approved drawing';
+    const inspection = inspectDrawing(document);
+    const labels = inspection.elements
+      .filter((entry) => typeof entry.text === 'string' && entry.text.trim())
+      .map((entry) => entry.text!.slice(0, 40))
+      .slice(0, 6);
+    return `${inspection.elementCount} element(s)${labels.length > 0 ? `; labels: ${labels.join(', ')}` : ''}`;
+  }
+
+  function recordHistoricalApproved(document: VisualDocument, revision: number, reason: HistoricalDrawingReference['reason']): void {
+    const key = documentKey(document);
+    if (historicalApprovedDocuments.some((entry) => entry.revision === revision && documentKey(entry.document) === key)) return;
+    historicalApprovedDocuments.push({
+      revision,
+      capturedAt: Date.now(),
+      reason,
+      summary: elementSummary(document),
+      elementIds: collectElementIds(document),
+      document: JSON.parse(JSON.stringify(document)) as VisualDocument,
+    });
+    if (historicalApprovedDocuments.length > 5) historicalApprovedDocuments.splice(0, historicalApprovedDocuments.length - 5);
+  }
+
+  function historicalReferences(): HistoricalDrawingReference[] {
+    return historicalApprovedDocuments.map((entry) => ({
+      revision: entry.revision,
+      capturedAt: entry.capturedAt,
+      reason: entry.reason,
+      summary: entry.summary,
+      elementIds: [...entry.elementIds],
+      current: false,
+    }));
+  }
+
+  function elementTokenFor(source: 'approved' | 'pending', id: string): number | undefined {
+    return elementTokens[source].get(id);
+  }
+
+  function ensureElementToken(source: 'approved' | 'pending', id: string): number {
+    const existing = elementTokens[source].get(id);
+    if (existing !== undefined) return existing;
+    nextElementToken += 1;
+    elementTokens[source].set(id, nextElementToken);
+    return nextElementToken;
+  }
+
+  function reconcileReferences(snap: ConversationSnapshot, options: { internal?: boolean } = {}): void {
     const scopeKey = `${snap.scope.productionId}#${snap.scope.productionRevision}#${snap.scope.activationEpoch}#${snap.scope.sessionGeneration}`;
-    if (lastKnownScopeKey && lastKnownScopeKey !== scopeKey) {
-      for (let index = recentlyModified.length - 1; index >= 0; index -= 1) {
-        const entry = recentlyModified[index]!;
-        if (entry.source === 'pending' && !snap.pending) recentlyModified.splice(index, 1);
+    if (lastSeenScopeKey && lastSeenScopeKey !== scopeKey) {
+      if (lastSeenApprovedDocument && lastSeenApprovedRevision !== null) {
+        recordHistoricalApproved(lastSeenApprovedDocument, lastSeenApprovedRevision, 'scope-reset');
       }
-      if (lastDrawingRevision && lastDrawingRevision.pendingRevision !== snap.pendingRevision) {
-        lastDrawingRevision = snap.pendingRevision === null && lastDrawingRevision.state === 'pending' ? null : lastDrawingRevision;
+      elementTokens.approved.clear();
+      elementTokens.pending.clear();
+      recentlyModified.length = 0;
+      selectedElementId = null;
+      selectedSource = null;
+      selectedElementToken = null;
+      lastResolvedReference = null;
+      lastResolvedReferenceToken = null;
+      lastDrawingRevision = null;
+      lastActionSummary = null;
+      lastSeenApprovedDocument = null;
+      lastSeenPendingDocument = null;
+      lastSeenApprovedRevision = null;
+      lastSeenPendingRevision = null;
+      lastSeenApprovedKey = '';
+      lastSeenPendingKey = '';
+    }
+    lastSeenScopeKey = scopeKey;
+    lastKnownScopeKey = scopeKey;
+
+    const approvedKey = documentKey(snap.approved);
+    const pendingKey = documentKey(snap.pending);
+    const externalChange = !options.internal && (lastSeenApprovedKey !== approvedKey || lastSeenPendingKey !== pendingKey);
+
+    if (lastSeenApprovedDocument && !snap.approved) {
+      if (lastSeenApprovedRevision !== null) recordHistoricalApproved(lastSeenApprovedDocument, lastSeenApprovedRevision, 'cleared');
+    }
+    if (externalChange) {
+      if (lastSeenApprovedDocument && !snap.approved) {
+        lastActionSummary = `Director changed the canvas outside chat: approved drawing cleared (approved r${snap.approvedRevision}, pending ${snap.pendingRevision === null ? 'none' : `r${snap.pendingRevision}`}).`;
+      } else if (snap.approved && lastSeenApprovedDocument && approvedKey !== lastSeenApprovedKey) {
+        const oldIds = collectElementIds(lastSeenApprovedDocument);
+        const newIds = new Set(collectElementIds(snap.approved));
+        const overlaps = oldIds.some((id) => newIds.has(id));
+        if (!overlaps && oldIds.length > 0) {
+          if (lastSeenApprovedRevision !== null) recordHistoricalApproved(lastSeenApprovedDocument, lastSeenApprovedRevision, 'replaced');
+          lastActionSummary = `Director changed the canvas outside chat: approved drawing replaced (approved r${snap.approvedRevision}).`;
+        } else {
+          lastActionSummary = `Director changed the canvas outside chat: approved drawing updated (approved r${snap.approvedRevision}).`;
+        }
+      } else if (snap.pending && lastSeenPendingKey !== pendingKey) {
+        lastActionSummary = `Director changed the canvas outside chat: pending preview updated (pending r${snap.pendingRevision ?? '?'}).`;
+      } else if (!snap.pending && lastSeenPendingDocument) {
+        lastActionSummary = `Director changed the canvas outside chat: pending preview resolved (approved r${snap.approvedRevision}, pending none).`;
       }
-      if (selectedSource === 'pending' && !snap.pending) {
+    }
+
+    const approvedIds = new Set(collectElementIds(snap.approved));
+    const pendingIds = new Set(collectElementIds(snap.pending));
+    const previousApprovedTokens = new Map(elementTokens.approved);
+    const previousPendingTokens = new Map(elementTokens.pending);
+    const newApprovedTokens = new Map<string, number>();
+    const newPendingTokens = new Map<string, number>();
+
+    for (const id of approvedIds) {
+      let token = previousApprovedTokens.get(id);
+      if (token === undefined && !pendingIds.has(id) && lastSeenPendingDocument) {
+        const migrated = previousPendingTokens.get(id);
+        if (migrated !== undefined) token = migrated;
+      }
+      if (token === undefined) {
+        nextElementToken += 1;
+        token = nextElementToken;
+      }
+      newApprovedTokens.set(id, token);
+    }
+    for (const id of pendingIds) {
+      let token = previousPendingTokens.get(id) ?? newApprovedTokens.get(id);
+      if (token === undefined) {
+        nextElementToken += 1;
+        token = nextElementToken;
+      }
+      newPendingTokens.set(id, token);
+    }
+    elementTokens.approved.clear();
+    for (const [id, token] of newApprovedTokens) elementTokens.approved.set(id, token);
+    elementTokens.pending.clear();
+    for (const [id, token] of newPendingTokens) elementTokens.pending.set(id, token);
+
+    for (let index = recentlyModified.length - 1; index >= 0; index -= 1) {
+      const entry = recentlyModified[index]!;
+      const approvedToken = newApprovedTokens.get(entry.id);
+      const pendingToken = newPendingTokens.get(entry.id);
+      if (entry.source === 'approved') {
+        if (entry.token === undefined && approvedToken !== undefined) {
+          entry.token = approvedToken;
+          continue;
+        }
+        if (approvedToken === undefined || entry.token !== approvedToken) recentlyModified.splice(index, 1);
+        continue;
+      }
+      if (entry.source === 'pending') {
+        if (entry.token === undefined && pendingToken !== undefined) {
+          entry.token = pendingToken;
+          continue;
+        }
+        if (pendingToken !== undefined && entry.token === pendingToken) continue;
+        if (pendingToken === undefined && approvedToken !== undefined && entry.token === approvedToken) {
+          entry.source = 'approved';
+          entry.token = approvedToken;
+          entry.revision = snap.approvedRevision;
+          continue;
+        }
+        recentlyModified.splice(index, 1);
+      }
+    }
+
+    if (selectedElementId) {
+      const candidates: Array<{ source: 'approved' | 'pending'; token: number | undefined }> = selectedSource
+        ? [{ source: selectedSource, token: selectedSource === 'approved' ? newApprovedTokens.get(selectedElementId) : newPendingTokens.get(selectedElementId) }]
+        : [
+            { source: 'approved', token: newApprovedTokens.get(selectedElementId) },
+            { source: 'pending', token: newPendingTokens.get(selectedElementId) },
+          ];
+      let resolved = candidates.find((entry) => entry.token !== undefined);
+      if (selectedSource && resolved && selectedElementToken === null) {
+        selectedElementToken = resolved.token ?? null;
+        selectedSource = resolved.source;
+      } else if (resolved && selectedElementToken === resolved.token) {
+        selectedSource = resolved.source;
+      } else if (resolved && selectedElementToken === null) {
+        selectedSource = resolved.source;
+        selectedElementToken = resolved.token ?? null;
+      } else if (!resolved) {
+        resolved = undefined;
+      }
+      if (!resolved || (selectedElementToken !== null && resolved.token !== selectedElementToken)) {
         selectedElementId = null;
         selectedSource = null;
+        selectedElementToken = null;
+      } else if (selectedElementToken === null) {
+        selectedElementToken = resolved.token ?? null;
       }
-      lastResolvedReference = null;
+    } else {
+      selectedSource = null;
+      selectedElementToken = null;
     }
-    lastKnownScopeKey = scopeKey;
+
+    if (lastResolvedReference?.targetId) {
+      const token = lastResolvedReferenceToken;
+      const exists = token !== null && (newApprovedTokens.get(lastResolvedReference.targetId) === token || newPendingTokens.get(lastResolvedReference.targetId) === token);
+      if (!exists) {
+        lastResolvedReference = null;
+        lastResolvedReferenceToken = null;
+      }
+    } else {
+      lastResolvedReferenceToken = null;
+    }
+
+    if (lastDrawingRevision) {
+      if (lastDrawingRevision.state === 'pending' && snap.pendingRevision === null) lastDrawingRevision = null;
+      else if (lastDrawingRevision.state === 'approved' && snap.approvedRevision !== lastDrawingRevision.approvedRevision) lastDrawingRevision = null;
+    }
+
+    lastSeenApprovedDocument = snap.approved ? JSON.parse(JSON.stringify(snap.approved)) as VisualDocument : null;
+    lastSeenPendingDocument = snap.pending ? JSON.parse(JSON.stringify(snap.pending)) as VisualDocument : null;
+    lastSeenApprovedRevision = snap.approvedRevision;
+    lastSeenPendingRevision = snap.pendingRevision;
+    lastSeenApprovedKey = approvedKey;
+    lastSeenPendingKey = pendingKey;
+  }
+
+  function syncScope(snap: ConversationSnapshot): void {
+    reconcileReferences(snap);
   }
 
   function buildState(snap = snapshot()): ConversationState {
@@ -551,6 +837,7 @@ export function createAiConversation(options: CreateAiConversationOptions): AiCo
         lastRequestId,
         lastActionSummary,
         resolvedReference: lastResolvedReference,
+        historicalDrawings: historicalReferences(),
       },
       pendingApproval: {
         awaitingApproval: snap.pendingRevision !== null,
@@ -568,6 +855,7 @@ export function createAiConversation(options: CreateAiConversationOptions): AiCo
         estimateLabel: 'estimated',
       },
       lastUsage,
+      lastProviderDiagnostics,
       historyLength: history.length,
       providerStatus: lastProviderStatus,
     };
@@ -592,21 +880,59 @@ export function createAiConversation(options: CreateAiConversationOptions): AiCo
     return full;
   }
 
+  function messageChars(message: ConversationMessage): number {
+    return (message.content?.length ?? 0) + (message.toolCalls ? JSON.stringify(message.toolCalls).length : 0) + 80;
+  }
+
+  function groupHistoryPairs(messages: ConversationMessage[]): ConversationMessage[][] {
+    const units: ConversationMessage[][] = [];
+    for (let index = 0; index < messages.length; index += 1) {
+      const message = messages[index]!;
+      if (message.role === 'assistant' && message.toolCalls && message.toolCalls.length > 0) {
+        const unit: ConversationMessage[] = [message];
+        const callIds = new Set(message.toolCalls.map((call) => call.id));
+        let cursor = index + 1;
+        while (cursor < messages.length && messages[cursor]!.role === 'tool') {
+          const toolMessage = messages[cursor]!;
+          if (!toolMessage.toolCallId || callIds.has(toolMessage.toolCallId)) unit.push(toolMessage);
+          cursor += 1;
+        }
+        units.push(unit);
+        index = cursor - 1;
+      } else if (message.role === 'tool') {
+        continue;
+      } else {
+        units.push([message]);
+      }
+    }
+    return units;
+  }
+
   function trimHistory(system: string): ConversationMessage[] {
     const reservedChars = system.length + 2600;
     const availableChars = Math.max(4000, contextTokens * CHARS_PER_TOKEN_ESTIMATE - reservedChars);
-    const kept: ConversationMessage[] = [];
+    const units = groupHistoryPairs(history);
+    const keptUnits: ConversationMessage[][] = [];
     let used = 0;
-    for (let index = history.length - 1; index >= 0; index -= 1) {
-      const message = history[index]!;
-      const chars = (message.content?.length ?? 0) + (message.toolCalls ? JSON.stringify(message.toolCalls).length : 0) + 80;
-      if (kept.length >= MAX_HISTORY_MESSAGES) break;
-      if (kept.length > 0 && used + chars > availableChars) break;
-      kept.unshift(message);
+    let keptCount = 0;
+    for (let index = units.length - 1; index >= 0; index -= 1) {
+      const unit = units[index]!;
+      const chars = unit.reduce((sum, message) => sum + messageChars(message), 0);
+      if (keptCount >= MAX_HISTORY_MESSAGES) break;
+      if (keptUnits.length > 0 && used + chars > availableChars) break;
+      keptUnits.unshift(unit);
       used += chars;
+      keptCount += unit.length;
     }
-    if (kept.length === 0 && history.length > 0) kept.push(history[history.length - 1]!);
-    return kept;
+    if (keptUnits.length === 0 && units.length > 0) keptUnits.push(units[units.length - 1]!);
+    const kept = keptUnits.flat();
+    const includedCallIds = new Set<string>();
+    for (const message of kept) {
+      if (message.role === 'assistant' && message.toolCalls) {
+        for (const call of message.toolCalls) includedCallIds.add(call.id);
+      }
+    }
+    return kept.filter((message) => message.role !== 'tool' || Boolean(message.toolCallId && includedCallIds.has(message.toolCallId)));
   }
 
   function buildSystemPrompt(snap: ConversationSnapshot, message: string, reference: ReferenceResolution, matchedIds: InspectedElement[]): string {
@@ -620,6 +946,8 @@ export function createAiConversation(options: CreateAiConversationOptions): AiCo
       ...(element.color !== undefined ? { color: element.color } : {}),
     }));
     const recent = recentlyModified.slice(-6).map((entry) => `${entry.id} (${entry.kind}, ${entry.source} r${entry.revision ?? '?'})`);
+    const approvedEmpty = boundedElements.length === 0;
+    const historyList = historicalReferences().slice(-3).map((entry) => `revision ${entry.revision} (${entry.reason}): ${entry.summary}`);
     const resolved = reference.status === 'resolved' && reference.targetId
       ? `Resolved user reference "${message.slice(0, 160)}" -> element ${reference.targetId} (${reference.reason ?? 'reference'}). Only modify that element for this reference request.`
       : reference.status === 'none'
@@ -634,9 +962,11 @@ export function createAiConversation(options: CreateAiConversationOptions): AiCo
       `Provider: ${provider().label} (${provider().simulated ? 'deterministic simulated assistant, not a real AI model' : 'AI model'}).`,
       `Canvas scope: production ${snap.scope.productionId}#${snap.scope.productionRevision}, activation epoch ${snap.scope.activationEpoch}, session generation ${snap.scope.sessionGeneration}.`,
       `Approved revision: ${snap.approvedRevision}. Pending revision: ${snap.pendingRevision === null ? 'none' : snap.pendingRevision} (pending is director-only and awaits approval). History entries: ${snap.historyLength}.`,
+      `Current approved canvas state: ${approvedEmpty ? 'EMPTY — there is no approved drawing and no elements currently exist on the canvas. Do not claim any element exists unless a tool result confirms it now.' : 'has an approved drawing with elements listed below.'}`,
+      `Historical drawings (NOT current state; preserved only for intentional restoration): ${historyList.length > 0 ? historyList.join('; ') : 'none'}. Never describe historical elements as currently existing; if the user asks to restore a previous drawing, use an authorized action such as request_show_action {"action":"live-canvas-undo"} when available, or saved visual-memory restore, and report the actual result.`,
       `Safety: stopped=${snap.safety.stopped}, mode=${snap.safety.mode}, authoring=${snap.authoring}, directMode=${snap.directMode}.`,
       `Selected element: ${selectedElementId ? `${selectedElementId}${selectedSource ? ` (${selectedSource})` : ''}` : 'none'}.`,
-      `Recently modified: ${recent.length > 0 ? recent.join('; ') : 'none'}.`,
+      `Recently modified current elements: ${recent.length > 0 ? recent.join('; ') : 'none'}.`,
       resolved,
       matchedIds.length > 0 ? `Referenced element detail: ${JSON.stringify(matchedIds)}` : '',
       `Approved canvas elements (bounded, read-only): ${JSON.stringify(boundedElements)}.`,
@@ -646,6 +976,8 @@ export function createAiConversation(options: CreateAiConversationOptions): AiCo
       'request_show_action examples: {"action":"next"}; {"action":"previous"}; {"action":"goto-scene","sceneId":"<scene-id>"}; {"action":"mode","mode":"discuss"}; {"action":"canvas-set","documentId":"<visual-id>"}; {"action":"canvas-reveal"}; {"action":"canvas-clear"}; {"action":"live-canvas-undo"}; {"action":"live-canvas-clear"}. Never include fields that the chosen action does not use and never use mode "explore" here.',
       'Correct shape examples: add rectangle {"op":"add","element":{"id":"rect1","kind":"rect","x":100,"y":100,"w":220,"h":130,"fill":"accent"}}; add labelled circle uses cx/cy (never x/y) {"op":"add","element":{"id":"circle1","kind":"circle","cx":400,"cy":200,"r":60,"fill":"accent"}} plus {"op":"add","element":{"id":"label1","kind":"text","x":400,"y":285,"text":"Circle","size":18,"align":"middle"}}; update {"op":"update","id":"circle1","patch":{"fill":"ok"}}.',
       'When the user asks to inspect, explain, describe, read or report what is on the drawing, call read_live_canvas first and base your answer on its approved state and inspection findings.',
+      'When the user asks to suggest or preview corrections, inspect with read_live_canvas first and propose any needed improvements through a canvas-patch pending preview; never approve or publish it yourself.',
+      'Every element added by canvas-patch MUST have a unique lowercase id and kind, including every rectangle, circle, text label, line, arrow path and group child. Keep all geometry inside 1280x400. If a canvas-patch is refused by validation, read the specific error and submit a corrected pending patch in the same turn instead of stopping; never omit an element id.',
     ].filter(Boolean).join('\n');
   }
 
@@ -709,6 +1041,7 @@ export function createAiConversation(options: CreateAiConversationOptions): AiCo
         revision,
         summary: summaryForElement(element),
         updatedAtTurn: turnCounter,
+        token: ensureElementToken(source, id),
       });
     }
     if (recentlyModified.length > MAX_RECENT_ELEMENTS) recentlyModified.splice(0, recentlyModified.length - MAX_RECENT_ELEMENTS);
@@ -773,8 +1106,21 @@ export function createAiConversation(options: CreateAiConversationOptions): AiCo
       return { ok: true, state: buildState() };
     },
     setSelection(nextSelectedElementId, nextSelectedSource) {
+      reconcileReferences(snapshot(), { internal: true });
       selectedElementId = typeof nextSelectedElementId === 'string' && nextSelectedElementId ? nextSelectedElementId.slice(0, 128) : null;
       selectedSource = nextSelectedSource === 'approved' || nextSelectedSource === 'pending' ? nextSelectedSource : null;
+      selectedElementToken = null;
+      if (selectedElementId) {
+        const approvedToken = elementTokenFor('approved', selectedElementId);
+        const pendingToken = elementTokenFor('pending', selectedElementId);
+        if (selectedSource === 'approved') selectedElementToken = approvedToken ?? null;
+        else if (selectedSource === 'pending') selectedElementToken = pendingToken ?? null;
+        else selectedElementToken = approvedToken ?? pendingToken ?? null;
+        if (selectedElementToken === null) {
+          selectedElementId = null;
+          selectedSource = null;
+        }
+      }
     },
     resolveReference(message) {
       const snap = snapshot();
@@ -804,8 +1150,20 @@ export function createAiConversation(options: CreateAiConversationOptions): AiCo
       lastRequestId = null;
       lastActionSummary = null;
       lastResolvedReference = null;
+      lastResolvedReferenceToken = null;
+      selectedElementId = null;
+      selectedSource = null;
+      selectedElementToken = null;
+      elementTokens.approved.clear();
+      elementTokens.pending.clear();
+      historicalApprovedDocuments.length = 0;
+      lastSeenApprovedDocument = null;
+      lastSeenPendingDocument = null;
+      lastSeenApprovedKey = '';
+      lastSeenPendingKey = '';
       lastError = null;
       lastUsage = null;
+      lastProviderDiagnostics = null;
       generationState = 'idle';
       activeTurn = null;
       if (activeGrantId) {
@@ -865,6 +1223,7 @@ export function createAiConversation(options: CreateAiConversationOptions): AiCo
       if (typeof input.selectedElementId === 'string' || input.selectedElementId === null) {
         conversation.setSelection(input.selectedElementId, input.selectedSource ?? null);
       }
+      reconcileReferences(snapshot(), { internal: true });
       if (input.providerId && (input.providerId !== providerId || (input.model && input.model !== model))) {
         const switched = await conversation.selectProvider(input.providerId, input.model);
         if (!switched.ok) {
@@ -904,6 +1263,7 @@ export function createAiConversation(options: CreateAiConversationOptions): AiCo
       activeTurn = turn;
       generationState = 'generating';
       lastError = null;
+      lastProviderDiagnostics = null;
       const externalAbort = () => turn.controller.abort();
       if (input.signal) {
         if (input.signal.aborted) turn.controller.abort();
@@ -923,11 +1283,65 @@ export function createAiConversation(options: CreateAiConversationOptions): AiCo
         ...(reference.target ? { target: reference.target } : {}),
         ...(reference.reason ? { reason: reference.reason } : {}),
       } : reference.status !== 'none' ? reference : null;
+      lastResolvedReferenceToken = reference.status === 'resolved' && reference.targetId
+        ? (elementTokenFor('approved', reference.targetId) ?? elementTokenFor('pending', reference.targetId) ?? null)
+        : null;
       appendUiMessage({ role: 'user', content: message });
       history.push({ role: 'user', content: message });
       const simulatedProvider = currentProvider.simulated;
 
       try {
+        if (options.localCommand) {
+          const local = await options.localCommand({
+            message,
+            conversationId,
+            snapshot: snapshot(),
+            references: buildState().references,
+            selectedElementId,
+            selectedSource,
+          });
+          if (local?.handled) {
+            const reply = typeof local.reply === 'string' && local.reply ? local.reply : 'Done.';
+            const ok = local.ok !== false;
+            const status = local.status ?? (ok ? 'ok' : 'refused');
+            appendUiMessage({
+              role: 'assistant',
+              content: reply,
+              simulated: simulatedProvider,
+              providerId: currentProvider.id,
+              model,
+              ...(ok ? {} : { error: true }),
+            });
+            history.push({ role: 'assistant', content: reply });
+            appendToolActivity({
+              turnId,
+              callId: null,
+              tool: local.tool ?? 'visual-memory',
+              simulated: simulatedProvider,
+              ok,
+              status,
+              ...(local.code ? { code: local.code } : {}),
+              summary: (local.summary ?? reply).slice(0, 300),
+              argumentsSummary: message.slice(0, 200),
+              ...(typeof local.approvedRevision === 'number' ? { approvedRevision: local.approvedRevision } : {}),
+              ...(local.pendingRevision !== undefined ? { pendingRevision: local.pendingRevision } : {}),
+              ...(local.direct !== undefined ? { direct: local.direct } : {}),
+              ...(local.approvalRequired !== undefined ? { approvalRequired: local.approvalRequired } : {}),
+            });
+            generationState = 'idle';
+            return {
+              ok,
+              ...(ok ? {} : { error: reply }),
+              reply,
+              providerId: currentProvider.id,
+              model,
+              simulated: simulatedProvider,
+              toolCalls: local.tool ? 1 : 0,
+              usage: null,
+              state: buildState(),
+            };
+          }
+        }
         if (isElementReferenceCommand(message) && (reference.status === 'ambiguous' || reference.status === 'missing')) {
           const clarification = reference.clarification ?? 'I could not identify which element you mean. Please clarify.';
           appendUiMessage({
@@ -1030,6 +1444,7 @@ export function createAiConversation(options: CreateAiConversationOptions): AiCo
             totalTokens += response.usage.totalTokens ?? ((response.usage.promptTokens ?? 0) + (response.usage.completionTokens ?? 0));
           }
           lastUsage = response.usage ?? null;
+          lastProviderDiagnostics = response.diagnostics ?? null;
           if (typeof response.text === 'string' && response.text.trim()) finalText = response.text.trim();
           const toolCalls: ToolCallRequest[] = Array.isArray(response.toolCalls) ? response.toolCalls : [];
           if (toolCalls.length === 0) {
@@ -1124,6 +1539,7 @@ export function createAiConversation(options: CreateAiConversationOptions): AiCo
                   status: 'error',
                 };
               }
+              if (result.ok) reconcileReferences(snapshot(), { internal: true });
               if (call.name === 'canvas-patch' && result.ok) {
                 const args = parsedArgsForGuard ?? { ops: [] };
                 recordCanvasPatchOutcome(result, args, turnId);
@@ -1223,15 +1639,29 @@ export function createAiConversation(options: CreateAiConversationOptions): AiCo
           finalText = `${finalText ? `${finalText}\n` : ''}Stopped: the bounded tool loop (${MAX_TOOL_LOOPS} iterations) was reached.`;
         }
         if (turn.controller.signal.aborted || activeTurn?.id !== turn.id) throw new ProviderCancelledError();
+        let emptyDiagnostic: string | null = null;
+        if (!finalText && !simulatedProvider) {
+          const diag = lastProviderDiagnostics;
+          if (diag && diag.doneReason === 'length') {
+            const budget = diag.effectiveOptions?.numPredict ?? maxOutputTokens;
+            emptyDiagnostic = `${currentProvider.label} returned no visible text or tool call because its output budget was exhausted (done_reason=length, eval_count=${diag.evalCount ?? '?'}/${budget}, prompt_eval_count=${diag.promptEvalCount ?? '?'}, visible content ${diag.visibleContentLength ?? 0} chars, tool calls ${diag.toolCallCount ?? 0}${diag.thinkingPresent ? `, thinking output present${diag.thinkingLength !== undefined ? ` (${diag.thinkingLength} chars)` : ''}` : ''}, reasoning effort ${String(diag.effectiveOptions?.think ?? 'unspecified')}). Increase the output allowance or lower reasoning effort (for example OLLAMA_THINK=low).`;
+          } else if (diag && (diag.doneReason || diag.thinkingPresent || diag.toolCallCount !== undefined)) {
+            emptyDiagnostic = `${currentProvider.label} returned no visible text or tool call (done_reason=${diag.doneReason ?? 'unknown'}, eval_count=${diag.evalCount ?? '?'}, prompt_eval_count=${diag.promptEvalCount ?? '?'}, visible content ${diag.visibleContentLength ?? 0} chars, tool calls ${diag.toolCallCount ?? 0}${diag.thinkingPresent ? ', thinking output present' : ''}, reasoning effort ${String(diag.effectiveOptions?.think ?? 'unspecified')}). Try lowering reasoning effort or increasing the output allowance.`;
+          } else {
+            emptyDiagnostic = 'The provider returned no text or tool call. Check the provider status and try again.';
+          }
+        }
         const reply = finalText || (simulatedProvider
           ? 'Simulated assistant: No scripted response matched that request.'
-          : 'The provider returned no text response.');
+          : emptyDiagnostic ?? 'The provider returned no text or tool call.');
+        const emptyFailure = !finalText && !simulatedProvider && totalToolCalls === 0;
         appendUiMessage({
           role: 'assistant',
           content: reply,
           simulated: simulatedProvider,
           providerId: currentProvider.id,
           model,
+          ...(emptyFailure ? { error: true } : {}),
           ...(reference.status === 'resolved' && reference.targetId
             ? { reference: { status: reference.status, targetId: reference.targetId } }
             : {}),
@@ -1241,9 +1671,11 @@ export function createAiConversation(options: CreateAiConversationOptions): AiCo
         } else if (!history[history.length - 1]!.content) {
           history[history.length - 1]!.content = reply;
         }
-        generationState = 'idle';
+        generationState = emptyFailure ? 'error' : 'idle';
+        if (emptyFailure) lastError = reply;
         return {
-          ok: true,
+          ok: !emptyFailure,
+          ...(emptyFailure ? { error: reply } : {}),
           reply,
           providerId: currentProvider.id,
           model,

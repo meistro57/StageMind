@@ -1520,6 +1520,14 @@ export class CanvasPlaygroundSession {
    * Execute a tool call through an injected dispatcher (the shared registry)
    * while keeping the replay action log consistent with scenario execution.
    */
+  restoreSnapshot(document: VisualDocument): ActionOutcome {
+    const before = this.snapshot();
+    const raw = this.liveCanvas.proposeDocument(document, this.liveSafety());
+    const actual = normalizeActual(raw);
+    const after = this.snapshot();
+    return { kind: 'director', action: 'restore saved drawing into pending preview', actual, before, after };
+  }
+
   performTool(tool: string, args: Record<string, unknown>, executor: (deps: ShowToolDeps) => unknown): ActionOutcome {
     const step: ToolStep = { kind: 'tool', tool, arguments: cloneJson(args) };
     this.actionLog.push(cloneJson(step));

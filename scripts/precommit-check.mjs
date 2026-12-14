@@ -148,6 +148,10 @@ const LANES = {
     'tests/app-live-tools.test.ts',
     'tests/live-voice-tools.test.ts',
   ],
+  'visual-memory': [
+    'server/visual-memory.ts',
+    'tests/visual-memory.test.ts',
+  ],
   'docs': ['docs/', 'README.md'],
   // The guard and its test are infrastructure, not a product lane. Claimed so
   // the check does not flag its own files as unclaimed (which it correctly did

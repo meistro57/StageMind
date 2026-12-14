@@ -77,6 +77,7 @@ export interface LiveCanvasController {
   publicState(): LiveCanvasPublicState;
   directorState(): LiveCanvasDirectorState;
   applyPatch(patch: CanvasPatch, safety: LiveSafety): PatchResult;
+  proposeDocument(document: VisualDocument, safety: LiveSafety): PatchResult;
   approve(revision: number, safety: LiveSafety): PatchResult;
   reject(): { ok: true; pendingRevision: null };
   clear(): { ok: true; approvedRevision: number };
@@ -375,6 +376,29 @@ export function createLiveCanvas(options: {
       }
       pending = validation.document;
       pendingRevision = currentBase + 1;
+      return resultFrom(controller, safety);
+    },
+    proposeDocument(document, safety) {
+      syncSafetyState(safety);
+      if (safety.stopped) {
+        return resultFrom(controller, safety, [finding('STOP is latched; restoring a saved drawing is not allowed.', 'safety.stop')]);
+      }
+      if (!authoring) return resultFrom(controller, safety, [finding('Live canvas authoring is disabled.', 'authoring.disabled')]);
+      if (!AUTHORING_MODES.has(safety.mode)) {
+        return resultFrom(controller, safety, [finding('Authoring is only available in Discuss, Explore or Eli takeover.', 'authoring.mode')]);
+      }
+      if (pendingRevision !== null) {
+        return resultFrom(controller, safety, [finding('A pending draft already exists; resolve it before restoring a saved drawing.', 'pending.exists')]);
+      }
+      const validation = validateVisual(document);
+      if (!validation.ok || validation.document.id !== LIVE_VISUAL_ID) {
+        lastFindings = validation.ok ? [] : validation.findings;
+        return resultFrom(controller, safety, (validation.ok ? [] : validation.findings).map((entry) => ({ code: entry.code, message: entry.message })));
+      }
+      const currentBase = pendingRevision ?? approvedRevision;
+      pending = clone(validation.document);
+      pendingRevision = currentBase + 1;
+      lastFindings = [];
       return resultFrom(controller, safety);
     },
     approve(revision, safety) {

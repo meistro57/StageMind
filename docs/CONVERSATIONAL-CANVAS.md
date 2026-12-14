@@ -1,10 +1,11 @@
 # Conversational Canvas Studio and shared AI tools
 
 Status: implemented and verified offline, in Chromium with mocked provider
-events, and with bounded local inference against the installed
-`gpt-oss:20b` model in Ollama. No paid provider call, cloud model, microphone
-or camera activation was used. A real GPT-Live provider session remains an
-owner-gated live check.
+events, with bounded local `gpt-oss:20b` Ollama inference, with a bounded real
+OpenAI `gpt-5.4-mini` Responses API conversation through Canvas Studio, and
+with a real microphone-free GPT-Live typed WebSocket session using
+`gpt-5.4-mini` Responses delegation. No microphone or camera permission was
+requested.
 
 ## Launch
 
@@ -128,6 +129,10 @@ Environment:
 - `OLLAMA_MODEL` — default `gpt-oss:20b`.
 - `OLLAMA_NUM_CTX` — context token budget, default `8192`.
 - `OLLAMA_THINK` — optional `low`, `medium`, `high`, `true` or `false`.
+  When unset, thinking-capable local models (verified with `gpt-oss:20b` whose
+  Ollama default is `medium`) default to bounded `low` reasoning. Without that
+  bound the model can spend a 1024-token output budget entirely on reasoning,
+  returning `done_reason=length`, zero visible text and zero tool calls.
 
 The adapter uses `POST /api/chat` with `stream: false`, native nested function
 tool definitions and `options.num_ctx` / `options.num_predict`. Tool results are
@@ -153,7 +158,12 @@ The adapter uses the verified OpenAI Responses endpoint `/v1/responses` with
 and `function_call` / `function_call_output` conversation items correlated by
 `call_id`. Provider status is explicit (`not-configured`, `ready`, `connected`,
 `error`) and errors are sanitized so keys never reach the browser or evidence.
-Development verification uses injected mock fetch fixtures only.
+Offline tests use injected mock fetch fixtures; bounded real verification with
+`gpt-5.4-mini` (7 conversational drawing prompts, real tool calls, visual
+memory, 19 API calls, 104,723 tokens, estimated $0.070318) is recorded in
+`.stagemind/mission-012/openai-live-evidence.json`. Error classification
+distinguishes authentication, insufficient credits, rate limits and
+model-access errors.
 
 ## Live voice provider integration
 
@@ -189,8 +199,9 @@ The verified result-return path is:
    results and blocks later mutation.
 
 The server adapter and shipped client relay are covered by offline mocked-event
-tests only. No microphone, live voice session or paid call was opened. Actual
-GPT-Live execution still requires an owner-gated live session.
+tests; a real microphone-free GPT-Live WebSocket typed session is recorded in
+`.stagemind/mission-012/live-typed-evidence.json`. The physical microphone
+capture/playback path remains unverified on this workstation.
 
 ## Studio HTTP routes
 
@@ -213,13 +224,46 @@ with a matching same-origin `Origin`.
 
 ## Budgets and safety
 
-Defaults: `contextTokens = 8192`, `maxOutputTokens = 1024`, `maxToolCallsPerTurn
+Defaults: `contextTokens = 8192`, `maxOutputTokens = 4096`, `maxToolCallsPerTurn
 = 6`, `maxToolLoops = 5`, `maxTurnTokens = 16384`, bounded tool result/argument
 sizes, bounded history length, bounded provider timeouts and cancellation. The
 provider sees only bounded approved-drawing context and read-only spatial
 inspection results; pending draft document contents are not exposed through
 `read_live_canvas`. Models cannot execute code, use shell/filesystem tools,
 approve revisions, clear STOP or reach credentials.
+
+## Empty responses, diagnostics and reference reconciliation
+
+Provider responses carry sanitized diagnostics (`doneReason`, `evalCount`,
+`promptEvalCount`, visible content length, tool-call count, thinking present
+and length, effective `think`/`num_ctx`/`num_predict`) without ever exposing
+reasoning text. When a provider returns no visible text and no tool calls,
+Studio shows an actionable diagnostic error (for example `done_reason=length`,
+`eval_count=1024/1024`, `prompt_eval_count=1237`, visible content `0`,
+reasoning effort `medium`, and the `OLLAMA_THINK=low` remedy) instead of the
+old generic empty-response sentence. Ollama malformed tool-call parse failures
+are also reported as a sanitized actionable error.
+
+Conversation references are reconciled against the authoritative canvas before
+every model turn and after every tool result. Deleted elements are invalidated,
+manual clear/undo/approval/rejection/replacement/external edits are reflected,
+empty canvas state is stated explicitly to the model, and historical drawings
+are kept separately from current state (never described as currently existing).
+Element presence tokens prevent stale references from targeting newly created
+elements that reuse an old id. Manual and AI-initiated clear/undo use the same
+reconciliation path across all providers.
+
+## Visual memory
+
+Optional local visual memory is documented in
+[VISUAL-MEMORY.md](VISUAL-MEMORY.md). It is off unless
+`VISUAL_MEMORY_ENABLED=1`, uses local JSON files under `VISUAL_MEMORY_DIR`, and
+never requires Redis, Qdrant or remote Hive access.
+
+## GPT-Live typed input without a microphone
+
+Verified protocol notes for typed input through GPT-Live Responses delegation
+are in [GPT-LIVE-TYPED-INPUT.md](GPT-LIVE-TYPED-INPUT.md).
 
 ## Local Ollama verification evidence
 

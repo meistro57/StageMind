@@ -11,7 +11,23 @@ import {
   type ConversationChatResult,
   type ConversationSnapshot,
   type ConversationState,
+  type LocalConversationCommandInput,
+  type LocalConversationCommandOutcome,
 } from '../server/ai-conversation.ts';
+import {
+  createVisualMemoryServiceFromEnv,
+  extractRememberTitle,
+  extractRestoreQuery,
+  extractSaveTitle,
+  isVisualMemoryRestoreCommand,
+  type VisualMemoryConversationReference,
+  type VisualMemoryCorrectionEntry,
+  type VisualMemoryDeleteResult,
+  type VisualMemoryListResult,
+  type VisualMemoryRestoreResult,
+  type VisualMemorySaveResult,
+  type VisualMemoryService,
+} from '../server/visual-memory.ts';
 import {
   createShowToolRegistry,
   type ShowToolRegistry,
@@ -151,6 +167,20 @@ export interface CanvasStudioControllerOptions {
   providers?: AiProvider[];
   defaultProviderId?: string;
   defaultModel?: string;
+  contextTokens?: number;
+  maxOutputTokens?: number;
+  timeoutMs?: number;
+  visualMemory?: {
+    enabled?: boolean;
+    dir?: string;
+    now?: () => number;
+    service?: VisualMemoryService;
+  };
+}
+
+export interface StudioVisualMemoryView extends VisualMemoryListResult {
+  message: string;
+  scope: ConversationSnapshot['scope'];
 }
 
 export class CanvasStudioController {
@@ -163,17 +193,27 @@ export class CanvasStudioController {
   private nextEventId = 1;
   private readonly toolRegistry: ShowToolRegistry;
   private readonly conversation: AiConversation;
+  private readonly visualMemory: VisualMemoryService;
 
   constructor(options: CanvasStudioControllerOptions = {}) {
     this.builtIns = builtInScenarios();
     this.active = this.builtIns[0]!;
     this.session = new CanvasPlaygroundSession(this.active);
     this.toolRegistry = createShowToolRegistry();
+    this.visualMemory = options.visualMemory?.service ?? createVisualMemoryServiceFromEnv({
+      ...(options.visualMemory?.enabled !== undefined ? { enabled: options.visualMemory.enabled } : {}),
+      ...(options.visualMemory?.dir ? { dir: options.visualMemory.dir } : {}),
+      ...(options.visualMemory?.now ? { now: options.visualMemory.now } : {}),
+    });
     this.conversation = createAiConversation({
       registry: this.toolRegistry,
       ...(options.providers ? { providers: options.providers } : {}),
       ...(options.defaultProviderId ? { defaultProviderId: options.defaultProviderId } : {}),
       ...(options.defaultModel ? { defaultModel: options.defaultModel } : {}),
+      ...(options.contextTokens !== undefined ? { contextTokens: options.contextTokens } : {}),
+      ...(options.maxOutputTokens !== undefined ? { maxOutputTokens: options.maxOutputTokens } : {}),
+      ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+      localCommand: (input) => this.handleConversationMemoryCommand(input),
       host: {
         snapshot: () => this.conversationSnapshot(),
         dispatchTool: (input) => this.dispatchConversationTool(input),
@@ -624,6 +664,459 @@ export class CanvasStudioController {
     return examples;
   }
 
+  private conversationReferencesForMemory(): VisualMemoryConversationReference[] {
+    const conversation = this.conversation.state();
+    const lastRevision = conversation.references.lastDrawingRevision;
+    const requestId = conversation.references.lastRequestId;
+    const turnId = lastRevision?.turnId ?? null;
+    const messages = conversation.messages.slice(-4);
+    return messages.map((message, index): VisualMemoryConversationReference => ({
+      messageId: message.id,
+      role: message.role,
+      excerpt: message.content.slice(0, 200),
+      timestamp: message.timestamp,
+      ...(index === messages.length - 1 && turnId ? { turnId } : {}),
+      ...(index === messages.length - 1 && requestId ? { requestId } : {}),
+    }));
+  }
+
+  private correctionHistoryForMemory(): VisualMemoryCorrectionEntry[] {
+    return this.history
+      .filter((event) => event.kind === 'correction' || event.action.toLowerCase().includes('correction'))
+      .slice(-20)
+      .map((event): VisualMemoryCorrectionEntry => ({
+        action: event.action,
+        ok: event.ok,
+        summary: event.summary,
+        approvedRevision: event.after.approvedRevision,
+        pendingRevision: event.after.pendingRevision,
+      }));
+  }
+
+  private async captureApprovedDrawing(input: {
+    title?: string;
+    tags?: string[];
+    newDrawing?: boolean;
+    source: 'panel' | 'chat';
+  }): Promise<VisualMemorySaveResult> {
+    const snapshot = this.session.snapshot();
+    const documents = this.session.currentDocuments();
+    const result = await this.visualMemory.save({
+      scope: snapshot.scope,
+      approvedRevision: snapshot.approvedRevision,
+      document: documents.approved,
+      intent: snapshot.intent,
+      ...(input.title !== undefined ? { title: input.title } : {}),
+      ...(input.tags !== undefined ? { tags: input.tags } : {}),
+      ...(input.newDrawing !== undefined ? { newDrawing: input.newDrawing } : {}),
+      source: input.source,
+      conversationReferences: this.conversationReferencesForMemory(),
+      correctionHistory: this.correctionHistoryForMemory(),
+    });
+    const before = snapshot;
+    const after = this.session.snapshot();
+    const summary = result.ok
+      ? `Saved "${result.drawing?.title ?? 'drawing'}" version ${result.version?.version ?? '?'}${result.unchanged ? ' (unchanged)' : ''}.`
+      : result.error ?? 'Visual memory save refused.';
+    this.recordEvent(
+      'memory',
+      'save approved drawing',
+      { ok: result.ok, findings: [] },
+      before,
+      after,
+      result.ok,
+      summary,
+      result.ok ? { drawingId: result.drawing?.id, recordId: result.version?.id, version: result.version?.version } : undefined,
+    );
+    return result;
+  }
+
+  private async restoreMemoryTarget(input: {
+    recordId?: string;
+    drawingId?: string;
+    version?: number;
+    query?: string;
+  }): Promise<{ ok: boolean; code?: string; error?: string; findings?: Array<{ code: string; message: string }>; target?: NonNullable<VisualMemoryRestoreResult['target']> }> {
+    const before = this.session.snapshot();
+    if (before.pendingRevision !== null) {
+      return {
+        ok: false,
+        code: 'pending.exists',
+        error: 'A pending draft already exists; resolve it before restoring a saved drawing into pending preview.',
+      };
+    }
+    const scope = this.session.scope();
+    const resolved = await this.visualMemory.restore({
+      productionId: scope.productionId,
+      productionRevision: scope.productionRevision,
+      ...(input.recordId ? { recordId: input.recordId } : {}),
+      ...(input.drawingId ? { drawingId: input.drawingId } : {}),
+      ...(input.version !== undefined ? { version: input.version } : {}),
+      ...(input.query ? { query: input.query } : {}),
+    });
+    if (!resolved.ok || !resolved.target) {
+      return {
+        ok: false,
+        ...(resolved.code ? { code: resolved.code } : {}),
+        ...(resolved.error ? { error: resolved.error } : {}),
+        ...(resolved.findings ? { findings: resolved.findings } : {}),
+      };
+    }
+    const outcome = this.session.restoreSnapshot(resolved.target.document);
+    const summary = outcome.actual.ok
+      ? `Restored "${resolved.target.drawingTitle}" version ${resolved.target.version} into pending preview r${outcome.after.pendingRevision}. Approved r${outcome.after.approvedRevision} is unchanged until approval.`
+      : outcome.actual.refused ?? outcome.actual.error ?? formatFindings(outcome.actual.findings) ?? 'Restore refused.';
+    this.recordEvent(
+      'memory',
+      'restore drawing into pending preview',
+      outcome.actual,
+      outcome.before,
+      outcome.after,
+      outcome.actual.ok,
+      summary,
+      { drawingId: resolved.target.drawingId, recordId: resolved.target.recordId, version: resolved.target.version },
+    );
+    if (!outcome.actual.ok) {
+      return {
+        ok: false,
+        code: outcome.actual.findings[0]?.code ?? 'memory.restore_refused',
+        error: summary,
+        findings: outcome.actual.findings,
+        target: resolved.target,
+      };
+    }
+    await this.visualMemory.setActiveDrawing({
+      productionId: scope.productionId,
+      productionRevision: scope.productionRevision,
+      drawingId: resolved.target.drawingId,
+    });
+    return { ok: true, target: resolved.target };
+  }
+
+  async visualMemoryView(search = ''): Promise<StudioVisualMemoryView> {
+    const scope = this.session.scope();
+    const [list, status] = await Promise.all([
+      this.visualMemory.list({
+        productionId: scope.productionId,
+        productionRevision: scope.productionRevision,
+        ...(search ? { search } : {}),
+      }),
+      this.visualMemory.status(scope),
+    ]);
+    return { ...list, message: status.message, scope: { ...scope } };
+  }
+
+  async saveVisualMemory(input: { title?: string; tags?: string[] | string; newDrawing?: boolean } = {}): Promise<{
+    ok: boolean;
+    code?: string;
+    error?: string;
+    drawingId?: string;
+    drawingTitle?: string;
+    recordId?: string;
+    version?: number;
+    unchanged?: boolean;
+    memory: StudioVisualMemoryView;
+    state: StudioState;
+  }> {
+    const title = typeof input.title === 'string' ? input.title : undefined;
+    const tags = input.tags === undefined ? undefined : input.tags;
+    const result = await this.captureApprovedDrawing({
+      ...(title !== undefined ? { title } : {}),
+      ...(tags !== undefined ? { tags: typeof tags === 'string' ? tags.split(/[,;]+/) : tags } : {}),
+      ...(input.newDrawing !== undefined ? { newDrawing: input.newDrawing } : {}),
+      source: 'panel',
+    });
+    return {
+      ok: result.ok,
+      ...(result.code ? { code: result.code } : {}),
+      ...(result.error ? { error: result.error } : {}),
+      ...(result.drawing ? { drawingId: result.drawing.id, drawingTitle: result.drawing.title } : {}),
+      ...(result.version ? { recordId: result.version.id, version: result.version.version } : {}),
+      ...(result.unchanged ? { unchanged: true } : {}),
+      memory: await this.visualMemoryView(),
+      state: this.state(),
+    };
+  }
+
+  async updateVisualMemoryMetadata(input: { drawingId: string; title?: string; tags?: string[] | string }): Promise<{ ok: boolean; error?: string; memory: StudioVisualMemoryView }> {
+    const scope = this.session.scope();
+    const result = await this.visualMemory.updateMetadata({
+      productionId: scope.productionId,
+      productionRevision: scope.productionRevision,
+      drawingId: input.drawingId,
+      ...(input.title !== undefined ? { title: input.title } : {}),
+      ...(input.tags !== undefined ? { tags: typeof input.tags === 'string' ? input.tags.split(/[,;]+/) : input.tags } : {}),
+    });
+    return {
+      ok: result.ok,
+      ...(result.error ? { error: result.error } : {}),
+      memory: await this.visualMemoryView(),
+    };
+  }
+
+  async restoreVisualMemory(input: { recordId?: string; drawingId?: string; version?: number; query?: string }): Promise<{
+    ok: boolean;
+    code?: string;
+    error?: string;
+    drawingId?: string;
+    drawingTitle?: string;
+    recordId?: string;
+    version?: number;
+    pageRevision?: number;
+    pendingRevision?: number | null;
+    approvedRevision?: number;
+    message?: string;
+    memory: StudioVisualMemoryView;
+    state: StudioState;
+  }> {
+    const result = await this.restoreMemoryTarget(input);
+    const view = await this.visualMemoryView();
+    const state = this.state();
+    return {
+      ok: result.ok,
+      ...(result.code ? { code: result.code } : {}),
+      ...(result.error ? { error: result.error } : {}),
+      ...(result.target ? {
+        drawingId: result.target.drawingId,
+        drawingTitle: result.target.drawingTitle,
+        recordId: result.target.recordId,
+        version: result.target.version,
+        approvedRevision: state.snapshot.approvedRevision,
+        pendingRevision: state.snapshot.pendingRevision,
+      } : {}),
+      message: result.ok
+        ? `Restored "${result.target?.drawingTitle ?? 'drawing'}" version ${result.target?.version ?? '?'} into pending preview r${state.snapshot.pendingRevision}. Approved r${state.snapshot.approvedRevision} is unchanged until approval.`
+        : result.error ?? 'Restore refused.',
+      memory: view,
+      state,
+    };
+  }
+
+  async compareVisualMemory(input: { drawingId?: string; recordId?: string } = {}): Promise<{
+    ok: boolean;
+    code?: string;
+    error?: string;
+    summary?: string;
+    diff?: unknown;
+    memory: StudioVisualMemoryView;
+  }> {
+    const snapshot = this.session.snapshot();
+    const documents = this.session.currentDocuments();
+    const scope = this.session.scope();
+    const result = await this.visualMemory.compare({
+      productionId: scope.productionId,
+      productionRevision: scope.productionRevision,
+      currentDocument: documents.approved,
+      currentApprovedRevision: snapshot.approvedRevision,
+      currentIntent: snapshot.intent,
+      ...(input.drawingId ? { drawingId: input.drawingId } : {}),
+      ...(input.recordId ? { recordId: input.recordId } : {}),
+    });
+    return {
+      ok: result.ok,
+      ...(result.code ? { code: result.code } : {}),
+      ...(result.error ? { error: result.error } : {}),
+      ...(result.summary ? { summary: result.summary } : {}),
+      ...(result.diff ? { diff: result.diff } : {}),
+      memory: await this.visualMemoryView(),
+    };
+  }
+
+  async deleteVisualMemory(input: { drawingId?: string; recordId?: string }): Promise<{
+    ok: boolean;
+    code?: string;
+    error?: string;
+    deleted?: boolean;
+    removedVersions?: number;
+    memory: StudioVisualMemoryView;
+  }> {
+    const scope = this.session.scope();
+    let result: VisualMemoryDeleteResult;
+    if (input.drawingId && input.recordId) {
+      result = await this.visualMemory.deleteVersion({
+        productionId: scope.productionId,
+        productionRevision: scope.productionRevision,
+        drawingId: input.drawingId,
+        recordId: input.recordId,
+      });
+    } else if (input.drawingId) {
+      result = await this.visualMemory.deleteDrawing({
+        productionId: scope.productionId,
+        productionRevision: scope.productionRevision,
+        drawingId: input.drawingId,
+      });
+    } else {
+      result = { ok: false, code: 'memory.invalid_request', error: 'drawingId is required.' };
+    }
+    return {
+      ok: result.ok,
+      ...(result.code ? { code: result.code } : {}),
+      ...(result.error ? { error: result.error } : {}),
+      ...(result.deleted !== undefined ? { deleted: result.deleted } : {}),
+      ...(result.removedVersions !== undefined ? { removedVersions: result.removedVersions } : {}),
+      memory: await this.visualMemoryView(),
+    };
+  }
+
+  private async handleConversationMemoryCommand(input: LocalConversationCommandInput): Promise<LocalConversationCommandOutcome | null> {
+    const message = input.message.trim();
+    const snapshot = this.session.snapshot();
+    const remember = extractRememberTitle(message);
+    if (remember) {
+      const result = await this.captureApprovedDrawing({ title: remember.title, tags: remember.tags, source: 'chat' });
+      if (!result.ok) {
+        return {
+          handled: true,
+          ok: false,
+          reply: result.error ?? 'Could not remember this drawing.',
+          tool: 'visual-memory',
+          ...(result.code ? { code: result.code } : {}),
+          status: result.code === 'memory.disabled' ? 'refused' : 'error',
+          summary: result.error ?? 'Visual memory save refused.',
+          approvedRevision: snapshot.approvedRevision,
+          pendingRevision: snapshot.pendingRevision,
+        };
+      }
+      const reply = `Remembered this drawing as "${result.drawing?.title ?? remember.title}" (version ${result.version?.version ?? '?'}, drawing ${result.drawing?.id ?? '?'}).`;
+      return {
+        handled: true,
+        ok: true,
+        reply,
+        tool: 'visual-memory',
+        status: 'ok',
+        summary: reply,
+        approvedRevision: snapshot.approvedRevision,
+        pendingRevision: snapshot.pendingRevision,
+        result: { drawingId: result.drawing?.id, recordId: result.version?.id, version: result.version?.version },
+      };
+    }
+    if (/^\s*save\s+this(\s+drawing)?(\s+as\s+.+)?[.!?]*\s*$/i.test(message)) {
+      const title = extractSaveTitle(message);
+      const result = await this.captureApprovedDrawing({
+        ...(title ? { title } : {}),
+        ...(title ? { tags: undefined } : {}),
+        source: 'chat',
+      });
+      if (!result.ok) {
+        return {
+          handled: true,
+          ok: false,
+          reply: result.error ?? 'Could not save this drawing.',
+          tool: 'visual-memory',
+          ...(result.code ? { code: result.code } : {}),
+          status: result.code === 'memory.disabled' ? 'refused' : 'error',
+          summary: result.error ?? 'Visual memory save refused.',
+          approvedRevision: snapshot.approvedRevision,
+          pendingRevision: snapshot.pendingRevision,
+        };
+      }
+      const reply = result.unchanged
+        ? `"${result.drawing?.title ?? 'Drawing'}" is already saved at version ${result.version?.version ?? '?'}.`
+        : `Saved this drawing as "${result.drawing?.title ?? 'drawing'}" version ${result.version?.version ?? '?'}.`;
+      return {
+        handled: true,
+        ok: true,
+        reply,
+        tool: 'visual-memory',
+        status: 'ok',
+        summary: reply,
+        approvedRevision: snapshot.approvedRevision,
+        pendingRevision: snapshot.pendingRevision,
+        result: { drawingId: result.drawing?.id, recordId: result.version?.id, version: result.version?.version },
+      };
+    }
+    if (isVisualMemoryRestoreCommand(message)) {
+      const query = extractRestoreQuery(message);
+      const result = await this.restoreMemoryTarget({ ...(query ? { query } : {}) });
+      if (!result.ok) {
+        return {
+          handled: true,
+          ok: false,
+          reply: result.error ?? 'Could not bring back that drawing.',
+          tool: 'visual-memory',
+          ...(result.code ? { code: result.code } : {}),
+          status: 'refused',
+          summary: result.error ?? 'Visual memory restore refused.',
+          approvedRevision: snapshot.approvedRevision,
+          pendingRevision: snapshot.pendingRevision,
+        };
+      }
+      const after = this.session.snapshot();
+      const reply = `Restored "${result.target!.drawingTitle}" version ${result.target!.version} into pending preview r${after.pendingRevision}. Approved r${after.approvedRevision} is unchanged until you approve it; send edits to continue.`;
+      return {
+        handled: true,
+        ok: true,
+        reply,
+        tool: 'visual-memory',
+        status: 'ok',
+        summary: reply,
+        approvedRevision: after.approvedRevision,
+        pendingRevision: after.pendingRevision,
+        approvalRequired: true,
+        result: { drawingId: result.target!.drawingId, recordId: result.target!.recordId, version: result.target!.version },
+      };
+    }
+    if (/^\s*compare\b/i.test(message)) {
+      const compared = await this.compareVisualMemory();
+      if (!compared.ok) {
+        return {
+          handled: true,
+          ok: false,
+          reply: compared.error ?? 'Could not compare drawing versions.',
+          tool: 'visual-memory',
+          ...(compared.code ? { code: compared.code } : {}),
+          status: 'refused',
+          summary: compared.error ?? 'Visual memory compare refused.',
+          approvedRevision: snapshot.approvedRevision,
+          pendingRevision: snapshot.pendingRevision,
+        };
+      }
+      const reply = `Compare: ${compared.summary ?? 'no differences'}.`;
+      return {
+        handled: true,
+        ok: true,
+        reply,
+        tool: 'visual-memory',
+        status: 'ok',
+        summary: reply,
+        approvedRevision: snapshot.approvedRevision,
+        pendingRevision: snapshot.pendingRevision,
+        result: compared.diff,
+      };
+    }
+    if (/^\s*continue\s+editing\b/i.test(message)) {
+      if (snapshot.pendingRevision === null) {
+        const reply = 'There is no restored pending preview to continue. Restore a saved drawing into pending preview first.';
+        return {
+          handled: true,
+          ok: false,
+          reply,
+          tool: 'visual-memory',
+          code: 'memory.no_pending',
+          status: 'refused',
+          summary: reply,
+          approvedRevision: snapshot.approvedRevision,
+          pendingRevision: snapshot.pendingRevision,
+        };
+      }
+      const view = await this.visualMemoryView();
+      const active = view.drawings.find((drawing) => drawing.drawingId === view.activeDrawingId);
+      const reply = `Continuing "${active?.title ?? 'restored drawing'}" from pending preview r${snapshot.pendingRevision}; approved r${snapshot.approvedRevision} is unchanged until approval. Send an edit to continue.`;
+      return {
+        handled: true,
+        ok: true,
+        reply,
+        tool: 'visual-memory',
+        status: 'ok',
+        summary: reply,
+        approvedRevision: snapshot.approvedRevision,
+        pendingRevision: snapshot.pendingRevision,
+        approvalRequired: true,
+      };
+    }
+    return null;
+  }
+
   state(): StudioState {
     const snapshot = this.session.snapshot();
     const documents = this.session.currentDocuments();
@@ -823,6 +1316,11 @@ export async function handleStudioRequest(
       const refresh = url.searchParams.get('refresh') === '1' || url.searchParams.get('refresh') === 'true';
       const providers = await controller.conversationProviders({ refresh });
       json(res, 200, { providers, conversation: controller.conversationState() });
+      return;
+    }
+    if (url.pathname === '/api/studio/memory') {
+      const search = url.searchParams.get('q') ?? url.searchParams.get('search') ?? '';
+      json(res, 200, { ok: true, memory: await controller.visualMemoryView(search) });
       return;
     }
     json(res, 404, { error: 'Not found.' });
@@ -1053,6 +1551,74 @@ export async function handleStudioRequest(
       return;
     }
     respondInteractive(res, controller, parsed.step);
+    return;
+  }
+
+  if (url.pathname === '/api/studio/memory/save') {
+    const body = await readObjectBody(req, res);
+    if (!body) return;
+    const result = await controller.saveVisualMemory({
+      ...(typeof body.title === 'string' ? { title: body.title } : {}),
+      ...(typeof body.tags === 'string' || Array.isArray(body.tags) ? { tags: body.tags as string | string[] } : {}),
+      ...(body.newDrawing !== undefined ? { newDrawing: body.newDrawing === true } : {}),
+    });
+    json(res, result.ok ? 200 : 409, {
+      ...result,
+      message: result.ok
+        ? `Saved "${result.drawingTitle ?? 'drawing'}" version ${result.version ?? '?'}${result.unchanged ? ' (unchanged)' : ''}.`
+        : result.error ?? 'Visual memory save refused.',
+    });
+    return;
+  }
+
+  if (url.pathname === '/api/studio/memory/restore') {
+    const body = await readObjectBody(req, res);
+    if (!body) return;
+    const result = await controller.restoreVisualMemory({
+      ...(typeof body.recordId === 'string' && body.recordId ? { recordId: body.recordId } : {}),
+      ...(typeof body.drawingId === 'string' && body.drawingId ? { drawingId: body.drawingId } : {}),
+      ...(typeof body.version === 'number' && Number.isInteger(body.version) ? { version: body.version } : {}),
+      ...(typeof body.query === 'string' && body.query.trim() ? { query: body.query.trim() } : {}),
+    });
+    json(res, result.ok ? 200 : 409, result);
+    return;
+  }
+
+  if (url.pathname === '/api/studio/memory/metadata') {
+    const body = await readObjectBody(req, res);
+    if (!body) return;
+    if (typeof body.drawingId !== 'string' || !body.drawingId) {
+      json(res, 400, { ok: false, error: 'drawingId is required.' });
+      return;
+    }
+    const result = await controller.updateVisualMemoryMetadata({
+      drawingId: body.drawingId,
+      ...(typeof body.title === 'string' ? { title: body.title } : {}),
+      ...(typeof body.tags === 'string' || Array.isArray(body.tags) ? { tags: body.tags as string | string[] } : {}),
+    });
+    json(res, result.ok ? 200 : 409, result);
+    return;
+  }
+
+  if (url.pathname === '/api/studio/memory/compare') {
+    const body = await readObjectBody(req, res);
+    if (!body) return;
+    const result = await controller.compareVisualMemory({
+      ...(typeof body.drawingId === 'string' && body.drawingId ? { drawingId: body.drawingId } : {}),
+      ...(typeof body.recordId === 'string' && body.recordId ? { recordId: body.recordId } : {}),
+    });
+    json(res, result.ok ? 200 : 409, result);
+    return;
+  }
+
+  if (url.pathname === '/api/studio/memory/delete') {
+    const body = await readObjectBody(req, res);
+    if (!body) return;
+    const result = await controller.deleteVisualMemory({
+      ...(typeof body.drawingId === 'string' && body.drawingId ? { drawingId: body.drawingId } : {}),
+      ...(typeof body.recordId === 'string' && body.recordId ? { recordId: body.recordId } : {}),
+    });
+    json(res, result.ok ? 200 : 409, { ...result, message: result.ok ? 'Deleted saved visual memory.' : result.error ?? 'Delete refused.' });
     return;
   }
 

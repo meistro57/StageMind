@@ -42,6 +42,26 @@
         </div>
         <div id="scenario-message" class="message" role="status"></div>
       </div>
+      <div class="panel-section memory-panel" id="memory-panel" aria-label="Visual memory">
+        <div class="panel-head">
+          <h2>Visual memory</h2>
+          <span id="memory-status-badge" class="badge">OFF</span>
+        </div>
+        <div id="memory-message" class="message" role="status"></div>
+        <div class="memory-controls">
+          <input id="memory-title" class="memory-input" type="text" maxlength="120" placeholder="Optional title" aria-label="Drawing title">
+          <input id="memory-tags" class="memory-input" type="text" maxlength="240" placeholder="tags, comma separated" aria-label="Drawing tags">
+          <div class="row">
+            <button id="memory-save" class="btn primary small" type="button">Save approved drawing</button>
+            <button id="memory-save-new" class="btn small" type="button">Save as new</button>
+          </div>
+        </div>
+        <div class="memory-search-row">
+          <input id="memory-search" class="memory-input" type="search" maxlength="120" placeholder="Search drawings, tags, labels..." aria-label="Search visual memory">
+          <button id="memory-refresh" class="btn ghost small" type="button">Refresh</button>
+        </div>
+        <div id="memory-list" class="memory-list" aria-live="polite"></div>
+      </div>
     </aside>
 
     <section class="panel center-panel" id="center-panel">

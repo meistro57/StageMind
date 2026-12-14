@@ -425,6 +425,10 @@ function describeToolResult(raw: string, context: SimulatorContext): string {
       ? ` Inspection findings: ${findings.slice(0, 3).map((entry) => `${entry.code} (${entry.message})`).join('; ')}.`
       : ' Inspection findings: none.';
     const lastAction = context.lastActionSummary ? ` Last action: ${context.lastActionSummary}.` : '';
+    const approvedEmpty = context.approvedElements.length === 0 && (inspection?.elementCount ?? 0) === 0;
+    if (approvedEmpty) {
+      return `Simulated assistant: Approved revision ${approvedRevision}${pendingRevision !== null ? `, pending revision ${pendingRevision} awaiting director approval` : ', no pending revision'}. The approved canvas is empty — no drawing elements currently exist.${findingText}${lastAction}`;
+    }
     return `Simulated assistant: Approved revision ${approvedRevision}${pendingRevision !== null ? `, pending revision ${pendingRevision} awaiting director approval` : ', no pending revision'}. ${summary}.${findingText}${lastAction}`;
   }
   if (tool === 'canvas-patch') {
@@ -435,7 +439,8 @@ function describeToolResult(raw: string, context: SimulatorContext): string {
     return `Simulated assistant: Patch accepted as ${direct ? 'direct publication' : 'a pending preview'}. Approved revision ${approvedRevision}${pendingRevision !== null ? `, pending revision ${pendingRevision}` : ''}.${direct ? '' : ' Director approval is required before the audience sees it.'}`;
   }
   if (tool === 'request_show_action') {
-    return 'Simulated assistant: The show action was accepted by the existing validated controller.';
+    const lastAction = context.lastActionSummary ? ` ${context.lastActionSummary}.` : '';
+    return `Simulated assistant: The show action was accepted by the existing validated controller.${lastAction}`;
   }
   return `Simulated assistant: ${tool} completed.`;
 }
@@ -482,7 +487,7 @@ export function createSimulatorProvider(): AiProvider {
       const message = normalise(userMessage);
       if (!message) return reply('Ask me to draw, modify, inspect, undo or clear the live canvas. I am a deterministic simulator.');
 
-      if (/\b(inspect|what did you (just )?draw|explain|describe|read|what is on|show me the drawing)\b/.test(message)) {
+      if (/\b(inspect|what did you (just )?draw|what is (currently )?(drawn|on( the canvas)?)|explain|describe|read|show me the drawing)\b/.test(message)) {
         return toolResponse(context, 'read_live_canvas', {}, 'Simulated assistant: inspecting the approved canvas.');
       }
       if (/\bundo\b|\brestore (the )?previous\b|\brevert\b|\bgo back\b/.test(message)) {

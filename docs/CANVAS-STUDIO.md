@@ -178,9 +178,14 @@ call fencing. All drawing changes still go through the existing validated
    with server-only credentials, explicit connection state and mock-tested
    fixtures.
 
-Conversation continuity keeps references to selected and recently modified
-elements, last request/revision and pending vs approved state; ambiguous
-references ask for clarification. Conversation routes are loopback-only:
+Conversation continuity reconciles references against the authoritative canvas
+before every model turn and after every tool result; deleted elements, manual
+clear/undo/approval/rejection/replacement and empty canvas state are handled
+explicitly while historical drawings stay separate from current reality.
+Ambiguous references ask for clarification. An opt-in local visual memory panel
+(`VISUAL_MEMORY_ENABLED=1`) provides approved-drawing thumbnails, timestamps,
+search, compare, explicit delete and pending-only restore; see
+[visual memory](VISUAL-MEMORY.md). Conversation routes are loopback-only:
 `GET /api/studio/ai/providers`, `GET /api/studio/conversation`,
 `POST /api/studio/ai/provider`, `POST /api/studio/chat`,
 `POST /api/studio/chat/cancel`, `POST /api/studio/conversation/clear` and
@@ -205,8 +210,11 @@ rollover, STOP visibility and recovery.
 ## Limitations
 
 - Development workspace only; not a production UI and not accessible remotely.
-- No live provider, microphone, credentials, network calls or paid provider
-  requests are used.
+- Offline regression suites use no credentials or network. Explicit bounded
+  live verification is available through `scripts/openai-live-check.ts`
+  (`--env-file` with a funded key), `scripts/ollama-studio-browser-check.ts`
+  and `scripts/gpt-live-typed-check.ts`; screenshots and sanitized evidence are
+  written under `.stagemind/mission-012/`. No microphone capture is used.
 - Pending previews are development-only director views and must not be copied
   into the audience stage or production cartridge.
 - The studio does not provide pixel-level geometry measurement, collision
@@ -217,7 +225,8 @@ rollover, STOP visibility and recovery.
   are available through the intent module and `npm run canvas:animation-check`;
   contracts are supplied as validated data, not through arbitrary code.
 - Only one active studio session is held in memory per server process.
-- Studio state is in memory and is lost on restart.
+- Studio scenario state is in memory and is lost on restart; only opt-in
+  local visual memory persists approved snapshots to disk.
 - Runtime changes still require the existing production validation and approval
   gates; the studio does not create a second renderer or reducer.
 

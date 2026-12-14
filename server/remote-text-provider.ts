@@ -52,6 +52,7 @@ interface ResponsesApiResponse {
 
 function transformMessages(messages: ConversationMessage[]): Array<Record<string, unknown>> {
   const input: Array<Record<string, unknown>> = [];
+  const declaredCallIds = new Set<string>();
   for (const message of messages) {
     if (message.role === 'system') continue;
     if (message.role === 'user') {
@@ -68,6 +69,7 @@ function transformMessages(messages: ConversationMessage[]): Array<Record<string
         });
       }
       for (const call of message.toolCalls ?? []) {
+        declaredCallIds.add(call.id);
         input.push({
           type: 'function_call',
           call_id: call.id,
@@ -78,9 +80,11 @@ function transformMessages(messages: ConversationMessage[]): Array<Record<string
       continue;
     }
     if (message.role === 'tool') {
+      const callId = message.toolCallId ?? '';
+      if (!callId || !declaredCallIds.has(callId)) continue;
       input.push({
         type: 'function_call_output',
-        call_id: message.toolCallId ?? '',
+        call_id: callId,
         output: message.content,
       });
     }
