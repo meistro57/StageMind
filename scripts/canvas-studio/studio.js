@@ -1,4 +1,5 @@
 import { mountVisual } from '/studio/visual.js';
+import { measureSpatialScene, waitForSpatialReady } from '/studio/spatial.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -14,6 +15,7 @@ const centerPanel = $('center-panel');
 const canvasViewport = $('canvas-viewport');
 const canvasStage = $('canvas-stage');
 const canvasMount = $('canvas-mount');
+const spatialOverlay = $('spatial-overlay');
 const gridLayer = $('grid-layer');
 const canvasEmpty = $('canvas-empty');
 const visibilityBanner = $('visibility-banner');
@@ -22,13 +24,30 @@ const canvasSelectionLabel = $('canvas-selection-label');
 const sourceApproved = $('source-approved');
 const sourcePending = $('source-pending');
 const toggleMotion = $('toggle-motion');
+const togglePauseAnimation = $('toggle-pause-animation');
+const animationTime = $('animation-time');
+const animationTimeLabel = $('animation-time-label');
+const sampleAnimation = $('sample-animation');
 const zoomLabel = $('zoom-label');
 const gridToggle = $('grid-toggle');
 const fullscreenCanvas = $('fullscreen-canvas');
+const overlayButtons = {
+  bboxes: $('overlay-bboxes'),
+  centers: $('overlay-centers'),
+  ids: $('overlay-ids'),
+  rulers: $('overlay-rulers'),
+  collisions: $('overlay-collisions'),
+  overflow: $('overlay-overflow'),
+  dimensions: $('overlay-dimensions'),
+};
 const inspectorSource = $('inspector-source');
 const inspectorDocument = $('inspector-document');
 const elementTree = $('element-tree');
 const elementProperties = $('element-properties');
+const spatialInspector = $('spatial-inspector');
+const spatialDiagnostics = $('spatial-diagnostics');
+const spatialReportStatus = $('spatial-report-status');
+const exportSpatialReport = $('export-spatial-report');
 const findingsList = $('findings-list');
 const stageState = $('stage-state');
 const scopeState = $('scope-state');
@@ -46,7 +65,7 @@ const directToggle = $('direct-toggle');
 let state = null;
 let scenarios = [];
 let selectedSource = 'approved';
-let selectedElementId = null;
+let selectedElementKey = null;
 let reducedMotion = false;
 let zoom = 1;
 let panX = 0;
@@ -61,6 +80,23 @@ let patchInitialized = false;
 let lastAutoPatch = '';
 let suppressCanvasClick = false;
 let drag = null;
+let animationPaused = false;
+let sampleTimeMs = null;
+let deterministicSample = false;
+let spatialReport = null;
+let spatialReadiness = null;
+let spatialLoading = false;
+let spatialError = null;
+let spatialRenderSeq = 0;
+const overlayState = {
+  bboxes: true,
+  centers: false,
+  ids: false,
+  rulers: false,
+  collisions: true,
+  overflow: true,
+  dimensions: true,
+};
 
 async function http(path, options = {}) {
   const method = options.method ?? 'GET';
@@ -103,34 +139,49 @@ function selectedRevision() {
   return selectedSource === 'pending' ? state.snapshot.pendingRevision : state.snapshot.approvedRevision;
 }
 
-function sketchElements(document) {
-  if (!document) return [];
-  const component = document.components?.find((entry) => entry.kind === 'sketch');
-  return component && Array.isArray(component.elements) ? component.elements : [];
+function sketchComponents(visualDocument) {
+  if (!visualDocument) return [];
+  return (visualDocument.components ?? []).filter((entry) => entry.kind === 'sketch');
 }
 
-function findElement(elements, id) {
-  if (!id || !Array.isArray(elements)) return null;
-  for (const element of elements) {
-    if (!element || typeof element !== 'object') continue;
-    if (element.id === id) return element;
-    if (element.kind === 'group' && Array.isArray(element.children)) {
-      const nested = findElement(element.children, id);
-      if (nested) return nested;
-    }
-  }
-  return null;
+function elementKey(componentId, elementId) {
+  return `${componentId}:${elementId}`;
 }
 
-function countElements(elements) {
-  if (!Array.isArray(elements)) return 0;
-  let total = 0;
-  for (const element of elements) {
-    if (!element || typeof element !== 'object') continue;
-    total += 1;
-    if (element.kind === 'group' && Array.isArray(element.children)) total += countElements(element.children);
-  }
-  return total;
+function flattenDocumentElements(visualDocument) {
+  const entries = [];
+  const components = sketchComponents(visualDocument);
+  components.forEach((component, componentIndex) => {
+    const walk = (elements, parentId, depth, basePath) => {
+      (Array.isArray(elements) ? elements : []).forEach((element, index) => {
+        if (!element || typeof element !== 'object') return;
+        const path = `${basePath}[${index}]`;
+        entries.push({
+          key: elementKey(component.id, element.id),
+          componentId: component.id,
+          element,
+          path,
+          parentId,
+          depth,
+        });
+        if (element.kind === 'group' && Array.isArray(element.children)) {
+          walk(element.children, element.id, depth + 1, `${path}.children`);
+        }
+      });
+    };
+    walk(component.elements ?? [], null, 0, `components[${componentIndex}].elements`);
+  });
+  return entries;
+}
+
+function findElementByKey(visualDocument, key) {
+  if (!key) return null;
+  const entry = flattenDocumentElements(visualDocument).find((candidate) => candidate.key === key);
+  return entry ? entry.element : null;
+}
+
+function currentSvg() {
+  return canvasMount.querySelector('svg');
 }
 
 function createKV(container, entries) {
@@ -193,6 +244,7 @@ function fitCanvas() {
   panX = (width - svgSize.width * zoom) / 2;
   panY = (height - svgSize.height * zoom) / 2;
   applyTransform();
+  renderOverlay();
 }
 
 function setZoom(nextZoom, clientX, clientY) {
@@ -206,15 +258,572 @@ function setZoom(nextZoom, clientX, clientY) {
   panY = pointY - ((pointY - panY) / oldZoom) * clamped;
   zoom = clamped;
   applyTransform();
+  renderOverlay();
 }
 
 function highlightSelected() {
   if (!canvasMount) return;
   const groups = canvasMount.querySelectorAll('[data-sketch-id]');
   for (const group of groups) {
-    if (selectedElementId && group.getAttribute('data-sketch-id') === selectedElementId) group.classList.add('sketch-selected');
+    const componentEl = group.closest ? group.closest('[data-component-id]') : null;
+    const componentId = componentEl ? componentEl.getAttribute('data-component-id') : null;
+    const id = group.getAttribute('data-sketch-id') || '';
+    const key = elementKey(componentId || '', id);
+    if (selectedElementKey && key === selectedElementKey) group.classList.add('sketch-selected');
     else group.classList.remove('sketch-selected');
   }
+}
+
+function svgCreate(tagName, attributes = {}) {
+  const element = document.createElementNS('http://www.w3.org/2000/svg', tagName);
+  for (const [name, value] of Object.entries(attributes)) {
+    if (value !== undefined && value !== null) element.setAttribute(name, String(value));
+  }
+  return element;
+}
+
+function renderOverlay() {
+  if (!spatialOverlay) return;
+  spatialOverlay.textContent = '';
+  if (!spatialReport || !selectedDocument()) return;
+  const width = svgSize.width || spatialReport.document.width || 1280;
+  const height = svgSize.height || spatialReport.document.height || 400;
+  spatialOverlay.setAttribute('width', String(width));
+  spatialOverlay.setAttribute('height', String(height));
+  spatialOverlay.setAttribute('viewBox', `0 0 ${width} ${height}`);
+  spatialOverlay.style.width = `${width}px`;
+  spatialOverlay.style.height = `${height}px`;
+  spatialOverlay.style.pointerEvents = 'none';
+
+  const elements = (spatialReport.elements ?? []).filter((entry) => entry.document && entry.confidence !== 'unsupported');
+  const selected = elements.find((entry) => entry.key === selectedElementKey) || null;
+  const labelSize = Math.max(8, Math.min(22, 12 / Math.max(zoom || 1, 0.15)));
+  const strokeBase = {
+    'vector-effect': 'non-scaling-stroke',
+    'pointer-events': 'none',
+  };
+
+  if (overlayState.bboxes) {
+    for (const element of elements) {
+      const box = element.document;
+      const rect = svgCreate('rect', {
+        x: box.x,
+        y: box.y,
+        width: box.width,
+        height: box.height,
+        fill: 'none',
+        stroke: element.kind === 'group' ? '#67d7c4' : '#5b8cff',
+        'stroke-width': 1,
+        'stroke-dasharray': element.kind === 'group' ? '4 3' : undefined,
+        opacity: 0.85,
+        'data-overlay': 'bbox',
+        ...strokeBase,
+      });
+      spatialOverlay.appendChild(rect);
+    }
+  }
+
+  if (overlayState.centers) {
+    for (const element of elements) {
+      const center = element.document.center;
+      const size = 5 / Math.max(zoom || 1, 0.2);
+      const circle = svgCreate('circle', {
+        cx: center.x,
+        cy: center.y,
+        r: Math.max(2, size),
+        fill: '#ffd166',
+        stroke: '#0b0d12',
+        'stroke-width': 1,
+        'data-overlay': 'center',
+        ...strokeBase,
+      });
+      spatialOverlay.appendChild(circle);
+      spatialOverlay.appendChild(svgCreate('line', {
+        x1: center.x - size * 1.8,
+        y1: center.y,
+        x2: center.x + size * 1.8,
+        y2: center.y,
+        stroke: '#ffd166',
+        'stroke-width': 1,
+        'data-overlay': 'center',
+        ...strokeBase,
+      }));
+      spatialOverlay.appendChild(svgCreate('line', {
+        x1: center.x,
+        y1: center.y - size * 1.8,
+        x2: center.x,
+        y2: center.y + size * 1.8,
+        stroke: '#ffd166',
+        'stroke-width': 1,
+        'data-overlay': 'center',
+        ...strokeBase,
+      }));
+    }
+  }
+
+  if (overlayState.ids) {
+    for (const element of elements) {
+      const box = element.document;
+      const label = svgCreate('text', {
+        x: box.x + 3,
+        y: Math.max(labelSize + 2, box.y - 3),
+        fill: '#e7efff',
+        stroke: '#070a10',
+        'stroke-width': 3,
+        'paint-order': 'stroke',
+        'font-family': 'monospace',
+        'font-size': labelSize,
+        'data-overlay': 'id',
+      });
+      label.textContent = element.id;
+      spatialOverlay.appendChild(label);
+    }
+  }
+
+  if (overlayState.rulers) {
+    const step = width > 2000 ? 200 : width > 800 ? 100 : 50;
+    const rulerTop = [];
+    for (let x = 0; x <= width; x += step) {
+      const tick = svgCreate('line', {
+        x1: x,
+        y1: 0,
+        x2: x,
+        y2: 9,
+        stroke: '#8fa8d8',
+        'stroke-width': 1,
+        'data-overlay': 'ruler',
+        ...strokeBase,
+      });
+      spatialOverlay.appendChild(tick);
+      if (x < width) {
+        const label = svgCreate('text', {
+          x: x + 2,
+          y: labelSize + 2,
+          fill: '#a8bbdf',
+          'font-family': 'monospace',
+          'font-size': labelSize * 0.82,
+          'data-overlay': 'ruler',
+        });
+        label.textContent = String(x);
+        spatialOverlay.appendChild(label);
+      }
+    }
+    spatialOverlay.appendChild(svgCreate('line', {
+      x1: 0,
+      y1: 0,
+      x2: width,
+      y2: 0,
+      stroke: '#8fa8d8',
+      'stroke-width': 1,
+      'data-overlay': 'ruler',
+      ...strokeBase,
+    }));
+    for (let y = 0; y <= height; y += step) {
+      spatialOverlay.appendChild(svgCreate('line', {
+        x1: 0,
+        y1: y,
+        x2: 9,
+        y2: y,
+        stroke: '#8fa8d8',
+        'stroke-width': 1,
+        'data-overlay': 'ruler',
+        ...strokeBase,
+      }));
+      if (y > 0 && y < height) {
+        const label = svgCreate('text', {
+          x: 11,
+          y: y - 2,
+          fill: '#a8bbdf',
+          'font-family': 'monospace',
+          'font-size': labelSize * 0.82,
+          'data-overlay': 'ruler',
+        });
+        label.textContent = String(y);
+        spatialOverlay.appendChild(label);
+      }
+    }
+    spatialOverlay.appendChild(svgCreate('line', {
+      x1: 0,
+      y1: 0,
+      x2: 0,
+      y2: height,
+      stroke: '#8fa8d8',
+      'stroke-width': 1,
+      'data-overlay': 'ruler',
+      ...strokeBase,
+    }));
+    void rulerTop;
+  }
+
+  if (overlayState.collisions) {
+    for (const relationship of spatialReport.relationships ?? []) {
+      if (!['text-to-text-overlap', 'text-to-object-overlap', 'object-overlap'].includes(relationship.type)) continue;
+      const overlap = relationship.overlapBox;
+      if (!overlap) continue;
+      spatialOverlay.appendChild(svgCreate('rect', {
+        x: overlap.x,
+        y: overlap.y,
+        width: overlap.width,
+        height: overlap.height,
+        fill: 'rgba(229, 72, 77, 0.18)',
+        stroke: '#e5484d',
+        'stroke-width': 1.5,
+        'stroke-dasharray': '5 3',
+        'data-overlay': 'collision',
+        ...strokeBase,
+      }));
+    }
+  }
+
+  if (overlayState.overflow) {
+    const overflowCodes = new Set([
+      'spatial.viewport-clipping',
+      'spatial.document-overflow',
+      'spatial.artboard-overflow',
+      'spatial.transformed-group-overflow',
+      'spatial.text-overflow',
+      'spatial.stroke-extent-overflow',
+    ]);
+    const seen = new Set();
+    for (const finding of spatialReport.diagnostics ?? []) {
+      if (!overflowCodes.has(finding.code) || !finding.elementKey) continue;
+      const element = elements.find((entry) => entry.key === finding.elementKey);
+      if (!element || seen.has(element.key)) continue;
+      seen.add(element.key);
+      const box = element.document;
+      spatialOverlay.appendChild(svgCreate('rect', {
+        x: box.x - 2,
+        y: box.y - 2,
+        width: box.width + 4,
+        height: box.height + 4,
+        fill: 'none',
+        stroke: '#f08c2e',
+        'stroke-width': 1.5,
+        'stroke-dasharray': '3 2',
+        'data-overlay': 'overflow',
+        ...strokeBase,
+      }));
+      const label = svgCreate('text', {
+        x: box.x + 3,
+        y: box.y + box.height + labelSize,
+        fill: '#ffb86c',
+        stroke: '#070a10',
+        'stroke-width': 3,
+        'paint-order': 'stroke',
+        'font-family': 'monospace',
+        'font-size': labelSize * 0.82,
+        'data-overlay': 'overflow',
+      });
+      label.textContent = 'overflow';
+      spatialOverlay.appendChild(label);
+    }
+  }
+
+  if (overlayState.dimensions && selected) {
+    const box = selected.document;
+    spatialOverlay.appendChild(svgCreate('rect', {
+      x: box.x,
+      y: box.y,
+      width: box.width,
+      height: box.height,
+      fill: 'rgba(103, 215, 196, 0.08)',
+      stroke: '#67d7c4',
+      'stroke-width': 2,
+      'data-overlay': 'selected-dimensions',
+      ...strokeBase,
+    }));
+    const widthLabel = svgCreate('text', {
+      x: box.x + box.width / 2,
+      y: box.y + box.height + labelSize + 2,
+      'text-anchor': 'middle',
+      fill: '#9af2e3',
+      stroke: '#070a10',
+      'stroke-width': 3,
+      'paint-order': 'stroke',
+      'font-family': 'monospace',
+      'font-size': labelSize,
+      'data-overlay': 'selected-dimensions',
+    });
+    widthLabel.textContent = `W ${selected.width}`;
+    spatialOverlay.appendChild(widthLabel);
+    const heightLabel = svgCreate('text', {
+      x: box.x + box.width + 4,
+      y: box.y + box.height / 2,
+      fill: '#9af2e3',
+      stroke: '#070a10',
+      'stroke-width': 3,
+      'paint-order': 'stroke',
+      'font-family': 'monospace',
+      'font-size': labelSize,
+      'data-overlay': 'selected-dimensions',
+    });
+    heightLabel.textContent = `H ${selected.height}`;
+    spatialOverlay.appendChild(heightLabel);
+  }
+}
+
+async function updateSpatialMeasurement() {
+  const seq = ++spatialRenderSeq;
+  const visualDocument = selectedDocument();
+  const svg = currentSvg();
+  if (!visualDocument || !svg) {
+    spatialReport = null;
+    spatialLoading = false;
+    spatialError = null;
+    renderSpatialInspector();
+    renderSpatialDiagnostics();
+    updateSpatialReportStatus();
+    renderOverlay();
+    return;
+  }
+  spatialLoading = true;
+  spatialError = null;
+  renderSpatialInspector();
+  renderSpatialDiagnostics();
+  updateSpatialReportStatus();
+  try {
+    const readiness = await waitForSpatialReady(document);
+    if (seq !== spatialRenderSeq) return;
+    const liveSvg = currentSvg();
+    if (!liveSvg || liveSvg !== svg || !liveSvg.isConnected) return;
+    spatialReadiness = readiness;
+    const report = measureSpatialScene(liveSvg, visualDocument, {
+      revision: selectedRevision(),
+      source: selectedSource,
+      reducedMotion,
+      paused: animationPaused,
+      ...(sampleTimeMs !== null ? { sampleTimeMs } : {}),
+      deterministicSample,
+      readiness,
+    });
+    if (seq !== spatialRenderSeq) return;
+    spatialReport = report;
+    spatialLoading = false;
+    spatialError = null;
+    renderSpatialInspector();
+    renderSpatialDiagnostics();
+    updateSpatialReportStatus();
+    renderOverlay();
+  } catch (error) {
+    if (seq !== spatialRenderSeq) return;
+    spatialLoading = false;
+    spatialError = error instanceof Error ? error.message : String(error);
+    spatialReport = null;
+    renderSpatialInspector();
+    renderSpatialDiagnostics();
+    updateSpatialReportStatus();
+    renderOverlay();
+  }
+}
+
+function renderSpatialInspector() {
+  if (!spatialInspector) return;
+  spatialInspector.textContent = '';
+  if (spatialLoading) {
+    const loading = document.createElement('div');
+    loading.className = 'findings-empty';
+    loading.textContent = 'Measuring native SVG geometry...';
+    spatialInspector.appendChild(loading);
+    return;
+  }
+  if (!spatialReport) {
+    const empty = document.createElement('div');
+    empty.className = 'findings-empty';
+    empty.textContent = spatialError ? `Spatial measurement failed: ${spatialError}` : 'No spatial report for the current document.';
+    spatialInspector.appendChild(empty);
+    return;
+  }
+  const selected = (spatialReport.elements ?? []).find((entry) => entry.key === selectedElementKey);
+  if (!selected) {
+    const empty = document.createElement('div');
+    empty.className = 'findings-empty';
+    empty.textContent = 'Select an element in the hierarchy or canvas to inspect its spatial geometry.';
+    spatialInspector.appendChild(empty);
+    return;
+  }
+  const local = selected.local;
+  const docBox = selected.document;
+  const view = selected.viewport;
+  const parentHierarchy = selected.ancestors.length > 0
+    ? selected.ancestors.map((ancestor) => `${ancestor.kind} ${ancestor.id}`).join(' > ')
+    : 'none (top-level)';
+  const edges = selected.distanceToArtboardEdges;
+  const sketchEdges = selected.distanceToSketchArtboardEdges;
+  const nearby = selected.nearby.length > 0
+    ? selected.nearby.map((entry) => `${entry.id} (${entry.distance})`).join(', ')
+    : 'none within proximity threshold';
+  const overlapTypes = new Set(['text-to-text-overlap', 'text-to-object-overlap', 'object-overlap']);
+  const overlaps = (spatialReport.relationships ?? [])
+    .filter((relationship) => overlapTypes.has(relationship.type))
+    .filter((relationship) => [relationship.aKey, relationship.bKey, relationship.textKey, relationship.objectKey].includes(selected.key))
+    .map((relationship) => {
+      const other = relationship.aKey === selected.key ? relationship.bId
+        : relationship.bKey === selected.key ? relationship.aId
+          : relationship.textKey === selected.key ? relationship.objectId
+            : relationship.textId;
+      return `${relationship.type} with ${other}`;
+    });
+  const associations = (spatialReport.relationships ?? [])
+    .filter((relationship) => ['contains', 'parent-child'].includes(relationship.type))
+    .filter((relationship) => [relationship.containerKey, relationship.containedKey, relationship.parentKey, relationship.childKey].includes(selected.key))
+    .map((relationship) => relationship.type === 'contains'
+      ? `${relationship.containerId} contains ${relationship.containedId} (intentional: ${relationship.intentionalContainment})`
+      : `${relationship.parentId} parent of ${relationship.childId}`);
+  const limitations = selected.limitations.length > 0 ? selected.limitations.join(' ') : 'none';
+  createKV(spatialInspector, [
+    ['ID', selected.id],
+    ['Primitive type', selected.kind],
+    ['Component', selected.componentId],
+    ['Local x / y / w / h', local ? `${local.x}, ${local.y}, ${local.width} x ${local.height}` : 'unavailable'],
+    ['Transformed x / y / w / h', `${docBox.x}, ${docBox.y}, ${docBox.width} x ${docBox.height}`],
+    ['Viewport x / y / w / h', view ? `${view.x}, ${view.y}, ${view.width} x ${view.height}` : 'unavailable'],
+    ['Width x height', `${selected.width} x ${selected.height}`],
+    ['Centre point', `${selected.center.x}, ${selected.center.y}`],
+    ['Parent hierarchy', parentHierarchy],
+    ['Distance to artboard edges', edges ? `L ${edges.left} / T ${edges.top} / R ${edges.right} / B ${edges.bottom}` : 'unavailable'],
+    ['Distance to sketch edges', sketchEdges ? `L ${sketchEdges.left} / T ${sketchEdges.top} / R ${sketchEdges.right} / B ${sketchEdges.bottom}` : 'not a sketch element'],
+    ['Nearby objects', nearby],
+    ['Potential overlaps', overlaps.length > 0 ? overlaps.join('; ') : 'none'],
+    ['Containment / hierarchy', associations.length > 0 ? associations.join('; ') : 'none'],
+    ['Text metrics', selected.text ? `${selected.text.fontSize}px ${selected.text.anchor}; bbox ${selected.text.bboxWidth} x ${selected.text.bboxHeight}; advance ${selected.text.computedTextLength ?? 'unavailable'}` : 'not a text element'],
+    ['Stroke extent', selected.stroke ? (selected.stroke.hasStroke ? `width ${selected.stroke.width}; adjusted bounds are approximate` : 'no stroke') : 'not applicable'],
+    ['Measurement confidence', selected.confidence],
+    ['Limitations', limitations],
+  ]);
+}
+
+function renderSpatialDiagnostics() {
+  if (!spatialDiagnostics) return;
+  spatialDiagnostics.textContent = '';
+  if (spatialLoading) {
+    const item = document.createElement('div');
+    item.className = 'findings-empty';
+    item.textContent = 'Measuring spatial diagnostics...';
+    spatialDiagnostics.appendChild(item);
+    return;
+  }
+  if (spatialError) {
+    const item = document.createElement('div');
+    item.className = 'finding-item warning';
+    item.textContent = spatialError;
+    spatialDiagnostics.appendChild(item);
+    return;
+  }
+  const diagnostics = spatialReport?.diagnostics ?? [];
+  if (diagnostics.length === 0) {
+    const item = document.createElement('div');
+    item.className = 'findings-empty';
+    item.textContent = spatialReport ? 'No spatial diagnostics in the current frame.' : 'No spatial report available.';
+    spatialDiagnostics.appendChild(item);
+    return;
+  }
+  for (const diagnostic of diagnostics) {
+    const item = document.createElement('div');
+    item.className = `finding-item ${diagnostic.severity === 'info' ? 'info' : 'warning'}`;
+    const code = document.createElement('code');
+    code.textContent = diagnostic.code;
+    item.append(code, document.createTextNode(` ${diagnostic.message}`));
+    spatialDiagnostics.appendChild(item);
+  }
+}
+
+function updateSpatialReportStatus() {
+  if (!spatialReportStatus) return;
+  if (exportSpatialReport) exportSpatialReport.disabled = !spatialReport;
+  if (spatialLoading) {
+    spatialReportStatus.textContent = 'Measuring native SVG geometry...';
+    return;
+  }
+  if (spatialError) {
+    spatialReportStatus.textContent = `Spatial measurement failed: ${spatialError}`;
+    return;
+  }
+  if (!spatialReport) {
+    spatialReportStatus.textContent = 'Waiting for a mounted drawing.';
+    return;
+  }
+  const summary = spatialReport.measurement.confidenceSummary;
+  const animation = spatialReport.animation;
+  const animationState = animation.hasAnimation
+    ? animation.deterministicSample
+      ? `sampled ${animation.sampleTimeMs} ms`
+      : animation.paused
+        ? 'paused'
+        : 'live frame'
+    : 'no active animation';
+  spatialReportStatus.textContent = `Report v${spatialReport.schemaVersion} - ${spatialReport.document.source ?? 'unknown'} r${spatialReport.document.revision ?? '?'} - ${summary.measuredElements} measured, ${summary.approximateElements} approximate, ${summary.unsupportedElements} unsupported - ${spatialReport.diagnostics.length} finding(s) - ${animation.mode} (${animationState})${spatialReadiness ? ' - fonts ' + spatialReadiness.fontsStatus : ''}`;
+}
+
+function updateAnimationControls() {
+  const svg = currentSvg();
+  const hasAnimation = Boolean(svg && svg.querySelector('animate,animateTransform'));
+  const disabled = reducedMotion || !svg || !hasAnimation;
+  if (togglePauseAnimation) {
+    togglePauseAnimation.disabled = disabled;
+    togglePauseAnimation.textContent = animationPaused ? 'Resume' : 'Pause';
+  }
+  if (sampleAnimation) sampleAnimation.disabled = disabled;
+  if (animationTime) animationTime.disabled = disabled;
+  if (animationTimeLabel) animationTimeLabel.textContent = `${animationTime ? animationTime.value : 0} ms`;
+}
+
+function toggleAnimationPause() {
+  const svg = currentSvg();
+  if (!svg || reducedMotion) return;
+  try {
+    if (typeof svg.animationsPaused === 'function' && svg.animationsPaused()) {
+      if (typeof svg.unpauseAnimations === 'function') svg.unpauseAnimations();
+      animationPaused = false;
+      sampleTimeMs = null;
+      deterministicSample = false;
+    } else if (typeof svg.pauseAnimations === 'function') {
+      svg.pauseAnimations();
+      animationPaused = true;
+    }
+  } catch (error) {
+    setMessage(controlMessage, `Animation control unavailable: ${error instanceof Error ? error.message : String(error)}`, 'error');
+    return;
+  }
+  updateAnimationControls();
+  void updateSpatialMeasurement();
+}
+
+function sampleAnimationAt(timeMs) {
+  const svg = currentSvg();
+  if (!svg || reducedMotion) return;
+  const clamped = Math.max(0, Math.min(5000, Number.isFinite(timeMs) ? timeMs : 0));
+  try {
+    if (typeof svg.pauseAnimations === 'function') svg.pauseAnimations();
+    if (typeof svg.setCurrentTime === 'function') svg.setCurrentTime(clamped / 1000);
+  } catch (error) {
+    setMessage(controlMessage, `Deterministic sampling unavailable: ${error instanceof Error ? error.message : String(error)}`, 'error');
+    return;
+  }
+  animationPaused = true;
+  sampleTimeMs = clamped;
+  deterministicSample = true;
+  if (animationTime) animationTime.value = String(clamped);
+  updateAnimationControls();
+  void updateSpatialMeasurement();
+}
+
+function downloadSpatialReport() {
+  if (!spatialReport) {
+    setMessage(controlMessage, 'No spatial report is available for the current document.', 'error');
+    return;
+  }
+  const filename = `spatial-report-${state?.scenario?.id ?? 'scenario'}-${selectedSource}-r${selectedRevision() ?? 0}.json`;
+  const blob = new Blob([JSON.stringify(spatialReport, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.style.display = 'none';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 0);
+  setMessage(controlMessage, `Exported ${filename}.`, 'ok');
 }
 
 function renderCanvas(options = {}) {
@@ -229,6 +838,18 @@ function renderCanvas(options = {}) {
   sourcePending.disabled = !pending;
   sourceApproved.classList.toggle('active', selectedSource === 'approved');
   sourcePending.classList.toggle('active', selectedSource === 'pending');
+
+  spatialRenderSeq += 1;
+  animationPaused = false;
+  sampleTimeMs = null;
+  deterministicSample = false;
+  spatialReport = null;
+  spatialLoading = false;
+  spatialError = null;
+  spatialOverlay.textContent = '';
+  spatialOverlay.removeAttribute('width');
+  spatialOverlay.removeAttribute('height');
+  spatialOverlay.removeAttribute('viewBox');
 
   const visualDocument = selectedDocument();
   const revision = selectedRevision();
@@ -253,6 +874,9 @@ function renderCanvas(options = {}) {
       svgSize = { width, height };
       canvasStage.style.width = `${width}px`;
       canvasStage.style.height = `${height}px`;
+      spatialOverlay.setAttribute('width', String(width));
+      spatialOverlay.setAttribute('height', String(height));
+      spatialOverlay.setAttribute('viewBox', `0 0 ${width} ${height}`);
       gridLayer.hidden = !gridVisible;
       canvasDocLabel.textContent = `${selectedSource === 'pending' ? 'Pending' : 'Approved'} ${visualDocument.id} - revision ${revision}`;
       if (options.fit) fitCanvas();
@@ -260,7 +884,7 @@ function renderCanvas(options = {}) {
       highlightSelected();
     }
   }
-  canvasSelectionLabel.textContent = selectedElementId ? `Selected: ${selectedElementId}` : 'No element selected';
+  canvasSelectionLabel.textContent = selectedElementKey ? `Selected: ${selectedElementKey}` : 'No element selected';
 
   let banner = '';
   if (selectedSource === 'pending' && pending) {
@@ -274,13 +898,20 @@ function renderCanvas(options = {}) {
   }
   visibilityBanner.hidden = !banner;
   visibilityBanner.textContent = banner;
+  updateAnimationControls();
+  renderSpatialInspector();
+  renderSpatialDiagnostics();
+  updateSpatialReportStatus();
+  renderOverlay();
+  if (visualDocument && currentSvg()) void updateSpatialMeasurement();
 }
 
 function renderInspector() {
   if (!state) return;
   const visualDocument = selectedDocument();
   const revision = selectedRevision();
-  const elements = sketchElements(visualDocument);
+  const components = sketchComponents(visualDocument);
+  const flatElements = flattenDocumentElements(visualDocument);
   inspectorSource.textContent = selectedSource === 'pending' ? 'Pending' : 'Approved';
   inspectorSource.className = `badge${selectedSource === 'pending' ? ' bad' : ' ok'}`;
 
@@ -291,7 +922,7 @@ function renderInspector() {
   const docSub = document.createElement('div');
   docSub.className = 'doc-sub';
   docSub.textContent = visualDocument
-    ? `${visualDocument.components?.length ?? 0} component(s) - ${countElements(elements)} element(s) - ${visualDocument.components?.every((component) => component.illustrative === true) ? 'illustrative' : 'mixed provenance'}`
+    ? `${visualDocument.components?.length ?? 0} component(s), ${components.length} sketch - ${flatElements.length} element(s) - ${visualDocument.components?.every((component) => component.illustrative === true) ? 'illustrative' : 'mixed provenance'}`
     : 'Nothing to inspect in this document source.';
   inspectorDocument.append(docTitle, docSub);
   if (state.scenario.disclaimer) {
@@ -303,41 +934,49 @@ function renderInspector() {
   }
 
   elementTree.textContent = '';
-  if (elements.length === 0) {
+  if (flatElements.length === 0) {
     const empty = document.createElement('div');
     empty.className = 'tree-empty';
     empty.textContent = 'No elements in this document.';
     elementTree.appendChild(empty);
   } else {
-    const appendNodes = (list, depth) => {
-      for (const element of list) {
-        if (!element || typeof element !== 'object') continue;
-        const item = document.createElement('button');
-        item.type = 'button';
-        item.className = `tree-item${selectedElementId === element.id ? ' selected' : ''}`;
-        item.style.paddingLeft = `${8 + depth * 14}px`;
-        item.textContent = `${element.kind} ${element.id}`;
-        item.addEventListener('click', () => {
-          selectedElementId = element.id;
-          canvasSelectionLabel.textContent = `Selected: ${selectedElementId}`;
-          renderInspector();
-          highlightSelected();
-        });
-        elementTree.appendChild(item);
-        if (element.kind === 'group' && Array.isArray(element.children)) appendNodes(element.children, depth + 1);
-      }
-    };
-    appendNodes(elements, 0);
+    for (const component of components) {
+      const header = document.createElement('div');
+      header.className = 'tree-component';
+      header.textContent = `sketch component: ${component.id}`;
+      elementTree.appendChild(header);
+      const appendNodes = (list, depth, componentId) => {
+        for (const element of list) {
+          if (!element || typeof element !== 'object') continue;
+          const key = elementKey(componentId, element.id);
+          const item = document.createElement('button');
+          item.type = 'button';
+          item.className = `tree-item${selectedElementKey === key ? ' selected' : ''}`;
+          item.style.paddingLeft = `${8 + depth * 14}px`;
+          item.textContent = `${element.kind} ${element.id}`;
+          item.addEventListener('click', () => {
+            selectedElementKey = key;
+            canvasSelectionLabel.textContent = `Selected: ${selectedElementKey}`;
+            renderInspector();
+            highlightSelected();
+          });
+          elementTree.appendChild(item);
+          if (element.kind === 'group' && Array.isArray(element.children)) appendNodes(element.children, depth + 1, componentId);
+        }
+      };
+      appendNodes(component.elements ?? [], 0, component.id);
+    }
   }
 
-  const selected = findElement(elements, selectedElementId);
+  const selectedEntry = flatElements.find((entry) => entry.key === selectedElementKey) || null;
+  const selected = selectedEntry ? selectedEntry.element : null;
   if (selected) {
     elementProperties.textContent = JSON.stringify(selected, null, 2);
   } else {
-    if (selectedElementId) selectedElementId = null;
+    if (selectedElementKey) selectedElementKey = null;
     elementProperties.textContent = 'Select an element in the hierarchy or click a sketch element in the canvas.';
   }
-  canvasSelectionLabel.textContent = selectedElementId ? `Selected: ${selectedElementId}` : 'No element selected';
+  canvasSelectionLabel.textContent = selectedElementKey ? `Selected: ${selectedElementKey}` : 'No element selected';
 
   findingsList.textContent = '';
   if (!state.findings || state.findings.length === 0) {
@@ -380,6 +1019,8 @@ function renderInspector() {
     ['Approved summary', snapshot.approvedSummary],
     ['Pending summary', snapshot.pendingSummary],
   ]);
+  renderSpatialInspector();
+  renderOverlay();
 }
 
 function renderControls() {
@@ -401,6 +1042,12 @@ function renderControls() {
   toggleMotion.textContent = `Animation: ${reducedMotion ? 'Reduced' : 'On'}`;
   gridToggle.setAttribute('aria-pressed', String(gridVisible));
   gridToggle.classList.toggle('active', gridVisible);
+  for (const [key, button] of Object.entries(overlayButtons)) {
+    if (!button) continue;
+    button.classList.toggle('active', overlayState[key] === true);
+    button.setAttribute('aria-pressed', String(overlayState[key] === true));
+  }
+  updateAnimationControls();
   renderScenarioList();
 }
 
@@ -493,9 +1140,9 @@ function applyState(next, messageText, tone = '') {
   if (selectedSource === 'pending' && !hasPending && hasApproved) selectedSource = 'approved';
   const scenarioChanged = lastScenarioId !== state.scenario.id;
   const sourceChanged = lastSource !== selectedSource;
-  if (scenarioChanged || sourceChanged) selectedElementId = null;
+  if (scenarioChanged || sourceChanged) selectedElementKey = null;
   const selected = selectedDocument();
-  if (selectedElementId && !findElement(sketchElements(selected), selectedElementId)) selectedElementId = null;
+  if (selectedElementKey && !findElementByKey(selected, selectedElementKey)) selectedElementKey = null;
   const docNow = Boolean(selected);
   const shouldFit = scenarioChanged || sourceChanged || (!lastHadDoc && docNow) || (state.position === 0 && (state.history?.length ?? 0) <= 1);
   lastScenarioId = state.scenario.id;
@@ -517,7 +1164,7 @@ async function loadBuiltInScenario(id) {
       return;
     }
     selectedSource = data.state.documents?.approved ? 'approved' : data.state.documents?.pending ? 'pending' : 'approved';
-    selectedElementId = null;
+    selectedElementKey = null;
     applyState(data.state, `Loaded ${data.state.scenario.title}.`, 'ok');
     setMessage(scenarioMessage, `Loaded built-in scenario ${id}.`, 'ok');
   } catch (error) {
@@ -533,7 +1180,7 @@ async function resetScenario() {
       return;
     }
     selectedSource = data.state.documents?.approved ? 'approved' : 'approved';
-    selectedElementId = null;
+    selectedElementKey = null;
     applyState(data.state, `Reset scenario ${data.state.scenario.id}.`, 'ok');
   } catch (error) {
     setMessage(controlMessage, error instanceof Error ? error.message : String(error), 'error');
@@ -555,7 +1202,7 @@ async function loadCustomScenario() {
       return;
     }
     selectedSource = 'approved';
-    selectedElementId = null;
+    selectedElementKey = null;
     applyState(data.state, `Loaded custom scenario ${data.state.scenario.id}.`, 'ok');
     setMessage(scenarioMessage, `Loaded custom scenario ${data.state.scenario.id}.`, 'ok');
   } catch (error) {
@@ -670,7 +1317,7 @@ function bindEvents() {
   sourceApproved.addEventListener('click', () => {
     if (!state?.documents?.approved) return;
     selectedSource = 'approved';
-    selectedElementId = null;
+    selectedElementKey = null;
     lastSource = selectedSource;
     renderCanvas({ fit: false });
     renderInspector();
@@ -679,7 +1326,7 @@ function bindEvents() {
   sourcePending.addEventListener('click', () => {
     if (!state?.documents?.pending) return;
     selectedSource = 'pending';
-    selectedElementId = null;
+    selectedElementKey = null;
     lastSource = selectedSource;
     renderCanvas({ fit: false });
     renderInspector();
@@ -691,6 +1338,22 @@ function bindEvents() {
     renderControls();
     renderCanvas({ fit: false });
   });
+  togglePauseAnimation.addEventListener('click', () => toggleAnimationPause());
+  sampleAnimation.addEventListener('click', () => sampleAnimationAt(Number(animationTime.value)));
+  animationTime.addEventListener('input', () => {
+    animationTimeLabel.textContent = `${animationTime.value} ms`;
+  });
+  animationTime.addEventListener('change', () => sampleAnimationAt(Number(animationTime.value)));
+  for (const [key, button] of Object.entries(overlayButtons)) {
+    if (!button) continue;
+    button.addEventListener('click', () => {
+      overlayState[key] = !overlayState[key];
+      button.classList.toggle('active', overlayState[key]);
+      button.setAttribute('aria-pressed', String(overlayState[key]));
+      renderOverlay();
+    });
+  }
+  exportSpatialReport.addEventListener('click', () => downloadSpatialReport());
   $('zoom-out').addEventListener('click', () => setZoom(zoom / 1.2));
   $('zoom-in').addEventListener('click', () => setZoom(zoom * 1.2));
   $('fit-canvas').addEventListener('click', () => fitCanvas());
@@ -750,10 +1413,13 @@ function bindEvents() {
     const closest = target && typeof target.closest === 'function' ? target.closest('[data-sketch-id]') : null;
     if (!closest) return;
     const id = closest.getAttribute('data-sketch-id');
-    if (!id) return;
-    selectedElementId = id;
+    const componentEl = closest.closest ? closest.closest('[data-component-id]') : null;
+    const componentId = componentEl ? componentEl.getAttribute('data-component-id') : null;
+    if (!id || !componentId) return;
+    selectedElementKey = elementKey(componentId, id);
     renderInspector();
     highlightSelected();
+    renderOverlay();
   });
 
   $('run-scenario').addEventListener('click', () => void runScenario());

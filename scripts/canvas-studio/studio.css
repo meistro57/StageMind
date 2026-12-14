@@ -173,6 +173,19 @@ h3 { margin: 0 0 7px; font-size: 11px; text-transform: uppercase; letter-spacing
   background: #0d121b;
   border-radius: 12px 12px 0 0;
 }
+.overlay-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line-soft);
+  background: #0b1018;
+}
+.overlay-label { color: var(--faint); font-size: 10px; text-transform: uppercase; letter-spacing: 0.07em; margin-right: 4px; }
+.animation-time-label { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 10px; white-space: nowrap; }
+.animation-time-label input[type="range"] { width: 92px; accent-color: var(--accent); }
+.animation-time-label span { min-width: 46px; text-align: right; font-family: var(--mono); font-size: 10px; }
 .segmented { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 .seg-btn { border: 0; background: #0b1018; color: var(--muted); padding: 5px 10px; cursor: pointer; font-size: 11px; }
 .seg-btn + .seg-btn { border-left: 1px solid var(--line); }
@@ -215,6 +228,15 @@ h3 { margin: 0 0 7px; font-size: 11px; text-transform: uppercase; letter-spacing
 .canvas-mount { position: relative; z-index: 1; line-height: 0; }
 .canvas-mount svg { display: block; border-radius: 4px; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.45); background: #0b0d12; }
 .canvas-mount .sketch-selected { filter: drop-shadow(0 0 6px rgba(91, 140, 255, 0.95)); }
+.spatial-overlay {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 2;
+  pointer-events: none;
+  overflow: visible;
+}
+.spatial-overlay * { pointer-events: none; }
 .canvas-empty {
   position: absolute;
   inset: 0;
@@ -298,6 +320,11 @@ h3 { margin: 0 0 7px; font-size: 11px; text-transform: uppercase; letter-spacing
 .tree-item:hover { background: #141d2c; color: var(--text); }
 .tree-item.selected { border-color: var(--accent); background: #1a2b4d; color: #fff; }
 .tree-empty { color: var(--faint); font-size: 11px; }
+.tree-component { color: var(--faint); font-family: var(--mono); font-size: 10px; padding: 5px 3px 2px; }
+.finding-item.warning { border-left-color: var(--warn); color: #ffe0a8; }
+.finding-item.warning code { color: #ffe9c2; }
+.finding-item.info { border-left-color: var(--accent); color: #b9cdf7; }
+.finding-item.info code { color: #d7e4ff; }
 .code-block {
   margin: 0;
   max-height: 180px;

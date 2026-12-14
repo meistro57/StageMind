@@ -573,6 +573,7 @@ Stop the server before updating, then start it again using your usual launch com
 - [Live AI-authored canvas](docs/LIVE-CANVAS.md)
 - [Offline canvas playground](docs/CANVAS-PLAYGROUND.md)
 - [Interactive canvas studio](docs/CANVAS-STUDIO.md)
+- [Spatial inspection and geometry](docs/SPATIAL-INSPECTION.md)
 - [Rehearsal studio](docs/REHEARSAL-STUDIO.md)
 - [Rehearsal checklist](docs/REHEARSAL-CHECKLIST.md)
 - [Report a bug or suggest a feature](https://github.com/meistro57/StageMind/issues)

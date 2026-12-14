@@ -52,6 +52,12 @@
         </div>
         <div class="toolbar-group">
           <button id="toggle-motion" class="btn small" type="button">Animation: On</button>
+          <button id="toggle-pause-animation" class="btn small" type="button">Pause</button>
+          <label class="animation-time-label">Sample
+            <input id="animation-time" type="range" min="0" max="5000" step="50" value="0" aria-label="Animation sample time">
+            <span id="animation-time-label">0 ms</span>
+          </label>
+          <button id="sample-animation" class="btn small" type="button">Sample frame</button>
           <button id="zoom-out" class="btn small icon-btn" type="button" title="Zoom out" aria-label="Zoom out">-</button>
           <span id="zoom-label" class="zoom-label">100%</span>
           <button id="zoom-in" class="btn small icon-btn" type="button" title="Zoom in" aria-label="Zoom in">+</button>
@@ -60,10 +66,21 @@
           <button id="fullscreen-canvas" class="btn small" type="button">Fullscreen</button>
         </div>
       </div>
+      <div class="overlay-toolbar" role="group" aria-label="Spatial overlays">
+        <span class="overlay-label">Spatial overlays</span>
+        <button id="overlay-bboxes" class="btn small active" type="button" aria-pressed="true">Bounding boxes</button>
+        <button id="overlay-centers" class="btn small" type="button" aria-pressed="false">Object centres</button>
+        <button id="overlay-ids" class="btn small" type="button" aria-pressed="false">Element IDs</button>
+        <button id="overlay-rulers" class="btn small" type="button" aria-pressed="false">Coordinate rulers</button>
+        <button id="overlay-collisions" class="btn small active" type="button" aria-pressed="true">Collision highlights</button>
+        <button id="overlay-overflow" class="btn small active" type="button" aria-pressed="true">Overflow indicators</button>
+        <button id="overlay-dimensions" class="btn small active" type="button" aria-pressed="true">Selected dimensions</button>
+      </div>
       <div class="canvas-viewport" id="canvas-viewport" tabindex="0">
         <div class="stage-transform" id="canvas-stage">
           <div class="grid-layer" id="grid-layer" hidden></div>
           <div class="canvas-mount" id="canvas-mount"></div>
+          <svg id="spatial-overlay" class="spatial-overlay" aria-hidden="true" focusable="false"></svg>
         </div>
         <div class="canvas-empty" id="canvas-empty">No approved drawing yet. Load a scenario and run or step through it.</div>
         <div class="visibility-banner" id="visibility-banner" hidden></div>
@@ -88,6 +105,21 @@
       <div class="inspect-block">
         <h3>Selected element</h3>
         <pre id="element-properties" class="code-block"></pre>
+      </div>
+      <div class="inspect-block">
+        <h3>Spatial inspector</h3>
+        <div id="spatial-inspector" class="kv"></div>
+      </div>
+      <div class="inspect-block">
+        <h3>Spatial diagnostics</h3>
+        <div id="spatial-diagnostics" class="findings-list"></div>
+      </div>
+      <div class="inspect-block">
+        <h3>Spatial report</h3>
+        <div id="spatial-report-status" class="doc-sub">Waiting for a mounted drawing.</div>
+        <div class="row" style="margin-top: 7px;">
+          <button id="export-spatial-report" class="btn small" type="button" disabled>Export spatial JSON</button>
+        </div>
       </div>
       <div class="inspect-block">
         <h3>Validation findings</h3>

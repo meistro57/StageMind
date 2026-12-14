@@ -34,11 +34,18 @@ refuses requests whose socket address or `Host` header is not loopback.
   reset, and a custom scenario JSON editor/file loader. Custom scenarios pass
   through the same `validateScenario` rules as the offline CLI.
 - **Centre viewport** - responsive SVG preview with approved/pending selection,
-  animated/reduced-motion toggle, zoom controls, pointer drag panning, wheel
-  zoom, fit-to-screen, fullscreen preview and an optional coordinate grid.
-- **Right inspector** - current document and revision, sketch element hierarchy
-  and IDs, selected element JSON properties, aggregate validation findings,
-  stage state/visibility, session generation/scope, and pending/approved status.
+  animated/reduced-motion toggle, pause/resume and deterministic animation
+  sampling, zoom controls, pointer drag panning, wheel zoom, fit-to-screen,
+  fullscreen preview, an optional coordinate grid and independently toggleable
+  spatial overlays (bounding boxes, centres, IDs, rulers, collision highlights,
+  overflow indicators and selected dimensions). See
+  [spatial inspection](SPATIAL-INSPECTION.md).
+- **Right inspector** - current document and revision, multi-component sketch
+  element hierarchy and IDs, selected element JSON properties, selected spatial
+  geometry/local-transformed-viewport coordinates, parent hierarchy, artboard
+  distances, nearby objects, potential overlaps, confidence/limitations,
+  spatial diagnostics, validation findings, stage state/visibility, session
+  generation/scope, pending/approved status and spatial report export.
 - **Bottom execution controls** - Run scenario, Step forward, Reset, Approve,
   Reject, Undo, Clear, Simulate rollover, STOP, Recover, Authoring/Direct toggles
   and scrollable event history.

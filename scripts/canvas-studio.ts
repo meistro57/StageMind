@@ -28,6 +28,7 @@ const MAX_FINDINGS = 200;
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const STUDIO_DIR = resolve(SCRIPT_DIR, 'canvas-studio');
 const VISUAL_JS_PATH = resolve(SCRIPT_DIR, '..', 'client', 'visual.js');
+const SPATIAL_JS_PATH = resolve(STUDIO_DIR, 'spatial.js');
 
 export interface StudioScenarioSummary {
   id: string;
@@ -504,6 +505,10 @@ export async function handleStudioRequest(
     }
     if (url.pathname === '/studio/visual.js') {
       await serveAsset(res, VISUAL_JS_PATH, 'text/javascript; charset=utf-8');
+      return;
+    }
+    if (url.pathname === '/studio/spatial.js') {
+      await serveAsset(res, SPATIAL_JS_PATH, 'text/javascript; charset=utf-8');
       return;
     }
     if (url.pathname === '/api/studio/scenarios') {

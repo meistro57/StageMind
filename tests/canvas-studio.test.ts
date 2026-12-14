@@ -89,7 +89,7 @@ test('studio binds loopback only, serves assets and rejects foreign hosts, origi
     assert.equal(page.status, 200);
     assert.match(page.headers.get('content-type') ?? '', /text\/html/);
     const html = await page.text();
-    for (const id of ['scenario-list', 'canvas-viewport', 'canvas-mount', 'source-pending', 'element-tree', 'event-history', 'patch-json', 'validate-patch', 'apply-patch', 'approve-pending', 'simulate-rollover', 'stop-show', 'recover-show']) {
+    for (const id of ['scenario-list', 'canvas-viewport', 'canvas-mount', 'source-pending', 'element-tree', 'event-history', 'patch-json', 'validate-patch', 'apply-patch', 'approve-pending', 'simulate-rollover', 'stop-show', 'recover-show', 'spatial-overlay', 'overlay-bboxes', 'overlay-centers', 'overlay-ids', 'overlay-rulers', 'overlay-collisions', 'overlay-overflow', 'overlay-dimensions', 'spatial-inspector', 'spatial-diagnostics', 'export-spatial-report', 'toggle-pause-animation', 'sample-animation', 'animation-time']) {
       assert.match(html, new RegExp(`id="${id}"`), `studio HTML must include #${id}`);
     }
     assert.doesNotMatch(html, /https?:\/\//, 'studio page must not load external resources');
@@ -102,7 +102,7 @@ test('studio binds loopback only, serves assets and rejects foreign hosts, origi
     assert.doesNotMatch(studioJs, /new Function/);
     assert.doesNotMatch(studioJs, /innerHTML\s*=/);
     assert.doesNotMatch(studioJs, /getUserMedia/);
-    assert.doesNotMatch(studioJs, /https?:\/\//);
+    assert.doesNotMatch(studioJs.replaceAll('http://www.w3.org/2000/svg', ''), /https?:\/\//);
 
     const cssResponse = await fetch(`${base}/studio.css`);
     assert.equal(cssResponse.status, 200);
@@ -111,6 +111,18 @@ test('studio binds loopback only, serves assets and rejects foreign hosts, origi
     const visualResponse = await fetch(`${base}/studio/visual.js`);
     assert.equal(visualResponse.status, 200);
     assert.match(await visualResponse.text(), /renderVisual/);
+
+    const spatialResponse = await fetch(`${base}/studio/spatial.js`);
+    assert.equal(spatialResponse.status, 200);
+    assert.match(spatialResponse.headers.get('content-type') ?? '', /text\/javascript/);
+    const spatialJs = await spatialResponse.text();
+    for (const api of ['getBBox', 'getCTM', 'getScreenCTM', 'getComputedTextLength', 'DOMPoint', 'DOMMatrix']) {
+      assert.match(spatialJs, new RegExp(api), `spatial.js must use ${api}`);
+    }
+    assert.doesNotMatch(spatialJs, /\beval\s*\(/);
+    assert.doesNotMatch(spatialJs, /innerHTML\s*=/);
+    assert.doesNotMatch(spatialJs, /getUserMedia/);
+    assert.doesNotMatch(spatialJs, /https?:\/\//);
 
     const foreignOrigin = await post(base, '/api/studio/run', {}, 'https://evil.example');
     assert.equal(foreignOrigin.status, 403);
