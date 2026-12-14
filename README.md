@@ -9,7 +9,7 @@
 <p align="center">A local-first presentation and rehearsal system with cinematic visuals, scripted narration, ambient music, a dedicated director console, and a pocket-sized remote.</p>
 
 <p align="center">
-  <a href="https://github.com/meistro57/StageMind/releases"><img alt="Version 0.7.0" src="https://img.shields.io/badge/release-v0.7.0-167a8c" /></a>
+  <a href="https://github.com/meistro57/StageMind/releases"><img alt="Version 0.8.0" src="https://img.shields.io/badge/release-v0.8.0-167a8c" /></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-8264ba" /></a>
   <img alt="Node 24.15 or newer" src="https://img.shields.io/badge/Node.js-%E2%89%A524.15-397c45" />
   <img alt="Offline rehearsal" src="https://img.shields.io/badge/rehearsal-offline-167a8c" />
@@ -43,9 +43,10 @@ The presentation and prerecorded audio run locally without an AI service or API 
 | **Ambient music** | Optional looping track, independent volume and automatic ducking under narration. |
 | **Emergency STOP** | Latches the show in a stopped, muted and blacked-out state. Clearing it does not automatically resume audio. |
 | **Offline rehearsal** | Run the stage without a provider connection. |
-| **Live AI voice bench** | Experimental, separate from the presentation state. End-to-end live API operation and AI-driven slide control remain unverified. |
+| **Production conversational canvas** | Microphone-free typed GPT-Live panel in the Director with Director-authorized draft inspection, pending revision undo, local opt-in visual memory and explicit speech output owner (Off / Director browser / Audience stage). Requires a server-side API key; pending edits stay director-only until approval. |
+| **Live AI voice bench** | Experimental microphone bench, separate from the presentation state. Live microphone voice sessions and continuous-voice A-to-B continuity remain unverified. |
 
-**Current release: v0.7.0.** The maintainer has successfully rehearsed the stage, phone remote and local audio on physical hardware. Full live voice integration is not a released presentation feature.
+**Current release: v0.8.0.** The maintainer has successfully rehearsed the stage, phone remote and local audio on physical hardware. The production Director conversational canvas has bounded real multi-browser rehearsal evidence; physical microphone, speaker, projector and phone verification remains separate.
 
 ## Quick start
 
@@ -522,7 +523,7 @@ npm test
 npm run check
 ```
 
-Tests run offline, without a billable provider session. Some audio-pack tests require local fixtures; a clean clone may report a named skip rather than a failure. The suite records 575 passing tests offline (4 named skips: one audio-pack fixture and the three opt-in live-bridge tests), with no provider session and no network call.
+Tests run offline, without a billable provider session. Some audio-pack tests require local fixtures; a clean clone may report a named skip rather than a failure. The suite records 729 passing tests offline (5 named skips: one audio-pack fixture and four opt-in live-bridge tests), with no provider session and no network call.
 
 To exercise the live-canvas pipeline offline without GPT-Live, a microphone or a running server:
 
@@ -576,8 +577,14 @@ Stop the server before updating, then start it again using your usual launch com
 - [x] Discrete-step Pocket Remote music volume with audible confirmation
 - [x] Declarative visual canvas with reveal steps and reduced-motion fallback
 - [x] Director-opt-in typed AI show tools (offline mock route)
-- [ ] Verified live voice session, presentation integration and real-provider A-to-B continuity
+- [x] Production Director conversational canvas with typed GPT-Live, working-draft inspection and pending undo
+- [x] Explicit speech output ownership routed to Director browser or audience stage
+- [x] Production visual memory save/restore-into-pending and local-first portability verification
+- [x] Multi-browser production rehearsal with synchronized Director/stage evidence
+- [ ] Verified live microphone voice session and real-provider A-to-B continuity
+- [ ] Physical laptop/projector/speaker/phone rehearsal of the conversational canvas
 - [ ] Physical laptop/phone continuity drill with the real provider (owner approval required)
+- [ ] Mission 016 bounded colour themes and richer declarative animation
 - [ ] Additional audience interaction and show modes
 
 ## Documentation and support
@@ -590,6 +597,7 @@ Stop the server before updating, then start it again using your usual launch com
 - [Spatial inspection and geometry](docs/SPATIAL-INSPECTION.md)
 - [Rehearsal studio](docs/REHEARSAL-STUDIO.md)
 - [Rehearsal checklist](docs/REHEARSAL-CHECKLIST.md)
+- [Development handoff through Mission 015](docs/DEVELOPMENT-HANDOFF.md)
 - [Report a bug or suggest a feature](https://github.com/meistro57/StageMind/issues)
 - [Release history](https://github.com/meistro57/StageMind/releases)
 

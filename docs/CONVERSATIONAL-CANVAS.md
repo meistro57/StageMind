@@ -391,7 +391,7 @@ Routes (loopback/host/origin protected): `GET /api/studio/live/state`,
 (`{message, speak?}`). `GET /api/studio/ai/providers` includes the `gpt-live`
 provider status when configured or not configured.
 
-Bounded live verification: `node --env-file=/home/mark/.env scripts/mission-013-live-check.ts`
+Bounded live verification: `node --env-file=.env scripts/mission-013-live-check.ts`
 runs an isolated rehearsal production end-to-end (inspect pending, correct
 overlapping labels, add observer, reinspect, Director approval, audience
 publication, audible explanation, visual-memory save/clear/restore, session
@@ -478,7 +478,7 @@ default, and visual memory is opt-in local JSON.
 
 ### Real multi-browser rehearsal evidence
 
-`PLAYWRIGHT_MODULE=... node --env-file=/home/mark/.env scripts/mission-014-rehearsal-check.ts`
+`PLAYWRIGHT_MODULE=... node --env-file=.env scripts/mission-014-rehearsal-check.ts`
 starts an isolated loopback production fixture with real Director, `/stage` and
 paired remote Chromium pages and bounded real GPT-Live calls. Evidence and
 synchronized Director/stage screenshots are written under

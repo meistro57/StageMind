@@ -121,6 +121,37 @@ tests. Then, without a paid provider:
 Physical projector drawing/latency and live GPT-Live tool execution remain
 Mark's separate verification. Do not claim them from mocks.
 
+## Production conversational canvas and speech ownership (Mission 014)
+
+Offline first: `npm run check`, `node scripts/mission-014-portability-check.ts`
+and the Director/Studio browser checks cover the shipped contract. Then verify
+on the physical laptop with the server-side key configured in `.env`:
+
+1. Enable **Allow AI show actions**, **Authoring** and **Authorize draft
+   inspection**, open **Conversational canvas (typed GPT-Live)** in Director and
+   connect. Confirm no microphone prompt is requested and status/generation use
+   shows honestly.
+2. Ask GPT-Live to draw in Explore/Discuss. Confirm the pending revision stays
+   director-only: `/stage` and `/api/stage/visual/live-sketch` must not show it.
+3. Approve the exact pending revision. Confirm `/stage` renders the SVG and the
+   approved revision matches Director.
+4. Set speech output owner to **Director browser**, request a spoken answer and
+   confirm audio plays only there (no duplicate on stage). Switch to **Audience
+   stage**, arm stage audio preparation and confirm speech plays only on the
+   stage, not in Director.
+5. While speech is playing, press **Interrupt speech** and then **STOP**. Confirm
+   speech cuts immediately, STOP latches blackout/mute, canvas hides/clears and
+   nothing delayed resumes after clearing.
+6. Save the approved drawing in **Visual memory**, clear the live canvas, return
+   to a slide, then restore from memory. Confirm restore is pending only and
+   requires approval; confirm `VISUAL_MEMORY_ENABLED=1` local files are used and
+   no remote service is required.
+7. Create a pending draft, terminate GPT-Live cleanly, reconnect, and confirm
+   approved artwork/revision survives while pending draft is dropped.
+8. With explicit approval only, run one bounded microphone WebRTC session and
+   continuous-voice A-to-B rollover; record audio gap and provider cost. Do not
+   claim microphone or A-to-B verification from the typed rehearsal.
+
 ## Continuous voice (live provider gate)
 
 Do not run the paid steps without Mark's explicit approval. Until then, record the
