@@ -1,0 +1,385 @@
+{
+  "schemaVersion": 1,
+  "id": "solar-system-v2-intent",
+  "title": "Solar system demonstration v2 mandatory visual intent",
+  "description": "Versioned declarative intent contract for the solar system v2 demonstration. The same frozen contract is evaluated before and after correction. Missing required elements, labels, properties, motion, traversal, associations or immutable constraints fail; unsupported measurements report unknown.",
+  "illustrative": true,
+  "disclaimer": "Illustrative solar-system model only; sizes, distances and periods are not measured data.",
+  "requiredElements": [
+    {
+      "requirementId": "element-disclosure",
+      "id": "disclosure",
+      "kind": "text"
+    },
+    {
+      "requirementId": "element-sun",
+      "id": "sun",
+      "kind": "group"
+    },
+    {
+      "requirementId": "element-orbit-mercury",
+      "id": "orbit-mercury",
+      "kind": "path"
+    },
+    {
+      "requirementId": "element-orbit-earth",
+      "id": "orbit-earth",
+      "kind": "path"
+    },
+    {
+      "requirementId": "element-orbit-mars",
+      "id": "orbit-mars",
+      "kind": "path"
+    },
+    {
+      "requirementId": "element-planet-mercury",
+      "id": "planet-mercury",
+      "kind": "circle"
+    },
+    {
+      "requirementId": "element-planet-earth",
+      "id": "planet-earth",
+      "kind": "circle"
+    },
+    {
+      "requirementId": "element-planet-mars",
+      "id": "planet-mars",
+      "kind": "circle"
+    },
+    {
+      "requirementId": "element-label-sun",
+      "id": "label-sun",
+      "kind": "text"
+    },
+    {
+      "requirementId": "element-label-mercury",
+      "id": "label-mercury",
+      "kind": "text"
+    },
+    {
+      "requirementId": "element-label-earth",
+      "id": "label-earth",
+      "kind": "text"
+    },
+    {
+      "requirementId": "element-label-mars",
+      "id": "label-mars",
+      "kind": "text"
+    }
+  ],
+  "requiredLabels": [
+    {
+      "id": "label-disclosure",
+      "elementId": "disclosure",
+      "text": "not to scale",
+      "match": "contains"
+    },
+    {
+      "id": "label-sun",
+      "elementId": "label-sun",
+      "text": "Sun"
+    },
+    {
+      "id": "label-mercury",
+      "elementId": "label-mercury",
+      "text": "Mercury"
+    },
+    {
+      "id": "label-earth",
+      "elementId": "label-earth",
+      "text": "Earth"
+    },
+    {
+      "id": "label-mars",
+      "elementId": "label-mars",
+      "text": "Mars"
+    }
+  ],
+  "requiredRelationships": [
+    {
+      "id": "relationship-mercury-path",
+      "type": "path-proximity",
+      "sourceId": "planet-mercury",
+      "pathElementId": "orbit-mercury",
+      "tolerance": 2
+    },
+    {
+      "id": "relationship-earth-path",
+      "type": "path-proximity",
+      "sourceId": "planet-earth",
+      "pathElementId": "orbit-earth",
+      "tolerance": 2
+    },
+    {
+      "id": "relationship-mars-path",
+      "type": "path-proximity",
+      "sourceId": "planet-mars",
+      "pathElementId": "orbit-mars",
+      "tolerance": 2
+    }
+  ],
+  "requiredMotion": [
+    {
+      "id": "motion-sun-centred-scale",
+      "elementId": "sun",
+      "motionType": "centred-scale",
+      "tolerance": 0.5
+    },
+    {
+      "id": "motion-mercury-elliptical-orbit",
+      "elementId": "planet-mercury",
+      "motionType": "elliptical-orbit",
+      "minDisplacement": 10
+    },
+    {
+      "id": "motion-earth-elliptical-orbit",
+      "elementId": "planet-earth",
+      "motionType": "elliptical-orbit",
+      "minDisplacement": 10
+    },
+    {
+      "id": "motion-mars-elliptical-orbit",
+      "elementId": "planet-mars",
+      "motionType": "elliptical-orbit",
+      "minDisplacement": 10
+    },
+    {
+      "id": "motion-label-mercury-orbit",
+      "elementId": "label-mercury",
+      "motionType": "orbit",
+      "minDisplacement": 10
+    },
+    {
+      "id": "motion-label-earth-orbit",
+      "elementId": "label-earth",
+      "motionType": "orbit",
+      "minDisplacement": 10
+    },
+    {
+      "id": "motion-label-mars-orbit",
+      "elementId": "label-mars",
+      "motionType": "orbit",
+      "minDisplacement": 10
+    }
+  ],
+  "requiredAnimationProperties": [
+    {
+      "id": "prop-sun-pivot",
+      "elementId": "sun",
+      "property": "pivot",
+      "equals": {
+        "x": 640,
+        "y": 200
+      }
+    },
+    {
+      "id": "prop-sun-scale-from",
+      "elementId": "sun",
+      "property": "scaleFrom",
+      "min": 0.1,
+      "max": 5
+    },
+    {
+      "id": "prop-sun-scale-to",
+      "elementId": "sun",
+      "property": "scaleTo",
+      "min": 0.1,
+      "max": 5
+    },
+    {
+      "id": "prop-sun-repeat",
+      "elementId": "sun",
+      "property": "repeatCount",
+      "equals": 2
+    },
+    {
+      "id": "prop-mercury-orbit",
+      "elementId": "mercury-system",
+      "property": "orbit"
+    },
+    {
+      "id": "prop-mercury-duration",
+      "elementId": "mercury-system",
+      "property": "durationMs",
+      "equals": 1200
+    },
+    {
+      "id": "prop-mercury-repeat",
+      "elementId": "mercury-system",
+      "property": "repeatCount",
+      "equals": 3
+    },
+    {
+      "id": "prop-earth-orbit",
+      "elementId": "earth-system",
+      "property": "orbit"
+    },
+    {
+      "id": "prop-earth-duration",
+      "elementId": "earth-system",
+      "property": "durationMs",
+      "equals": 1800
+    },
+    {
+      "id": "prop-earth-repeat",
+      "elementId": "earth-system",
+      "property": "repeatCount",
+      "equals": 2
+    },
+    {
+      "id": "prop-mars-orbit",
+      "elementId": "mars-system",
+      "property": "orbit"
+    },
+    {
+      "id": "prop-mars-duration",
+      "elementId": "mars-system",
+      "property": "durationMs",
+      "equals": 3600
+    },
+    {
+      "id": "prop-mars-repeat",
+      "elementId": "mars-system",
+      "property": "repeatCount",
+      "equals": 1
+    },
+    {
+      "id": "prop-label-mercury-orbit",
+      "elementId": "label-mercury",
+      "property": "orbit"
+    },
+    {
+      "id": "prop-label-earth-orbit",
+      "elementId": "label-earth",
+      "property": "orbit"
+    },
+    {
+      "id": "prop-label-mars-orbit",
+      "elementId": "label-mars",
+      "property": "orbit"
+    }
+  ],
+  "traversal": [
+    {
+      "id": "traversal-mercury",
+      "elementId": "planet-mercury",
+      "pathElementId": "orbit-mercury",
+      "traversalMode": "complete",
+      "minCoverageFraction": 0.95,
+      "expectedDirection": "forward"
+    },
+    {
+      "id": "traversal-earth",
+      "elementId": "planet-earth",
+      "pathElementId": "orbit-earth",
+      "traversalMode": "complete",
+      "minCoverageFraction": 0.95,
+      "expectedDirection": "forward"
+    },
+    {
+      "id": "traversal-mars",
+      "elementId": "planet-mars",
+      "pathElementId": "orbit-mars",
+      "traversalMode": "complete",
+      "minCoverageFraction": 0.95,
+      "expectedDirection": "forward"
+    }
+  ],
+  "associations": [
+    {
+      "id": "association-label-sun",
+      "labelId": "label-sun",
+      "targetId": "sun",
+      "maxBBoxGap": 40,
+      "maxCentreDistance": 120,
+      "minClearance": 4,
+      "orientation": "upright"
+    },
+    {
+      "id": "association-label-mercury",
+      "labelId": "label-mercury",
+      "targetId": "planet-mercury",
+      "maxBBoxGap": 55,
+      "maxCentreDistance": 95,
+      "minClearance": 4,
+      "orientation": "upright"
+    },
+    {
+      "id": "association-label-earth",
+      "labelId": "label-earth",
+      "targetId": "planet-earth",
+      "maxBBoxGap": 55,
+      "maxCentreDistance": 95,
+      "minClearance": 4,
+      "orientation": "upright"
+    },
+    {
+      "id": "association-label-mars",
+      "labelId": "label-mars",
+      "targetId": "planet-mars",
+      "maxBBoxGap": 55,
+      "maxCentreDistance": 95,
+      "minClearance": 4,
+      "orientation": "upright"
+    }
+  ],
+  "allowedModifications": {
+    "elementIds": [
+      "label-sun",
+      "label-mercury",
+      "label-earth",
+      "label-mars"
+    ],
+    "fields": [
+      "x",
+      "y"
+    ],
+    "allowAdd": false,
+    "allowRemove": false,
+    "allowOperations": [
+      "update"
+    ]
+  },
+  "optionalElements": [
+    "scale-note"
+  ],
+  "immutableConstraints": [
+    "element-sun",
+    "element-orbit-mercury",
+    "element-orbit-earth",
+    "element-orbit-mars",
+    "element-label-mercury",
+    "element-label-earth",
+    "element-label-mars",
+    "label-disclosure",
+    "label-sun",
+    "label-mercury",
+    "label-earth",
+    "label-mars",
+    "motion-sun-centred-scale",
+    "motion-mercury-elliptical-orbit",
+    "motion-earth-elliptical-orbit",
+    "motion-mars-elliptical-orbit",
+    "prop-sun-pivot",
+    "prop-sun-scale-from",
+    "prop-sun-scale-to",
+    "prop-sun-repeat",
+    "association-label-sun",
+    "association-label-mercury",
+    "association-label-earth",
+    "association-label-mars",
+    "traversal-mercury",
+    "traversal-earth",
+    "traversal-mars",
+    {
+      "id": "immutable-sun-centre-stable",
+      "type": "element-scale-centre-stable",
+      "elementId": "sun",
+      "expectedCenter": {
+        "x": 720,
+        "y": 240
+      },
+      "tolerance": 0.5
+    }
+  ]
+}

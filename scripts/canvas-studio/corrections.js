@@ -1,4 +1,5 @@
 import { buildVisualQualityReport, evaluateSpatialExpectations } from './spatial.js';
+import { evaluateVisualIntent, evaluateIntentModifications } from './intent.js';
 
 export const CORRECTION_REPORT_SCHEMA_VERSION = 1;
 export const CORRECTION_REPORT_TYPE = 'stagemind.canvas.correction-proposals';
@@ -11,7 +12,7 @@ export const CORRECTION_LIMITATIONS = [
   'All candidates are applied to isolated session copies through the validated canvas-patch pipeline and must be explicitly accepted into pending preview by an operator.',
   'Candidate acceptance rejects new boundary violations, new high-severity conflicts, semantic regressions, identity changes, stale revisions and scope changes.',
   'Geometry and clearance checks use sampled or bounding-box measurements where exact geometry is unavailable; uncertainty is preserved in the report.',
-  'The existing animation schema scales around the SVG origin and has no transform-origin; scale-origin stabilization removes scale animation while preserving other animation fields where possible.',
+  'Scale-origin stabilization removes scale animation as a bounded fallback while preserving other animation fields; the extended animation schema also supports explicit pivot coordinates for centred scaling.',
 ];
 
 const BOUNDARY_CODES = new Set([
@@ -331,7 +332,7 @@ export function generateCorrectionCandidates(input) {
     }
     const animate = info.element.animate;
     if (!animate || typeof animate !== 'object' || (!Number.isFinite(animate.scaleFrom) && !Number.isFinite(animate.scaleTo))) {
-      addUnresolved({ code: 'correction.scale-origin-not-representable', elementId: id, message: 'Scale animation is inherited from an ancestor or cannot be updated directly; existing animation schema has no transform-origin field.' });
+      addUnresolved({ code: 'correction.scale-origin-not-representable', elementId: id, message: 'Scale animation is inherited from an ancestor or cannot be updated directly by this bounded correction; the extended schema supports explicit pivot coordinates on the animated element.' });
       continue;
     }
     const remaining = { ...animate };
@@ -345,8 +346,8 @@ export function generateCorrectionCandidates(input) {
       type: 'scale-origin-stabilization',
       title: `Stabilize scaling centre for "${id}"`,
       explanation: hasOtherAnimatedField
-        ? `Remove scale animation from "${id}" while preserving its other animation fields (${Object.keys(remaining).filter((key) => /From|To/.test(key)).join(', ')}). The existing schema cannot express a non-origin transform-origin, so this keeps the pulsing opacity without moving the centre.`
-        : `Remove scale animation from "${id}". The existing schema cannot express a non-origin transform-origin; if visible growth is required, extend the schema with an explicit transform-origin rather than auto-correcting.`,
+        ? `Remove scale animation from "${id}" while preserving its other animation fields (${Object.keys(remaining).filter((key) => /From|To/.test(key)).join(', ')}). This bounded fallback removes scale rather than inventing a transform-origin, keeping the pulsing opacity centred; use the extended explicit pivot property when authored centred scaling is required.`
+        : `Remove scale animation from "${id}". This bounded fallback removes scale rather than inventing a transform-origin; the extended schema now supports an explicit pivot property for authored centred scaling.`,
       targetIds: [id],
       targetKeys: [reportById.get(id)?.key],
       ops: [{ op: 'update', id, patch: { animate: cloneJson(patchAnimate) } }],
@@ -355,7 +356,7 @@ export function generateCorrectionCandidates(input) {
       requestIdPrefix,
       limitations: [
         'Existing animation schema scales around the SVG origin; removing scale animation trades away the scale pulse to stabilize the centre.',
-        'If centred scaling is required, this requires a separate schema extension with explicit transform-origin semantics.',
+        'If centred scaling is required, author an explicit pivot on the scale animation rather than relying on automatic scale removal.',
       ],
     });
   }
@@ -700,6 +701,50 @@ export function evaluateCorrectionCandidate(input) {
   for (const failure of semanticRegressions) addReason('semantic-regression', `Expectation "${failure.id}" regressed from ${failure.baselineStatus} to ${failure.candidateStatus}.`, failure);
   for (const failure of immutableFailures) addReason('immutable-semantic-constraint', `Immutable expectation "${failure.id}" is not passed by candidate (${failure.candidateStatus}).`, failure);
 
+  let intentReport = null;
+  let intentModifications = null;
+  if (baseline.intentContract && baselineDocument && candidateDocument) {
+    intentReport = candidate.intentReport || evaluateVisualIntent({
+      document: candidateDocument,
+      contract: baseline.intentContract,
+      spatialReport: candidate.spatialReport || null,
+      timelineReport: candidate.timelineReport || null,
+      source: 'correction-candidate',
+    });
+    const declaredRequirementIds = [
+      ...(baseline.intentContract.requiredElements || []).map((entry) => entry.requirementId),
+      ...(baseline.intentContract.requiredLabels || []).map((entry) => entry.requirementId),
+      ...(baseline.intentContract.requiredRelationships || []).map((entry) => entry.requirementId),
+      ...(baseline.intentContract.requiredMotion || []).map((entry) => entry.requirementId),
+      ...(baseline.intentContract.requiredAnimationProperties || []).map((entry) => entry.requirementId),
+      ...(baseline.intentContract.traversal || []).map((entry) => entry.requirementId),
+      ...(baseline.intentContract.associations || []).map((entry) => entry.requirementId),
+      ...(baseline.intentContract.immutableConstraints || []).filter((entry) => typeof entry === 'object').map((entry) => entry.id),
+    ].filter(Boolean);
+    const resultById = new Map((intentReport.results || []).map((result) => [result.id, result]));
+    const missingIntentResults = declaredRequirementIds.filter((id) => !resultById.has(id));
+    if (missingIntentResults.length > 0) {
+      addReason('intent-constraint-missing', `${missingIntentResults.length} mandatory intent constraint(s) disappeared from candidate evaluation.`, { missing: missingIntentResults });
+    }
+    const mandatoryResults = (intentReport.results || []).filter((result) => result.immutable !== false);
+    const failedIntent = mandatoryResults.filter((result) => result.status === 'failed');
+    const unknownIntent = mandatoryResults.filter((result) => result.status === 'unknown' || result.status === 'unsupported');
+    if (failedIntent.length > 0) {
+      addReason('intent-constraint-failed', `Candidate violates ${failedIntent.length} mandatory visual intent constraint(s).`, {
+        failures: failedIntent.map((result) => ({ id: result.id, category: result.category, message: result.message })),
+      });
+    }
+    if (unknownIntent.length > 0) {
+      addReason('intent-measurement-unknown', `Candidate has ${unknownIntent.length} unmeasured mandatory intent constraint(s); unknown is not accepted as preserved.`, {
+        unknown: unknownIntent.map((result) => ({ id: result.id, category: result.category, message: result.message })),
+      });
+    }
+    intentModifications = evaluateIntentModifications({ baselineDocument, candidateDocument, contract: baseline.intentContract });
+    if (!intentModifications.allowed) {
+      addReason('intent-modification-not-allowed', `Candidate makes ${intentModifications.violations.length} disallowed modification(s) under the visual intent contract.`, { violations: intentModifications.violations });
+    }
+  }
+
   const baseFindings = qualityFindings(baseline.qualityReport);
   const candidateFindings = qualityFindings(candidate.qualityReport);
   const baseKeys = new Set(baseFindings.map(findingSignature));
@@ -755,6 +800,13 @@ export function evaluateCorrectionCandidate(input) {
       baselinePassed: baseResults.filter((result) => result.status === 'passed').length,
       candidatePassed: candidateResults.filter((result) => result.status === 'passed').length,
     },
+    intentPreservation: baseline.intentContract ? {
+      contractId: baseline.intentContract.id,
+      contractFingerprint: baseline.intentContract.fingerprint || null,
+      status: intentReport?.status || 'unknown',
+      summary: intentReport?.summary || null,
+      modifications: intentModifications,
+    } : null,
     metrics: {
       resolvedCount: resolvedFindings.length,
       introducedCount: introducedFindings.length,
@@ -818,6 +870,8 @@ function normalizeBaseline(input) {
     baseRevision: input.baseRevision,
     scope: input.scope || null,
     stageRevision: Number.isFinite(input.stageRevision) ? input.stageRevision : null,
+    intentContract: input.intentContract || null,
+    intentReport: input.intentReport || null,
   };
 }
 
@@ -885,6 +939,8 @@ export async function runCorrectionProposalEngine(options) {
           baseRevision: baseline.baseRevision,
           scope: baseline.scope,
           expectations: baseline.expectations,
+          intentContract: baseline.intentContract,
+          intentReport: baseline.intentReport,
         }
         : null;
     if (!source) break;
@@ -1120,6 +1176,12 @@ export async function runCorrectionProposalEngine(options) {
       qualitySummary: baseline.qualityReport?.summary || null,
       semanticSummary: baseline.expectationsReport?.summary || { total: 0, passed: 0, failed: 0, unsupported: 0 },
       expectations: baseline.expectations.map((expectation) => ({ id: expectation.id, type: expectation.type, immutable: expectation.immutable === true })),
+      intentContract: baseline.intentContract ? {
+        id: baseline.intentContract.id,
+        schemaVersion: baseline.intentContract.schemaVersion,
+        fingerprint: baseline.intentContract.fingerprint || null,
+        summary: baseline.intentReport?.summary || null,
+      } : null,
     },
     generation: {
       supportedTypes: [...SUPPORTED_CORRECTION_TYPES],
@@ -1182,6 +1244,7 @@ export async function runCorrectionProposalEngine(options) {
     acceptance: {
       rules: [
         'preserve-immutable-semantic-constraints',
+        'preserve-frozen-visual-intent-contract',
         'preserve-element-identities',
         'reject-new-boundary-violations',
         'reject-new-high-severity-conflicts',

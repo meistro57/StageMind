@@ -54,8 +54,9 @@ export const MAX_SKETCH_POINTS = 1000;
 export const MAX_SKETCH_TEXT = 4000;
 export const MAX_SKETCH_PATH_CHARS = 2000;
 export const MAX_SKETCH_ANIMATION_MS = 5000;
+export const MAX_SKETCH_ANIMATION_REPEAT = 8;
 
-export const SKETCH_COLORS = ['ink', 'dim', 'muted', 'accent', 'danger', 'ok', 'paper', 'transparent'] as const;
+export const SKETCH_COLORS = ['ink', 'dim', 'muted', 'accent', 'danger', 'ok', 'paper', 'transparent', 'sun', 'amber', 'gold'] as const;
 export type SketchColor = (typeof SKETCH_COLORS)[number];
 
 export interface SketchTransform {
@@ -63,6 +64,27 @@ export interface SketchTransform {
   translateY?: number;
   rotate?: number;
   scale?: number;
+}
+
+export interface SketchPoint {
+  x: number;
+  y: number;
+}
+
+export interface SketchOrbitAnimation {
+  cx: number;
+  cy: number;
+  rx: number;
+  ry: number;
+  startAngleDeg?: number;
+  direction?: 'clockwise' | 'counterclockwise';
+  anchor?: SketchPoint;
+}
+
+export interface SketchPathFollowAnimation {
+  path: string;
+  anchor?: SketchPoint;
+  orientation?: 'upright' | 'follow-path';
 }
 
 export interface SketchAnimation {
@@ -78,6 +100,10 @@ export interface SketchAnimation {
   scaleTo?: number;
   durationMs?: number;
   delayMs?: number;
+  pivot?: SketchPoint;
+  repeatCount?: number;
+  orbit?: SketchOrbitAnimation;
+  pathFollow?: SketchPathFollowAnimation;
 }
 
 interface SketchBase {
@@ -327,11 +353,42 @@ function validateTransform(raw: unknown, width: number, height: number, path: st
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
+function validatePointField(raw: unknown, width: number, height: number, path: string, findings: VisualFinding[]): SketchPoint | undefined {
+  if (!isPlainObject(raw)) {
+    findings.push({ code: 'component.invalid_animation', message: `${path} must be an object with x and y` });
+    return undefined;
+  }
+  const before = findings.length;
+  const allowed = new Set(['x', 'y']);
+  for (const key of Object.keys(raw)) {
+    if (!allowed.has(key)) findings.push({ code: 'component.invalid_animation', message: `${path} has unknown key "${key}"` });
+  }
+  const x = raw.x;
+  const y = raw.y;
+  if (!inRange(x, 0, width) || !inRange(y, 0, height)) {
+    findings.push({ code: 'component.invalid_animation', message: `${path} point is out of bounds` });
+    return undefined;
+  }
+  if (findings.length > before) return undefined;
+  return { x, y };
+}
+
 function validateAnimation(raw: unknown, width: number, height: number, path: string, findings: VisualFinding[]): SketchAnimation | undefined {
   if (raw === undefined) return undefined;
   if (!isPlainObject(raw)) {
     findings.push({ code: 'component.invalid_animation', message: `${path} animate must be an object` });
     return undefined;
+  }
+  const allowedKeys = new Set([
+    'opacityFrom', 'opacityTo', 'translateXFrom', 'translateXTo', 'translateYFrom', 'translateYTo',
+    'rotateFrom', 'rotateTo', 'scaleFrom', 'scaleTo', 'durationMs', 'delayMs', 'pivot', 'repeatCount',
+    'orbit', 'pathFollow',
+  ]);
+  for (const key of Object.keys(raw)) {
+    if (!allowedKeys.has(key)) {
+      findings.push({ code: 'component.invalid_animation', message: `${path} animate has unknown key "${key}"` });
+      return undefined;
+    }
   }
   const out: SketchAnimation = {};
   const opacity = ['opacityFrom', 'opacityTo'] as const;
@@ -376,6 +433,94 @@ function validateAnimation(raw: unknown, width: number, height: number, path: st
   if (raw.delayMs !== undefined) {
     if (!inRange(raw.delayMs, 0, MAX_SKETCH_ANIMATION_MS)) { findings.push({ code: 'component.invalid_animation', message: `${path} delayMs is out of bounds` }); return undefined; }
     out.delayMs = raw.delayMs;
+  }
+  if (raw.pivot !== undefined) {
+    const pivot = validatePointField(raw.pivot, width, height, `${path}.pivot`, findings);
+    if (!pivot) return undefined;
+    out.pivot = pivot;
+  }
+  if (raw.repeatCount !== undefined) {
+    const repeatCount = raw.repeatCount;
+    if (typeof repeatCount !== 'number' || !Number.isInteger(repeatCount) || repeatCount < 1 || repeatCount > MAX_SKETCH_ANIMATION_REPEAT) {
+      findings.push({ code: 'component.invalid_animation', message: `${path} repeatCount must be an integer from 1 to ${MAX_SKETCH_ANIMATION_REPEAT}` });
+      return undefined;
+    }
+    out.repeatCount = repeatCount;
+  }
+  if (raw.orbit !== undefined) {
+    if (!isPlainObject(raw.orbit)) {
+      findings.push({ code: 'component.invalid_animation', message: `${path} orbit must be an object` });
+      return undefined;
+    }
+    const allowedOrbit = new Set(['cx', 'cy', 'rx', 'ry', 'startAngleDeg', 'direction', 'anchor']);
+    for (const key of Object.keys(raw.orbit)) {
+      if (!allowedOrbit.has(key)) {
+        findings.push({ code: 'component.invalid_animation', message: `${path} orbit has unknown key "${key}"` });
+        return undefined;
+      }
+    }
+    const orbit = raw.orbit;
+    if (!inRange(orbit.cx, 0, width) || !inRange(orbit.cy, 0, height) || !inRange(orbit.rx, 0, width) || !inRange(orbit.ry, 0, height)) {
+      findings.push({ code: 'component.invalid_animation', message: `${path} orbit centre or radii are out of bounds` });
+      return undefined;
+    }
+    if (!(orbit.rx > 0) || !(orbit.ry > 0) || orbit.cx - orbit.rx < 0 || orbit.cx + orbit.rx > width || orbit.cy - orbit.ry < 0 || orbit.cy + orbit.ry > height) {
+      findings.push({ code: 'component.invalid_bounds', message: `${path} orbit ellipse leaves the sketch bounds` });
+      return undefined;
+    }
+    if (orbit.startAngleDeg !== undefined && !inRange(orbit.startAngleDeg, 0, 360)) {
+      findings.push({ code: 'component.invalid_animation', message: `${path} orbit startAngleDeg is out of bounds` });
+      return undefined;
+    }
+    if (orbit.direction !== undefined && orbit.direction !== 'clockwise' && orbit.direction !== 'counterclockwise') {
+      findings.push({ code: 'component.invalid_animation', message: `${path} orbit direction must be clockwise or counterclockwise` });
+      return undefined;
+    }
+    const orbitOut: SketchOrbitAnimation = { cx: orbit.cx, cy: orbit.cy, rx: orbit.rx, ry: orbit.ry };
+    if (orbit.startAngleDeg !== undefined) orbitOut.startAngleDeg = orbit.startAngleDeg;
+    if (orbit.direction !== undefined) orbitOut.direction = orbit.direction;
+    if (orbit.anchor !== undefined) {
+      const anchor = validatePointField(orbit.anchor, width, height, `${path}.orbit.anchor`, findings);
+      if (!anchor) return undefined;
+      orbitOut.anchor = anchor;
+    }
+    out.orbit = orbitOut;
+  }
+  if (raw.pathFollow !== undefined) {
+    if (!isPlainObject(raw.pathFollow)) {
+      findings.push({ code: 'component.invalid_animation', message: `${path} pathFollow must be an object` });
+      return undefined;
+    }
+    const allowedPath = new Set(['path', 'anchor', 'orientation']);
+    for (const key of Object.keys(raw.pathFollow)) {
+      if (!allowedPath.has(key)) {
+        findings.push({ code: 'component.invalid_animation', message: `${path} pathFollow has unknown key "${key}"` });
+        return undefined;
+      }
+    }
+    if (raw.pathFollow.orientation !== undefined && raw.pathFollow.orientation !== 'upright' && raw.pathFollow.orientation !== 'follow-path') {
+      findings.push({ code: 'component.invalid_animation', message: `${path} pathFollow orientation must be upright or follow-path` });
+      return undefined;
+    }
+    const before = findings.length;
+    const validatedPath = validatePathData(raw.pathFollow.path, width, height, `${path}.pathFollow.path`, findings);
+    if (findings.length > before || !validatedPath) return undefined;
+    const pathOut: SketchPathFollowAnimation = { path: validatedPath };
+    if (raw.pathFollow.orientation !== undefined) pathOut.orientation = raw.pathFollow.orientation;
+    if (raw.pathFollow.anchor !== undefined) {
+      const anchor = validatePointField(raw.pathFollow.anchor, width, height, `${path}.pathFollow.anchor`, findings);
+      if (!anchor) return undefined;
+      pathOut.anchor = anchor;
+    }
+    out.pathFollow = pathOut;
+  }
+  if (out.orbit && out.pathFollow) {
+    findings.push({ code: 'component.invalid_animation', message: `${path} animate cannot combine orbit and pathFollow` });
+    return undefined;
+  }
+  if ((out.orbit || out.pathFollow) && (out.translateXFrom !== undefined || out.translateXTo !== undefined || out.translateYFrom !== undefined || out.translateYTo !== undefined || out.rotateFrom !== undefined || out.rotateTo !== undefined || out.scaleFrom !== undefined || out.scaleTo !== undefined)) {
+    findings.push({ code: 'component.invalid_animation', message: `${path} animate cannot combine orbit/pathFollow with translate, rotate or scale` });
+    return undefined;
   }
   return Object.keys(out).length > 0 ? out : undefined;
 }

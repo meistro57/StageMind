@@ -226,6 +226,7 @@ function renderImage(c, reducedMotion) {
 const SKETCH_PALETTE = {
   ink: '#f4f4f6', dim: '#9aa0ab', muted: '#666666', accent: '#5b8cff',
   danger: '#e5484d', ok: '#2f9e44', paper: '#0b0d12', transparent: 'none',
+  sun: '#ffb347', amber: '#f59e0b', gold: '#ffd166',
 };
 
 function sketchColor(value, fallback) {
@@ -243,24 +244,144 @@ function sketchTransform(value) {
   return parts.join(' ');
 }
 
+function repeatAttribute(value) {
+  const repeat = typeof value.repeatCount === 'number' ? Math.trunc(value.repeatCount) : 1;
+  return repeat > 1 ? ` repeatCount="${repeat}"` : '';
+}
+
 function sketchAnimations(value, reducedMotion) {
   if (!value || reducedMotion) return '';
   const duration = typeof value.durationMs === 'number' ? value.durationMs : 600;
   const begin = typeof value.delayMs === 'number' ? value.delayMs / 1000 : 0;
+  const repeat = repeatAttribute(value);
   let out = '';
   if (typeof value.opacityFrom === 'number' || typeof value.opacityTo === 'number') {
-    out += `<animate attributeName="opacity" from="${formatNumber(value.opacityFrom ?? 0)}" to="${formatNumber(value.opacityTo ?? 1)}" dur="${formatNumber(duration / 1000)}s" begin="${formatNumber(begin)}s" fill="freeze"/>`;
+    out += `<animate attributeName="opacity" from="${formatNumber(value.opacityFrom ?? 0)}" to="${formatNumber(value.opacityTo ?? 1)}" dur="${formatNumber(duration / 1000)}s" begin="${formatNumber(begin)}s" fill="freeze"${repeat}/>`;
   }
   if (typeof value.translateXFrom === 'number' || typeof value.translateXTo === 'number' || typeof value.translateYFrom === 'number' || typeof value.translateYTo === 'number') {
-    out += `<animateTransform attributeName="transform" type="translate" from="${formatNumber(value.translateXFrom ?? 0)} ${formatNumber(value.translateYFrom ?? 0)}" to="${formatNumber(value.translateXTo ?? 0)} ${formatNumber(value.translateYTo ?? 0)}" dur="${formatNumber(duration / 1000)}s" begin="${formatNumber(begin)}s" fill="freeze" additive="sum"/>`;
+    out += `<animateTransform attributeName="transform" type="translate" from="${formatNumber(value.translateXFrom ?? 0)} ${formatNumber(value.translateYFrom ?? 0)}" to="${formatNumber(value.translateXTo ?? 0)} ${formatNumber(value.translateYTo ?? 0)}" dur="${formatNumber(duration / 1000)}s" begin="${formatNumber(begin)}s" fill="freeze"${repeat} additive="sum"/>`;
   }
   if (typeof value.rotateFrom === 'number' || typeof value.rotateTo === 'number') {
-    out += `<animateTransform attributeName="transform" type="rotate" from="${formatNumber(value.rotateFrom ?? 0)}" to="${formatNumber(value.rotateTo ?? 0)}" dur="${formatNumber(duration / 1000)}s" begin="${formatNumber(begin)}s" fill="freeze" additive="sum"/>`;
+    out += `<animateTransform attributeName="transform" type="rotate" from="${formatNumber(value.rotateFrom ?? 0)}" to="${formatNumber(value.rotateTo ?? 0)}" dur="${formatNumber(duration / 1000)}s" begin="${formatNumber(begin)}s" fill="freeze"${repeat} additive="sum"/>`;
   }
   if (typeof value.scaleFrom === 'number' || typeof value.scaleTo === 'number') {
-    out += `<animateTransform attributeName="transform" type="scale" from="${formatNumber(value.scaleFrom ?? 1)}" to="${formatNumber(value.scaleTo ?? 1)}" dur="${formatNumber(duration / 1000)}s" begin="${formatNumber(begin)}s" fill="freeze" additive="sum"/>`;
+    out += `<animateTransform attributeName="transform" type="scale" from="${formatNumber(value.scaleFrom ?? 1)}" to="${formatNumber(value.scaleTo ?? 1)}" dur="${formatNumber(duration / 1000)}s" begin="${formatNumber(begin)}s" fill="freeze"${repeat} additive="sum"/>`;
   }
   return out;
+}
+
+function sketchOpacityAnimation(value) {
+  if (!value) return '';
+  if (typeof value.opacityFrom !== 'number' && typeof value.opacityTo !== 'number') return '';
+  const duration = typeof value.durationMs === 'number' ? value.durationMs : 600;
+  const begin = typeof value.delayMs === 'number' ? value.delayMs / 1000 : 0;
+  return `<animate attributeName="opacity" from="${formatNumber(value.opacityFrom ?? 0)}" to="${formatNumber(value.opacityTo ?? 1)}" dur="${formatNumber(duration / 1000)}s" begin="${formatNumber(begin)}s" fill="freeze"${repeatAttribute(value)}/>`;
+}
+
+function hasNumberPair(value, fromKey, toKey) {
+  return typeof value[fromKey] === 'number' || typeof value[toKey] === 'number';
+}
+
+function sketchAnchor(element, animate) {
+  const explicit = animate.pathFollow && animate.pathFollow.anchor
+    ? animate.pathFollow.anchor
+    : animate.orbit && animate.orbit.anchor
+      ? animate.orbit.anchor
+      : null;
+  if (explicit) return explicit;
+  if (element.kind === 'circle' || element.kind === 'ellipse') return { x: element.cx, y: element.cy };
+  if (element.kind === 'rect') return { x: element.x + element.w / 2, y: element.y + element.h / 2 };
+  if (element.kind === 'text') return { x: element.x, y: element.y - (element.size ?? 20) / 2 };
+  if (element.kind === 'line') return { x: (element.x1 + element.x2) / 2, y: (element.y1 + element.y2) / 2 };
+  if (element.kind === 'polyline' && element.points.length > 0) {
+    const sum = element.points.reduce((acc, point) => ({ x: acc.x + point.x, y: acc.y + point.y }), { x: 0, y: 0 });
+    return { x: sum.x / element.points.length, y: sum.y / element.points.length };
+  }
+  return { x: 0, y: 0 };
+}
+
+function orbitalPathValue(orbit) {
+  const start = ((orbit.startAngleDeg ?? 0) * Math.PI) / 180;
+  const rx = orbit.rx;
+  const ry = orbit.ry;
+  const p0 = { x: orbit.cx + rx * Math.cos(start), y: orbit.cy + ry * Math.sin(start) };
+  const p1 = { x: orbit.cx - rx * Math.cos(start), y: orbit.cy - ry * Math.sin(start) };
+  const sweep = orbit.direction === 'counterclockwise' ? 0 : 1;
+  return `M ${formatNumber(p0.x)} ${formatNumber(p0.y)} A ${formatNumber(rx)} ${formatNumber(ry)} 0 1 ${sweep} ${formatNumber(p1.x)} ${formatNumber(p1.y)} A ${formatNumber(rx)} ${formatNumber(ry)} 0 1 ${sweep} ${formatNumber(p0.x)} ${formatNumber(p0.y)}`;
+}
+
+function pathEndpoint(d) {
+  const tokens = String(d).match(/[MLHVCSQTAZmlhvcsqtaz]|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/g) || [];
+  const arity = { M: 2, L: 2, H: 1, V: 1, C: 6, S: 4, Q: 4, T: 2, A: 7, Z: 0 };
+  let index = 0;
+  let command = 'M';
+  let current = { x: 0, y: 0 };
+  let start = { x: 0, y: 0 };
+  while (index < tokens.length) {
+    if (/^[A-Za-z]$/.test(tokens[index])) {
+      command = tokens[index];
+      index += 1;
+    }
+    if (command === 'Z') {
+      current = { ...start };
+      continue;
+    }
+    const count = arity[command] ?? 0;
+    if (index + count > tokens.length) break;
+    const args = tokens.slice(index, index + count).map(Number);
+    index += count;
+    if (command === 'M' || command === 'L' || command === 'T') {
+      current = { x: args[0], y: args[1] };
+      if (command === 'M') start = { ...current };
+    } else if (command === 'H') current = { x: args[0], y: current.y };
+    else if (command === 'V') current = { x: current.x, y: args[0] };
+    else if (command === 'C' || command === 'S' || command === 'Q' || command === 'A') current = { x: args[count - 2], y: args[count - 1] };
+    if (command === 'M') command = 'L';
+  }
+  return current;
+}
+
+function orbitFinalPoint(orbit) {
+  const start = ((orbit.startAngleDeg ?? 0) * Math.PI) / 180;
+  return {
+    x: orbit.cx + orbit.rx * Math.cos(start),
+    y: orbit.cy + orbit.ry * Math.sin(start),
+  };
+}
+
+function sketchFinalTransform(element, animate) {
+  const baseParts = sketchTransform(element.transform) ? sketchTransform(element.transform).split(' ') : [];
+  const parts = [];
+  if (animate.orbit) {
+    const anchor = sketchAnchor(element, animate);
+    const end = orbitFinalPoint(animate.orbit);
+    parts.push(`translate(${formatNumber(end.x - anchor.x)},${formatNumber(end.y - anchor.y)})`);
+    parts.push(...baseParts);
+    return parts.join(' ');
+  }
+  if (animate.pathFollow) {
+    const anchor = sketchAnchor(element, animate);
+    const end = pathEndpoint(animate.pathFollow.path);
+    parts.push(`translate(${formatNumber(end.x - anchor.x)},${formatNumber(end.y - anchor.y)})`);
+    parts.push(...baseParts);
+    return parts.join(' ');
+  }
+  if (animate.pivot) {
+    const pivot = animate.pivot;
+    parts.push(`translate(${formatNumber(pivot.x)},${formatNumber(pivot.y)})`);
+    if (typeof animate.rotateFrom === 'number' || typeof animate.rotateTo === 'number') parts.push(`rotate(${formatNumber(animate.rotateTo ?? animate.rotateFrom ?? 0)})`);
+    if (typeof animate.scaleFrom === 'number' || typeof animate.scaleTo === 'number') parts.push(`scale(${formatNumber(animate.scaleTo ?? animate.scaleFrom ?? 1)})`);
+    parts.push(`translate(${formatNumber(-pivot.x)},${formatNumber(-pivot.y)})`);
+    parts.push(...baseParts);
+    return parts.join(' ');
+  }
+  parts.push(...baseParts);
+  if (hasNumberPair(animate, 'translateXFrom', 'translateXTo') || hasNumberPair(animate, 'translateYFrom', 'translateYTo')) {
+    parts.push(`translate(${formatNumber(animate.translateXTo ?? animate.translateXFrom ?? 0)},${formatNumber(animate.translateYTo ?? animate.translateYFrom ?? 0)})`);
+  }
+  if (typeof animate.rotateFrom === 'number' || typeof animate.rotateTo === 'number') parts.push(`rotate(${formatNumber(animate.rotateTo ?? animate.rotateFrom ?? 0)})`);
+  if (typeof animate.scaleFrom === 'number' || typeof animate.scaleTo === 'number') parts.push(`scale(${formatNumber(animate.scaleTo ?? animate.scaleFrom ?? 1)})`);
+  return parts.join(' ');
 }
 
 function sketchFinalOpacity(element, reducedMotion) {
@@ -269,46 +390,93 @@ function sketchFinalOpacity(element, reducedMotion) {
   return undefined;
 }
 
-function sketchElement(element, reducedMotion) {
-  const opacity = sketchFinalOpacity(element, reducedMotion);
-  const opacityAttr = opacity === undefined ? '' : ` opacity="${formatNumber(opacity)}"`;
-  const transform = sketchTransform(element.transform);
-  const transformAttr = transform ? ` transform="${escapeXml(transform)}"` : '';
-  const animation = sketchAnimations(element.animate, reducedMotion);
+function sketchGeometry(element, reducedMotion) {
   const color = element.color;
   if (element.kind === 'group') {
-    const children = element.children.map((child) => sketchElement(child, reducedMotion)).join('');
-    return `<g data-sketch-id="${escapeXml(element.id)}"${transformAttr}${opacityAttr}>${animation}${children}</g>`;
+    return element.children.map((child) => sketchElement(child, reducedMotion)).join('');
   }
   if (element.kind === 'rect') {
     const fill = sketchColor(element.fill || color, 'accent');
     const stroke = element.stroke === undefined ? '' : ` stroke="${sketchColor(element.stroke, 'ink')}"`;
-    return `<g data-sketch-id="${escapeXml(element.id)}"${transformAttr}${opacityAttr}>${animation}<rect x="${formatNumber(element.x)}" y="${formatNumber(element.y)}" width="${formatNumber(element.w)}" height="${formatNumber(element.h)}" fill="${fill}"${stroke}${element.strokeWidth === undefined ? '' : ` stroke-width="${formatNumber(element.strokeWidth)}"`}/></g>`;
+    return `<rect x="${formatNumber(element.x)}" y="${formatNumber(element.y)}" width="${formatNumber(element.w)}" height="${formatNumber(element.h)}" fill="${fill}"${stroke}${element.strokeWidth === undefined ? '' : ` stroke-width="${formatNumber(element.strokeWidth)}"`}/>`;
   }
   if (element.kind === 'circle') {
     const fill = sketchColor(element.fill || color, 'accent');
-    return `<g data-sketch-id="${escapeXml(element.id)}"${transformAttr}${opacityAttr}>${animation}<circle cx="${formatNumber(element.cx)}" cy="${formatNumber(element.cy)}" r="${formatNumber(element.r)}" fill="${fill}"/></g>`;
+    const stroke = element.stroke === undefined ? '' : ` stroke="${sketchColor(element.stroke, 'ink')}"`;
+    return `<circle cx="${formatNumber(element.cx)}" cy="${formatNumber(element.cy)}" r="${formatNumber(element.r)}" fill="${fill}"${stroke}${element.strokeWidth === undefined ? '' : ` stroke-width="${formatNumber(element.strokeWidth)}"`}/>`;
   }
   if (element.kind === 'ellipse') {
     const fill = sketchColor(element.fill || color, 'accent');
-    return `<g data-sketch-id="${escapeXml(element.id)}"${transformAttr}${opacityAttr}>${animation}<ellipse cx="${formatNumber(element.cx)}" cy="${formatNumber(element.cy)}" rx="${formatNumber(element.rx)}" ry="${formatNumber(element.ry)}" fill="${fill}"/></g>`;
+    const stroke = element.stroke === undefined ? '' : ` stroke="${sketchColor(element.stroke, 'ink')}"`;
+    return `<ellipse cx="${formatNumber(element.cx)}" cy="${formatNumber(element.cy)}" rx="${formatNumber(element.rx)}" ry="${formatNumber(element.ry)}" fill="${fill}"${stroke}${element.strokeWidth === undefined ? '' : ` stroke-width="${formatNumber(element.strokeWidth)}"`}/>`;
   }
   if (element.kind === 'line') {
-    return `<g data-sketch-id="${escapeXml(element.id)}"${transformAttr}${opacityAttr}>${animation}<line x1="${formatNumber(element.x1)}" y1="${formatNumber(element.y1)}" x2="${formatNumber(element.x2)}" y2="${formatNumber(element.y2)}" stroke="${sketchColor(element.stroke || color, 'ink')}" stroke-width="${formatNumber(element.strokeWidth ?? 2)}"/></g>`;
+    return `<line x1="${formatNumber(element.x1)}" y1="${formatNumber(element.y1)}" x2="${formatNumber(element.x2)}" y2="${formatNumber(element.y2)}" stroke="${sketchColor(element.stroke || color, 'ink')}" stroke-width="${formatNumber(element.strokeWidth ?? 2)}"/>`;
   }
   if (element.kind === 'polyline') {
     const points = element.points.map((point) => `${formatNumber(point.x)},${formatNumber(point.y)}`).join(' ');
-    return `<g data-sketch-id="${escapeXml(element.id)}"${transformAttr}${opacityAttr}>${animation}<polyline points="${points}" fill="none" stroke="${sketchColor(element.stroke || color, 'ink')}" stroke-width="${formatNumber(element.strokeWidth ?? 2)}"/></g>`;
+    return `<polyline points="${points}" fill="none" stroke="${sketchColor(element.stroke || color, 'ink')}" stroke-width="${formatNumber(element.strokeWidth ?? 2)}"/>`;
   }
   if (element.kind === 'path') {
     const fill = element.fill === undefined ? 'none' : sketchColor(element.fill, 'none');
-    return `<g data-sketch-id="${escapeXml(element.id)}"${transformAttr}${opacityAttr}>${animation}<path d="${escapeXml(element.d)}" fill="${fill}" stroke="${sketchColor(element.stroke || color, 'ink')}" stroke-width="${formatNumber(element.strokeWidth ?? 2)}"/></g>`;
+    return `<path d="${escapeXml(element.d)}" fill="${fill}" stroke="${sketchColor(element.stroke || color, 'ink')}" stroke-width="${formatNumber(element.strokeWidth ?? 2)}"/>`;
   }
   if (element.kind === 'text') {
     const align = element.align ? ` text-anchor="${element.align}"` : '';
-    return `<g data-sketch-id="${escapeXml(element.id)}"${transformAttr}${opacityAttr}>${animation}<text x="${formatNumber(element.x)}" y="${formatNumber(element.y)}" font-size="${formatNumber(element.size ?? 20)}" fill="${sketchColor(color, 'ink')}"${align}>${escapeXml(element.text)}</text></g>`;
+    return `<text x="${formatNumber(element.x)}" y="${formatNumber(element.y)}" font-size="${formatNumber(element.size ?? 20)}" fill="${sketchColor(color, 'ink')}"${align}>${escapeXml(element.text)}</text>`;
   }
   return '';
+}
+
+function sketchElement(element, reducedMotion) {
+  const opacity = sketchFinalOpacity(element, reducedMotion);
+  const opacityAttr = opacity === undefined ? '' : ` opacity="${formatNumber(opacity)}"`;
+  const animate = element.animate;
+  const geometry = sketchGeometry(element, reducedMotion);
+
+  if (!animate || reducedMotion) {
+    const transform = animate ? sketchFinalTransform(element, animate) : sketchTransform(element.transform);
+    const transformAttr = transform ? ` transform="${escapeXml(transform)}"` : '';
+    return `<g data-sketch-id="${escapeXml(element.id)}"${transformAttr}${opacityAttr}>${geometry}</g>`;
+  }
+
+  const baseTransform = sketchTransform(element.transform);
+  const baseAttr = baseTransform ? ` transform="${escapeXml(baseTransform)}"` : '';
+
+  if (animate.orbit || animate.pathFollow) {
+    const anchor = sketchAnchor(element, animate);
+    const pathD = animate.orbit ? orbitalPathValue(animate.orbit) : animate.pathFollow.path;
+    const duration = typeof animate.durationMs === 'number' ? animate.durationMs : 600;
+    const begin = typeof animate.delayMs === 'number' ? animate.delayMs / 1000 : 0;
+    const rotation = animate.pathFollow && animate.pathFollow.orientation === 'follow-path' ? 'auto' : '0';
+    const motion = `<animateMotion path="${escapeXml(pathD)}" dur="${formatNumber(duration / 1000)}s" begin="${formatNumber(begin)}s" fill="freeze"${repeatAttribute(animate)} rotate="${rotation}"/>`;
+    const geometryGroup = baseAttr ? `<g${baseAttr}>${geometry}</g>` : geometry;
+    const moving = `<g>${motion}${geometryGroup}</g>`;
+    return `<g data-sketch-id="${escapeXml(element.id)}"${opacityAttr}>${sketchOpacityAnimation(animate)}<g transform="translate(${formatNumber(-anchor.x)},${formatNumber(-anchor.y)})">${moving}</g></g>`;
+  }
+
+  if (animate.pivot) {
+    const duration = typeof animate.durationMs === 'number' ? animate.durationMs : 600;
+    const begin = typeof animate.delayMs === 'number' ? animate.delayMs / 1000 : 0;
+    const repeat = repeatAttribute(animate);
+    const timing = `dur="${formatNumber(duration / 1000)}s" begin="${formatNumber(begin)}s" fill="freeze"${repeat}`;
+    let inner = baseAttr ? `<g${baseAttr}>${geometry}</g>` : geometry;
+    inner = `<g transform="translate(${formatNumber(-animate.pivot.x)},${formatNumber(-animate.pivot.y)})">${inner}</g>`;
+    if (typeof animate.scaleFrom === 'number' || typeof animate.scaleTo === 'number') {
+      inner = `<g><animateTransform attributeName="transform" type="scale" from="${formatNumber(animate.scaleFrom ?? 1)}" to="${formatNumber(animate.scaleTo ?? 1)}" ${timing}/>${inner}</g>`;
+    }
+    if (typeof animate.rotateFrom === 'number' || typeof animate.rotateTo === 'number') {
+      inner = `<g><animateTransform attributeName="transform" type="rotate" from="${formatNumber(animate.rotateFrom ?? 0)}" to="${formatNumber(animate.rotateTo ?? 0)}" ${timing}/>${inner}</g>`;
+    }
+    inner = `<g transform="translate(${formatNumber(animate.pivot.x)},${formatNumber(animate.pivot.y)})">${inner}</g>`;
+    if (hasNumberPair(animate, 'translateXFrom', 'translateXTo') || hasNumberPair(animate, 'translateYFrom', 'translateYTo')) {
+      inner = `<g><animateTransform attributeName="transform" type="translate" from="${formatNumber(animate.translateXFrom ?? 0)} ${formatNumber(animate.translateYFrom ?? 0)}" to="${formatNumber(animate.translateXTo ?? 0)} ${formatNumber(animate.translateYTo ?? 0)}" ${timing}/>${inner}</g>`;
+    }
+    return `<g data-sketch-id="${escapeXml(element.id)}"${opacityAttr}>${sketchOpacityAnimation(animate)}${inner}</g>`;
+  }
+
+  const animation = sketchAnimations(animate, reducedMotion);
+  return `<g data-sketch-id="${escapeXml(element.id)}"${baseAttr}${opacityAttr}>${animation}${geometry}</g>`;
 }
 
 function renderSketch(c, reducedMotion, documentWidth) {

@@ -815,7 +815,7 @@ function updateSpatialReportStatus() {
 
 function updateAnimationControls() {
   const svg = currentSvg();
-  const hasAnimation = Boolean(svg && svg.querySelector('animate,animateTransform'));
+  const hasAnimation = Boolean(svg && svg.querySelector('animate,animateTransform,animateMotion'));
   const disabled = reducedMotion || !svg || !hasAnimation;
   if (togglePauseAnimation) {
     togglePauseAnimation.disabled = disabled;
@@ -1316,7 +1316,7 @@ async function inspectCorrectionDrawing() {
 }
 
 async function ensureCorrectionBaselineTimeline(visualDocument, svg) {
-  if (timelineReport || !svg || !svg.querySelector('animate,animateTransform') || reducedMotion) return;
+  if (timelineReport || !svg || !svg.querySelector('animate,animateTransform,animateMotion') || reducedMotion) return;
   const intervalRaw = Number(timelineInterval?.value);
   const intervalMs = Number.isFinite(intervalRaw) ? Math.max(25, Math.min(5000, intervalRaw)) : 250;
   try {

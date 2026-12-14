@@ -105,8 +105,12 @@ patches produce human-readable rejection messages and rejected history entries.
   The browser imports the existing production renderer from
   `/studio/visual.js` (`client/visual.js`) and uses `mountVisual`. Correction
   proposals are generated and accepted through `/studio/corrections.js`,
-  `/studio/spatial.js` and the existing validated patch routes. The separate
-  corrected solar example is `examples/corrected-solar-system.scenario.json`.
+  `/studio/spatial.js` and the existing validated patch routes. Versioned
+  visual-intent contracts live in `/studio/intent.js`. The separate examples
+  are `examples/corrected-solar-system.scenario.json`,
+  `examples/solar-system-v2.scenario.json`,
+  `examples/solar-system-v2-before.scenario.json` and
+  `examples/solar-system-v2.intent.json`.
 - All mutation routes are `POST` and require an exact same-origin `Origin`
   header matching the loopback `Host` header. Missing or foreign origins are
   refused with `403`.
@@ -175,7 +179,12 @@ rollover, STOP visibility and recovery.
 - Pending previews are development-only director views and must not be copied
   into the audience stage or production cartridge.
 - The studio does not provide pixel-level geometry measurement, collision
-  testing, text metrics or rendered-pixel self-inspection.
+  testing, text metrics or rendered-pixel self-inspection. Spatial browser
+  measurement uses native SVG geometry APIs as documented in
+  [spatial inspection](SPATIAL-INSPECTION.md).
+- Visual-intent contract evaluation and advanced animation browser evidence
+  are available through the intent module and `npm run canvas:animation-check`;
+  contracts are supplied as validated data, not through arbitrary code.
 - Only one active studio session is held in memory per server process.
 - Studio state is in memory and is lost on restart.
 - Runtime changes still require the existing production validation and approval

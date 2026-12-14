@@ -30,6 +30,7 @@ const STUDIO_DIR = resolve(SCRIPT_DIR, 'canvas-studio');
 const VISUAL_JS_PATH = resolve(SCRIPT_DIR, '..', 'client', 'visual.js');
 const SPATIAL_JS_PATH = resolve(STUDIO_DIR, 'spatial.js');
 const CORRECTIONS_JS_PATH = resolve(STUDIO_DIR, 'corrections.js');
+const INTENT_JS_PATH = resolve(STUDIO_DIR, 'intent.js');
 
 export interface StudioScenarioSummary {
   id: string;
@@ -613,6 +614,10 @@ export async function handleStudioRequest(
     }
     if (url.pathname === '/studio/corrections.js') {
       await serveAsset(res, CORRECTIONS_JS_PATH, 'text/javascript; charset=utf-8');
+      return;
+    }
+    if (url.pathname === '/studio/intent.js') {
+      await serveAsset(res, INTENT_JS_PATH, 'text/javascript; charset=utf-8');
       return;
     }
     if (url.pathname === '/api/studio/scenarios') {

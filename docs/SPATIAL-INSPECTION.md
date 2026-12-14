@@ -386,10 +386,10 @@ Supported correction types:
 - `viewport-containment` - shift simple elements inside document/sketch bounds
   using authored coordinate fields; groups/paths that cannot be safely updated
   remain unresolved.
-- `scale-origin-stabilization` - where the existing schema can represent it by
-  removing scale animation while preserving other animation fields (for
-  example an opacity pulse). The schema has no transform-origin; centred
-  scaling is documented as requiring a separate schema extension.
+- `scale-origin-stabilization` - bounded fallback that removes scale animation
+  while preserving other animation fields (for example an opacity pulse). The
+  extended schema now supports explicit pivot coordinates for authored centred
+  scaling; the fallback does not silently invent a pivot.
 - `element-alignment` - simple horizontal/vertical centre alignment to a
   selected/reference element.
 
@@ -428,14 +428,143 @@ The corrected example demonstrates:
   `after-solar-semantic.png`; reports:
   `solar-inspection-*.json` and `corrected-solar-inspection-*.json`.
 
-Schema limitation documented rather than faked: existing animation supports
-linear translate/opacity/rotate/scale around the SVG origin, not arbitrary
-path-following or transform-origin. Circular orbital traversal is represented
-with a translated rotating pivot; true elliptical path following and
-orientation-preserving labels attached to a moving body would require a
-separate schema extension (for example `path-follow` motion with explicit
-anchor/orientation semantics). A static Earth label is intentionally omitted
-rather than claiming unstable association.
+Mission 007 documented the then-current schema limitation rather than faking
+it: animation supported linear translate/opacity/rotate/scale around the SVG
+origin, not arbitrary path-following or transform-origin, so the corrected
+example used a translated rotating pivot and omitted a moving Earth label.
+Mission 008 implements the structured schema extension described below; the
+Mission 007 example remains valid and unchanged for compatibility.
+
+## Versioned visual intent contracts
+
+`scripts/canvas-studio/intent.js` (served by Canvas Studio at
+`/studio/intent.js`) adds a versioned declarative contract,
+`stagemind.canvas.visual-intent` schema version `1`, for demonstration and
+inspection scenarios. Contracts are data only, validated strictly and accepted
+without arbitrary executable code.
+
+Supported contract sections:
+
+- `requiredElements` - required element identities and optional sketch kinds.
+- `requiredLabels` - required text elements and exact or contained text content.
+- `requiredRelationships` - proximity, path-proximity, containment and
+  relative-position relationships.
+- `requiredMotion` - required motion types such as elliptical orbit, path
+  following, centred scale, rotation, translation, pulse and opacity, checked
+  structurally and against measured timelines where available.
+- `requiredAnimationProperties` - required structured animation properties and
+  optional value/range constraints.
+- `traversal` - minimum path coverage, direction and completion requirements.
+- `associations` - label-to-target proximity, readable clearance and upright
+  orientation requirements.
+- `allowedModifications` - allowed element ids, fields, additions, removals and
+  operation kinds for corrections.
+- `optionalElements` - explicitly optional element ids whose removal is allowed.
+- `immutableConstraints` - requirement-id references and/or inline typed
+  expectations that are marked immutable and mandatory.
+
+`validateVisualIntent` rejects malformed contracts, unknown keys, duplicate
+requirement ids, unknown constraint references and out-of-range values.
+`freezeVisualIntent` returns a deeply frozen copy with a deterministic
+fingerprint. Original and corrected drawings are evaluated against the SAME
+frozen contract object; `evaluateVisualIntent` reports
+`stagemind.canvas.visual-intent-evaluation` schema version `1` with per-
+requirement `passed`, `failed` or `unknown` results. Missing required
+elements, labels, properties, motion, relationships, traversal coverage or
+associations fail. Unsupported or unmeasured requirements report `unknown` and
+are never treated as passed.
+
+`evaluateIntentModifications` compares a baseline and candidate document under
+`allowedModifications` and `optionalElements`, naming disallowed additions,
+removals, element edits and field edits. The closed-loop correction engine
+accepts an optional `intentContract`; candidate acceptance rejects any failed
+or unknown mandatory intent constraint, disappearing mandatory results and any
+disallowed modification, even when removing a feature would reduce aggregate
+quality severity.
+
+`examples/solar-system-v2.intent.json` is the frozen contract shared by the
+solar system v2 baseline and corrected demonstration. `tests/spatial-intent.test.ts`
+covers validation, freezing, structural failure, unknown reporting, allowed and
+optional modifications, immutable constraints and correction intent
+preservation.
+
+## Advanced structured animation schema
+
+Before extending the schema, nested group transforms were evaluated as a way to
+emulate centred scaling and rotation around a point. They work visually, but
+cannot express intent declaratively for validation, deterministic sampling or
+correction, and path following with upright labels still needs explicit
+semantics. The schema therefore adds optional structured fields while keeping
+all existing animation fields and output compatibility:
+
+- `pivot: { x, y }` - explicit animation pivot for centred scaling and rotation
+  around a defined point.
+- `repeatCount` - bounded integer repetition from 1 to 8; total timeline
+  duration accounts for repetition.
+- `orbit: { cx, cy, rx, ry, startAngleDeg?, direction?, anchor? }` - validated
+  elliptical orbital motion using a bounded motion path, with the anchor point
+  tracing the ellipse. Orbit motion is translation-only, so attached labels
+  remain upright.
+- `pathFollow: { path, anchor?, orientation? }` - validated path-following with
+  an allowlisted SVG path, explicit anchor point and `upright` or `follow-path`
+  orientation. Upright uses non-rotating motion; follow-path rotates along the
+  path.
+- Warm palette additions `sun`, `amber` and `gold` for presentation-quality
+  illustrative compositions.
+
+Validation rejects unknown animation keys, out-of-bounds pivots, orbits leaving
+the sketch bounds, invalid or out-of-bounds paths, unbounded or fractional
+repetition and conflicting motion combinations. Rendering remains pure,
+deterministic SVG/SMIL with escaped validated values and no arbitrary SVG or
+JavaScript. Pivot animation wraps geometry in nested transforms, orbit and
+path-follow use `<animateMotion>`, and `repeatCount` is bounded. Reduced motion
+renders the deterministic final static frame with no SMIL elements. Spatial
+trajectory sampling includes `<animateMotion>`, recursive nested scale
+animation detection, total repeated duration and per-element orientation
+measurements (`upright`, rotation degrees and mirrors) used by intent
+association checks.
+
+`tests/visual-animation.test.ts` covers schema validation, deterministic
+rendering, repetition, pivots, orbit and path-follow paths, orientation modes
+and reduced-motion static output.
+
+## Solar system demonstration v2
+
+New fixtures are kept alongside the original and Mission 007 examples:
+
+- `examples/solar-system-v2.scenario.json` - presentation-quality corrected
+  demonstration with a warm yellow/orange Sun, genuine centred scaling pulse
+  via explicit pivot, Mercury/Earth/Mars on distinct elliptical orbits with
+  complete traversals, visible elliptical guides, readable upright associated
+  labels and clear not-to-scale disclosure.
+- `examples/solar-system-v2-before.scenario.json` - baseline with the same
+  mandatory elements, labels, motion properties and disclosure but overlapping
+  label placements; evaluated with the same frozen contract and expectations.
+- `examples/solar-system-v2.intent.json` - frozen visual-intent contract.
+- `tests/solar-system-v2.ts` / `tests/solar-system-v2.test.ts` - fixture,
+  frozen expectation set, sample positions and negative examples.
+
+Orbital periods are distinct illustrative values: Mercury `1200 ms x 3`, Earth
+`1800 ms x 2`, Mars `3600 ms x 1`, so every planet completes its required
+traversals by the shared 3600 ms duration. Planet labels use proportionally
+scaled elliptical motion paths so they remain radially aligned with their
+planet while staying upright; label clearances and associations are verified
+across the sampled timeline.
+
+Browser verification `npm run canvas:animation-check` (with `PLAYWRIGHT_MODULE`)
+measures deterministic animation positions at 0%, 25%, 50%, 75% and 100%
+(`0, 900, 1800, 2700, 3600 ms`). It verifies centre stability, genuine Sun
+scale change, orbital progress and clockwise direction, distinct periods,
+label attachment, zero rotation/upright text, readable clearance, viewport
+containment without boundary diagnostics, reduced-motion static representation
+with zero SMIL elements, and same frozen-contract evaluation before/after:
+baseline contract `failed` (label associations/clearance and semantic
+expectations), corrected `passed` (all contract requirements and 30/30
+semantic expectations). Negative examples removing a required label or the
+Earth orbit animation both fail the same frozen contract. Screenshots are
+captured at 1920x1080 and 1280x720 for every sampled position plus reduced
+motion under `.stagemind/solar-v2/screenshots/`, with machine-readable evidence
+in `.stagemind/solar-v2/v2-evidence.json`.
 
 ## Studio UI and overlays
 
@@ -459,27 +588,34 @@ actions remain operator-driven; production stage routes are untouched.
 scenarios, coordinate boundary repair, wide sketches, hollow-ellipse
 containment and filled-region overlap. Offline tests are in
 `tests/spatial.test.ts`, `tests/spatial-semantic.test.ts`,
-`tests/spatial-corrections.test.ts`, `tests/visual.test.ts` and
-`tests/solar-system-corrected.test.ts`.
+`tests/spatial-corrections.test.ts`, `tests/spatial-intent.test.ts`,
+`tests/visual-animation.test.ts`, `tests/visual.test.ts`,
+`tests/solar-system-corrected.test.ts` and `tests/solar-system-v2.test.ts`.
 
 Real browser verification:
 
 ```sh
 PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs npm run canvas:spatial-check
+PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs npm run canvas:animation-check
 ```
 
-It verifies all 16 fixtures, coordinate regression fixtures, multi-frame
-sampling and compression, reduced motion, original and corrected solar
-semantic expectations, before/after screenshots, overlays, hit-testing,
-free-space, report exports, audience stage fit, the interactive correction
-panel (inspect, generate, previews, reject, accept into pending, undo,
-machine-readable correction report) and absence of page/console errors.
+`canvas:spatial-check` verifies all 16 fixtures, coordinate regression
+fixtures, multi-frame sampling and compression, reduced motion, original and
+corrected solar semantic expectations, before/after screenshots, overlays,
+hit-testing, free-space, report exports, audience stage fit, the interactive
+correction panel (inspect, generate, previews, reject, accept into pending,
+undo, machine-readable correction report) and absence of page/console errors.
+`canvas:animation-check` verifies the solar system v2 fixture at deterministic
+0/25/50/75/100% animation positions at 1920x1080 and 1280x720, frozen intent
+before/after evaluation, negative label/animation removal examples and
+reduced-motion static rendering.
 
-Evidence directory:
+Evidence directories:
 
 ```text
 .stagemind/spatial-browser/
 .stagemind/coordinate-repair/
+.stagemind/solar-v2/
 ```
 
 ## Limitations and next steps
@@ -501,9 +637,15 @@ Evidence directory:
   is not mathematically guaranteed. Trajectory scale-origin detection now
   distinguishes local size/scale changes from document-AABB changes caused by
   rotation without scaling.
-- Schema extension proposed separately: explicit transform-origin for centred
-  scale animation, and path-following motion with orientation/association
-  semantics for elliptical orbits and moving labels.
+- The advanced animation extension now provides explicit pivot coordinates,
+  bounded repetition, elliptical orbits and validated path following with
+  orientation semantics. Orbit guides and planets still produce sampled
+  bounding-box/guide-path overlap candidates where planets sit on their visible
+  orbital guides; those are candidate findings, not clipping or exact
+  interference, and the corrected v2 fixture has zero boundary diagnostics.
+- Visual intent contracts are evaluated over structural document data and
+  sampled spatial timelines; measurement-dependent requirements report
+  `unknown` when a timeline is unavailable rather than passing.
 - Future work: exact path/shape intersection, continuous animation bounds,
   text wrapping/fit diagnostics, semantic expectation authoring UI, and a
   read-only AI adapter consuming the quality report without drawing authority.

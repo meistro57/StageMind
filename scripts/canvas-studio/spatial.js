@@ -529,6 +529,26 @@ function matrixArray(matrix) {
   return [matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f].map((value) => round(value, 6));
 }
 
+function orientationFromMatrix(matrix) {
+  if (!matrix) return null;
+  const a = Number(matrix.a);
+  const b = Number(matrix.b);
+  const c = Number(matrix.c);
+  const d = Number(matrix.d);
+  if (![a, b, c, d].every((value) => Number.isFinite(value))) return null;
+  const rotationDegrees = round((Math.atan2(b, a) * 180) / Math.PI);
+  const upright = Math.abs(b) <= 0.001 && Math.abs(c) <= 0.001 && a > 0 && d > 0;
+  const labelUpright = Math.abs(((rotationDegrees % 360) + 360) % 360) <= 0.1 || Math.abs((((rotationDegrees % 360) + 360) % 360) - 360) <= 0.1;
+  return {
+    rotationDegrees,
+    upright: upright && labelUpright,
+    mirrored: a * d - b * c < 0,
+    method: 'document transform matrix rotation and axis alignment',
+    confidence: 'measured',
+    limitations: ['Orientation is derived from the sampled element transform matrix; text baseline glyph rotation is not separately measured.'],
+  };
+}
+
 function transformPoint(matrix, x, y) {
   if (!matrix) return { x, y };
   if (typeof DOMPoint === 'function') {
@@ -760,7 +780,7 @@ function readSvgDimensions(svg, visualDocument) {
 function readAnimationState(svg, options) {
   let hasAnimation = false;
   try {
-    hasAnimation = Boolean(svg.querySelector('animate,animateTransform'));
+    hasAnimation = Boolean(svg.querySelector('animate,animateTransform,animateMotion'));
   } catch {
     hasAnimation = false;
   }
@@ -1186,6 +1206,7 @@ export function measureSpatialScene(svg, visualDocument, options = {}) {
           height: round(docBox.height),
           localToDocument: matrixArray(measured.documentMatrix),
           localToViewport: matrixArray(measured.viewportMatrix),
+          orientation: orientationFromMatrix(measured.documentMatrix),
           distanceToArtboardEdges: artboardEdges,
           distanceToSketchArtboardEdges: sketchEdges,
           nearby: [],
@@ -2012,17 +2033,23 @@ function parseTimeStringToMs(value, defaultUnit = 's') {
 function detectAnimationDurationMs(svg, visualDocument, reducedMotion) {
   if (reducedMotion) return 0;
   let max = 0;
-  for (const animation of Array.from(svg.querySelectorAll('animate,animateTransform'))) {
+  for (const animation of Array.from(svg.querySelectorAll('animate,animateTransform,animateMotion'))) {
     const duration = parseTimeStringToMs(animation.getAttribute('dur') || '', 's');
     const begin = parseTimeStringToMs(animation.getAttribute('begin') || '0s', 's') ?? 0;
-    if (duration !== null && duration >= 0) max = Math.max(max, begin + duration);
+    const repeatRaw = animation.getAttribute('repeatCount');
+    const repeatParsed = repeatRaw === null ? 1 : Number(repeatRaw);
+    const repeat = Number.isFinite(repeatParsed) && repeatParsed >= 1 ? Math.min(100, Math.floor(repeatParsed)) : 1;
+    if (duration !== null && duration >= 0) max = Math.max(max, begin + duration * repeat);
   }
   const walk = (elements) => {
     for (const element of elements || []) {
       if (element && element.animate) {
         const duration = typeof element.animate.durationMs === 'number' ? element.animate.durationMs : 600;
         const delay = typeof element.animate.delayMs === 'number' ? element.animate.delayMs : 0;
-        max = Math.max(max, delay + duration);
+        const repeat = Number.isFinite(element.animate.repeatCount) && element.animate.repeatCount >= 1
+          ? Math.min(100, Math.floor(element.animate.repeatCount))
+          : 1;
+        max = Math.max(max, delay + duration * repeat);
       }
       if (element && element.kind === 'group') walk(element.children);
     }
@@ -2132,6 +2159,8 @@ function compactElementForTimeline(element) {
     parentKey: element.parentKey,
     ancestors: element.ancestors,
     local: element.local,
+    localToDocument: element.localToDocument,
+    orientation: element.orientation,
     document: element.document,
     viewport: element.viewport,
     center: element.center,
@@ -2156,8 +2185,11 @@ function collectScaleAnimationMap(svg) {
     const id = group.getAttribute('data-sketch-id') || '';
     const key = `${componentId}:${id}`;
     const scales = [];
-    for (const child of Array.from(group.children || [])) {
-      if (!child.tagName || child.tagName.toLowerCase() !== 'animatetransform') continue;
+    const animatedDescendants = Array.from(group.querySelectorAll('animateTransform')).filter((node) => {
+      const owner = node.closest ? node.closest('[data-sketch-id]') : null;
+      return owner === group;
+    });
+    for (const child of animatedDescendants) {
       if ((child.getAttribute('type') || '') !== 'scale') continue;
       const parseScale = (raw) => {
         if (raw === null || raw === undefined) return null;

@@ -1,0 +1,343 @@
+{
+  "schemaVersion": 1,
+  "id": "solar-system-v2-before",
+  "title": "Solar system demonstration v2 - label placement baseline",
+  "description": "Baseline draft of the solar system v2 demonstration with the same mandatory elements, labels, motion properties and disclosure as the corrected fixture, but authored label coordinates overlap the Sun and planet start positions. It is evaluated with the same frozen intent contract and expectations before and after correction.",
+  "illustrative": true,
+  "disclaimer": "Illustrative solar-system model: distances, sizes and orbital paths are not to scale and are not measured data. Distinct orbital periods are illustrative motion settings only.",
+  "initial": {
+    "mode": "explore",
+    "authoring": true,
+    "aiEnabled": true,
+    "intent": "Solar system v2 illustration and intent verification"
+  },
+  "steps": [
+    {
+      "kind": "tool",
+      "tool": "canvas-patch",
+      "label": "Submit solar system v2 sketch",
+      "arguments": {
+        "baseRevision": 0,
+        "requestId": "solar-v2-before-1",
+        "ops": [
+          {
+            "op": "add",
+            "element": {
+              "id": "disclosure",
+              "kind": "text",
+              "x": 36,
+              "y": 20,
+              "text": "Illustrative solar system v2 - not to scale",
+              "size": 16,
+              "color": "dim"
+            }
+          },
+          {
+            "op": "add",
+            "element": {
+              "id": "scale-note",
+              "kind": "text",
+              "x": 36,
+              "y": 390,
+              "text": "Periods (illustrative): Mercury 1.2s x3, Earth 1.8s x2, Mars 3.6s x1",
+              "size": 12,
+              "color": "muted"
+            }
+          },
+          {
+            "op": "add",
+            "element": {
+              "id": "orbit-mercury",
+              "kind": "path",
+              "d": "M 755 200 A 115 60 0 1 1 525 200 A 115 60 0 1 1 755 200",
+              "fill": "transparent",
+              "stroke": "muted",
+              "strokeWidth": 1.5
+            }
+          },
+          {
+            "op": "add",
+            "element": {
+              "id": "orbit-earth",
+              "kind": "path",
+              "d": "M 860 200 A 220 112 0 1 1 420 200 A 220 112 0 1 1 860 200",
+              "fill": "transparent",
+              "stroke": "dim",
+              "strokeWidth": 2
+            }
+          },
+          {
+            "op": "add",
+            "element": {
+              "id": "orbit-mars",
+              "kind": "path",
+              "d": "M 970 200 A 330 164 0 1 1 310 200 A 330 164 0 1 1 970 200",
+              "fill": "transparent",
+              "stroke": "muted",
+              "strokeWidth": 1.5
+            }
+          },
+          {
+            "op": "add",
+            "element": {
+              "id": "sun",
+              "kind": "group",
+              "animate": {
+                "scaleFrom": 0.92,
+                "scaleTo": 1.08,
+                "pivot": {
+                  "x": 640,
+                  "y": 200
+                },
+                "opacityFrom": 0.86,
+                "opacityTo": 1,
+                "durationMs": 1800,
+                "repeatCount": 2
+              },
+              "children": [
+                {
+                  "id": "sun-glow",
+                  "kind": "circle",
+                  "cx": 640,
+                  "cy": 200,
+                  "r": 42,
+                  "fill": "amber",
+                  "opacity": 0.42
+                },
+                {
+                  "id": "sun-core",
+                  "kind": "circle",
+                  "cx": 640,
+                  "cy": 200,
+                  "r": 30,
+                  "fill": "sun",
+                  "stroke": "gold",
+                  "strokeWidth": 3
+                }
+              ]
+            }
+          },
+          {
+            "op": "add",
+            "element": {
+              "id": "label-sun",
+              "kind": "text",
+              "x": 625,
+              "y": 203,
+              "text": "Sun",
+              "size": 19,
+              "color": "gold"
+            }
+          },
+          {
+            "op": "add",
+            "element": {
+              "id": "mercury-system",
+              "kind": "group",
+              "animate": {
+                "orbit": {
+                  "cx": 640,
+                  "cy": 200,
+                  "rx": 115,
+                  "ry": 60,
+                  "startAngleDeg": 0,
+                  "direction": "clockwise",
+                  "anchor": {
+                    "x": 755.0,
+                    "y": 200.0
+                  }
+                },
+                "durationMs": 1200,
+                "repeatCount": 3
+              },
+              "children": [
+                {
+                  "id": "planet-mercury",
+                  "kind": "circle",
+                  "cx": 755.0,
+                  "cy": 200.0,
+                  "r": 6,
+                  "fill": "dim",
+                  "stroke": "ink",
+                  "strokeWidth": 1.5
+                }
+              ]
+            }
+          },
+          {
+            "op": "add",
+            "element": {
+              "id": "label-mercury",
+              "kind": "text",
+              "x": 755,
+              "y": 204,
+              "text": "Mercury",
+              "size": 14,
+              "align": "middle",
+              "color": "ink",
+              "animate": {
+                "orbit": {
+                  "cx": 640,
+                  "cy": 200,
+                  "rx": 168,
+                  "ry": 87.6,
+                  "startAngleDeg": 0,
+                  "direction": "clockwise",
+                  "anchor": {
+                    "x": 808.0,
+                    "y": 200.0
+                  }
+                },
+                "durationMs": 1200,
+                "repeatCount": 3
+              }
+            }
+          },
+          {
+            "op": "add",
+            "element": {
+              "id": "earth-system",
+              "kind": "group",
+              "animate": {
+                "orbit": {
+                  "cx": 640,
+                  "cy": 200,
+                  "rx": 220,
+                  "ry": 112,
+                  "startAngleDeg": 90,
+                  "direction": "clockwise",
+                  "anchor": {
+                    "x": 640.0,
+                    "y": 312.0
+                  }
+                },
+                "durationMs": 1800,
+                "repeatCount": 2
+              },
+              "children": [
+                {
+                  "id": "planet-earth",
+                  "kind": "circle",
+                  "cx": 640.0,
+                  "cy": 312.0,
+                  "r": 10,
+                  "fill": "accent",
+                  "stroke": "ok",
+                  "strokeWidth": 1.5
+                }
+              ]
+            }
+          },
+          {
+            "op": "add",
+            "element": {
+              "id": "label-earth",
+              "kind": "text",
+              "x": 640,
+              "y": 315,
+              "text": "Earth",
+              "size": 14,
+              "align": "middle",
+              "color": "ink",
+              "animate": {
+                "orbit": {
+                  "cx": 640,
+                  "cy": 200,
+                  "rx": 277.2,
+                  "ry": 141.12,
+                  "startAngleDeg": 90,
+                  "direction": "clockwise",
+                  "anchor": {
+                    "x": 640.0,
+                    "y": 341.12
+                  }
+                },
+                "durationMs": 1800,
+                "repeatCount": 2
+              }
+            }
+          },
+          {
+            "op": "add",
+            "element": {
+              "id": "mars-system",
+              "kind": "group",
+              "animate": {
+                "orbit": {
+                  "cx": 640,
+                  "cy": 200,
+                  "rx": 330,
+                  "ry": 164,
+                  "startAngleDeg": 180,
+                  "direction": "clockwise",
+                  "anchor": {
+                    "x": 310.0,
+                    "y": 200.0
+                  }
+                },
+                "durationMs": 3600,
+                "repeatCount": 1
+              },
+              "children": [
+                {
+                  "id": "planet-mars",
+                  "kind": "circle",
+                  "cx": 310.0,
+                  "cy": 200.0,
+                  "r": 8,
+                  "fill": "danger",
+                  "stroke": "ink",
+                  "strokeWidth": 1.5
+                }
+              ]
+            }
+          },
+          {
+            "op": "add",
+            "element": {
+              "id": "label-mars",
+              "kind": "text",
+              "x": 310,
+              "y": 204,
+              "text": "Mars",
+              "size": 14,
+              "align": "middle",
+              "color": "ink",
+              "animate": {
+                "orbit": {
+                  "cx": 640,
+                  "cy": 200,
+                  "rx": 381.15,
+                  "ry": 189.42,
+                  "startAngleDeg": 180,
+                  "direction": "clockwise",
+                  "anchor": {
+                    "x": 258.85,
+                    "y": 200.0
+                  }
+                },
+                "durationMs": 3600,
+                "repeatCount": 1
+              }
+            }
+          }
+        ]
+      },
+      "expect": {
+        "ok": true,
+        "pendingRevision": 1,
+        "approvedRevision": 0
+      }
+    },
+    {
+      "kind": "director",
+      "action": "approve",
+      "revision": 1,
+      "expect": {
+        "ok": true,
+        "approvedRevision": 1,
+        "pendingRevision": null
+      }
+    }
+  ]
+}

@@ -189,6 +189,18 @@ test('studio binds loopback only, serves assets and rejects foreign hosts, origi
     assert.doesNotMatch(correctionsJs, /getUserMedia/);
     assert.doesNotMatch(correctionsJs, /https?:\/\//);
 
+    const intentResponse = await fetch(`${base}/studio/intent.js`);
+    assert.equal(intentResponse.status, 200);
+    assert.match(intentResponse.headers.get('content-type') ?? '', /text\/javascript/);
+    const intentJs = await intentResponse.text();
+    for (const api of ['validateVisualIntent', 'freezeVisualIntent', 'evaluateVisualIntent', 'evaluateIntentModifications']) {
+      assert.match(intentJs, new RegExp(api), `intent.js must expose ${api}`);
+    }
+    assert.doesNotMatch(intentJs, /\beval\s*\(/);
+    assert.doesNotMatch(intentJs, /innerHTML\s*=/);
+    assert.doesNotMatch(intentJs, /getUserMedia/);
+    assert.doesNotMatch(intentJs, /https?:\/\//);
+
     const foreignOrigin = await post(base, '/api/studio/run', {}, 'https://evil.example');
     assert.equal(foreignOrigin.status, 403);
     const missingOrigin = await fetch(`${base}/api/studio/run`, {

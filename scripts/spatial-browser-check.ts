@@ -77,7 +77,7 @@ async function measureFixtureInPage(page: any, fixtureDocument: unknown, options
     return {
       report,
       hasSvg: Boolean(svg),
-      animateCount: svg ? svg.querySelectorAll('animate,animateTransform').length : 0,
+      animateCount: svg ? svg.querySelectorAll('animate,animateTransform,animateMotion').length : 0,
     };
   }, { visualDocument: fixtureDocument, ...options });
 }
@@ -111,7 +111,7 @@ async function measureTimelineFixtureInPage(page: any, fixtureDocument: unknown,
     return {
       timeline,
       hasSvg: Boolean(svg),
-      animateCount: svg ? svg.querySelectorAll('animate,animateTransform').length : 0,
+      animateCount: svg ? svg.querySelectorAll('animate,animateTransform,animateMotion').length : 0,
     };
   }, { visualDocument: fixtureDocument, ...options });
 }

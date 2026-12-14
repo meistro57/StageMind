@@ -19,7 +19,8 @@
     "canvas:playground": "node scripts/canvas-playground.ts",
     "canvas:studio": "node scripts/canvas-studio.ts",
     "canvas:spatial-check": "node scripts/spatial-browser-check.ts",
-    "check:staged": "node scripts/precommit-check.mjs"
+    "check:staged": "node scripts/precommit-check.mjs",
+    "canvas:animation-check": "node scripts/animation-browser-check.ts"
   },
   "dependencies": {
     "openai": "7.9.0",
