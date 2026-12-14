@@ -22,7 +22,9 @@ import { composePlanBriefing, deckIdentity } from './presentation-plan.ts';
 import { createQdrantAdapter } from './qdrant-context.ts';
 import { createRolloverPolicy } from './rollover.ts';
 import { createAudioHolder } from './audio-state.ts';
-import { createProductionRuntime } from './production-runtime.ts';
+import { createProductionRuntime, defaultProductionsDir } from './production-runtime.ts';
+import { createCartridgeService } from './cartridge.ts';
+import { handleCartridgeRoute } from './cartridge-http.ts';
 import { handleProductionRoute } from './production-http.ts';
 import { createShowControl } from './show-tools.ts';
 
@@ -79,7 +81,6 @@ const defaultDeck = deck;
 // and the director read the SAME belief rather than each inferring their own.
 const music = createMusicHolder(bus);
 const audio = createAudioHolder(bus);
-const productionRuntime = createProductionRuntime({ stage, bus, defaultDeck });
 const showControl = createShowControl(false);
 // Short-lived, describe-only credentials for the audience page. See server/witness.ts.
 const witness = createWitnessIssuer();
@@ -91,37 +92,51 @@ const admission = createAdmissionDesk();
 // never a second copy of the plan that could drift from the stage.
 const context = createContextGateway({
   settings,
-  plan: { deck: () => deck, state: () => stage.state(), deckPath },
+  plan: { deck: () => stage.deck(), state: () => stage.state(), deckPath },
 });
+const productionsDir = process.env.PRODUCTIONS_DIR?.trim() ?? defaultProductionsDir();
 const continuityMode = settings.conversationMode === 'eli' ? 'private' : 'public';
-const production = productionFrom(deckIdentity(deckPath, deck));
+const defaultProduction = productionFrom(deckIdentity(deckPath, deck));
 const continuityStore = createFileCheckpointStore({
   dir: settings.contextStoreDir ?? process.env.CONTEXT_STORE_DIR?.trim() ?? defaultCheckpointDir(),
 });
-const qdrant = settings.contextQdrantUrl && settings.contextQdrantCollection
-  ? createQdrantAdapter({
-      baseUrl: settings.contextQdrantUrl,
-      collection: settings.contextQdrantCollection,
-      scope: `${continuityMode}:${production.id}`,
-      ...(settings.contextQdrantApiKey ? { apiKey: settings.contextQdrantApiKey } : {}),
-    })
-  : null;
+const createQdrant = (scope: string) =>
+  settings.contextQdrantUrl && settings.contextQdrantCollection
+    ? createQdrantAdapter({
+        baseUrl: settings.contextQdrantUrl,
+        collection: settings.contextQdrantCollection,
+        scope: `${continuityMode}:${scope}`,
+        ...(settings.contextQdrantApiKey ? { apiKey: settings.contextQdrantApiKey } : {}),
+      })
+    : null;
+let qdrant = createQdrant(defaultProduction.id);
+let runtimeRef: ReturnType<typeof createProductionRuntime> | null = null;
+const activeProductionScope = () => {
+  const active = runtimeRef?.summary();
+  return active ? `${active.id}#${active.revision}` : defaultProduction.id;
+};
+const activeProductionTitle = () => runtimeRef?.summary()?.title ?? defaultProduction.title;
 const rollover = createRolloverPolicy({
   sessionDeadlineMs: settings.maxSessionSeconds * 1000,
-  productionId: production.id,
+  productionId: defaultProduction.id,
   contextMode: continuityMode,
 });
 const continuity = createContinuity({
   store: continuityStore,
   mode: continuityMode,
-  production,
+  production: defaultProduction,
   retentionDefault: settings.contextRetention,
   budgetChars: settings.contextBudgetChars,
-  plan: () => composePlanBriefing(deck, stage.state(), { deckPath, disclosure: settings.presenterNotes }),
+  plan: () =>
+    composePlanBriefing(stage.deck(), stage.state(), {
+      ...(runtimeRef?.summary() ? {} : { deckPath }),
+      deckTitle: activeProductionTitle(),
+      disclosure: settings.presenterNotes,
+    }),
   scene: () => {
     const state = stage.state();
     return {
-      deckId: deckIdentity(deckPath, deck),
+      deckId: runtimeRef?.summary() ? activeProductionScope() : deckIdentity(deckPath, stage.deck()),
       slide: state.slide,
       total: state.total,
       mode: state.mode,
@@ -137,14 +152,28 @@ const continuity = createContinuity({
           const query =
             checkpoint.decisions[checkpoint.decisions.length - 1]?.text ??
             checkpoint.openQuestions[checkpoint.openQuestions.length - 1]?.text ??
-            production.title ??
-            production.id;
+            activeProductionTitle();
+          if (!qdrant) return [];
           const result = await qdrant.search(query, 5);
           return result.ok ? result.records : [];
         },
       }
     : {}),
 });
+runtimeRef = createProductionRuntime({
+  directory: productionsDir,
+  stage,
+  bus,
+  defaultDeck,
+  onActivate: async (summary) => {
+    const scope = summary ? `${summary.id}#${summary.revision}` : defaultProduction.id;
+    await continuity.setProduction({ id: scope, ...(summary?.title ? { title: summary.title } : {}) });
+    rollover.disarm('production changed');
+    qdrant = createQdrant(scope);
+  },
+});
+const productionRuntime = runtimeRef;
+const cartridgeService = createCartridgeService({ productionsDir, runtime: productionRuntime });
 if (context.enabled) {
   const parts = [context.memoryEnabled ? 'memory' : null, context.planEnabled ? 'presentation plan' : null].filter(Boolean).join(' + ');
   console.log(`Eli Context Gateway  -> active (private mode, read-only: ${parts}).`);
@@ -212,6 +241,8 @@ const server = createServer(
       // Health and update routes first: they are cheapest and they own their
       // own paths. They decline everything else, so ordering only matters for
       // correctness of ownership, not for behaviour.
+      const cartridgeResult = await handleCartridgeRoute(req, res, { service: cartridgeService, settings });
+      if (cartridgeResult.handled) return cartridgeResult;
       const productionResult = await handleProductionRoute(req, res, { runtime: productionRuntime, settings, stage, showControl });
       if (productionResult.handled) return productionResult;
       const continuityResult = await handleContinuityRoute(req, res, {
@@ -224,7 +255,7 @@ const server = createServer(
             stopped: state.stopped,
             muted: state.muted,
             mode: state.mode,
-            productionId: production.id,
+            productionId: activeProductionScope(),
             contextMode: continuityMode,
           };
         },

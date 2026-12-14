@@ -48,6 +48,32 @@ audio reporting and the kiosk argument guard.
 7. Drop Wi-Fi and reconnect. Confirm the phone re-syncs state and does not replay
    the last command.
 
+## Portable cartridge round trip
+
+1. Export `showcase` from the laptop, with private content excluded, and confirm
+   the download is a `.stagemind` ZIP.
+2. Import it into a fresh temp installation or a second user profile. Preview
+   must show the title, ID, revision, scenes, media/references, visuals and no
+   private-material warning.
+3. Install as a new ID. Confirm it is not active, the live show has not moved and
+   STOP is unchanged.
+4. Activate the imported clone. Confirm scene IDs, remote layout, briefing and
+   visual cues behave as the original.
+5. Activate production A, retain an approved fact, switch to B, then import and
+   activate a clone of A. Confirm the clone has no A checkpoint and B cannot read
+   A's context.
+6. Replace an inactive production with a newer revision. Confirm the old
+   directory backup exists, stale remote cues are refused and the new revision's
+   context scope is empty.
+7. Try an interrupted upload, a path-traversal archive, a symlink, a nested
+   archive and an oversized entry. Confirm nothing is installed and no partial
+   directory remains.
+8. Confirm export never contains `.stagemind/` checkpoints, transcripts, logs,
+   `.env`, credentials or caches.
+
+Physical confirmation of the Director upload progress and download prompt remains
+Mark's test; the offline suite only proves the server and DOM contract.
+
 ## Continuous voice (live provider gate)
 
 Do not run the paid steps without Mark's explicit approval. Until then, record the
@@ -71,4 +97,4 @@ rollover evidence from `tests/rollover*.test.ts` as offline-only.
 - Live GPT-Live tool use and session rollover are not verified offline.
 - Physical projector contrast/latency and Android hardware behaviour require the
   owner's drill.
-- `.stagemind` portable archives and recording/export are not implemented.
+- Recording/export and the Reassemble editor remain separate milestones.

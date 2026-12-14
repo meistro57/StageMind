@@ -112,6 +112,7 @@ export interface Continuity {
     decisions: string[];
     openQuestions: string[];
   }>;
+  setProduction(input: { id: string; title?: string }): Promise<ContinuityStatus>;
 }
 
 export interface GenerationEvent {
@@ -490,6 +491,16 @@ export function createContinuity(deps: ContinuityDeps): Continuity {
       : { ok: false as const, reason: outcome.reason ?? 'io', status: latest };
   };
 
+  const setProduction = async (input: { id: string; title?: string }): Promise<ContinuityStatus> => {
+    deps.production = { id: input.id, ...(input.title ? { title: input.title } : {}) };
+    pending = null;
+    lastHandoffReason = undefined;
+    lastError = undefined;
+    retentionOverride = null;
+    handoffState = 'idle';
+    return status();
+  };
+
   const view = async () => {
     const { checkpoint: current } = await read();
     return {
@@ -500,7 +511,7 @@ export function createContinuity(deps: ContinuityDeps): Continuity {
     };
   };
 
-  return { status, setRetention, checkpoint, handoff, resume, takeOpening, ack, clear, saveNotes, view };
+  return { status, setRetention, checkpoint, handoff, resume, takeOpening, ack, clear, saveNotes, view, setProduction };
 }
 
 export function productionFrom(deckId: string, title?: string): { id: string; title?: string } {

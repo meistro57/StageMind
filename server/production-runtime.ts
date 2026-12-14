@@ -112,6 +112,7 @@ export function createProductionRuntime(options: {
   bus: Bus;
   defaultDeck: Deck;
   now?: () => number;
+  onActivate?: (summary: ActiveProductionSummary | null) => void | Promise<void>;
 }): ProductionRuntime {
   const directory = options.directory ?? process.env.PRODUCTIONS_DIR?.trim() ?? defaultProductionsDir();
   const now = options.now ?? Date.now;
@@ -188,6 +189,7 @@ export function createProductionRuntime(options: {
         title: result.production.title,
       },
     });
+    await options.onActivate?.(activeSummaryOf(result.production));
     return { ok: true, summary: activeSummaryOf(result.production), preflight: result };
   };
 
@@ -196,6 +198,7 @@ export function createProductionRuntime(options: {
     options.stage.replaceDeck(options.defaultDeck, { canvas: null });
     activeProduction = null;
     options.bus.publish({ type: 'production', payload: { active: false } });
+    void options.onActivate?.(null);
     return { ok: true };
   };
 

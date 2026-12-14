@@ -1192,6 +1192,7 @@ async function loadProductions() {
       option.value = '';
       option.textContent = 'No valid productions found';
       prodSelect.appendChild(option);
+      renderCartridgeExportOptions();
       return;
     }
     for (const production of productionList) {
@@ -1200,6 +1201,7 @@ async function loadProductions() {
       option.textContent = `${production.title} · rev ${production.revision} · ${production.sceneCount} scenes`;
       prodSelect.appendChild(option);
     }
+    renderCartridgeExportOptions();
   } catch {
     productionSay('Could not read the production list.', true);
   }
@@ -1310,3 +1312,203 @@ aiControlEl?.addEventListener('change', async () => {
 void loadProductions();
 void loadActiveProduction();
 void loadAiControl();
+
+
+// --- portable cartridge import/export -------------------------------------
+//
+// Director-only. Preview is a full validation pass in staging; install never
+// activates. Export writes only manifest-declared assets plus the integrity
+// metadata, never runtime state.
+
+const cartFileEl = document.getElementById('cartridge-file');
+const cartPreviewBtn = document.getElementById('cartridge-preview');
+const cartInstallBtn = document.getElementById('cartridge-install');
+const cartCancelBtn = document.getElementById('cartridge-cancel');
+const cartStatusEl = document.getElementById('cartridge-status');
+const cartSummaryEl = document.getElementById('cartridge-preview-summary');
+const cartFindingsEl = document.getElementById('cartridge-findings');
+const cartConflictEl = document.getElementById('cartridge-conflict');
+const cartNewIdEl = document.getElementById('cartridge-new-id');
+const cartConfirmEl = document.getElementById('cartridge-confirm-replace');
+const cartExportSelect = document.getElementById('cartridge-export-select');
+const cartIncludePrivateEl = document.getElementById('cartridge-include-private');
+const cartExportBtn = document.getElementById('cartridge-export');
+const cartExportStatusEl = document.getElementById('cartridge-export-status');
+let cartridgePreview = null;
+
+function cartridgeSay(text, error = false) {
+  if (!cartStatusEl) return;
+  cartStatusEl.textContent = text;
+  cartStatusEl.dataset.error = String(error);
+}
+
+function cartridgeFindings(findings) {
+  if (!cartFindingsEl) return;
+  cartFindingsEl.textContent = '';
+  for (const finding of Array.isArray(findings) ? findings : []) {
+    const line = document.createElement('div');
+    line.textContent = `${finding.code}: ${finding.message}`;
+    line.dataset.error = 'true';
+    cartFindingsEl.appendChild(line);
+  }
+}
+
+function renderCartridgePreview(preview) {
+  cartridgePreview = preview;
+  cartridgeFindings([]);
+  if (!preview) {
+    if (cartSummaryEl) cartSummaryEl.textContent = '';
+    if (cartInstallBtn) cartInstallBtn.disabled = true;
+    if (cartCancelBtn) cartCancelBtn.disabled = true;
+    if (cartConflictEl) cartConflictEl.disabled = true;
+    if (cartNewIdEl) cartNewIdEl.disabled = true;
+    return;
+  }
+  const s = preview.summary;
+  const warnings = Array.isArray(preview.warnings) ? preview.warnings : [];
+  if (cartSummaryEl) {
+    cartSummaryEl.textContent =
+      `${s.title} (${s.id}) · revision ${s.revision} · ${s.sceneCount} scenes · ` +
+      `${s.mediaCount} media · ${s.referenceCount} references · ${s.visualCount} visuals · ` +
+      `${s.cueCount} cues · ${s.remoteButtonCount} remote buttons`;
+  }
+  cartridgeFindings(warnings.map((warning) => ({ code: 'warning', message: warning })));
+  if (cartInstallBtn) cartInstallBtn.disabled = false;
+  if (cartCancelBtn) cartCancelBtn.disabled = false;
+  if (cartConflictEl) {
+    cartConflictEl.disabled = !preview.conflict.exists;
+    cartConflictEl.value = 'reject';
+  }
+  if (cartNewIdEl) cartNewIdEl.disabled = true;
+  if (cartConfirmEl) cartConfirmEl.checked = false;
+  cartridgeSay(preview.conflict.exists
+    ? `Preview ready. Conflicts with revision ${preview.conflict.installedRevision ?? 'unknown'}${preview.conflict.active ? ' (currently active)' : ''}; choose an install option.`
+    : 'Preview ready. No existing production has this ID.');
+}
+
+function previewCartridge() {
+  const file = cartFileEl?.files?.[0];
+  if (!file) return cartridgeSay('Choose a .stagemind file first.', true);
+  if (!cartPreviewBtn) return;
+  cartPreviewBtn.disabled = true;
+  cartridgeSay('Uploading and validating…');
+  const xhr = new XMLHttpRequest();
+  xhr.open('POST', '/api/cartridge/preview');
+  xhr.setRequestHeader('content-type', 'application/zip');
+  xhr.upload.onprogress = (event) => {
+    if (!event.lengthComputable) return;
+    cartridgeSay(`Uploading… ${Math.round((event.loaded / event.total) * 100)}%`);
+  };
+  xhr.onload = () => {
+    cartPreviewBtn.disabled = false;
+    let body = null;
+    try { body = xhr.responseText ? JSON.parse(xhr.responseText) : null; } catch { body = null; }
+    if (xhr.status === 200 && body?.ok) {
+      renderCartridgePreview(body.preview);
+    } else {
+      renderCartridgePreview(null);
+      cartridgeFindings(body?.findings ?? []);
+      cartridgeSay(body?.error ?? `Preview refused (HTTP ${xhr.status}).`, true);
+    }
+  };
+  xhr.onerror = () => {
+    cartPreviewBtn.disabled = false;
+    cartridgeSay('The upload failed. Nothing was installed.', true);
+  };
+  xhr.send(file);
+}
+
+function installCartridge() {
+  if (!cartridgePreview?.previewId) return cartridgeSay('Preview a cartridge first.', true);
+  const conflict = cartConflictEl?.value ?? 'reject';
+  const newId = cartNewIdEl?.value?.trim() ?? '';
+  if (conflict === 'new-id' && !newId) return cartridgeSay('Enter a new production ID.', true);
+  if (conflict === 'replace' && !cartConfirmEl?.checked) return cartridgeSay('Confirm replacement before installing.', true);
+  if (cartPreviewBtn) cartPreviewBtn.disabled = true;
+  if (cartInstallBtn) cartInstallBtn.disabled = true;
+  cartridgeSay('Installing…');
+  fetch('/api/cartridge/install', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      previewId: cartridgePreview.previewId,
+      conflict,
+      ...(newId ? { newId } : {}),
+      ...(cartConfirmEl?.checked ? { confirmReplace: true } : {}),
+    }),
+  })
+    .then(async (response) => {
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok || !body.ok) {
+        cartridgeFindings(body.findings ?? []);
+        cartridgeSay(body.error ?? `Install refused (HTTP ${response.status}). Nothing was activated.`, true);
+        return;
+      }
+      cartridgeSay(`Installed ${body.installed.id} revision ${body.installed.revision}${body.backup ? `; backup at ${body.backup}` : ''}. It is not active.`);
+      renderCartridgePreview(null);
+      if (cartFileEl) cartFileEl.value = '';
+      await loadProductions();
+    })
+    .catch(() => cartridgeSay('Install failed; the previous production was left intact.', true))
+    .finally(() => {
+      if (cartPreviewBtn) cartPreviewBtn.disabled = false;
+    });
+}
+
+function cancelCartridgePreview() {
+  if (!cartridgePreview?.previewId) return;
+  const id = cartridgePreview.previewId;
+  renderCartridgePreview(null);
+  void fetch(`/api/cartridge/preview/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(() => undefined);
+  cartridgeSay('Preview cancelled; staging cleaned.');
+}
+
+function renderCartridgeExportOptions() {
+  if (!cartExportSelect) return;
+  const current = cartExportSelect.value;
+  cartExportSelect.textContent = '';
+  for (const production of productionList) {
+    const option = document.createElement('option');
+    option.value = production.id;
+    option.textContent = `${production.title} (${production.id}) · rev ${production.revision}`;
+    cartExportSelect.appendChild(option);
+  }
+  if (current) cartExportSelect.value = current;
+}
+
+function exportCartridge() {
+  const id = cartExportSelect?.value ?? '';
+  if (!id) return;
+  const includePrivate = cartIncludePrivateEl?.checked === true;
+  if (cartExportStatusEl) cartExportStatusEl.textContent = 'Preparing download…';
+  const url = `/api/cartridge/export?id=${encodeURIComponent(id)}&includePrivate=${includePrivate ? '1' : '0'}`;
+  fetch(url)
+    .then(async (response) => {
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        throw new Error(body.error ?? `Export refused (HTTP ${response.status}).`);
+      }
+      const blob = await response.blob();
+      const disposition = response.headers.get('content-disposition') ?? '';
+      const filename = /filename="?([^";]+)"?/.exec(disposition)?.[1] ?? `${id}.stagemind`;
+      const objectUrl = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = objectUrl;
+      anchor.download = filename;
+      anchor.click();
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+      if (cartExportStatusEl) cartExportStatusEl.textContent = `Downloaded ${filename}${includePrivate ? ' (private content included)' : ' (sanitized)'}.`;
+    })
+    .catch((error) => {
+      if (cartExportStatusEl) cartExportStatusEl.textContent = error?.message ?? 'Export failed.';
+    });
+}
+
+cartPreviewBtn?.addEventListener('click', previewCartridge);
+cartInstallBtn?.addEventListener('click', installCartridge);
+cartCancelBtn?.addEventListener('click', cancelCartridgePreview);
+cartExportBtn?.addEventListener('click', exportCartridge);
+cartConflictEl?.addEventListener('change', () => {
+  if (cartNewIdEl) cartNewIdEl.disabled = cartConflictEl.value !== 'new-id';
+  if (cartConfirmEl) cartConfirmEl.disabled = cartConflictEl.value !== 'replace';
+});

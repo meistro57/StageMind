@@ -50,6 +50,7 @@ stage (/stage) <── SSE (/api/stage/events) ── one server-held StageState
 - `server/rollover.ts`: optional, operator-armed continuous-voice policy above continuity. Default off; it reuses the open microphone and never reconnects after manual disconnect, STOP, mute, mode change, production switch, consent revocation or terminal error.
 - `server/audio-state.ts`: audience-document audio readiness reports (locked/armed/playing/blocked). Director-only SSE event; used to show actionable audio status.
 - `server/production.ts` + `server/production-runtime.ts` + `server/production-http.ts`: production cartridge loading, preflight, activation, stable scene ids, inline visual documents and dynamic remote layouts. User productions live outside the checkout (`PRODUCTIONS_DIR`, default `~/.stagemind/productions`).
+- `server/cartridge.ts` + `server/cartridge-http.ts`: secure portable `.stagemind` ZIP import/export, staging, checksums, conflict choices, backup/rollback and private-content sanitization. Uses `yauzl`/`yazl`, never shell extraction.
 - `server/show-tools.ts`: closed, typed AI show-tool surface. Director opt-in via `/api/show/ai`; same reducer as human control; STOP and private/mute/blackout are not AI actions.
 - `server/visual.ts` + `server/canvas.ts` + `client/visual.js`: versioned declarative visual schema, deterministic SVG renderer and reveal-step canvas state.
 - `server/updater.ts` / `server/update-*`: the server never runs git, npm or a shell. It queues a request; a separate unprivileged updater consumes it.
@@ -106,4 +107,7 @@ This repository has a documented one-writer-per-branch rule after a real contami
 - Audience `stage.js` has no visible enable-audio button. It creates a one-time `#audio-prep` pre-show prompt; tests look for that id, not `unlock-audio`.
 - `client/visual.js` is served by the server at `/visual.js`; stage.js imports it. Visual render output is the only `innerHTML` operand.
 - Production cue commands carry `productionRevision`; a stale layout must be refused with 409 and resynced. Scene navigation uses stable scene ids (`goto-scene`), not array indices.
+- Continuity scope follows the active production ID and revision (`id#revision`). Import/export must not change the live show, activate a production, arm rollover or clear STOP.
+- `.stagemind` imports are staged under the productions directory, validated fully, then atomically renamed. Replacement requires a newer revision, an inactive target and explicit confirmation; backups remain under `.backups/`.
+- Export only manifest-declared media/references plus `production.json` and `cartridge.json`; runtime checkpoints, transcripts, logs, credentials, caches and `.env` are never packaged.
 - `scripts/stage-kiosk.sh` is intentionally argv-only: no sudo, eval or download tools. It accepts only loopback `/stage` URLs and uses a dedicated profile.

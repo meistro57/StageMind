@@ -127,9 +127,72 @@ request STOP, clear STOP, private, mute, blackout or arbitrary mode changes.
 STOP refuses every AI action. The offline mock route is `POST /api/show/tools`;
 it is not a claim that live GPT-Live tool use has been verified.
 
+## Portable `.stagemind` archives
+
+A cartridge is a ZIP with this shape:
+
+```text
+production.json
+cartridge.json
+media/...        # manifest-declared local assets
+references/...   # manifest-declared scoped research
+```
+
+`cartridge.json`:
+
+```json
+{
+  "format": "stagemind.cartridge",
+  "version": 1,
+  "exportedAt": "2026-12-14T00:00:00.000Z",
+  "productionId": "showcase",
+  "productionRevision": 1,
+  "privateContent": "included",
+  "checksums": { "production.json": "<sha256>", "media/hero.png": "<sha256>" }
+}
+```
+
+- `privateContent` is `included` or `excluded`. A sanitized export removes
+  `briefing`, `directorNotes` and every scene `notes`; the marker makes that
+  explicit.
+- Every manifest-declared `media` and `references` file must be present and
+  checksummed. Extra entries are refused.
+- No runtime data is packaged: checkpoints, transcripts, attendee notes, logs,
+  credentials, `.env`, Qdrant/Redis data and caches are excluded by construction.
+
+### Import/export API
+
+- `POST /api/cartridge/preview` with the raw ZIP body. Returns a `previewId` and
+  a validated summary; does not install or activate.
+- `POST /api/cartridge/install` with `{previewId, conflict, newId, confirmReplace}`.
+  `conflict` is `reject`, `new-id` or `replace`. Replacement requires
+  `confirmReplace: true`, a newer revision and an inactive target. A backup is
+  kept under `.backups/`.
+- `DELETE /api/cartridge/preview/<id>` cleans staging.
+- `GET /api/cartridge/export?id=<id>&includePrivate=1|0` downloads a cartridge.
+
+Staging and install happen under the productions directory (outside the app
+checkout). The install commit is an atomic rename; a failed replacement restores
+the previous directory. The director console shows upload progress, validation
+findings, conflict choices, install/backup state and download status.
+
+### Context and revisions
+
+The continuity checkpoint scope is the active production ID plus revision (for
+example `showcase#2`). Switching productions cannot read another production's
+checkpoint. Returning to the same revision restores that scope; importing a
+clone as a new ID or installing a newer revision creates a new scope rather than
+silently reusing incompatible context. Import/export never changes the live
+show, arms continuous-voice rollover or clears STOP.
+
+### Archive limits
+
+Defaults: 64 MiB compressed archive, 128 MiB uncompressed total, 32 MiB per
+file, 500 entries, 200-character paths, 100:1 compression ratio. These are
+enforced from ZIP metadata and streamed entry sizes before any file is installed.
+
 ## Limits
 
-- Portable `.stagemind` archives are not implemented.
 - Recording/export remains out of scope (issue #4).
 - Media assets are referenced and validated, but the example cartridges use
   inline visuals and no media files.

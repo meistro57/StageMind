@@ -9,7 +9,7 @@
 <p align="center">A local-first presentation and rehearsal system with cinematic visuals, scripted narration, ambient music, a dedicated director console, and a pocket-sized remote.</p>
 
 <p align="center">
-  <a href="https://github.com/meistro57/StageMind/releases"><img alt="Version 0.3.0" src="https://img.shields.io/badge/release-v0.3.0-167a8c" /></a>
+  <a href="https://github.com/meistro57/StageMind/releases"><img alt="Version 0.4.0" src="https://img.shields.io/badge/release-v0.4.0-167a8c" /></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-8264ba" /></a>
   <img alt="Node 24.15 or newer" src="https://img.shields.io/badge/Node.js-%E2%89%A524.15-397c45" />
   <img alt="Offline rehearsal" src="https://img.shields.io/badge/rehearsal-offline-167a8c" />
@@ -45,7 +45,7 @@ The presentation and prerecorded audio run locally without an AI service or API 
 | **Offline rehearsal** | Run the stage without a provider connection. |
 | **Live AI voice bench** | Experimental, separate from the presentation state. End-to-end live API operation and AI-driven slide control remain unverified. |
 
-**Current release: v0.3.0.** The maintainer has successfully rehearsed the stage, phone remote and local audio on physical hardware. Full live voice integration is not a released presentation feature.
+**Current release: v0.4.0.** The maintainer has successfully rehearsed the stage, phone remote and local audio on physical hardware. Full live voice integration is not a released presentation feature.
 
 ## Quick start
 
@@ -369,6 +369,42 @@ It uses a dedicated profile under the user's state directory, only a loopback
 Alt+F4. Normal browser mode remains fully supported; the browser's own
 fullscreen notice cannot be suppressed by a page.
 
+## Portable cartridges
+
+A `.stagemind` cartridge is a portable ZIP of one production. It contains
+`production.json`, the manifest-declared media/references, and a
+`cartridge.json` integrity manifest with SHA-256 checksums. It never contains
+runtime checkpoints, transcripts, attendee notes, logs, credentials, `.env`
+files, Qdrant/Redis data or caches. Directory-based productions remain fully
+supported.
+
+Director workflow:
+
+1. Choose a `.stagemind` file and **Preview cartridge**. The server writes the
+   upload to bounded staging outside the checkout, validates the ZIP, paths,
+   entry types, sizes, checksums and the full production preflight, then shows
+   title, ID, revision, scene/media counts, private-material warnings and any
+   install conflict.
+2. **Install** explicitly. Nothing is activated. If the ID already exists, the
+   director must choose reject, install as a new ID, or replace the inactive
+   production after confirmation. Replacement is backed up and is refused while
+   that production is active. Failed or interrupted imports leave the existing
+   production intact.
+3. **Export** any valid production. Private authored material (briefing,
+   director notes and scene notes) is excluded unless the director explicitly
+   checks the inclusion box; sanitized exports are marked in `cartridge.json`.
+
+Archive handling rejects absolute/traversal paths, duplicate and case-ambiguous
+entries, symlinks, special files, nested archives, unsupported file types,
+encrypted entries, malformed manifests, missing checksums and size/compression
+bombs. It uses the maintained `yauzl`/`yazl` libraries, never shell extraction.
+
+Context is scoped to the active production ID and revision. Switching to another
+production cannot read the previous production's checkpoint. Replacing a
+production with a newer revision creates a distinct scope, so old context is not
+silently reused; stale production cues are refused by the existing revision
+fence. Import/export never changes the live show, arms rollover or clears STOP.
+
 ## Security and privacy
 
 - Loopback-only by default. LAN access requires a director token and explicit pairing for the phone remote.
@@ -389,7 +425,7 @@ npm test
 npm run check
 ```
 
-Tests run offline, without a billable provider session. Some audio-pack tests require local fixtures; a clean clone may report a named skip rather than a failure. The suite records 531 passing tests offline (4 named skips: one audio-pack fixture and the three opt-in live-bridge tests), with no provider session and no network call.
+Tests run offline, without a billable provider session. Some audio-pack tests require local fixtures; a clean clone may report a named skip rather than a failure. The suite records 544 passing tests offline (4 named skips: one audio-pack fixture and the three opt-in live-bridge tests), with no provider session and no network call.
 
 | Path | Purpose |
 | --- | --- |
@@ -421,6 +457,7 @@ Stop the server before updating, then start it again using your usual launch com
 - [x] Consented continuous-voice rollover policy (offline harness; live A-to-B unverified)
 - [x] Clean audience pre-show audio preparation and optional kiosk launcher
 - [x] Production cartridges, scene-stable cues and dynamic remote layouts
+- [x] Portable .stagemind archives with secure director import/export and revision-scoped context
 - [x] Declarative visual canvas with reveal steps and reduced-motion fallback
 - [x] Director-opt-in typed AI show tools (offline mock route)
 - [ ] Verified live voice session, presentation integration and real-provider A-to-B continuity

@@ -103,6 +103,47 @@
           </label>
           <div id="ai-control-status" class="pair-ttl"></div>
         </div>
+        <div class="panel" id="cartridge-panel">
+          <h2>Cartridge import/export</h2>
+          <p class="pair-hint">
+            A <code>.stagemind</code> cartridge is a portable ZIP of one
+            production. Preview first; install never activates the show. Runtime
+            checkpoints, transcripts, notes, logs, credentials and caches are not
+            exported. Imported private briefing/director notes stay director-only.
+          </p>
+          <input id="cartridge-file" type="file" accept=".stagemind,application/zip">
+          <div class="row" style="margin-top:.5rem">
+            <button id="cartridge-preview" type="button">Preview cartridge</button>
+            <button id="cartridge-install" type="button" class="primary" disabled>Install</button>
+            <button id="cartridge-cancel" type="button" disabled>Cancel preview</button>
+          </div>
+          <div id="cartridge-status" class="update-status" aria-live="polite">No cartridge selected.</div>
+          <div id="cartridge-preview-summary" class="pair-ttl"></div>
+          <div id="cartridge-findings" class="audience-list" aria-live="polite"></div>
+          <label class="pair-hint" for="cartridge-conflict">On an existing production</label>
+          <select id="cartridge-conflict" disabled>
+            <option value="reject">Reject the import</option>
+            <option value="new-id">Install as a new ID</option>
+            <option value="replace">Replace the inactive production</option>
+          </select>
+          <label class="pair-hint" for="cartridge-new-id">New production ID (for “install as new”)</label>
+          <input id="cartridge-new-id" type="text" placeholder="showcase-copy" disabled>
+          <label class="pair-hint">
+            <input id="cartridge-confirm-replace" type="checkbox">
+            I confirm replacing the inactive production after backup.
+          </label>
+          <div class="panel" style="margin-top:.8rem;background:#0b0d12">
+            <h2>Export</h2>
+            <label class="pair-hint" for="cartridge-export-select">Production</label>
+            <select id="cartridge-export-select" style="width:100%"></select>
+            <label class="pair-hint">
+              <input id="cartridge-include-private" type="checkbox">
+              Include authored briefing, director notes and scene notes (private package content)
+            </label>
+            <button id="cartridge-export" type="button">Download cartridge</button>
+            <div id="cartridge-export-status" class="pair-ttl"></div>
+          </div>
+        </div>
         <div class="panel">
           <h2>Slide</h2>
           <div class="row">
