@@ -1671,3 +1671,426 @@ lcExportBtn?.addEventListener('click', () => {
 
 void loadLiveCanvas();
 setInterval(() => void loadLiveCanvas(), 2500);
+
+
+// --- rehearsal studio ------------------------------------------------------
+//
+// Director-only. Rehearsal state lives on disk under the server's rehearsal
+// directory, keyed by production id and revision, so an open draft survives a
+// provider renewal, model swap or server restart. Reassemble is a pure diff of
+// accepted items: it builds a new revision in staging, validates it and installs
+// it with a backup, but never activates the show or moves the live stage.
+
+const rehSelectEl = document.getElementById('rehearsal-select');
+const rehStartBtn = document.getElementById('rehearsal-start');
+const rehStatusEl = document.getElementById('rehearsal-status');
+const rehNoteSceneEl = document.getElementById('rehearsal-note-scene');
+const rehNoteTextEl = document.getElementById('rehearsal-note-text');
+const rehAddNoteBtn = document.getElementById('rehearsal-add-note');
+const rehNotesEl = document.getElementById('rehearsal-notes');
+const rehCorrectionKindEl = document.getElementById('rehearsal-correction-kind');
+const rehCorrectionSceneEl = document.getElementById('rehearsal-correction-scene');
+const rehCorrectionValueEl = document.getElementById('rehearsal-correction-value');
+const rehAddCorrectionBtn = document.getElementById('rehearsal-add-correction');
+const rehAudioFileEl = document.getElementById('rehearsal-audio-file');
+const rehUploadAudioBtn = document.getElementById('rehearsal-upload-audio');
+const rehCaptureVisualBtn = document.getElementById('rehearsal-capture-visual');
+const rehCorrectionsEl = document.getElementById('rehearsal-corrections');
+const rehVisualsEl = document.getElementById('rehearsal-visuals');
+const rehNewIdEl = document.getElementById('rehearsal-new-id');
+const rehConfirmEl = document.getElementById('rehearsal-confirm-replace');
+const rehPreviewBtn = document.getElementById('rehearsal-preview');
+const rehReassembleBtn = document.getElementById('rehearsal-reassemble');
+const rehResetBtn = document.getElementById('rehearsal-reset');
+const rehPreviewSummaryEl = document.getElementById('rehearsal-preview-summary');
+const rehNarrationEl = document.getElementById('rehearsal-narration');
+const rehFindingsEl = document.getElementById('rehearsal-findings');
+
+let rehearsalTarget = null;
+let rehearsalDraft = null;
+let rehearsalScenes = [];
+
+function rehearsalSay(text, error = false) {
+  if (!rehStatusEl) return;
+  rehStatusEl.textContent = text;
+  rehStatusEl.dataset.error = String(error);
+}
+
+function rehearsalFindings(findings) {
+  if (!rehFindingsEl) return;
+  rehFindingsEl.textContent = '';
+  for (const finding of Array.isArray(findings) ? findings : []) {
+    const line = document.createElement('div');
+    line.textContent = typeof finding === 'string' ? finding : `${finding.code}: ${finding.message}`;
+    line.dataset.error = 'true';
+    rehFindingsEl.appendChild(line);
+  }
+}
+
+function fillSceneSelect(select, scenes) {
+  if (!select) return;
+  const previous = select.value;
+  select.textContent = '';
+  for (const scene of scenes) {
+    const option = document.createElement('option');
+    option.value = scene.id;
+    option.textContent = scene.title;
+    select.appendChild(option);
+  }
+  if (previous && scenes.some((scene) => scene.id === previous)) select.value = previous;
+}
+
+function rehearsalItemRow(label, item, onChange) {
+  const row = document.createElement('div');
+  row.style.borderTop = '1px solid var(--line)';
+  row.style.padding = '.3rem 0';
+  const text = document.createElement('div');
+  text.textContent = label;
+  row.appendChild(text);
+  const controls = document.createElement('div');
+  controls.className = 'row';
+  const add = (name, handler, disabled = false) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = name;
+    button.disabled = disabled;
+    button.addEventListener('click', handler);
+    controls.appendChild(button);
+  };
+  add('Accept', () => onChange(item.id, 'accepted'), item.status === 'accepted');
+  add('Reject', () => onChange(item.id, 'rejected'), item.status === 'rejected');
+  add('Delete', () => onChange(item.id, 'delete'));
+  row.appendChild(controls);
+  return row;
+}
+
+function describeCorrection(correction) {
+  const at = correction.sceneId ? ` · ${correction.sceneId}` : correction.cueName ? ` · ${correction.cueName}` : '';
+  const value = correction.value !== undefined ? ` → ${String(correction.value).slice(0, 80)}` : correction.assetId ? ` → audio ${correction.assetId}` : correction.visualId ? ` → visual ${correction.visualId}` : '';
+  return `${correction.kind}${at} [${correction.status}]${value}`;
+}
+
+function renderRehearsal() {
+  const draft = rehearsalDraft;
+  const open = Boolean(draft);
+  if (rehAddNoteBtn) rehAddNoteBtn.disabled = !open;
+  if (rehAddCorrectionBtn) rehAddCorrectionBtn.disabled = !open;
+  if (rehUploadAudioBtn) rehUploadAudioBtn.disabled = !open;
+  if (rehCaptureVisualBtn) rehCaptureVisualBtn.disabled = !open;
+  if (rehPreviewBtn) rehPreviewBtn.disabled = !open;
+  if (rehReassembleBtn) rehReassembleBtn.disabled = !open;
+  if (rehResetBtn) rehResetBtn.disabled = !open;
+
+  if (!draft) {
+    if (rehNotesEl) rehNotesEl.textContent = 'No rehearsal open.';
+    if (rehCorrectionsEl) rehCorrectionsEl.textContent = '';
+    if (rehVisualsEl) rehVisualsEl.textContent = '';
+    if (rehPreviewSummaryEl) rehPreviewSummaryEl.textContent = '';
+    if (rehNarrationEl) rehNarrationEl.textContent = '';
+    return;
+  }
+
+  fillSceneSelect(rehNoteSceneEl, rehearsalScenes);
+  fillSceneSelect(rehCorrectionSceneEl, rehearsalScenes);
+
+  if (rehNotesEl) {
+    rehNotesEl.textContent = '';
+    if (draft.notes.length === 0) rehNotesEl.textContent = 'No notes yet.';
+    for (const note of draft.notes) {
+      rehNotesEl.appendChild(rehearsalItemRow(
+        `${note.sceneId ? `${note.sceneId}: ` : ''}${note.text} [${note.status}]`,
+        note,
+        (id, status) => void rehearsalItemStatus(id, status),
+      ));
+    }
+  }
+
+  if (rehCorrectionsEl) {
+    rehCorrectionsEl.textContent = '';
+    if (draft.corrections.length === 0) rehCorrectionsEl.textContent = 'No corrections yet.';
+    for (const correction of draft.corrections) {
+      rehCorrectionsEl.appendChild(rehearsalItemRow(
+        describeCorrection(correction),
+        correction,
+        (id, status) => void rehearsalItemStatus(id, status),
+      ));
+    }
+  }
+
+  if (rehVisualsEl) {
+    rehVisualsEl.textContent = draft.visuals.length === 0
+      ? 'No captured visuals.'
+      : `Captured visuals: ${draft.visuals.map((visual) => visual.visualId).join(', ')}`;
+  }
+
+  rehearsalSay(
+    `Draft r${draft.revision} · ${draft.notes.length} notes · ${draft.corrections.length} corrections · ${draft.visuals.length} visuals · ${draft.assets.length} assets · ${draft.status}`,
+  );
+}
+
+function rehearsalTargetFromSelect() {
+  const id = rehSelectEl?.value ?? '';
+  if (!id) return null;
+  const found = productionList.find((production) => production.id === id);
+  return { id, revision: found?.revision ?? undefined };
+}
+
+async function rehearsalCommand(path, extra = {}, method = 'POST') {
+  if (!rehearsalTarget) {
+    rehearsalSay('Start a rehearsal first.', true);
+    return null;
+  }
+  const body = {
+    productionId: rehearsalTarget.id,
+    productionRevision: rehearsalTarget.revision,
+    ...(rehearsalDraft ? { expectedRevision: rehearsalDraft.revision } : {}),
+    ...extra,
+  };
+  try {
+    const response = await fetch(path, {
+      method,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      rehearsalFindings(data.findings ?? []);
+      rehearsalSay(data.error ?? `Refused (HTTP ${response.status}).`, true);
+      return null;
+    }
+    return data;
+  } catch {
+    rehearsalSay('Could not reach the rehearsal service.', true);
+    return null;
+  }
+}
+
+async function loadRehearsalProductions() {
+  try {
+    const response = await fetch('/api/production/list');
+    if (!response.ok) return;
+    const body = await response.json();
+    const productions = Array.isArray(body.productions) ? body.productions : [];
+    if (!rehSelectEl) return;
+    rehSelectEl.textContent = '';
+    for (const production of productions) {
+      const option = document.createElement('option');
+      option.value = production.id;
+      option.textContent = `${production.title} · rev ${production.revision}`;
+      rehSelectEl.appendChild(option);
+    }
+    if (productions.length === 0) {
+      const option = document.createElement('option');
+      option.value = '';
+      option.textContent = 'No valid productions found';
+      rehSelectEl.appendChild(option);
+    }
+  } catch {
+    // The operator can still start a rehearsal once the service is reachable.
+  }
+}
+
+async function startRehearsal() {
+  const target = rehearsalTargetFromSelect();
+  if (!target) return rehearsalSay('Choose a production first.', true);
+  if (rehStartBtn) rehStartBtn.disabled = true;
+  try {
+    const response = await fetch('/api/rehearsal/start', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ productionId: target.id, ...(target.revision ? { productionRevision: target.revision } : {}) }),
+    });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      rehearsalSay(body.error ?? `Could not start a rehearsal (HTTP ${response.status}).`, true);
+      return;
+    }
+    rehearsalTarget = target;
+    rehearsalDraft = body.draft;
+    rehearsalScenes = Array.isArray(body.sourceScenes) ? body.sourceScenes : [];
+    rehearsalFindings([]);
+    if (rehPreviewSummaryEl) rehPreviewSummaryEl.textContent = '';
+    if (rehNarrationEl) rehNarrationEl.textContent = '';
+    renderRehearsal();
+  } catch {
+    rehearsalSay('Could not reach the rehearsal service.', true);
+  } finally {
+    if (rehStartBtn) rehStartBtn.disabled = false;
+  }
+}
+
+async function rehearsalItemStatus(id, status) {
+  if (!rehearsalDraft) return;
+  const data = status === 'delete'
+    ? await rehearsalCommand('/api/rehearsal/delete', { id })
+    : await rehearsalCommand('/api/rehearsal/status', { id, status });
+  if (data?.draft) {
+    rehearsalDraft = data.draft;
+    renderRehearsal();
+  }
+}
+
+async function addRehearsalNote() {
+  const text = rehNoteTextEl?.value?.trim() ?? '';
+  if (!text) return rehearsalSay('Write a note first.', true);
+  const data = await rehearsalCommand('/api/rehearsal/note', {
+    text,
+    ...(rehNoteSceneEl?.value ? { sceneId: rehNoteSceneEl.value } : {}),
+  });
+  if (data?.draft) {
+    rehearsalDraft = data.draft;
+    if (rehNoteTextEl) rehNoteTextEl.value = '';
+    renderRehearsal();
+  }
+}
+
+async function addRehearsalCorrection() {
+  const kind = rehCorrectionKindEl?.value ?? 'scene-title';
+  const value = rehCorrectionValueEl?.value ?? '';
+  const needsScene = kind.startsWith('scene-') || kind === 'narration-script';
+  const needsValue = kind !== 'narration-audio' && kind !== 'visual';
+  if (needsValue && value.trim() === '') return rehearsalSay('Enter a value for this correction.', true);
+  const data = await rehearsalCommand('/api/rehearsal/correction', {
+    kind,
+    ...(needsScene && rehCorrectionSceneEl?.value ? { sceneId: rehCorrectionSceneEl.value } : {}),
+    ...(needsValue || kind === 'cue' || kind === 'layout' || kind === 'briefing' ? { value } : {}),
+  });
+  if (data?.draft) {
+    rehearsalDraft = data.draft;
+    if (rehCorrectionValueEl) rehCorrectionValueEl.value = '';
+    renderRehearsal();
+  }
+}
+
+async function uploadRehearsalAudio() {
+  const file = rehAudioFileEl?.files?.[0];
+  if (!file) return rehearsalSay('Choose a local audio file first.', true);
+  if (!rehearsalTarget || !rehearsalDraft) return rehearsalSay('Start a rehearsal first.', true);
+  const sceneId = rehCorrectionSceneEl?.value ?? rehearsalScenes[0]?.id ?? '';
+  if (!sceneId) return rehearsalSay('Choose a scene for the narration.', true);
+  const params = new URLSearchParams({
+    productionId: rehearsalTarget.id,
+    productionRevision: String(rehearsalTarget.revision ?? ''),
+    expectedRevision: String(rehearsalDraft.revision),
+  });
+  try {
+    rehearsalSay('Uploading audio…');
+    const response = await fetch(`/api/rehearsal/asset?${params.toString()}`, {
+      method: 'POST',
+      headers: {
+        'content-type': file.type || 'application/octet-stream',
+        'x-filename': file.name,
+      },
+      body: await file.arrayBuffer(),
+    });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      rehearsalSay(body.error ?? `Audio upload refused (HTTP ${response.status}).`, true);
+      return;
+    }
+    rehearsalDraft = body.draft;
+    const data = await rehearsalCommand('/api/rehearsal/correction', {
+      kind: 'narration-audio',
+      sceneId,
+      assetId: body.asset.id,
+    });
+    if (data?.draft) {
+      rehearsalDraft = data.draft;
+      if (rehAudioFileEl) rehAudioFileEl.value = '';
+      renderRehearsal();
+      rehearsalSay('Narration audio staged. Accept the correction to apply it.');
+    }
+  } catch {
+    rehearsalSay('The audio upload failed. Nothing was changed.', true);
+  }
+}
+
+async function captureRehearsalVisual() {
+  const sceneId = rehCorrectionSceneEl?.value ?? rehearsalScenes[0]?.id ?? '';
+  const data = await rehearsalCommand('/api/rehearsal/visual', {
+    ...(sceneId ? { sceneId } : {}),
+    visualId: `rehearsal-${(rehearsalDraft?.rehearsalId ?? 'draft').slice(-8)}-${(rehearsalDraft?.visuals.length ?? 0) + 1}`,
+  });
+  if (!data?.draft) return;
+  rehearsalDraft = data.draft;
+  const visual = rehearsalDraft.visuals.at(-1);
+  if (visual && sceneId) {
+    const added = await rehearsalCommand('/api/rehearsal/correction', {
+      kind: 'visual',
+      sceneId,
+      visualId: visual.id,
+    });
+    if (added?.draft) rehearsalDraft = added.draft;
+  }
+  renderRehearsal();
+  rehearsalSay('Captured the approved live canvas. Accept its visual correction to apply it.');
+}
+
+async function previewRehearsal() {
+  if (!rehearsalDraft) return;
+  const newId = rehNewIdEl?.value?.trim() ?? '';
+  const data = await rehearsalCommand('/api/rehearsal/preview', newId ? { newId } : {});
+  if (!data) return;
+  const preview = data.preview;
+  rehearsalFindings(preview.findings ?? []);
+  if (rehPreviewSummaryEl) {
+    const changes = Array.isArray(preview.changes) ? preview.changes.length : 0;
+    rehPreviewSummaryEl.textContent = preview.ok
+      ? `Ready: ${changes} accepted change(s) → ${preview.target.id} revision ${preview.target.revision}` +
+        `${preview.target.requiresNewId ? ' (source is active; a new id is required)' : ''}` +
+        `${preview.target.targetExists ? ` · existing revision ${preview.target.installedRevision ?? 'unknown'}` : ''}`
+      : 'Preview refused — see findings.';
+  }
+  if (rehNarrationEl) {
+    rehNarrationEl.textContent = '';
+    for (const flag of Array.isArray(preview.narrationFlags) ? preview.narrationFlags : []) {
+      const line = document.createElement('div');
+      line.textContent = `narration · ${flag.sceneId} · ${flag.state}${flag.audio ? ` · ${flag.audio}` : ''}`;
+      rehNarrationEl.appendChild(line);
+    }
+  }
+}
+
+async function reassembleRehearsal() {
+  if (!rehearsalDraft) return;
+  const newId = rehNewIdEl?.value?.trim() ?? '';
+  const data = await rehearsalCommand('/api/rehearsal/commit', {
+    ...(newId ? { newId } : {}),
+    ...(rehConfirmEl?.checked ? { confirmReplace: true } : {}),
+  });
+  if (!data) {
+    await previewRehearsal();
+    return;
+  }
+  rehearsalFindings([]);
+  if (rehPreviewSummaryEl) {
+    rehPreviewSummaryEl.textContent = `Installed ${data.installed.id} revision ${data.installed.revision}${data.backup ? `; backup at ${data.backup}` : ''}. Not activated.`;
+  }
+  rehearsalSay(`Reassembled ${data.installed.id} revision ${data.installed.revision}. The live show was not touched.`);
+  rehearsalDraft = null;
+  rehearsalScenes = [];
+  renderRehearsal();
+}
+
+async function resetRehearsal() {
+  if (!rehearsalDraft) return;
+  const data = await rehearsalCommand('/api/rehearsal/draft', {}, 'DELETE');
+  if (!data?.ok) return;
+  rehearsalDraft = null;
+  rehearsalScenes = [];
+  if (rehPreviewSummaryEl) rehPreviewSummaryEl.textContent = 'Draft discarded.';
+  if (rehNarrationEl) rehNarrationEl.textContent = '';
+  rehearsalFindings([]);
+  renderRehearsal();
+}
+
+rehStartBtn?.addEventListener('click', startRehearsal);
+rehAddNoteBtn?.addEventListener('click', addRehearsalNote);
+rehAddCorrectionBtn?.addEventListener('click', addRehearsalCorrection);
+rehUploadAudioBtn?.addEventListener('click', uploadRehearsalAudio);
+rehCaptureVisualBtn?.addEventListener('click', captureRehearsalVisual);
+rehPreviewBtn?.addEventListener('click', previewRehearsal);
+rehReassembleBtn?.addEventListener('click', reassembleRehearsal);
+rehResetBtn?.addEventListener('click', resetRehearsal);
+
+void loadRehearsalProductions();

@@ -77,6 +77,12 @@ Approve, Reject, Clear, Undo, Export and Save intent. Export writes the approved
 visual as JSON for a later Reassemble/cartridge save; it is an integration hook,
 not an automatic publication or cartridge modification.
 
+The Rehearsal studio uses the same approved document: **Capture approved live
+canvas** stores it in the rehearsal draft and creates a `visual` correction the
+director can accept. Only on Reassemble does that document enter a production,
+re-keyed to a non-reserved visual ID and previewed/validated like any authored
+visual. Capturing never mutates or activates a production by itself.
+
 ## Continuity
 
 The live canvas is owned by StageMind, not the provider session. Approved canvas

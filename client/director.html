@@ -171,6 +171,79 @@
             <div id="cartridge-export-status" class="pair-ttl"></div>
           </div>
         </div>
+        <div class="panel" id="rehearsal-panel">
+          <h2>Rehearsal studio</h2>
+          <p class="pair-hint">
+            Rehearsal notes, corrections and approved visuals are stored on this
+            machine, keyed by production and revision, so they survive a provider
+            renewal or server restart. Only <strong>accepted</strong> items are
+            reassembled. Reassemble builds a new revision in staging, validates
+            it, and installs it with a backup; it never activates the show, moves
+            a slide or clears STOP. Scene notes and briefing you add here are
+            private director material.
+          </p>
+          <div class="row">
+            <label class="pair-hint" for="rehearsal-select">Production</label>
+            <select id="rehearsal-select" style="flex:1"></select>
+            <button id="rehearsal-start" type="button">Start rehearsal</button>
+          </div>
+          <div id="rehearsal-status" class="update-status" aria-live="polite">No rehearsal open.</div>
+
+          <div class="panel" style="margin-top:.8rem;background:#0b0d12">
+            <h3>Notes</h3>
+            <label class="pair-hint" for="rehearsal-note-scene">Scene</label>
+            <select id="rehearsal-note-scene" style="width:100%"></select>
+            <input id="rehearsal-note-text" type="text" maxlength="500" placeholder="What to fix at rehearsal" style="width:100%">
+            <button id="rehearsal-add-note" type="button" disabled>Add note</button>
+            <div id="rehearsal-notes" class="audience-list" style="max-height:220px;overflow:auto"></div>
+          </div>
+
+          <div class="panel" style="margin-top:.6rem;background:#0b0d12">
+            <h3>Corrections</h3>
+            <label class="pair-hint" for="rehearsal-correction-kind">Kind</label>
+            <select id="rehearsal-correction-kind">
+              <option value="scene-title">Scene title</option>
+              <option value="scene-body">Scene body</option>
+              <option value="scene-notes">Scene notes (private)</option>
+              <option value="narration-script">Narration script</option>
+              <option value="briefing">Briefing (private)</option>
+              <option value="cue">Cue (JSON action)</option>
+              <option value="layout">Remote layout (JSON buttons)</option>
+            </select>
+            <label class="pair-hint" for="rehearsal-correction-scene">Scene (when applicable)</label>
+            <select id="rehearsal-correction-scene" style="width:100%"></select>
+            <textarea id="rehearsal-correction-value" rows="2" style="width:100%" placeholder="New value"></textarea>
+            <button id="rehearsal-add-correction" type="button" disabled>Add correction</button>
+            <div class="row" style="margin-top:.4rem">
+              <label class="pair-hint" for="rehearsal-audio-file">Narration audio replacement (local file)</label>
+              <input id="rehearsal-audio-file" type="file" accept="audio/*">
+              <button id="rehearsal-upload-audio" type="button" disabled>Upload audio</button>
+            </div>
+            <div class="row" style="margin-top:.4rem">
+              <button id="rehearsal-capture-visual" type="button" disabled>Capture approved live canvas</button>
+            </div>
+            <div id="rehearsal-corrections" class="audience-list" style="max-height:240px;overflow:auto"></div>
+            <div id="rehearsal-visuals" class="pair-ttl"></div>
+          </div>
+
+          <div class="panel" style="margin-top:.6rem;background:#0b0d12">
+            <h3>Reassemble</h3>
+            <label class="pair-hint" for="rehearsal-new-id">New production id (required when the source is active)</label>
+            <input id="rehearsal-new-id" type="text" placeholder="alpha-rehearsed" style="width:100%">
+            <label class="pair-hint">
+              <input id="rehearsal-confirm-replace" type="checkbox">
+              I confirm replacing the inactive source production after a backup.
+            </label>
+            <div class="row">
+              <button id="rehearsal-preview" type="button" disabled>Preview diff</button>
+              <button id="rehearsal-reassemble" type="button" class="primary" disabled>Reassemble new revision</button>
+              <button id="rehearsal-reset" type="button">Discard draft</button>
+            </div>
+            <div id="rehearsal-preview-summary" class="pair-ttl"></div>
+            <div id="rehearsal-narration" class="audience-list"></div>
+            <div id="rehearsal-findings" class="audience-list" aria-live="polite"></div>
+          </div>
+        </div>
         <div class="panel">
           <h2>Slide</h2>
           <div class="row">

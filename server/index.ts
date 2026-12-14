@@ -27,6 +27,8 @@ import { createCartridgeService } from './cartridge.ts';
 import { handleCartridgeRoute } from './cartridge-http.ts';
 import { createLiveCanvas, LIVE_VISUAL_ID } from './live-visual.ts';
 import { handleLiveCanvasRoute } from './live-canvas-http.ts';
+import { createRehearsalService } from './rehearsal.ts';
+import { handleRehearsalRoute } from './rehearsal-http.ts';
 import { handleProductionRoute } from './production-http.ts';
 import { createShowControl } from './show-tools.ts';
 
@@ -210,6 +212,8 @@ runtimeRef = createProductionRuntime({
 });
 const productionRuntime = runtimeRef;
 const cartridgeService = createCartridgeService({ productionsDir, runtime: productionRuntime });
+const rehearsalDir = process.env.REHEARSAL_DIR?.trim() || resolve(fileURLToPath(new URL('../', import.meta.url)), '.stagemind', 'rehearsal');
+const rehearsalService = createRehearsalService({ productionsDir, dir: rehearsalDir, runtime: productionRuntime, liveCanvas });
 if (context.enabled) {
   const parts = [context.memoryEnabled ? 'memory' : null, context.planEnabled ? 'presentation plan' : null].filter(Boolean).join(' + ');
   console.log(`Eli Context Gateway  -> active (private mode, read-only: ${parts}).`);
@@ -279,6 +283,8 @@ const server = createServer(
       // Health and update routes first: they are cheapest and they own their
       // own paths. They decline everything else, so ordering only matters for
       // correctness of ownership, not for behaviour.
+      const rehearsalResult = await handleRehearsalRoute(req, res, { service: rehearsalService, settings });
+      if (rehearsalResult.handled) return rehearsalResult;
       const liveResult = await handleLiveCanvasRoute(req, res, { liveCanvas, settings, safety: liveSafety });
       if (liveResult.handled) return liveResult;
       const cartridgeResult = await handleCartridgeRoute(req, res, { service: cartridgeService, settings });

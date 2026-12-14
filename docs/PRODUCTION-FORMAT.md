@@ -62,6 +62,13 @@ validator are `server/production.ts`; the runtime/filesystem layer is
 - `notes` is director-only and never enters `audienceView`, the remote layout, or
   public SSE events.
 - `visual` optionally names a document declared in `visuals`.
+- `narration` optionally carries scripted slide narration:
+  - `script` is the narration text.
+  - `audio` is a production-relative audio path (for example
+    `media/narration/opening.wav`). It is validated like any other asset.
+  - `audioState` is `current`, `stale` or `missing`. Rehearsal sets it to `stale`
+    when the script changes while old audio still exists, `missing` when no audio
+    is present, and `current` when a replacement audio asset is applied.
 
 ### Visuals
 
@@ -159,7 +166,9 @@ references/...   # manifest-declared scoped research
   `briefing`, `directorNotes` and every scene `notes`; the marker makes that
   explicit.
 - Every manifest-declared `media` and `references` file must be present and
-  checksummed. Extra entries are refused.
+  checksummed. Extra entries are refused. A scene `narration.audio` path is
+  treated as an asset: it must exist during preflight and is copied into a
+  cartridge/reassemble staging tree.
 - No runtime data is packaged: checkpoints, transcripts, attendee notes, logs,
   credentials, `.env`, Qdrant/Redis data and caches are excluded by construction.
 

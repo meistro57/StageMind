@@ -38,7 +38,7 @@ director (/director) ─┼─ HTTP commands ─> server/stage.ts transition()
 stage (/stage) <── SSE (/api/stage/events) ── one server-held StageState
 ```
 
-- `server/index.ts` composes the process: settings, deck, stage, music, witness/admission, pairing, context gateway, continuity and the update manager.
+- `server/index.ts` composes the process: settings, deck, stage, music, witness/admission, pairing, context gateway, continuity, production runtime, cartridge, rehearsal and the update manager.
 - `server/http.ts` owns Phase 1 voice routes and the shared Host/Origin gates. It delegates to `server/stage-http.ts`, then `server/remote.ts`, then the health/update handler.
 - `server/stage.ts` is a pure reducer. `transition(state, deck, command)` is the only legal set of moves. Refusals return the identical state object and do not bump `revision`.
 - `server/stage-http.ts` owns stage routes, deck loading, narration/music serving and the audience view. `server/remote.ts` is the paired-phone surface and reuses the same stage object.
@@ -52,12 +52,13 @@ stage (/stage) <── SSE (/api/stage/events) ── one server-held StageState
 - `server/production.ts` + `server/production-runtime.ts` + `server/production-http.ts`: production cartridge loading, preflight, activation, stable scene ids, inline visual documents and dynamic remote layouts. User productions live outside the checkout (`PRODUCTIONS_DIR`, default `~/.stagemind/productions`).
 - `server/cartridge.ts` + `server/cartridge-http.ts`: secure portable `.stagemind` ZIP import/export, staging, checksums, conflict choices, backup/rollback and private-content sanitization. Uses `yauzl`/`yazl`, never shell extraction.
 - `server/live-visual.ts` + `server/live-canvas-http.ts`: StageMind-owned live sketch documents, exact-revision pending/approved state, direct mode, bounded undo, revision/epoch/generation fencing and request replay rejection.
+- `server/rehearsal.ts` + `server/rehearsal-http.ts`: director rehearsal drafts (notes, corrections, approved-visual captures, local narration audio) stored on disk keyed by production ID and revision, plus accepted-only reassemble into a staged, preflighted new revision with backup. `REHEARSAL_DIR` overrides `.stagemind/rehearsal`. See `docs/REHEARSAL-STUDIO.md`.
 - `server/show-tools.ts`: closed, typed AI show-tool surface including `read_live_canvas` and `canvas-patch`. Director opt-in via `/api/show/ai`; same reducer as human control; STOP and private/mute/blackout are not AI actions.
 - `server/visual.ts` + `server/canvas.ts` + `client/visual.js`: versioned declarative visual schema, deterministic SVG renderer, reveal-step canvas state and the bounded `sketch` primitive set.
 - Live canvas is in-memory only. Approved canvas survives provider rollover in the same production epoch but not a server restart. Pending drafts are director-only; STOP blocks patch/approve/undo; the remote may only request Clear.
 - `server/updater.ts` / `server/update-*`: the server never runs git, npm or a shell. It queues a request; a separate unprivileged updater consumes it.
 - `client/app.js` is the live voice bench. `client/stage.js`, `client/director.js`, `client/remote.js` are the presentation clients. `client/deck.json` is the example deck; `DECK_PATH` overrides it. `examples/productions/` contains two copyable production cartridges.
-- `narration/` and audio files are gitignored private assets. The stage works without them. `NARRATION_DIR` overrides the directory.
+- `narration/` and audio files are gitignored private assets. The stage works without them. `NARRATION_DIR` overrides the directory. A production scene may carry `narration: { script, audio, audioState }`; preflight validates `audio` as an asset, and rehearsal sets `audioState` to `stale`/`missing` on script edits and `current` on replacement.
 
 ## Security and invariants
 
@@ -71,6 +72,7 @@ stage (/stage) <── SSE (/api/stage/events) ── one server-held StageState
 - No automatic reconnect, provider spend or microphone reopening. Manual Resume only arms the next briefing; continuous-voice rollover requires explicit director consent and reuses the already-open microphone.
 - Audience audio preparation is a gesture in the audience document itself. A director click in another window cannot grant playback; report what the audience document observed, never a guessed ready state.
 - Production notes, briefings and scene `notes` stay director-only. The remote layout and `/api/stage/visual/<id>` payload must contain no notes, briefing or director material. Fixed STOP/mute/blackout remain outside production layouts.
+- Reassemble is not activation: it applies accepted items only, stages and preflights the new revision, installs with a backup, and never activates, moves a slide or clears STOP. When the source production is active, a new ID is mandatory. Rehearsal drafts are keyed by production+revision, not by session.
 
 ## Testing conventions
 

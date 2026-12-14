@@ -51,6 +51,12 @@ export interface Scene extends SlideLike {
   id: string;
   /** Optional visual document shown with this scene. */
   visual?: string;
+  /** Rehearsal-visible narration script/audio metadata. Audio is a local asset. */
+  narration?: {
+    script?: string;
+    audio?: string;
+    audioState?: 'current' | 'stale' | 'missing';
+  };
 }
 
 // A scene carries the same fields as a deck slide (title/body/notes). Re-using
@@ -346,7 +352,7 @@ export async function preflightProduction(
         });
         return;
       }
-      const s = entry as { id?: unknown; title?: unknown; body?: unknown; notes?: unknown; visual?: unknown };
+      const s = entry as { id?: unknown; title?: unknown; body?: unknown; notes?: unknown; visual?: unknown; narration?: unknown };
       if (typeof s.id !== 'string' || s.id.length === 0) {
         findings.push({ code: 'scene.missing_id', message: `scene ${index} has no stable "id"` });
         return;
@@ -366,6 +372,19 @@ export async function preflightProduction(
         body: typeof s.body === 'string' ? s.body : '',
       };
       if (typeof s.notes === 'string') scene.notes = s.notes;
+      if (isPlainObject(s.narration)) {
+        const narration: NonNullable<Scene['narration']> = {};
+        if (typeof s.narration.script === 'string') narration.script = s.narration.script.slice(0, 4000);
+        if (typeof s.narration.audio === 'string') {
+          if (!isSafeRelativePath(s.narration.audio)) {
+            findings.push({ code: 'asset.escape', message: `scene "${s.id}" narration audio escapes the production directory` });
+            return;
+          }
+          narration.audio = s.narration.audio;
+        }
+        if (s.narration.audioState === 'current' || s.narration.audioState === 'stale' || s.narration.audioState === 'missing') narration.audioState = s.narration.audioState;
+        if (Object.keys(narration).length > 0) scene.narration = narration;
+      }
       if (typeof s.visual === 'string') {
         if (!visualIds.has(s.visual)) {
           findings.push({ code: 'scene.unknown_visual', message: `scene "${s.id}" names visual "${s.visual}", which is not declared` });
@@ -377,6 +396,7 @@ export async function preflightProduction(
     });
   }
   const sceneIds = new Set(scenes.map((s) => s.id));
+  const narrationAudio = scenes.map((scene) => scene.narration?.audio).filter((audio): audio is string => typeof audio === 'string' && audio.length > 0);
 
   // -- cues -------------------------------------------------------------
   let cues: Cue[] = [];
@@ -482,7 +502,7 @@ export async function preflightProduction(
   const references = stringArray(raw.references, 'references');
 
   // Every asset path must be a safe relative path AND stay inside root.
-  const assets: string[] = [];
+  const assets: string[] = [...narrationAudio];
   for (const file of media) {
     if (!isSafeRelativePath(file)) {
       findings.push({ code: 'asset.escape', message: `media file "${file}" escapes the production directory` });

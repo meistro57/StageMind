@@ -9,7 +9,7 @@
 <p align="center">A local-first presentation and rehearsal system with cinematic visuals, scripted narration, ambient music, a dedicated director console, and a pocket-sized remote.</p>
 
 <p align="center">
-  <a href="https://github.com/meistro57/StageMind/releases"><img alt="Version 0.5.0" src="https://img.shields.io/badge/release-v0.5.0-167a8c" /></a>
+  <a href="https://github.com/meistro57/StageMind/releases"><img alt="Version 0.6.0" src="https://img.shields.io/badge/release-v0.6.0-167a8c" /></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-8264ba" /></a>
   <img alt="Node 24.15 or newer" src="https://img.shields.io/badge/Node.js-%E2%89%A524.15-397c45" />
   <img alt="Offline rehearsal" src="https://img.shields.io/badge/rehearsal-offline-167a8c" />
@@ -45,7 +45,7 @@ The presentation and prerecorded audio run locally without an AI service or API 
 | **Offline rehearsal** | Run the stage without a provider connection. |
 | **Live AI voice bench** | Experimental, separate from the presentation state. End-to-end live API operation and AI-driven slide control remain unverified. |
 
-**Current release: v0.5.0.** The maintainer has successfully rehearsed the stage, phone remote and local audio on physical hardware. Full live voice integration is not a released presentation feature.
+**Current release: v0.6.0.** The maintainer has successfully rehearsed the stage, phone remote and local audio on physical hardware. Full live voice integration is not a released presentation feature.
 
 ## Quick start
 
@@ -428,6 +428,32 @@ server restart does not restore the live canvas.
 See [live canvas](docs/LIVE-CANVAS.md) for the schema, patch contract, safety
 rules and the Reassemble export hook.
 
+## Rehearsal studio and reassemble
+
+The director can open a rehearsal against a production revision and collect
+private notes, corrections and approved live-canvas snapshots. Corrections cover
+scene title/body/notes, briefing, cues, remote layout, narration script and
+narration audio. Rehearsal notes and corrections are stored on the server's local
+disk, keyed by production ID and revision, so an open draft survives a provider
+renewal, model swap or server restart. A rehearsal draft is independent of
+continuity checkpoints and inherits nothing from them.
+
+**Reassemble is not activation.** It takes only accepted items, builds the next
+revision in a staging directory, runs the normal production preflight, and
+installs it with a backup. It never activates the show, moves a slide, clears
+STOP or touches the live stage. When the source production is active, you must
+choose a new production ID; replacing an inactive source requires explicit
+confirmation and keeps a backup.
+
+Narration edits are explicit about audio: changing the script flags existing
+audio `stale` (or `missing` when there is none), and uploading a replacement sets
+it `current` and copies the asset into `media/narration/`. The director UI shows
+the private-content boundary and previews the accepted-only diff before
+installing.
+
+See [rehearsal checklist](docs/REHEARSAL-CHECKLIST.md) and
+[rehearsal studio](docs/REHEARSAL-STUDIO.md).
+
 ## Security and privacy
 
 - Loopback-only by default. LAN access requires a director token and explicit pairing for the phone remote.
@@ -448,7 +474,7 @@ npm test
 npm run check
 ```
 
-Tests run offline, without a billable provider session. Some audio-pack tests require local fixtures; a clean clone may report a named skip rather than a failure. The suite records 566 passing tests offline (4 named skips: one audio-pack fixture and the three opt-in live-bridge tests), with no provider session and no network call.
+Tests run offline, without a billable provider session. Some audio-pack tests require local fixtures; a clean clone may report a named skip rather than a failure. The suite records 575 passing tests offline (4 named skips: one audio-pack fixture and the three opt-in live-bridge tests), with no provider session and no network call.
 
 | Path | Purpose |
 | --- | --- |
@@ -482,6 +508,8 @@ Stop the server before updating, then start it again using your usual launch com
 - [x] Production cartridges, scene-stable cues and dynamic remote layouts
 - [x] Portable .stagemind archives with secure director import/export and revision-scoped context
 - [x] Live AI-authored canvas: validated sketches, revision-fenced patches and continuity summary
+- [x] Rehearsal studio and accepted-only reassemble into a new production revision
+- [x] Discrete-step Pocket Remote music volume with audible confirmation
 - [x] Declarative visual canvas with reveal steps and reduced-motion fallback
 - [x] Director-opt-in typed AI show tools (offline mock route)
 - [ ] Verified live voice session, presentation integration and real-provider A-to-B continuity
@@ -493,6 +521,7 @@ Stop the server before updating, then start it again using your usual launch com
 - [Engineering reference and historical release notes](docs/engineering-reference-v0.1.4.md)
 - [Production format v1](docs/PRODUCTION-FORMAT.md)
 - [Live AI-authored canvas](docs/LIVE-CANVAS.md)
+- [Rehearsal studio](docs/REHEARSAL-STUDIO.md)
 - [Rehearsal checklist](docs/REHEARSAL-CHECKLIST.md)
 - [Report a bug or suggest a feature](https://github.com/meistro57/StageMind/issues)
 - [Release history](https://github.com/meistro57/StageMind/releases)

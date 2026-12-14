@@ -105,6 +105,8 @@ const LANES = {
     'server/show-tools.ts',
     'server/visual.ts',
     'server/canvas.ts',
+    'server/rehearsal.ts',
+    'server/rehearsal-http.ts',
     'tests/production.test.ts',
     'tests/production-runtime.test.ts',
     'tests/production-http.test.ts',
@@ -116,6 +118,8 @@ const LANES = {
     'tests/show-tools.test.ts',
     'tests/visual.test.ts',
     'tests/canvas.test.ts',
+    'tests/rehearsal.test.ts',
+    'tests/rehearsal-http.test.ts',
   ],
   'docs': ['docs/', 'README.md'],
   // The guard and its test are infrastructure, not a product lane. Claimed so

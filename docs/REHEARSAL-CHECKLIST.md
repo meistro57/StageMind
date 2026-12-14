@@ -119,9 +119,39 @@ rollover evidence from `tests/rollover*.test.ts` as offline-only.
 6. Record the observed audio gap, actual cost and any provider refusal. Live
    A-to-B continuity remains unverified until this is run and written down.
 
+## Rehearsal studio and reassemble
+
+Offline first: the rehearsal service, HTTP routes and reassemble diff are covered
+by `tests/rehearsal*.test.ts`, including a service restart that re-reads the
+draft. Then, without a paid provider:
+
+1. Export/keep a source production, then start a rehearsal from the director.
+2. Add notes and corrections (scene title/body/notes, briefing, cue, layout,
+   narration script). Add a voice suggestion with the consent checkbox; confirm it
+   stays **proposed** and is not applied.
+3. Accept some items and reject others. Preview the diff and confirm only accepted
+   items appear, the target revision increments, and the source is unchanged.
+4. Change a narration script and confirm the preview flags that scene's audio
+   `stale` (or `missing`). Upload replacement audio, accept the correction and
+   confirm the flag becomes `current`.
+5. Activate the source production. Confirm reassemble refuses without a new ID
+   (`source.active`) and that preview marks a new ID as required.
+6. Reassemble to a new ID and confirm the new directory and revision exist, a
+   backup was written when replacing, the source production is untouched, the
+   live show did not move, STOP is unchanged and nothing was auto-activated.
+7. Stop and restart the server mid-rehearsal. Confirm the open draft (notes,
+   corrections, assets) is still there. That is the offline "survives provider
+   renewal/restart" evidence; do not claim live-provider persistence from it.
+8. Discard a draft and confirm its file and uploaded assets are removed.
+
+Preflighting, backup, no-activation and restart persistence are proven offline.
+The physical laptop rehearsal and any live-provider run remain Mark's separate
+verification.
+
 ## Remaining limitations
 
 - Live GPT-Live tool use and session rollover are not verified offline.
 - Physical projector contrast/latency and Android hardware behaviour require the
   owner's drill.
-- Recording/export and the Reassemble editor remain separate milestones.
+- A recording/export editor remains a separate milestone; rehearsal reassemble
+  installs a validated revision but does not record or edit audio timelines.
