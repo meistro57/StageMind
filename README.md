@@ -9,7 +9,7 @@
 <p align="center">A local-first presentation and rehearsal system with cinematic visuals, scripted narration, ambient music, a dedicated director console, and a pocket-sized remote.</p>
 
 <p align="center">
-  <a href="https://github.com/meistro57/StageMind/releases"><img alt="Version 0.2.0" src="https://img.shields.io/badge/release-v0.2.0-167a8c" /></a>
+  <a href="https://github.com/meistro57/StageMind/releases"><img alt="Version 0.3.0" src="https://img.shields.io/badge/release-v0.3.0-167a8c" /></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-8264ba" /></a>
   <img alt="Node 24.15 or newer" src="https://img.shields.io/badge/Node.js-%E2%89%A524.15-397c45" />
   <img alt="Offline rehearsal" src="https://img.shields.io/badge/rehearsal-offline-167a8c" />
@@ -45,7 +45,7 @@ The presentation and prerecorded audio run locally without an AI service or API 
 | **Offline rehearsal** | Run the stage without a provider connection. |
 | **Live AI voice bench** | Experimental, separate from the presentation state. End-to-end live API operation and AI-driven slide control remain unverified. |
 
-**Current release: v0.2.0.** The maintainer has successfully rehearsed the stage, phone remote and local audio on physical hardware. Full live voice integration is not a released presentation feature.
+**Current release: v0.3.0.** The maintainer has successfully rehearsed the stage, phone remote and local audio on physical hardware. Full live voice integration is not a released presentation feature.
 
 ## Quick start
 
@@ -290,6 +290,85 @@ Settings: `CONTEXT_RETENTION` (default off), `CONTEXT_STORE_DIR`, `CONTEXT_BUDGE
 
 See [the continuity runbook](docs/CONTINUITY.md) for the manual laptop/phone and real-provider checklist. Live GPT-Live A-to-B continuity has **not** been verified without owner approval, and the offline suite uses a deterministic fake provider.
 
+## Continuous voice rollover
+
+For a long show, the director console can arm an optional rollover policy above
+the continuity state machine. It is **off by default** and requires explicit
+consent to automatic reconnects, microphone use, API costs and a bounded session
+count.
+
+- The policy schedules a planned handoff before the configured server deadline,
+  preferably after a completed turn. It reuses the same checkpoint, generation
+  fence and one-briefing-per-generation contract as manual Resume.
+- It never starts a second provider session while one is active. It never
+  reconnects after a manual disconnect, STOP, mute, mode change, production
+  switch, consent revocation or terminal error. Those cases return to explicit
+  Resume + Connect.
+- The browser reuses the open microphone. It does not request the microphone
+  again, and it does not request it at all unless continuous voice was armed.
+- The director shows the countdown, session count, handoff reason, estimated
+  context usage and last error. No slide, cue, STOP clear or mode change is ever
+  replayed by rollover.
+
+The offline suite exercises repeated deadlines, interruption, duplicate/late
+events, disarm/STOP during transition, provider refusal and storage failure. A
+real GPT-Live A-to-B rollover has **not** been run without owner approval; see
+the rehearsal checklist.
+
+## Productions and the visual canvas
+
+Productions live outside the checkout, by default under
+`~/.stagemind/productions/`. Each is a validated manifest with stable scene ids,
+director-only notes, named cues, a remote layout, optional media/references and
+inline visual documents. The director can list, preflight, activate, switch and
+deactivate a production without restarting the server. STOP must be cleared
+before a switch.
+
+The paired remote receives the active production id/revision and a dynamic cue
+layout. Fixed STOP, mute and blackout remain; a production cannot override them.
+A cue from an older production revision is refused and the remote resyncs.
+
+The visual canvas renders versioned declarative documents: bar/line charts,
+counters, timelines, progressive text, node/link diagrams and images, with
+deterministic SVG and a reduced-motion fallback. `canvas-set`, `canvas-reveal`
+and `canvas-clear` are the same named cues available to the director, remote and
+opt-in AI tools. Animation completion never advances a slide. Every data value
+carries provenance or an explicit `illustrative` flag.
+
+Copy the two example cartridges to rehearse switching:
+
+```sh
+mkdir -p ~/.stagemind/productions
+cp -R examples/productions/showcase examples/productions/workshop ~/.stagemind/productions/
+```
+
+See [production format v1](docs/PRODUCTION-FORMAT.md) for the manifest and the
+allowlisted cue contract.
+
+## Clean audience and kiosk
+
+The audience projection no longer ships an “Enable narration audio” button. It
+shows a one-time pre-show prompt: click once in the audience document to grant
+that document's autoplay permission, then the prompt disappears. A director
+click in another window or on the phone cannot grant audio to the stage, and the
+console says so rather than pretending the room is ready.
+
+The director's **Audience audio** panel reports locked/armed/playing/blocked as
+observed by the audience document. If audio is blocked, the panel names the
+action that actually helps: click on the audience screen or use the kiosk
+launcher. No fake ready state, autoplay bypass or relaxed safety is used.
+
+Optional Linux/Pop!_OS kiosk launcher:
+
+```sh
+scripts/stage-kiosk.sh --window-position 1920,0
+```
+
+It uses a dedicated profile under the user's state directory, only a loopback
+`/stage` URL, safe argv, and no global browser or security changes. Exit with
+Alt+F4. Normal browser mode remains fully supported; the browser's own
+fullscreen notice cannot be suppressed by a page.
+
 ## Security and privacy
 
 - Loopback-only by default. LAN access requires a director token and explicit pairing for the phone remote.
@@ -310,7 +389,7 @@ npm test
 npm run check
 ```
 
-Tests run offline, without a billable provider session. Some audio-pack tests require local fixtures; a clean clone may report a named skip rather than a failure. The suite records 486 passing tests offline (4 named skips: one audio-pack fixture and the three opt-in live-bridge tests), with no provider session and no network call.
+Tests run offline, without a billable provider session. Some audio-pack tests require local fixtures; a clean clone may report a named skip rather than a failure. The suite records 531 passing tests offline (4 named skips: one audio-pack fixture and the three opt-in live-bridge tests), with no provider session and no network call.
 
 | Path | Purpose |
 | --- | --- |
@@ -339,6 +418,11 @@ Stop the server before updating, then start it again using your usual launch com
 - [x] Animated pre-show experience
 - [x] Secure operator-controlled update manager
 - [x] Provider-independent continuity checkpoints and bounded rehydration
+- [x] Consented continuous-voice rollover policy (offline harness; live A-to-B unverified)
+- [x] Clean audience pre-show audio preparation and optional kiosk launcher
+- [x] Production cartridges, scene-stable cues and dynamic remote layouts
+- [x] Declarative visual canvas with reveal steps and reduced-motion fallback
+- [x] Director-opt-in typed AI show tools (offline mock route)
 - [ ] Verified live voice session, presentation integration and real-provider A-to-B continuity
 - [ ] Physical laptop/phone continuity drill with the real provider (owner approval required)
 - [ ] Additional audience interaction and show modes
@@ -346,6 +430,8 @@ Stop the server before updating, then start it again using your usual launch com
 ## Documentation and support
 
 - [Engineering reference and historical release notes](docs/engineering-reference-v0.1.4.md)
+- [Production format v1](docs/PRODUCTION-FORMAT.md)
+- [Rehearsal checklist](docs/REHEARSAL-CHECKLIST.md)
 - [Report a bug or suggest a feature](https://github.com/meistro57/StageMind/issues)
 - [Release history](https://github.com/meistro57/StageMind/releases)
 

@@ -1,0 +1,45 @@
+{
+  "id": "workshop",
+  "revision": 2,
+  "title": "Workshop: agenda and discussion",
+  "scenes": [
+    { "id": "intro", "title": "Workshop", "body": "A short working session.", "visual": "agenda" },
+    { "id": "agenda", "title": "Agenda", "body": "Context, decisions, owners, next steps." },
+    { "id": "close", "title": "Decisions", "body": "What we agreed and who owns it.", "notes": "Capture decisions in the director notes only." }
+  ],
+  "visuals": [
+    {
+      "version": 1,
+      "id": "agenda",
+      "width": 1280,
+      "components": [
+        {
+          "kind": "progressive-text",
+          "id": "items",
+          "title": "Agenda",
+          "illustrative": true,
+          "source": "author-authored agenda",
+          "steps": ["Context", "Decisions", "Owners", "Next steps"]
+        }
+      ]
+    }
+  ],
+  "cues": [
+    { "name": "Reveal agenda", "action": { "verb": "canvas-reveal" } },
+    { "name": "Discussion", "action": { "verb": "mode", "mode": "discuss" } },
+    { "name": "Clear", "action": { "verb": "canvas-clear" } }
+  ],
+  "remoteLayout": {
+    "buttons": [
+      { "label": "Reveal agenda", "action": { "verb": "canvas-reveal" }, "order": 0, "group": "visual" },
+      { "label": "Agenda slide", "action": { "verb": "goto", "sceneId": "agenda" }, "order": 1, "group": "nav" },
+      { "label": "Discussion", "action": { "verb": "mode", "mode": "discuss" }, "order": 2, "group": "mode" },
+      { "label": "Clear visual", "action": { "verb": "canvas-clear" }, "order": 3, "group": "visual" },
+      { "label": "Next", "action": { "verb": "next" }, "order": 4, "group": "nav" }
+    ]
+  },
+  "briefing": "# Workshop production\nKeep decisions explicit and capture open questions.",
+  "directorNotes": "The agenda visual is illustrative, not a metric. Do not publish these notes.",
+  "media": [],
+  "references": []
+}

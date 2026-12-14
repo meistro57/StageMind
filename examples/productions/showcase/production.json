@@ -1,0 +1,128 @@
+{
+  "id": "showcase",
+  "revision": 1,
+  "title": "Showcase: animated data and cues",
+  "scenes": [
+    { "id": "opening", "title": "StageMind showcase", "body": "A production cartridge with live cues, data and a visual canvas.", "notes": "Open slowly. Let the title breathe.", "visual": "showcase-counter" },
+    { "id": "problem", "title": "The static slide problem", "body": "The presenter is the only person in the room who cannot see the screen." },
+    { "id": "data", "title": "Attendance by day", "body": "Illustrative data, labelled as illustrative.", "visual": "showcase-data" },
+    { "id": "network", "title": "How the room connects", "body": "One server, one stage, one remote, one truth.", "visual": "showcase-network" },
+    { "id": "timeline", "title": "A rehearsal timeline", "body": "Doors, intro, first chart, Q&A.", "visual": "showcase-timeline" },
+    { "id": "close", "title": "Questions", "body": "The room is yours.", "notes": "Do not rush the Q&A." }
+  ],
+  "visuals": [
+    {
+      "version": 1,
+      "id": "showcase-counter",
+      "width": 1280,
+      "components": [
+        { "kind": "counter", "id": "rehearsals", "title": "Rehearsals logged", "illustrative": true, "source": "illustrative demo data", "value": 12, "target": 20 }
+      ]
+    },
+    {
+      "version": 1,
+      "id": "showcase-data",
+      "width": 1280,
+      "components": [
+        {
+          "kind": "bar",
+          "id": "attendance",
+          "title": "Session attendance",
+          "illustrative": true,
+          "units": "people",
+          "source": "illustrative demo data, not a measurement",
+          "data": [
+            { "label": "Mon", "value": 8 },
+            { "label": "Tue", "value": 14 },
+            { "label": "Wed", "value": 11 },
+            { "label": "Thu", "value": 17 }
+          ]
+        }
+      ]
+    },
+    {
+      "version": 1,
+      "id": "showcase-network",
+      "width": 1280,
+      "components": [
+        {
+          "kind": "node-link",
+          "id": "agents",
+          "title": "Agent network",
+          "illustrative": true,
+          "source": "architecture sketch, not a metric",
+          "nodes": [
+            { "id": "director", "label": "Director" },
+            { "id": "server", "label": "Server" },
+            { "id": "stage", "label": "Stage" },
+            { "id": "remote", "label": "Remote" }
+          ],
+          "links": [
+            { "from": "director", "to": "server" },
+            { "from": "server", "to": "stage" },
+            { "from": "remote", "to": "server" }
+          ]
+        }
+      ]
+    },
+    {
+      "version": 1,
+      "id": "showcase-timeline",
+      "width": 1280,
+      "components": [
+        {
+          "kind": "timeline",
+          "id": "milestones",
+          "title": "Rehearsal milestones",
+          "illustrative": true,
+          "units": "min",
+          "source": "illustrative demo data",
+          "events": [
+            { "label": "Doors", "at": 0, "note": "house lights up" },
+            { "label": "Intro", "at": 5 },
+            { "label": "First chart", "at": 12, "note": "reveal the attendance bar" },
+            { "label": "Q&A", "at": 25 }
+          ]
+        },
+        {
+          "kind": "progressive-text",
+          "id": "reveal",
+          "title": "Three things to remember",
+          "illustrative": true,
+          "source": "author-authored talking points, not data",
+          "steps": [
+            "The canvas is declarative, not generated code.",
+            "Every chart carries provenance or an illustrative flag.",
+            "Animation completing never advances the slide."
+          ]
+        }
+      ]
+    }
+  ],
+  "cues": [
+    { "name": "Show data", "action": { "verb": "canvas-set", "documentId": "showcase-data" } },
+    { "name": "Reveal timeline", "action": { "verb": "canvas-reveal" } },
+    { "name": "Clear visual", "action": { "verb": "canvas-clear" } },
+    { "name": "Go to questions", "action": { "verb": "goto", "sceneId": "close" } },
+    { "name": "Discuss", "action": { "verb": "mode", "mode": "discuss" } },
+    { "name": "Demo", "action": { "verb": "mode", "mode": "demo" } }
+  ],
+  "remoteLayout": {
+    "buttons": [
+      { "label": "Data", "action": { "verb": "canvas-set", "documentId": "showcase-data" }, "order": 0, "group": "visual" },
+      { "label": "Network", "action": { "verb": "canvas-set", "documentId": "showcase-network" }, "order": 1, "group": "visual" },
+      { "label": "Timeline", "action": { "verb": "canvas-set", "documentId": "showcase-timeline" }, "order": 2, "group": "visual" },
+      { "label": "Reveal", "action": { "verb": "canvas-reveal" }, "order": 3, "group": "visual" },
+      { "label": "Clear visual", "action": { "verb": "canvas-clear" }, "order": 4, "group": "visual" },
+      { "label": "Previous", "action": { "verb": "previous" }, "order": 5, "group": "nav" },
+      { "label": "Next", "action": { "verb": "next" }, "order": 6, "group": "nav" },
+      { "label": "Discuss", "action": { "verb": "mode", "mode": "discuss" }, "order": 7, "group": "mode" },
+      { "label": "Demo", "action": { "verb": "mode", "mode": "demo" }, "order": 8, "group": "mode" },
+      { "label": "Q&A", "action": { "verb": "goto", "sceneId": "close" }, "order": 9, "group": "nav" }
+    ]
+  },
+  "briefing": "# Showcase production\nUse the visual cues to reveal data, then return to the plan. Never claim illustrative data is measured.",
+  "directorNotes": "Run the data cue after the problem slide. Keep the timeline reveal for the final third.",
+  "media": [],
+  "references": []
+}

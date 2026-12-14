@@ -98,6 +98,11 @@
       /* Modes. Blackout and blank differ on purpose: blackout is silence and
          dark, blank is dark-but-alive so the operator can see it responded. */
       body[data-mode="blackout"] #stage { display: none; }
+      #canvas { position: fixed; inset: 0; display: grid; place-items: center; padding: 3vw; background: var(--bg); z-index: 2; }
+      #canvas[hidden] { display: none; }
+      #canvas svg { max-width: 100%; max-height: 100%; width: auto; height: auto; }
+      body[data-mode="blackout"] #canvas, body[data-mode="blank"] #canvas { display: none; }
+      body[data-canvas="true"] #stage { visibility: hidden; }
       body[data-mode="blackout"] { background: #000; }
       body[data-mode="blank"] #stage { opacity: 0; }
       /* Conversational modes. Discuss/explore/break are off-slides states the
@@ -105,8 +110,8 @@
          what the room is doing, so the audience can see the stage responded
          and is not stuck on a frozen slide. They are real states with a real
          visible effect -- not placeholders. */
-      body[data-mode="discuss"] #stage, body[data-mode="explore"] #stage, body[data-mode="break"] #stage { opacity: .12; }
-      body[data-mode="discuss"] #mode-word, body[data-mode="explore"] #mode-word, body[data-mode="break"] #mode-word { opacity: 1; }
+      body[data-mode="discuss"] #stage, body[data-mode="explore"] #stage, body[data-mode="break"] #stage, body[data-mode="paused"] #stage, body[data-mode="demo"] #stage, body[data-mode="eli"] #stage { opacity: .12; }
+      body[data-mode="discuss"] #mode-word, body[data-mode="explore"] #mode-word, body[data-mode="break"] #mode-word, body[data-mode="paused"] #mode-word, body[data-mode="demo"] #mode-word, body[data-mode="eli"] #mode-word { opacity: 1; }
       #mode-word {
         position: fixed; inset: 0; display: grid; place-items: center;
         font-size: clamp(32px, 6vw, 120px); font-weight: 700; letter-spacing: .22em;
@@ -141,6 +146,7 @@
       <div class="dot"></div>
       <div class="dot"></div>
     </div>
+    <div id="canvas" hidden aria-hidden="true"></div>
     <main id="stage" aria-live="polite">
       <div id="slide-no">1 / 1</div>
       <h1 id="title"></h1>

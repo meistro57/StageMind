@@ -27,6 +27,10 @@ const el = {
   badgeMuted: $('badge-muted'),
   badgeStopped: $('badge-stopped'),
   unpair: $('unpair'),
+  productionPanel: $('production-panel'),
+  productionTitle: $('production-title'),
+  productionPad: $('production-pad'),
+  productionStatus: $('production-status'),
   musicChip: $('music-chip'),
   volumeNote: $('volume-note'),
   keys: [...document.querySelectorAll('.key')],
@@ -86,7 +90,7 @@ function render(s) {
       key.disabled = true;
       key.classList.add('disabled');
     } else {
-      key.disabled = key.dataset.action ? key.dataset.action === 'unavailable' : false;
+      key.disabled = false;
       key.classList.remove('disabled');
     }
   }
@@ -163,6 +167,7 @@ function openStream() {
   // remote would only ever see what IT requested, never what the stage actually
   // confirmed -- which is the whole point of separate audio controls.
   es.addEventListener('music-state', onMusicEvent);
+  es.addEventListener('production', () => { void refreshLayout(); });
 
   es.onopen = () => {
     setConn('live', 'Live');
@@ -170,6 +175,7 @@ function openStream() {
     // Re-sync on every (re)connect: the stage may have moved while we were away.
     refresh();
     refreshMusic();
+    refreshLayout();
   };
 
   es.onerror = async () => {
@@ -187,14 +193,14 @@ function openStream() {
 }
 
 /** Send one command. Carries the current revision so a stale tap is refused. */
-async function send(cmd, label) {
+async function send(cmd, label, extra = {}) {
   if (!paired) return;
   if (!state) {
     // Without a known revision we cannot promise freshness. Sync first.
     await refresh();
   }
   echo(label);
-  const payload = { ...cmd };
+  const payload = { ...cmd, ...extra };
   if (state) payload.expectedRevision = state.revision;
 
   const { res, body } = await getJson('/api/remote/command', {
@@ -208,9 +214,10 @@ async function send(cmd, label) {
     return;
   }
   if (res.status === 409) {
-    // Stale: the stage moved. Adopt the server's state and say so.
+    // Stale: the stage or its production moved. Adopt what the server kept.
     if (body?.state) render(body.state);
-    say('Stage moved elsewhere — resynced.', 'warn');
+    if (body?.layout) renderLayout(body.layout);
+    say(body?.stale ? 'Production changed — resynced.' : 'Stage moved elsewhere — resynced.', 'warn');
     return;
   }
   if (res.ok) {
@@ -233,21 +240,6 @@ function echo(label) {
   if (!label) return;
   say(label + '…', 'pending');
 }
-
-/** Controls that still announce intent rather than act. These three are NOT
- * wired on this build because they need an engine that is not part of the
- * deterministic core: Eli takeover (GPT-Live voice), demo (playback), and
- * pause (no playback to pause). They are disabled and declared, never faked.
- *
- * discuss/explore/private/break were REMOVED from this map by the deterministic
- * operator modes change: they are now real commands against the one transition
- * table, so leaving them here would have silently swallowed three working
- * buttons behind a "not wired yet" message. */
-const NOT_WIRED = {
-  eli: 'Eli takeover is not wired on this build. Eli\'s voice is not available through GPT-Live.',
-  demo: 'Demo playback is not wired on this build.',
-  pause: 'Pause is not wired: the stage has no playback to pause.',
-};
 
 async function onKey(event) {
   const key = event.currentTarget;
@@ -273,16 +265,84 @@ async function onKey(event) {
     await send(JSON.parse(key.dataset.cmd), key.textContent.trim());
     return;
   }
-
-  const action = key.dataset.action;
-  if (action && NOT_WIRED[action]) {
-    say(NOT_WIRED[action], 'warn');
-    key.classList.add('pending-build');
-    setTimeout(() => key.classList.remove('pending-build'), 900);
-  }
 }
 
 for (const key of el.keys) key.addEventListener('click', onKey);
+
+// ---- production cues: dynamic layout from the active cartridge ------------
+//
+// The fixed safety keys above are never replaced. A production may add its own
+// named cues below them; each button carries the production revision it was
+// drawn from, so a command from an old layout is refused rather than applied to
+// a different show.
+
+function actionToCommand(action) {
+  if (!action || typeof action !== 'object') return null;
+  switch (action.verb) {
+    case 'goto': return { type: 'goto-scene', sceneId: action.sceneId };
+    case 'mode': return { type: 'mode', mode: action.mode };
+    case 'mute': return { type: 'mute', muted: Boolean(action.muted) };
+    case 'next': return { type: 'next' };
+    case 'previous': return { type: 'previous' };
+    case 'toggle-mute': return { type: 'toggle-mute' };
+    case 'private': return { type: 'private' };
+    case 'canvas-set':
+      return {
+        type: 'canvas',
+        command: { type: 'set-document', documentId: action.documentId, steps: Number(action.steps) || 1 },
+      };
+    case 'canvas-reveal': return { type: 'canvas', command: { type: 'reveal-step' } };
+    case 'canvas-clear': return { type: 'canvas', command: { type: 'clear-canvas' } };
+    default: return null;
+  }
+}
+
+function productionSay(text, tone = '') {
+  if (!el.productionStatus) return;
+  el.productionStatus.textContent = text;
+  el.productionStatus.dataset.tone = tone;
+}
+
+function renderLayout(layout) {
+  if (!el.productionPanel || !el.productionPad) return;
+  el.productionPad.textContent = '';
+  if (!layout || layout.active !== true) {
+    el.productionPanel.hidden = true;
+    return;
+  }
+  el.productionPanel.hidden = false;
+  if (el.productionTitle) el.productionTitle.textContent = `Production: ${layout.title ?? layout.productionId}`;
+  const buttons = Array.isArray(layout.buttons) ? layout.buttons : [];
+  for (const entry of buttons) {
+    const command = actionToCommand(entry.action);
+    if (!command) continue;
+    const button = document.createElement('button');
+    button.className = 'key production-key';
+    button.type = 'button';
+    button.textContent = String(entry.label ?? 'Cue');
+    if (entry.group) button.dataset.group = String(entry.group);
+    button.dataset.cmd = JSON.stringify(command);
+    button.dataset.productionRevision = String(layout.revision ?? '');
+    button.addEventListener('click', async () => {
+      if (button.disabled) return;
+      await send(command, button.textContent.trim(), {
+        productionRevision: layout.revision,
+      });
+    });
+    el.productionPad.appendChild(button);
+  }
+  productionSay(buttons.length > 0 ? `${buttons.length} production cue${buttons.length === 1 ? '' : 's'} · revision ${layout.revision}` : 'This production declares no extra cues.');
+}
+
+async function refreshLayout() {
+  try {
+    const { res, body } = await getJson('/api/remote/layout');
+    if (res.ok) renderLayout(body);
+    else productionSay(res.status === 401 ? 'Pairing required for the production layout.' : `Layout unavailable (HTTP ${res.status}).`, 'warn');
+  } catch {
+    productionSay('Could not read the production layout.', 'warn');
+  }
+}
 
 // ---- music: separate controls, honest acknowledgement ----------------------
 //
@@ -441,7 +501,10 @@ async function tryPair(code) {
   showRemote();
   if (body?.warning) say(body.warning, 'warn');
   const ok = await refresh();
-  if (ok) openStream();
+  if (ok) {
+    await refreshLayout();
+    openStream();
+  }
 }
 
 el.form.addEventListener('submit', (ev) => {

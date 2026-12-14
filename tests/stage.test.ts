@@ -375,3 +375,42 @@ test('loopback detection handles the IPv4-mapped IPv6 form', () => {
   assert.equal(isLoopback('127.0.0.10'), false);
   assert.equal(isLoopback('10.0.0.1'), false);
 });
+
+test('welcome returns to the opening slide without unmuting or clearing STOP', () => {
+  const deck = { slides: [{ title: 'One', body: 'first' }, { title: 'Two', body: 'second' }] };
+  const moved = transition(initialStage(deck), deck, { type: 'next' }).state;
+  const welcome = transition({ ...moved, muted: true, mode: 'discuss' }, deck, { type: 'welcome' });
+  assert.equal(welcome.changed, true);
+  assert.equal(welcome.state.slide, 0);
+  assert.equal(welcome.state.mode, 'slides');
+  assert.equal(welcome.state.muted, true, 'welcome must not unmute audio');
+  const again = transition(welcome.state, deck, { type: 'welcome' });
+  assert.equal(again.changed, false);
+  assert.match(again.refused ?? '', /welcome/);
+});
+
+test('present starts the show and unmutes; continue leaves mute alone', () => {
+  const deck = { slides: [{ title: 'One', body: 'first' }, { title: 'Two', body: 'second' }] };
+  const paused = { ...initialStage(deck), mode: 'paused' as const, muted: true, revision: 3 };
+  const present = transition(paused, deck, { type: 'present' });
+  assert.equal(present.changed, true);
+  assert.equal(present.state.mode, 'slides');
+  assert.equal(present.state.muted, false);
+  const continueFromPause = transition({ ...paused, muted: true }, deck, { type: 'continue' });
+  assert.equal(continueFromPause.changed, true);
+  assert.equal(continueFromPause.state.mode, 'slides');
+  assert.equal(continueFromPause.state.muted, true, 'continue must not auto-unmute audio');
+});
+
+test('the new show commands parse and every new mode is deterministic', () => {
+  assert.deepEqual(parseCommand({ type: 'welcome' }), { type: 'welcome' });
+  assert.deepEqual(parseCommand({ type: 'present' }), { type: 'present' });
+  assert.deepEqual(parseCommand({ type: 'continue' }), { type: 'continue' });
+  const deck = { slides: [{ title: 'One', body: 'first' }] };
+  for (const mode of ['paused', 'demo', 'eli'] as const) {
+    assert.deepEqual(parseCommand({ type: 'mode', mode }), { type: 'mode', mode });
+    const r = transition(initialStage(deck), deck, { type: 'mode', mode });
+    assert.equal(r.changed, true);
+    assert.equal(r.state.mode, mode);
+  }
+});

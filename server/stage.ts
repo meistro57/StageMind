@@ -12,7 +12,7 @@
 import type { CanvasState, CanvasCommand } from './canvas.ts';
 import { transitionCanvas, parseCanvasCommand } from './canvas.ts';
 
-export type Mode = 'slides' | 'blank' | 'blackout' | 'discuss' | 'explore' | 'break';
+export type Mode = 'slides' | 'blank' | 'blackout' | 'discuss' | 'explore' | 'break' | 'paused' | 'demo' | 'eli';
 
 /** Everything the audience screen is allowed to know. Never includes notes. */
 export interface StageState {
@@ -30,6 +30,10 @@ export interface StageState {
   /** Active visual document, or null when the audience canvas is empty. Additive:
    *  a stage with no canvas behaves exactly as it did before S7. */
   canvas: CanvasState | null;
+  /** Stable production scene id, when this deck came from a production. */
+  sceneId?: string;
+  /** Visual document the current scene names, if any. */
+  visualId?: string;
   /** Title of the current slide, as shown on stage. No speaker notes, ever. */
   title: string;
   /**
@@ -45,6 +49,10 @@ export interface Slide {
   body: string;
   /** Director-only. Never leaves the server unless a director asks for it. */
   notes?: string;
+  /** Stable scene id from a production cartridge. */
+  sceneId?: string;
+  /** Visual document id for this scene, from the active production. */
+  visual?: string;
 }
 
 export interface Deck {
@@ -52,9 +60,13 @@ export interface Deck {
 }
 
 export type Command =
+  | { type: 'welcome' }
+  | { type: 'present' }
+  | { type: 'continue' }
   | { type: 'next' }
   | { type: 'previous' }
   | { type: 'goto'; slide: number }
+  | { type: 'goto-scene'; sceneId: string }
   | { type: 'mode'; mode: Mode }
   | { type: 'mute'; muted: boolean }
   | { type: 'toggle-mute' }
@@ -72,7 +84,7 @@ export interface TransitionResult {
   refused?: string;
 }
 
-export const MODES: readonly Mode[] = ['slides', 'blank', 'blackout', 'discuss', 'explore', 'break'];
+export const MODES: readonly Mode[] = ['slides', 'blank', 'blackout', 'discuss', 'explore', 'break', 'paused', 'demo', 'eli'];
 
 export function initialStage(deck: Deck): StageState {
   if (!Array.isArray(deck.slides) || deck.slides.length === 0)
@@ -86,6 +98,8 @@ export function initialStage(deck: Deck): StageState {
     muted: false,
     stopped: false,
     canvas: null,
+    ...(typeof first.sceneId === 'string' ? { sceneId: first.sceneId } : {}),
+    ...(typeof first.visual === 'string' ? { visualId: first.visual } : {}),
     title: typeof first.title === 'string' ? first.title : '',
     body: typeof first.body === 'string' ? first.body : '',
   };
@@ -102,6 +116,8 @@ export function audienceView(state: StageState): {
   title: string;
   body: string;
   canvas: CanvasState | null;
+  sceneId?: string;
+  visualId?: string;
 } {
   return {
     revision: state.revision,
@@ -113,12 +129,21 @@ export function audienceView(state: StageState): {
     title: state.title,
     body: state.body,
     canvas: state.canvas,
+    ...(state.sceneId ? { sceneId: state.sceneId } : {}),
+    ...(state.visualId ? { visualId: state.visualId } : {}),
   };
 }
 
 function materialise(base: StageState, deck: Deck, slideIndex: number): StageState {
   const slide = deck.slides[slideIndex];
-  return { ...base, slide: slideIndex, title: slide.title ?? '', body: slide.body ?? '' };
+  return {
+    ...base,
+    slide: slideIndex,
+    ...(typeof slide.sceneId === 'string' ? { sceneId: slide.sceneId } : { sceneId: undefined }),
+    ...(typeof slide.visual === 'string' ? { visualId: slide.visual } : { visualId: undefined }),
+    title: slide.title ?? '',
+    body: slide.body ?? '',
+  };
 }
 
 function sameCanvas(a: CanvasState | null, b: CanvasState | null): boolean {
@@ -135,6 +160,8 @@ function same(a: StageState, b: StageState): boolean {
     a.title === b.title &&
     a.body === b.body &&
     a.total === b.total &&
+    a.sceneId === b.sceneId &&
+    a.visualId === b.visualId &&
     sameCanvas(a.canvas, b.canvas)
   );
 }
@@ -156,6 +183,24 @@ export function transition(state: StageState, deck: Deck, command: Command): Tra
   }
 
   switch (command.type) {
+    case 'welcome': {
+      if (state.slide === 0 && state.mode === 'slides')
+        return { state, changed: false, refused: 'already at the welcome slide' };
+      const next = materialise({ ...state, mode: 'slides', revision: state.revision + 1 }, deck, 0);
+      return { state: next, changed: !same(state, next) };
+    }
+    case 'present': {
+      if (state.mode === 'slides' && !state.muted)
+        return { state, changed: false, refused: 'already presenting' };
+      return {
+        state: { ...state, mode: 'slides', muted: false, revision: state.revision + 1 },
+        changed: true,
+      };
+    }
+    case 'continue': {
+      if (state.mode === 'slides') return { state, changed: false, refused: 'already presenting' };
+      return { state: { ...state, mode: 'slides', revision: state.revision + 1 }, changed: true };
+    }
     case 'next': {
       if (state.slide >= state.total - 1) return { state, changed: false, refused: 'already on the last slide' };
       const next = materialise({ ...state, revision: state.revision + 1 }, deck, state.slide + 1);
@@ -171,6 +216,15 @@ export function transition(state: StageState, deck: Deck, command: Command): Tra
         return { state, changed: false, refused: 'slide out of range' };
       if (command.slide === state.slide) return { state, changed: false, refused: 'already on that slide' };
       const next = materialise({ ...state, revision: state.revision + 1 }, deck, command.slide);
+      return { state: next, changed: !same(state, next) };
+    }
+    case 'goto-scene': {
+      if (typeof command.sceneId !== 'string' || command.sceneId.length === 0)
+        return { state, changed: false, refused: 'scene id is required' };
+      const index = deck.slides.findIndex((slide) => slide.sceneId === command.sceneId);
+      if (index === -1) return { state, changed: false, refused: 'unknown scene' };
+      if (index === state.slide) return { state, changed: false, refused: 'already on that scene' };
+      const next = materialise({ ...state, revision: state.revision + 1 }, deck, index);
       return { state: next, changed: !same(state, next) };
     }
     case 'mode': {
@@ -238,12 +292,22 @@ export function parseCommand(payload: unknown): Command | null {
   if (typeof payload !== 'object' || payload === null) return null;
   const raw = payload as Record<string, unknown>;
   switch (raw.type) {
+    case 'welcome':
+      return { type: 'welcome' };
+    case 'present':
+      return { type: 'present' };
+    case 'continue':
+      return { type: 'continue' };
     case 'next':
       return { type: 'next' };
     case 'previous':
       return { type: 'previous' };
     case 'goto':
       return Number.isInteger(raw.slide) ? { type: 'goto', slide: raw.slide as number } : null;
+    case 'goto-scene':
+      return typeof raw.sceneId === 'string' && raw.sceneId.length > 0
+        ? { type: 'goto-scene', sceneId: raw.sceneId }
+        : null;
     case 'mode':
       return typeof raw.mode === 'string' && MODES.includes(raw.mode as Mode)
         ? { type: 'mode', mode: raw.mode as Mode }

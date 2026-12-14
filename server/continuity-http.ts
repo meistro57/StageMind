@@ -3,10 +3,17 @@ import { authorizeDirector, isLoopback } from './auth.ts';
 import type { Settings } from './config.ts';
 import type { Continuity } from './continuity.ts';
 import type { IncomingStatement, IncomingTurn } from './context-contract.ts';
+import type { RolloverContext, RolloverPolicy } from './rollover.ts';
 
 export interface ContinuityRouteDeps {
   continuity: Continuity;
   settings: Settings;
+  rollover?: RolloverPolicy;
+  rolloverContext?: () => Omit<RolloverContext, 'now'>;
+}
+
+function recordBoolean(record: Record<string, unknown>, key: string): boolean {
+  return record[key] === true;
 }
 
 function json(res: ServerResponse, status: number, body: unknown): void {
@@ -37,7 +44,7 @@ async function readJson(req: IncomingMessage, limit: number): Promise<unknown> {
 export async function handleContinuityRoute(
   req: IncomingMessage,
   res: ServerResponse,
-  { continuity, settings }: ContinuityRouteDeps,
+  { continuity, settings, rollover, rolloverContext }: ContinuityRouteDeps,
 ): Promise<{ handled: boolean }> {
   const url = new URL(req.url ?? '/', 'http://127.0.0.1');
   if (!url.pathname.startsWith('/api/continuity')) return { handled: false };
@@ -60,16 +67,16 @@ export async function handleContinuityRoute(
     return { handled: true };
   }
 
-  const path = url.pathname;
-  if (req.method === 'GET' && (path === '/api/continuity' || path === '/api/continuity/status')) {
-    json(res, 200, await continuity.status());
-    return { handled: true };
-  }
-  if (req.method === 'GET' && path === '/api/continuity/notes') {
-    json(res, 200, { ...(await continuity.view()), status: await continuity.status() });
-    return { handled: true };
-  }
+  const context = (): Omit<RolloverContext, 'now'> =>
+    rolloverContext?.() ?? {
+      stopped: false,
+      muted: false,
+      mode: 'slides',
+      productionId: 'unwired',
+      contextMode: 'public',
+    };
 
+  const path = url.pathname;
   let body: unknown = null;
   if (req.method === 'POST') {
     try {
@@ -82,6 +89,79 @@ export async function handleContinuityRoute(
     }
   }
   const record = (body ?? {}) as Record<string, unknown>;
+
+  if (rollover && req.method === 'GET' && (path === '/api/continuity/rollover' || path === '/api/continuity/rollover/status')) {
+    json(res, 200, { rollover: rollover.status(context()), continuity: await continuity.status() });
+    return { handled: true };
+  }
+  if (rollover && req.method === 'POST' && path === '/api/continuity/rollover/arm') {
+    const result = rollover.arm({
+      consent: recordBoolean(record, 'consent'),
+      ...(Number.isInteger(record.maxSessions) ? { maxSessions: Number(record.maxSessions) } : {}),
+    });
+    json(res, result.ok ? 200 : 400, result);
+    return { handled: true };
+  }
+  if (rollover && req.method === 'POST' && path === '/api/continuity/rollover/disarm') {
+    json(res, 200, { rollover: rollover.disarm(typeof record.reason === 'string' ? record.reason : undefined) });
+    return { handled: true };
+  }
+  if (rollover && req.method === 'POST' && path === '/api/continuity/rollover/session') {
+    if (typeof record.sessionId !== 'string' || !record.sessionId) {
+      json(res, 400, { error: 'sessionId is required.' });
+      return { handled: true };
+    }
+    const current = rollover.status(context());
+    const result =
+      current.state === 'transitioning'
+        ? rollover.sessionCreated({ sessionId: record.sessionId })
+        : rollover.sessionStarted({ sessionId: record.sessionId });
+    json(res, result.ok ? 200 : 409, result);
+    return { handled: true };
+  }
+  if (rollover && req.method === 'POST' && path === '/api/continuity/rollover/turn') {
+    json(res, 200, { rollover: rollover.turnCompleted() });
+    return { handled: true };
+  }
+  if (rollover && req.method === 'POST' && path === '/api/continuity/rollover/fail') {
+    json(res, 200, {
+      rollover: rollover.markFailure(typeof record.reason === 'string' ? record.reason : 'rollover failed'),
+    });
+    return { handled: true };
+  }
+  if (rollover && req.method === 'POST' && path === '/api/continuity/rollover/handoff') {
+    if (typeof record.sessionId !== 'string' || !record.sessionId) {
+      json(res, 400, { error: 'sessionId is required.' });
+      return { handled: true };
+    }
+    const began = rollover.beginHandoff({ sessionId: record.sessionId, context: context() });
+    if (!began.ok) {
+      json(res, 409, began);
+      return { handled: true };
+    }
+    const resumed = await continuity.resume();
+    if (!resumed.ok) {
+      const failed = rollover.markFailure(resumed.reason);
+      json(res, 409, { ok: false, error: resumed.reason, rollover: failed, continuity: resumed.status });
+      return { handled: true };
+    }
+    json(res, 200, {
+      ok: true,
+      rollover: rollover.status(context()),
+      continuity: resumed.status,
+      generationId: resumed.generationId,
+      injectionId: resumed.injectionId,
+    });
+    return { handled: true };
+  }
+  if (req.method === 'GET' && (path === '/api/continuity' || path === '/api/continuity/status')) {
+    json(res, 200, await continuity.status());
+    return { handled: true };
+  }
+  if (req.method === 'GET' && path === '/api/continuity/notes') {
+    json(res, 200, { ...(await continuity.view()), status: await continuity.status() });
+    return { handled: true };
+  }
 
   if (req.method === 'POST' && path === '/api/continuity/retention') {
     if (typeof record.enabled !== 'boolean') {

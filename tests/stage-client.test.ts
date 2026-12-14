@@ -26,12 +26,13 @@ interface StubSource {
 }
 
 /** Minimal DOM + EventSource stub, enough for stage.js to boot. */
-function bootStage() {
+function bootStage(options: { fetch?: (url: string) => Promise<{ ok: boolean; status: number; json: () => Promise<unknown> }> } = {}) {
   const sources: StubSource[] = [];
   const played: string[] = [];
   const buttons: Array<Record<string, unknown>> = [];
 
   const byId = new Map<string, Record<string, unknown>>();
+  const docHandlers: Record<string, Array<(event?: unknown) => void>> = {};
 
   const makeElement = () => {
     const handlers: Record<string, Array<() => void>> = {};
@@ -63,6 +64,7 @@ function bootStage() {
       },
       removeEventListener: () => undefined,
       setAttribute: () => undefined,
+      getAttribute: () => null,
       removeAttribute: () => undefined,
       querySelector: () => null,
       querySelectorAll: () => [],
@@ -121,7 +123,7 @@ function bootStage() {
   // or code that "create if missing" never creates anything -- which is exactly
   // how the unlock button silently never appeared here.
   // Ids present in stage.html at load. Everything else is created by script.
-  const STATIC_IDS = new Set(['title', 'body', 'slide-no', 'badge', 'stage', 'deck', 'mode-word']);
+  const STATIC_IDS = new Set(['title', 'body', 'slide-no', 'badge', 'stage', 'deck', 'mode-word', 'canvas']);
   const doc = {
     // Elements that exist in the real page's HTML. Returning null for these
     // makes render() throw into its catch block, which looks from outside
@@ -149,7 +151,12 @@ function bootStage() {
       buttons.push(el);
       return el;
     },
-    addEventListener: () => undefined,
+    addEventListener: (type: string, fn: (event?: unknown) => void) => {
+      (docHandlers[type] ??= []).push(fn);
+    },
+    removeEventListener: (type: string, fn: (event?: unknown) => void) => {
+      docHandlers[type] = (docHandlers[type] ?? []).filter((candidate) => candidate !== fn);
+    },
     body: makeElement(),
     documentElement: makeElement(),
     hidden: false,
@@ -167,7 +174,7 @@ function bootStage() {
     setInterval,
     clearTimeout,
     clearInterval,
-    fetch: () => Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve({}) }),
+    fetch: options.fetch ?? (() => Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve({}) })),
   };
 
   // The client dispatches CustomEvents (music state notices). A browser has
@@ -207,10 +214,12 @@ function bootStage() {
   // `export` keywords. The shipped files are otherwise run verbatim.
   const rules = readFileSync(resolve('client/narration-rules.js'), 'utf8')
     .replace(/^export\s+/gm, '');
+  const visual = readFileSync(resolve('client/visual.js'), 'utf8')
+    .replace(/^export\s+/gm, '');
   const stage = readFileSync(resolve('client/stage.js'), 'utf8')
     .replace(/^\s*import\s+[^;]+;\s*$/gm, '');
   // Expose narration for assertions; otherwise it is module-private.
-  const code = rules + '\n' + stage + '\n;globalThis.__narration = narration; globalThis.__narrationCtl = { play: playSlide, cancel: cancelClip }; globalThis.__music = { state: music, start: startMusic, stop: stopMusic }; globalThis.__applyMusicGain = applyMusicGain; globalThis.__setSlide = (n) => { narration.playingSlide = n; }; globalThis.__forceGain = () => musicGain({ volume: music.volume, ducking: shouldDuck(narration.playingSlide >= 0 && !AUDIO.paused), duckDepth: DUCK_DEPTH }); globalThis.musicGain = musicGain; globalThis.shouldDuck = shouldDuck;';
+  const code = rules + '\n' + visual + '\n' + stage + '\n;globalThis.__narration = narration; globalThis.__narrationCtl = { play: playSlide, cancel: cancelClip }; globalThis.__music = { state: music, start: startMusic, stop: stopMusic }; globalThis.__applyMusicGain = applyMusicGain; globalThis.__setSlide = (n) => { narration.playingSlide = n; }; globalThis.__forceGain = () => musicGain({ volume: music.volume, ducking: shouldDuck(narration.playingSlide >= 0 && !AUDIO.paused), duckDepth: DUCK_DEPTH }); globalThis.musicGain = musicGain; globalThis.shouldDuck = shouldDuck;';
   try {
     vm.runInContext(code, ctx);
   } catch (err) {
@@ -221,11 +230,14 @@ function bootStage() {
   }
 
   // `audio` is the first player (narration); `audios` exposes all of them.
-  return { sources, played, audio: audios[0], audios, buttons, ctx };
+  const press = () => {
+    for (const fn of [...(docHandlers.pointerdown ?? [])]) fn({});
+  };
+  return { sources, played, audio: audios[0], audios, buttons, ctx, press, docHandlers };
 }
 
 test('the audience client subscribes to narration-available', () => {
-  const { sources } = bootStage();
+  const { sources, press } = bootStage();
   assert.ok(sources.length > 0, 'stage.js must open an event stream');
   const types = sources[0]!.types;
   assert.ok(
@@ -235,7 +247,7 @@ test('the audience client subscribes to narration-available', () => {
 });
 
 test('a pushed clip map reaches the deck, so a clip can actually play', async () => {
-  const { sources, played, buttons, audio, ctx } = bootStage();
+  const { sources, played, buttons, audio, ctx, press } = bootStage();
   const source = sources[0]!;
 
   // Connect, then send the exact frame shape the server writes.
@@ -254,12 +266,10 @@ test('a pushed clip map reaches the deck, so a clip can actually play', async ()
     },
   }));
 
-  // A browser will not start audio without a gesture. The operator presses the
-  // "Enable narration audio" button once; that is part of the real path, so the
-  // test must take it rather than bypassing it.
-  const unlock = buttons.find((b) => b['id'] === 'unlock-audio');
-  assert.ok(unlock, 'the client must offer an audio-unlock control once the map arrives');
-  (unlock as { click: () => void }).click();
+  // A browser will not start audio without a gesture. The operator prepares the
+  // audience document once with a pointer gesture; that is the real path, so
+  // the test takes it rather than reaching into state.
+  press();
 
   source.emit('narration-command', JSON.stringify({ type: 'narration-command', payload: { action: 'play' } }));
 
@@ -375,8 +385,8 @@ test('the in-page clips alias still works alongside the wire slides name', () =>
 // What remains is a genuine, narrow invariant worth pinning: while the gesture
 // is still outstanding, repeated maps on a flaky connection must not stack
 // controls onto the operator's screen mid-talk.
-test('repeated maps before unlock do not stack duplicate unlock buttons', () => {
-  const { sources, buttons } = bootStage();
+test('repeated maps before the pre-show gesture do not stack duplicate prompts', () => {
+  const { sources, buttons, press } = bootStage();
   const source = sources[0]!;
   const frame = JSON.stringify({
     type: 'narration-available',
@@ -396,15 +406,21 @@ test('repeated maps before unlock do not stack duplicate unlock buttons', () => 
   // test's name claims. A name that overstates its assertion is how the next
   // reader gets fooled; that was F15, so it is fixed here rather than noted.
   const find = () =>
-    buttons.filter((b) => b['id'] === 'unlock-audio' && b['isConnected'] === true);
+    buttons.filter((b) => b['id'] === 'audio-prep' && b['isConnected'] === true);
 
   source.emit('narration-available', frame);
-  assert.equal(find().length, 1, 'exactly one unlock control on screen after the first map');
+  assert.equal(find().length, 1, 'exactly one pre-show audio prompt on screen');
 
   // Reconnect twice, gesture still not taken.
   source.emit('narration-available', frame);
   source.emit('narration-available', frame);
-  assert.equal(find().length, 1, 'reconnects must not put a second unlock control on screen');
+  assert.equal(find().length, 1, 'reconnects must not stack a second prompt');
+
+  // The pre-show gesture removes the prompt, and a reconnect cannot bring it back.
+  press();
+  assert.equal(find().length, 0, 'the pre-show prompt must disappear after the gesture');
+  source.emit('narration-available', frame);
+  assert.equal(find().length, 0, 'a prepared document must stay clean');
 });
 
 // --- the ambient score ------------------------------------------------------
@@ -414,7 +430,7 @@ test('repeated maps before unlock do not stack duplicate unlock buttons', () => 
 // bed actually duck, does it recover, and does an ABSENT clip leave it alone?
 
 test('the audience client subscribes to music-available and music-command', () => {
-  const { sources } = bootStage();
+  const { sources, press } = bootStage();
   const types = sources[0]!.types;
   assert.ok(types.includes('music-available'), `client must listen for music-available. Subscribed: ${types.join(', ')}`);
   assert.ok(types.includes('music-command'), `client must listen for music-command. Subscribed: ${types.join(', ')}`);
@@ -488,7 +504,7 @@ test('the bed unducks when a clip is missing, without waiting for an ended event
   // What it guards: operator asks for a slide whose clip does not exist.
   // playSlide() finds no clip, cancels, reports 'missing', and must re-derive the
   // gain. No clip plays, so no 'ended' event will ever arrive to undo a duck.
-  const { sources, played, audios, buttons, ctx } = bootStage();
+  const { sources, played, audios, buttons, ctx, press } = bootStage();
   const source = sources[0]!;
 
   source.emit('state', JSON.stringify({ type: 'state', revision: 1, payload: { mode: 'slides', slide: 0, stopped: false, muted: false } }));
@@ -506,11 +522,9 @@ test('the bed unducks when a clip is missing, without waiting for an ended event
     __applyMusicGain: (i: boolean) => void;
   };
 
-  // Unlock audio the way the operator does -- press the control, do not reach
-  // into state -- then start the bed for real.
-  const btn = buttons.find((b) => b['id'] === 'unlock-audio');
-  assert.ok(btn, 'the unlock control must exist once a clip map has arrived');
-  (btn as { click: () => void }).click();
+  // Prepare audio the way the operator does -- a pre-show gesture, not a
+  // reach into state -- then start the bed for real.
+  press();
   await new Promise((r) => setTimeout(r, 10));
   // The operator presses Music / play on the remote. This is the real entry
   // point for a start (it sets music.requested and calls startMusic).
@@ -625,4 +639,76 @@ test('the intro is down in every non-slides mode, whatever the index', () => {
     source.emit('state', JSON.stringify({ type: 'state', revision: 1, payload: { mode, slide: 0, stopped: mode === 'stopped', muted: false } }));
     assert.equal(introOf(ctx), 'false', `mode ${mode} must not show the intro`);
   }
+});
+
+test('the audience has no visible enable-audio button, only a pre-show prompt', () => {
+  const { buttons, press } = bootStage();
+  assert.equal(buttons.some((b) => b['id'] === 'unlock-audio'), false, 'the old audience control must be gone');
+  const prep = buttons.find((b) => b['id'] === 'audio-prep' && b['isConnected'] === true);
+  assert.ok(prep, 'a pre-show preparation prompt must exist before the gesture');
+  assert.doesNotMatch(String(prep?.['textContent']), /Enable narration audio/i);
+  press();
+  assert.equal(
+    buttons.some((b) => b['id'] === 'audio-prep' && b['isConnected'] === true),
+    false,
+    'the prompt must disappear after the pre-show gesture',
+  );
+});
+
+test('the director console owns audio setup status, not the audience', () => {
+  const html = readFileSync(resolve('client/director.html'), 'utf8');
+  const js = readFileSync(resolve('client/director.js'), 'utf8');
+  assert.match(html, /id="audio-status"/);
+  assert.match(html, /Audience audio/);
+  assert.match(js, /\/api\/stage\/audio/);
+  assert.match(js, /audience document/i);
+});
+
+
+test('a canvas state loads the active production visual and renders deterministic SVG', async () => {
+  const document = {
+    version: 1,
+    id: 'attendance',
+    width: 1280,
+    components: [
+      {
+        kind: 'bar',
+        id: 'bars',
+        title: 'Attendance',
+        illustrative: true,
+        source: 'illustrative demo data',
+        data: [{ label: 'Mon', value: 3 }],
+      },
+    ],
+  };
+  const fetched: string[] = [];
+  const { sources, ctx } = bootStage({
+    fetch: async (url) => {
+      fetched.push(url);
+      return url.includes('/api/stage/visual/attendance')
+        ? { ok: true, status: 200, json: async () => ({ document }) }
+        : { ok: false, status: 404, json: async () => ({}) };
+    },
+  });
+  sources[0]!.emit('state', JSON.stringify({
+    type: 'state',
+    revision: 1,
+    payload: {
+      mode: 'slides',
+      slide: 0,
+      total: 1,
+      stopped: false,
+      muted: false,
+      canvas: { documentId: 'attendance', step: 1, steps: 1 },
+    },
+  }));
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  const canvas = (ctx as unknown as { document: { getElementById: (id: string) => { innerHTML: string; hidden: boolean } | null } })
+    .document.getElementById('canvas');
+  assert.ok(canvas, 'the stage must have a canvas element');
+  assert.equal(typeof (ctx as unknown as { renderVisual?: unknown }).renderVisual, 'function', 'visual renderer must be present in the test context');
+  assert.ok(fetched.includes('/api/stage/visual/attendance'), 'the canvas must fetch the active visual');
+  assert.match(canvas!.innerHTML, /<svg/);
+  assert.match(canvas!.innerHTML, /Attendance/);
+  assert.equal(canvas!.hidden, false);
 });

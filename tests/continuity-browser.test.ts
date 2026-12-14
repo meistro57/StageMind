@@ -57,8 +57,9 @@ function makeElement(tag = 'div'): El {
 }
 
 type Call = { url: string; init?: RequestInit };
+type Reply = { status?: number; body?: unknown };
 
-function boot() {
+function boot(options: { replies?: Record<string, Reply>; peerFactory?: () => unknown; micStream?: unknown } = {}) {
   const byId = new Map<string, El>();
   for (const id of ['start', 'stop', 'status', 'config', 'log', 'player']) byId.set(id, makeElement());
   const doc = {
@@ -71,23 +72,42 @@ function boot() {
     },
   };
   const calls: Call[] = [];
+  let micRequests = 0;
   const fetchStub = async (url: string, init?: RequestInit) => {
     calls.push({ url, init });
+    const key = Object.keys(options.replies ?? {})
+      .sort((a, b) => b.length - a.length)
+      .find((candidate) => url.includes(candidate));
+    const reply = key ? options.replies![key]! : { body: { configured: true } };
     return {
-      ok: true,
-      status: 200,
-      json: async () => ({ configured: true }),
+      ok: (reply.status ?? 200) < 400,
+      status: reply.status ?? 200,
+      json: async () => reply.body ?? {},
     };
   };
   const win = {
     document: doc,
     addEventListener: () => undefined,
     isSecureContext: true,
-    RTCPeerConnection: function Stub() {},
-    navigator: { mediaDevices: { getUserMedia: () => Promise.resolve() }, sendBeacon: () => true },
+    RTCPeerConnection: options.peerFactory ?? function Stub() {},
+    navigator: {
+      mediaDevices: {
+        getUserMedia: () => {
+          micRequests += 1;
+          return Promise.resolve({ getAudioTracks: () => [{ readyState: 'live' }], getTracks: () => [] });
+        },
+      },
+      sendBeacon: () => true,
+    },
     fetch: fetchStub,
     setTimeout,
     clearTimeout,
+    setInterval: (fn: () => void, ms: number) => {
+      const timer = setInterval(fn, ms);
+      (timer as { unref?: () => void }).unref?.();
+      return timer;
+    },
+    clearInterval,
     console,
   };
   const ctx = vm.createContext({
@@ -104,29 +124,40 @@ function boot() {
     Error,
     setTimeout,
     clearTimeout,
+    setInterval: win.setInterval,
+    clearInterval,
     Blob,
   });
   const code =
     readFileSync(resolve('client/app.js'), 'utf8') +
-    `\n;globalThis.__bench = {
+    `
+;globalThis.__bench = {
       handleServerEvent,
       transcriptState,
       continuityTurns,
       checkpointContinuity,
       markContinuityHandoff,
+      maybeRollover,
+      pollRollover,
       setChannel(value) { channel = value; },
       setContinuityOpening(value) { continuityOpening = value; },
       getContinuityOpening() { return continuityOpening; },
+      setRolloverStatus(value) { rolloverStatus = value; },
+      setMicStream(value) { micStream = value; },
+      setSessionId(value) { sessionId = value; },
+      getSessionId() { return sessionId; },
+      getLastSessionId() { return lastSessionId; },
     };`;
   vm.runInContext(code, ctx);
   const bench = (ctx as unknown as { __bench: any }).__bench;
+  if (options.micStream !== undefined) bench.setMicStream(options.micStream);
   const sent: unknown[] = [];
   const channel = {
     readyState: 'open',
     send: (payload: string) => sent.push(JSON.parse(payload)),
     close: () => undefined,
   };
-  return { bench, calls, sent, channel };
+  return { bench, calls, sent, channel, micRequests: () => micRequests };
 }
 
 test('session.started sends the resumed briefing once and acknowledges its injection', async () => {
@@ -187,4 +218,54 @@ test('a repeated checkpoint with unchanged turns is not posted twice', async () 
   await bench.checkpointContinuity('second');
   const posts = calls.filter((call) => call.url.includes('/api/continuity/checkpoint'));
   assert.equal(posts.length, 1);
+});
+
+test('rollover refuses to reconnect without a live microphone and reports why', async () => {
+  const { bench, calls } = boot();
+  bench.setMicStream(null);
+  bench.setRolloverStatus({ armed: true, handoffDue: true, autoReconnectAllowed: true });
+  await bench.maybeRollover();
+  assert.equal(calls.filter((call) => call.url.includes('/api/sessions')).length, 0);
+  const fail = calls.find((call) => call.url.includes('/api/continuity/rollover/fail'));
+  assert.ok(fail, 'the browser must report why it refused to reconnect');
+  assert.match(String(fail?.init?.body), /microphone/);
+});
+
+test('a consented due rollover closes the old session and creates exactly one new one', async () => {
+  const fakePeer = function FakePeer() {
+    const channel = { readyState: 'open', addEventListener: () => undefined, send: () => undefined, close: () => undefined };
+    return {
+      channel,
+      createDataChannel: () => channel,
+      addTrack: () => undefined,
+      createOffer: async () => ({ sdp: 'v=0-' + 'x'.repeat(32) }),
+      setLocalDescription: async () => undefined,
+      setRemoteDescription: async () => undefined,
+      close: () => undefined,
+    };
+  };
+  const { bench, calls, micRequests } = boot({
+    peerFactory: fakePeer,
+    replies: {
+      '/api/continuity/rollover/handoff': { body: { ok: true } },
+      '/api/sessions/close': { body: { closed: true } },
+      '/api/sessions': { status: 201, body: { id: 'sess-b', sdp: 'v=0-answer' } },
+      '/api/continuity/rollover/session': { body: { ok: true } },
+    },
+    micStream: { getAudioTracks: () => [{ readyState: 'live' }], getTracks: () => [] },
+  });
+  bench.setChannel({ readyState: 'open', send: () => undefined, close: () => undefined });
+  bench.setSessionId('sess-a');
+  bench.setRolloverStatus({ armed: true, handoffDue: true, autoReconnectAllowed: true });
+  // The browser has an active session id to hand off.
+  const vmBench = bench as unknown as { setChannel: (value: unknown) => void };
+  vmBench.setChannel({ readyState: 'open', send: () => undefined, close: () => undefined });
+  await bench.maybeRollover();
+  assert.equal(micRequests(), 0, 'rollover must reuse the microphone, never request it again');
+  const handoff = calls.find((call) => call.url.includes('/api/continuity/rollover/handoff'));
+  assert.ok(handoff, 'a due rollover must ask the server to prepare the handoff');
+  const created = calls.filter((call) => call.url.endsWith('/api/sessions'));
+  assert.equal(created.length, 1, 'exactly one new provider session per handoff');
+  assert.equal(bench.getSessionId(), 'sess-b');
+  assert.equal(bench.getLastSessionId(), 'sess-b');
 });

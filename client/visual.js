@@ -133,7 +133,7 @@ function renderCounter(c, reducedMotion) {
   return { content: out, height };
 }
 
-function renderTimeline(c, reducedMotion) {
+function renderTimeline(c, reducedMotion, _width, step) {
   const height = 140;
   const axisY = 58;
   const from = c.from !== undefined ? c.from : Math.min(...c.events.map((e) => e.at));
@@ -144,7 +144,8 @@ function renderTimeline(c, reducedMotion) {
   let out = renderTitle(c.id, c.title);
   out += renderProvenance(c.source, c.units, c.illustrative);
   out += `<line x1="${GUTTER}" y1="${axisY}" x2="${GUTTER + CONTENT_WIDTH}" y2="${axisY}" stroke="#999" stroke-width="2" class="visual-axis"/>`;
-  const sorted = [...c.events].sort((a, b) => a.at - b.at);
+  const sortedAll = [...c.events].sort((a, b) => a.at - b.at);
+  const sorted = step === undefined ? sortedAll : sortedAll.slice(0, Math.max(0, Math.min(sortedAll.length, step)));
   sorted.forEach((e) => {
     const x = pos(e.at);
     out += `<circle cx="${formatNumber(x)}" cy="${axisY}" r="6" fill="#e8a33d" class="visual-point"/>`;
@@ -154,16 +155,17 @@ function renderTimeline(c, reducedMotion) {
   return { content: out, height };
 }
 
-function renderProgressiveText(c, reducedMotion) {
+function renderProgressiveText(c, reducedMotion, _width, step) {
+  const steps = step === undefined ? c.steps : c.steps.slice(0, Math.max(0, Math.min(c.steps.length, step)));
   const lineHeight = 30;
   const top = 40;
-  const height = top + c.steps.length * lineHeight + 12;
+  const height = top + steps.length * lineHeight + 12;
   let out = renderTitle(c.id, c.title);
   out += renderProvenance(c.source, c.units, c.illustrative);
-  c.steps.forEach((step, i) => {
+  steps.forEach((text, i) => {
     const y = top + i * lineHeight;
-    if (reducedMotion) {
-      out += `<text x="${GUTTER}" y="${y}" font-size="18" class="visual-step">${escapeXml(step)}</text>`;
+    if (reducedMotion || step !== undefined) {
+      out += `<text x="${GUTTER}" y="${y}" font-size="18" class="visual-step">${escapeXml(text)}</text>`;
     } else {
       out += `<text x="${GUTTER}" y="${y}" font-size="18" class="visual-step" opacity="0"><animate attributeName="opacity" from="0" to="1" dur="0.4s" begin="${formatNumber(i * 0.4)}s" fill="freeze"/></text>`;
     }
@@ -243,7 +245,7 @@ export function renderVisual(document, options = {}) {
   for (const component of document.components) {
     const renderer = RENDERERS[component.kind];
     if (!renderer) continue; // refused at validation; never guessed here
-    const { content, height } = renderer(component, reducedMotion, width);
+    const { content, height } = renderer(component, reducedMotion, width, options.step);
     groups.push(`<g transform="translate(0,${formatNumber(y)})" data-component-id="${escapeXml(component.id)}">${content}</g>`);
     y += height;
   }

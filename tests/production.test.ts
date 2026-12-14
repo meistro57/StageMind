@@ -183,7 +183,7 @@ test('the reducer verb allowlist is exactly the stage verbs a production may dri
   // set so a drift between this list and server/stage.ts is a failing test.
   assert.deepEqual(
     [...REDUCER_VERBS].sort(),
-    ['clear-emergency', 'emergency-stop', 'goto', 'mode', 'mute', 'next', 'previous', 'private', 'toggle-mute'].sort(),
+    ['clear-emergency', 'continue', 'emergency-stop', 'goto', 'mode', 'mute', 'next', 'present', 'previous', 'private', 'toggle-mute', 'welcome'].sort(),
   );
   // The safety bar never allowed to be overridden by a production.
   assert.ok(REDUCER_VERBS.includes('emergency-stop'));

@@ -23,6 +23,7 @@ import type { Settings } from './config.ts';
 import { musicView } from './music-state.ts';
 import { stepVolume, volumeOutcome } from './music-volume.ts';
 import { handleStageRoute, musicInfo, type MusicHolder } from './stage-http.ts';
+import type { ProductionRuntime } from './production-runtime.ts';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 
@@ -104,6 +105,7 @@ export interface RemoteDeps {
    * for the same reason loopback is.
    */
   admission?: import('./audience-admission.ts').AdmissionDesk;
+  runtime?: ProductionRuntime;
 }
 
 function remoteDirector(
@@ -157,7 +159,7 @@ export async function handleRemoteRoute(
   res: ServerResponse,
   deps: RemoteDeps,
 ): Promise<{ handled: boolean }> {
-  const { stage, bus, settings, pairing, music, narrationDir, witness, admission } = deps;
+  const { stage, bus, settings, pairing, music, narrationDir, witness, admission, runtime } = deps;
   const url = new URL(req.url ?? '/', 'http://127.0.0.1');
   const path = url.pathname;
 
@@ -278,6 +280,17 @@ export async function handleRemoteRoute(
     return { handled: true };
   }
 
+  // --- active production layout --------------------------------------------
+  if (path === '/api/remote/layout') {
+    if (req.method !== 'GET') return handle405(res);
+    if (!remoteDirector(req, deps).ok) {
+      json(res, 401, { error: 'Pairing required.' });
+      return { handled: true };
+    }
+    json(res, 200, runtime?.layout() ?? { active: false, productionId: null, revision: null, title: null, buttons: [] });
+    return { handled: true };
+  }
+
   // --- command, reusing the single transition table ------------------------
   if (path === '/api/remote/command') {
     if (req.method !== 'POST') return handle405(res);
@@ -306,6 +319,19 @@ export async function handleRemoteRoute(
     // because someone else touched the deck.
     const expected = (payload as { expectedRevision?: unknown })?.expectedRevision;
     const type = (payload as { type?: unknown })?.type;
+    const productionRevision = (payload as { productionRevision?: unknown })?.productionRevision;
+    if (runtime && typeof productionRevision === 'number') {
+      const active = runtime.active();
+      if (!active || active.revision !== productionRevision) {
+        json(res, 409, {
+          error: 'The active production changed since this layout was drawn.',
+          stale: true,
+          productionRevision: active?.revision ?? null,
+          layout: runtime.layout(),
+        });
+        return { handled: true };
+      }
+    }
     const safety = type === 'emergency-stop' || type === 'clear-emergency';
     const current = stage.state().revision;
     if (!safety && typeof expected === 'number' && expected !== current) {

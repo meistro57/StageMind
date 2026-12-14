@@ -14,7 +14,12 @@ let peer = null;
 let channel = null;
 let micStream = null;
 let sessionId = null;
+let lastSessionId = null;
 let starting = false;
+let manualDisconnect = false;
+let rolloverStatus = null;
+let rolloverInFlight = false;
+let rolloverTimer = null;
 
 function setStatus(state, text) {
   statusEl.dataset.state = state;
@@ -71,11 +76,35 @@ function teardown() {
   stopButton.disabled = true;
 }
 
-async function disconnect(reason) {
+async function disconnect(reason, options = {}) {
+  const { manual = false, keepMic = false } = options;
   const id = sessionId;
   sessionId = null;
+  if (manual) {
+    manualDisconnect = true;
+    stopRolloverPolling();
+    void fetch('/api/continuity/rollover/disarm', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ reason: reason || 'manual disconnect' }),
+    }).catch(() => undefined);
+  }
   void checkpointContinuity(reason || 'disconnect').then(() => markContinuityHandoff(reason || 'disconnect'));
-  teardown();
+  if (keepMic) {
+    try { channel?.close(); } catch {}
+    try { peer?.close(); } catch {}
+    peer = null;
+    channel = null;
+    openingContext = null;
+    continuityOpening = null;
+    player.srcObject = null;
+    startButton.disabled = false;
+    stopButton.disabled = true;
+  } else {
+    teardown();
+    lastSessionId = null;
+    stopRolloverPolling();
+  }
   setStatus('idle', 'Idle');
   if (reason) log('sys', 'info', reason);
   if (!id) return;
@@ -91,7 +120,7 @@ async function disconnect(reason) {
   }
 }
 
-async function connect() {
+async function connect(reuseMic = false) {
   if (starting) return;
   starting = true;
   startButton.disabled = true;
@@ -108,26 +137,38 @@ async function connect() {
     return;
   }
 
-  setStatus('connecting', 'Requesting microphone…');
-  try {
-    micStream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-    });
-  } catch (error) {
-    const name = error?.name ?? 'Error';
-    setStatus('error', 'Microphone denied');
-    log(
-      'err',
-      'error',
-      name === 'NotAllowedError'
-        ? 'Microphone permission was denied. Allow it in the browser site settings and try again.'
-        : name === 'NotFoundError'
-          ? 'No microphone was found.'
-          : `Microphone request failed: ${name}.`,
-    );
-    starting = false;
-    startButton.disabled = false;
-    return;
+  if (reuseMic) {
+    const live = micStream && micStream.getAudioTracks().some((track) => track.readyState === 'live');
+    if (!live) {
+      log('err', 'error', 'Automatic rollover stopped: the microphone is no longer open. Press Connect to resume explicitly.');
+      starting = false;
+      startButton.disabled = false;
+      void reportRolloverFailure('microphone is no longer open');
+      return;
+    }
+    log('sys', 'info', 'Reusing the open microphone for rollover.');
+  } else {
+    setStatus('connecting', 'Requesting microphone…');
+    try {
+      micStream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+    } catch (error) {
+      const name = error?.name ?? 'Error';
+      setStatus('error', 'Microphone denied');
+      log(
+        'err',
+        'error',
+        name === 'NotAllowedError'
+          ? 'Microphone permission was denied. Allow it in the browser site settings and try again.'
+          : name === 'NotFoundError'
+            ? 'No microphone was found.'
+            : `Microphone request failed: ${name}.`,
+      );
+      starting = false;
+      startButton.disabled = false;
+      return;
+    }
   }
 
   log('sys', 'info', 'Microphone open.');
@@ -164,7 +205,11 @@ async function connect() {
     }
     const created = await response.json();
     sessionId = created.id;
+    lastSessionId = created.id;
+    manualDisconnect = false;
     log('sys', 'info', `Session created (${created.id}).`);
+    void notifyRolloverSession(created.id);
+    startRolloverPolling();
     // The server may hand back the opening presentation briefing, read from the
     // live stage at creation time. Hold it until the channel opens, then send it
     // once as an instruction append so the first "what are we doing" is answerable.
@@ -179,7 +224,8 @@ async function connect() {
   } catch (error) {
     log('err', 'error', error?.message ?? 'Connection failed.');
     setStatus('error', 'Failed');
-    await disconnect('Connection attempt cleaned up.');
+    void reportRolloverFailure(error?.message ?? 'connection failed');
+    await disconnect('Connection attempt cleaned up.', { manual: true });
   } finally {
     starting = false;
     startButton.disabled = peer !== null && sessionId !== null;
@@ -496,6 +542,130 @@ async function markContinuityHandoff(reason) {
   }
 }
 
+function startRolloverPolling() {
+  if (rolloverTimer !== null) return;
+  rolloverTimer = setInterval(() => void pollRollover(), 1500);
+}
+
+function stopRolloverPolling() {
+  if (rolloverTimer !== null) {
+    clearInterval(rolloverTimer);
+    rolloverTimer = null;
+  }
+}
+
+async function pollRollover() {
+  try {
+    const response = await fetch('/api/continuity/rollover');
+    if (!response.ok) return;
+    const body = await response.json();
+    rolloverStatus = body?.rollover ?? null;
+    if (rolloverStatus?.handoffDue && rolloverStatus?.autoReconnectAllowed) void maybeRollover();
+  } catch {
+    // A local status read failure must not interrupt the show. The next tick retries.
+  }
+}
+
+async function notifyRolloverSession(id) {
+  try {
+    await fetch('/api/continuity/rollover/session', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ sessionId: id }),
+    });
+  } catch {
+    // Advisory: continuity still works without rollover.
+  }
+}
+
+async function notifyRolloverTurn() {
+  try {
+    await fetch('/api/continuity/rollover/turn', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ completed: true }),
+    });
+  } catch {
+    // Advisory.
+  }
+}
+
+async function reportRolloverFailure(reason) {
+  try {
+    await fetch('/api/continuity/rollover/fail', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ reason }),
+    });
+  } catch {
+    // Advisory.
+  }
+}
+
+async function closeProviderKeepMic() {
+  const id = sessionId;
+  sessionId = null;
+  try { channel?.close(); } catch {}
+  try { peer?.close(); } catch {}
+  peer = null;
+  channel = null;
+  openingContext = null;
+  continuityOpening = null;
+  player.srcObject = null;
+  if (!id) return;
+  try {
+    await fetch('/api/sessions/close', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id }),
+    });
+  } catch {
+    log('err', 'error', 'Could not confirm the old session closed; the server reaper still bounds it.');
+  }
+}
+
+async function maybeRollover() {
+  if (rolloverInFlight || manualDisconnect) return;
+  if (!rolloverStatus?.handoffDue || !rolloverStatus?.autoReconnectAllowed) return;
+  const live = micStream && micStream.getAudioTracks().some((track) => track.readyState === 'live');
+  if (!live) {
+    log('err', 'error', 'Planned rollover stopped: the microphone is not live. Press Connect to resume explicitly.');
+    await reportRolloverFailure('microphone is no longer open');
+    stopRolloverPolling();
+    return;
+  }
+  const id = sessionId ?? lastSessionId;
+  if (!id) {
+    log('err', 'error', 'Planned rollover stopped: there is no active session to hand off.');
+    await reportRolloverFailure('no active session');
+    return;
+  }
+  rolloverInFlight = true;
+  log('sys', 'info', `Planned provider rollover for session ${id.slice(0, 8)}…`);
+  try {
+    const response = await fetch('/api/continuity/rollover/handoff', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ sessionId: id }),
+    });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok || body?.ok !== true) {
+      log('err', 'error', `Rollover refused: ${body?.error ?? `HTTP ${response.status}`}. Press Connect to resume explicitly.`);
+      await reportRolloverFailure(body?.error ?? `handoff refused (${response.status})`);
+      return;
+    }
+    await closeProviderKeepMic();
+    lastSessionId = null;
+    await connect(true);
+    log('sys', 'info', 'Provider session rolled over.');
+  } catch (error) {
+    log('err', 'error', `Rollover failed: ${error?.message ?? 'network error'}. Press Connect to resume explicitly.`);
+    await reportRolloverFailure(error?.message ?? 'rollover failed');
+  } finally {
+    rolloverInFlight = false;
+  }
+}
+
 function scheduleContinuityCheckpoint(reason) {
   if (continuityCheckpointTimer !== null) clearTimeout(continuityCheckpointTimer);
   continuityCheckpointTimer = setTimeout(() => {
@@ -570,10 +740,12 @@ function handleServerEvent(raw) {
     case 'session.input_transcript.done':
       closeTranscriptTurn(transcriptState, 'user');
       scheduleContinuityCheckpoint('turn_done');
+      void notifyRolloverTurn();
       break;
     case 'session.output_transcript.done':
       closeTranscriptTurn(transcriptState, 'agent');
       scheduleContinuityCheckpoint('turn_done');
+      void notifyRolloverTurn();
       break;
     case 'session.output_transcript.interrupted':
     case 'session.interruption':
@@ -586,7 +758,7 @@ function handleServerEvent(raw) {
       break;
     case 'session.closed':
       log('sys', 'info', 'session.closed from the server. Disconnecting.');
-      void disconnect();
+      void disconnect('Session closed from the server.', { keepMic: rolloverStatus?.armed === true });
       break;
     case 'error': {
       // Provider-level errors carry the allowlisted diagnosis the server composed
@@ -604,7 +776,7 @@ function handleServerEvent(raw) {
 }
 
 startButton.addEventListener('click', () => void connect());
-stopButton.addEventListener('click', () => void disconnect('Disconnected by user.'));
+stopButton.addEventListener('click', () => void disconnect('Disconnected by user.', { manual: true }));
 
 // Best-effort only. This beacon does NOT bound billing: a closed lid, a killed
 // browser or a dropped VPN never reaches this handler. The real cap is the
@@ -620,6 +792,11 @@ window.addEventListener('pagehide', () => {
     '/api/continuity/handoff',
     new Blob([JSON.stringify({ reason: 'pagehide' })], { type: 'application/json' }),
   );
+  navigator.sendBeacon?.(
+    '/api/continuity/rollover/disarm',
+    new Blob([JSON.stringify({ reason: 'page closed' })], { type: 'application/json' }),
+  );
+  stopRolloverPolling();
   if (sessionId) navigator.sendBeacon?.(
     '/api/sessions/close',
     new Blob([JSON.stringify({ id: sessionId })], { type: 'application/json' }),

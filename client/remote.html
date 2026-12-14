@@ -60,22 +60,22 @@
 
       <nav class="pad" aria-label="Stage controls">
         <!-- Row 1: modes -->
-        <button class="key" data-cmd='{"type":"mode","mode":"slides"}' data-mode="slides" data-row="1">Welcome</button>
-        <button class="key" data-cmd='{"type":"mode","mode":"blank"}' data-mode="blank" data-row="1">Present</button>
+        <button class="key" data-cmd='{"type":"welcome"}' data-row="1">Welcome</button>
+        <button class="key" data-cmd='{"type":"present"}' data-mode="slides" data-row="1">Present</button>
         <button class="key" data-cmd='{"type":"mode","mode":"discuss"}' data-mode="discuss" data-row="1">Discuss</button>
         <button class="key" data-cmd='{"type":"mode","mode":"explore"}' data-mode="explore" data-row="1">Explore</button>
         <button class="key" data-cmd='{"type":"private"}' data-row="1">Private</button>
 
         <!-- Row 2: navigation and voice -->
         <button class="key" data-cmd='{"type":"previous"}' data-row="2">Previous</button>
-        <button class="key go" data-cmd='{"type":"next"}' data-row="2">Continue</button>
-        <button class="key" data-action="eli" data-row="2">Eli takeover</button>
-        <button class="key" data-action="demo" data-row="2">Demo</button>
+        <button class="key go" data-cmd='{"type":"continue"}' data-row="2">Continue</button>
+        <button class="key" data-cmd='{"type":"mode","mode":"eli"}' data-mode="eli" data-row="2">Eli takeover</button>
+        <button class="key" data-cmd='{"type":"mode","mode":"demo"}' data-mode="demo" data-row="2">Demo</button>
         <button class="key" data-cmd='{"type":"next"}' data-row="2" data-alias="next">Next</button>
 
         <!-- Row 3: safety -->
         <button class="key" data-cmd='{"type":"toggle-mute"}' data-row="3">Mute</button>
-        <button class="key" data-action="pause" data-row="3">Pause</button>
+        <button class="key" data-cmd='{"type":"mode","mode":"paused"}' data-mode="paused" data-row="3">Pause</button>
         <button class="key" data-cmd='{"type":"mode","mode":"break"}' data-mode="break" data-row="3">Break</button>
         <button class="key" data-cmd='{"type":"mode","mode":"blackout"}' data-mode="blackout" data-row="3">Blackout</button>
         <button class="key stop" data-stop="1" data-row="3">STOP</button>
@@ -93,6 +93,12 @@
         <button class="key music" data-music="volume-down" data-row="4" aria-describedby="music-chip" aria-label="Volume down">Vol −</button>
         <button class="key music" data-music="volume-up" data-row="4" aria-describedby="music-chip" aria-label="Volume up">Vol +</button>
       </nav>
+
+      <section id="production-panel" class="production-panel" hidden>
+        <h2 id="production-title">Production cues</h2>
+        <nav id="production-pad" class="pad production-pad" aria-label="Production cues"></nav>
+        <p id="production-status" class="status" role="status" aria-live="polite"></p>
+      </section>
 
       <p id="music-chip" class="music-chip" role="status" aria-live="polite" hidden></p>
       <!-- What a volume press ACTUALLY did: requested, and whether the room

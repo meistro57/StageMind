@@ -20,13 +20,18 @@
 //     button on a paired phone.
 
 import { resolve, sep, relative, isAbsolute } from 'node:path';
+import { validateVisual, type VisualDocument } from './visual.ts';
 
 // The reducer verbs a production may legally invoke. Kept in one place so the
 // allowlist cannot drift from server/stage.ts's Command union. "private" and
-// the operator modes are included because they are first-class verbs (issue #7,
-// PR #13); eli/demo/pause are NOT -- they are not reducer verbs, so a
-// production that names them is refused here, not silently dead on the remote.
+// welcome/present/continue and the operator modes are first-class verbs or
+// mode values (issue #7). eli/demo/pause are modes, not standalone verbs; a
+// production that names them as a verb is refused here, not silently dead on
+// the remote.
 export const REDUCER_VERBS = [
+  'welcome',
+  'present',
+  'continue',
   'next',
   'previous',
   'goto',
@@ -44,6 +49,8 @@ export type ReducerVerb = (typeof REDUCER_VERBS)[number];
 export interface Scene extends SlideLike {
   /** Stable identifier. Never an array index; never renumbered on reorder. */
   id: string;
+  /** Optional visual document shown with this scene. */
+  visual?: string;
 }
 
 // A scene carries the same fields as a deck slide (title/body/notes). Re-using
@@ -69,7 +76,10 @@ export type CueAction =
   | { verb: 'previous' }
   | { verb: 'mute'; muted: boolean }
   | { verb: 'toggle-mute' }
-  | { verb: 'private' };
+  | { verb: 'private' }
+  | { verb: 'canvas-set'; documentId: string }
+  | { verb: 'canvas-reveal' }
+  | { verb: 'canvas-clear' };
 
 /** A button in the production's remote layout. Action must resolve to a verb. */
 export interface RemoteButton {
@@ -100,6 +110,8 @@ export interface Production {
   scenes: Scene[];
   cues: Cue[];
   remoteLayout: RemoteLayout;
+  /** Inline, validated visual documents. Public canvas content only. */
+  visuals: VisualDocument[];
   /** AI briefing (Markdown). Director-facing; never reaches the audience. */
   briefing: string;
   /** Director-only notes. Never in the audience or remote payload. */
@@ -126,6 +138,10 @@ export interface Finding {
     | 'cue.invalid'
     | 'button.unknown_action'
     | 'button.invalid'
+    | 'visual.invalid'
+    | 'visual.duplicate_id'
+    | 'scene.unknown_visual'
+    | 'cue.unknown_visual'
     | 'asset.missing'
     | 'asset.escape'
     | 'reference.escape';
@@ -167,6 +183,7 @@ interface RawProduction {
   scenes?: unknown;
   cues?: unknown;
   remoteLayout?: unknown;
+  visuals?: unknown;
   briefing?: unknown;
   directorNotes?: unknown;
   media?: unknown;
@@ -198,7 +215,7 @@ function isSafeRelativePath(file: string): boolean {
 /** Parse a cue action from untrusted JSON, or null when it is not an action. */
 function parseCueAction(value: unknown): CueAction | null {
   if (!isPlainObject(value)) return null;
-  const raw = value as { verb?: unknown; sceneId?: unknown; mode?: unknown; muted?: unknown };
+  const raw = value as { verb?: unknown; sceneId?: unknown; mode?: unknown; muted?: unknown; documentId?: unknown };
   switch (raw.verb) {
     case 'goto':
       return typeof raw.sceneId === 'string' && raw.sceneId.length > 0
@@ -210,7 +227,13 @@ function parseCueAction(value: unknown): CueAction | null {
     case 'previous':
     case 'toggle-mute':
     case 'private':
+    case 'canvas-reveal':
+    case 'canvas-clear':
       return { verb: raw.verb };
+    case 'canvas-set':
+      return typeof raw.documentId === 'string' && raw.documentId.length > 0
+        ? { verb: 'canvas-set', documentId: raw.documentId }
+        : null;
     case 'mute':
       return typeof raw.muted === 'boolean' ? { verb: 'mute', muted: raw.muted } : null;
     default:
@@ -274,6 +297,33 @@ export async function preflightProduction(
   // -- title ------------------------------------------------------------
   const title = typeof raw.title === 'string' ? raw.title.trim() : '';
 
+  // -- visuals ----------------------------------------------------------
+  const visuals: VisualDocument[] = [];
+  if (raw.visuals !== undefined) {
+    if (!Array.isArray(raw.visuals)) {
+      findings.push({ code: 'manifest.malformed', message: '"visuals" must be an array of visual documents' });
+    } else {
+      const seenVisuals = new Set<string>();
+      raw.visuals.forEach((entry, index) => {
+        const result = validateVisual(entry);
+        if (!result.ok) {
+          findings.push({
+            code: 'visual.invalid',
+            message: `visual ${index} is invalid: ${result.findings.map((f) => f.message).join('; ')}`,
+          });
+          return;
+        }
+        if (seenVisuals.has(result.document.id)) {
+          findings.push({ code: 'visual.duplicate_id', message: `visual id "${result.document.id}" is declared more than once` });
+          return;
+        }
+        seenVisuals.add(result.document.id);
+        visuals.push(result.document);
+      });
+    }
+  }
+  const visualIds = new Set(visuals.map((visual) => visual.id));
+
   // -- scenes -----------------------------------------------------------
   let scenes: Scene[] = [];
   if (!Array.isArray(raw.scenes) || raw.scenes.length === 0) {
@@ -291,7 +341,7 @@ export async function preflightProduction(
         });
         return;
       }
-      const s = entry as { id?: unknown; title?: unknown; body?: unknown; notes?: unknown };
+      const s = entry as { id?: unknown; title?: unknown; body?: unknown; notes?: unknown; visual?: unknown };
       if (typeof s.id !== 'string' || s.id.length === 0) {
         findings.push({ code: 'scene.missing_id', message: `scene ${index} has no stable "id"` });
         return;
@@ -311,6 +361,13 @@ export async function preflightProduction(
         body: typeof s.body === 'string' ? s.body : '',
       };
       if (typeof s.notes === 'string') scene.notes = s.notes;
+      if (typeof s.visual === 'string') {
+        if (!visualIds.has(s.visual)) {
+          findings.push({ code: 'scene.unknown_visual', message: `scene "${s.id}" names visual "${s.visual}", which is not declared` });
+          return;
+        }
+        scene.visual = s.visual;
+      }
       scenes.push(scene);
     });
   }
@@ -351,6 +408,10 @@ export async function preflightProduction(
           findings.push({ code: 'cue.unknown_verb', message: `cue "${name}" names an unknown mode "${action.mode}"` });
           return;
         }
+        if (action.verb === 'canvas-set' && !visualIds.has(action.documentId)) {
+          findings.push({ code: 'cue.unknown_visual', message: `cue "${name}" names visual "${action.documentId}", which is not declared` });
+          return;
+        }
         cues.push({ name, action });
       });
     }
@@ -388,6 +449,13 @@ export async function preflightProduction(
             findings.push({
               code: 'button.unknown_action',
               message: `remote button "${label}" goes to scene "${action.sceneId}", which is not declared`,
+            });
+            return;
+          }
+          if (action.verb === 'canvas-set' && !visualIds.has(action.documentId)) {
+            findings.push({
+              code: 'button.unknown_action',
+              message: `remote button "${label}" names visual "${action.documentId}", which is not declared`,
             });
             return;
           }
@@ -444,6 +512,7 @@ export async function preflightProduction(
         scenes,
         cues,
         remoteLayout,
+        visuals,
         briefing,
         directorNotes,
         media: assets,
@@ -469,7 +538,7 @@ async function safeExists(resolver: AssetResolver, file: string): Promise<boolea
 }
 
 /** The stage modes a production cue may point at (mirrors server/stage.ts MODES). */
-const STAGE_MODES = ['slides', 'blank', 'blackout', 'discuss', 'explore', 'break'] as const;
+const STAGE_MODES = ['slides', 'blank', 'blackout', 'discuss', 'explore', 'break', 'paused', 'demo', 'eli'] as const;
 
 function isStageMode(value: string): boolean {
   return (STAGE_MODES as readonly string[]).includes(value);

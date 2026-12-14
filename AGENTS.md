@@ -47,8 +47,13 @@ stage (/stage) <── SSE (/api/stage/events) ── one server-held StageState
 - `server/pairing.ts`: in-memory one-time codes, SHA-256 digests, HttpOnly `sm_remote` cookie. Pairing does not survive restart by design; see `docs/PAIRING-CONTINUITY.md`.
 - `server/context-bridge.ts` + `server/presentation-plan.ts`: private-mode, read-only recall and live plan briefing. The browser never receives the bridge URL or credential.
 - `server/continuity.ts` + `server/context-contract.ts` + `server/checkpoint-store.ts` + `server/context-builder.ts`: opt-in provider-independent checkpoints, bounded rehydration and handoff. Continuity reads the live stage; it never applies commands. Retention is off by default. See `docs/CONTINUITY.md`.
+- `server/rollover.ts`: optional, operator-armed continuous-voice policy above continuity. Default off; it reuses the open microphone and never reconnects after manual disconnect, STOP, mute, mode change, production switch, consent revocation or terminal error.
+- `server/audio-state.ts`: audience-document audio readiness reports (locked/armed/playing/blocked). Director-only SSE event; used to show actionable audio status.
+- `server/production.ts` + `server/production-runtime.ts` + `server/production-http.ts`: production cartridge loading, preflight, activation, stable scene ids, inline visual documents and dynamic remote layouts. User productions live outside the checkout (`PRODUCTIONS_DIR`, default `~/.stagemind/productions`).
+- `server/show-tools.ts`: closed, typed AI show-tool surface. Director opt-in via `/api/show/ai`; same reducer as human control; STOP and private/mute/blackout are not AI actions.
+- `server/visual.ts` + `server/canvas.ts` + `client/visual.js`: versioned declarative visual schema, deterministic SVG renderer and reveal-step canvas state.
 - `server/updater.ts` / `server/update-*`: the server never runs git, npm or a shell. It queues a request; a separate unprivileged updater consumes it.
-- `client/app.js` is the live voice bench. `client/stage.js`, `client/director.js`, `client/remote.js` are the presentation clients. `client/deck.json` is the example deck; `DECK_PATH` overrides it.
+- `client/app.js` is the live voice bench. `client/stage.js`, `client/director.js`, `client/remote.js` are the presentation clients. `client/deck.json` is the example deck; `DECK_PATH` overrides it. `examples/productions/` contains two copyable production cartridges.
 - `narration/` and audio files are gitignored private assets. The stage works without them. `NARRATION_DIR` overrides the directory.
 
 ## Security and invariants
@@ -60,7 +65,9 @@ stage (/stage) <── SSE (/api/stage/events) ── one server-held StageState
 - Pairing and admission are server-side records; ignore a client claim that it is the audience or a director without checking the server record.
 - Continuity must never persist credentials, raw audio, private-mode material into public output, or write to shared Hive memory. Meeting notes require explicit consent.
 - The provider conversation identity does not persist across sessions. A resumed session receives one local briefing; do not claim provider memory continuity.
-- No automatic reconnect, provider spend or microphone reopening. Resume only arms the next briefing; the operator presses Connect.
+- No automatic reconnect, provider spend or microphone reopening. Manual Resume only arms the next briefing; continuous-voice rollover requires explicit director consent and reuses the already-open microphone.
+- Audience audio preparation is a gesture in the audience document itself. A director click in another window cannot grant playback; report what the audience document observed, never a guessed ready state.
+- Production notes, briefings and scene `notes` stay director-only. The remote layout and `/api/stage/visual/<id>` payload must contain no notes, briefing or director material. Fixed STOP/mute/blackout remain outside production layouts.
 
 ## Testing conventions
 
@@ -94,5 +101,9 @@ This repository has a documented one-writer-per-branch rule after a real contami
 - Music is a side-channel belief held outside `StageState` in `createMusicHolder`. Do not add a `music` case to the stage reducer; it would put unobservable browser state inside the deterministic table.
 - Continuity store default is `.stagemind/checkpoints` relative to the repository, gitignored. Use `CONTEXT_STORE_DIR` to move it. Files are `0600`, atomic rename, and corrupt files are quarantined as `*.corrupt-<timestamp>`.
 - Context budgets are character based and labelled as estimates. Do not present `estimatedTokens` as a provider tokenizer count.
-- Environment variables that matter: `PORT`, `HOST`, `DIRECTOR_TOKEN`, `OPENAI_API_KEY`, `OPENAI_LIVE_MODEL`, `OPENAI_LIVE_VOICE`, `OPENAI_CONVERSATION_MODE` (`guide`/`eli`), `MAX_SESSION_SECONDS`, `MAX_SESSION_REAPER`, `IDLE_TIMEOUT_SECONDS`, `DECK_PATH`, `NARRATION_DIR`, `HOTSPOT_MODE`, `HOTSPOT_HOST`, `ELI_CONTEXT_ENABLED`, `ELI_BRIDGE_URL`, `ELI_BRIDGE_TOKEN`, `ELI_CONTEXT_COLLECTIONS`, `ELI_PLAN_NOTES`, `CONTEXT_RETENTION`, `CONTEXT_STORE_DIR`, `CONTEXT_BUDGET_CHARS`, `CONTEXT_QDRANT_URL`, `CONTEXT_QDRANT_COLLECTION`, `CONTEXT_QDRANT_API_KEY`.
+- Environment variables that matter: `PORT`, `HOST`, `DIRECTOR_TOKEN`, `OPENAI_API_KEY`, `OPENAI_LIVE_MODEL`, `OPENAI_LIVE_VOICE`, `OPENAI_CONVERSATION_MODE` (`guide`/`eli`), `MAX_SESSION_SECONDS`, `MAX_SESSION_REAPER`, `IDLE_TIMEOUT_SECONDS`, `DECK_PATH`, `NARRATION_DIR`, `HOTSPOT_MODE`, `HOTSPOT_HOST`, `ELI_CONTEXT_ENABLED`, `ELI_BRIDGE_URL`, `ELI_BRIDGE_TOKEN`, `ELI_CONTEXT_COLLECTIONS`, `ELI_PLAN_NOTES`, `CONTEXT_RETENTION`, `CONTEXT_STORE_DIR`, `CONTEXT_BUDGET_CHARS`, `CONTEXT_QDRANT_URL`, `CONTEXT_QDRANT_COLLECTION`, `CONTEXT_QDRANT_API_KEY`, `PRODUCTIONS_DIR`.
 - The update manager is not a phone-installable upgrade. The phone can see availability; installation is a local operator action.
+- Audience `stage.js` has no visible enable-audio button. It creates a one-time `#audio-prep` pre-show prompt; tests look for that id, not `unlock-audio`.
+- `client/visual.js` is served by the server at `/visual.js`; stage.js imports it. Visual render output is the only `innerHTML` operand.
+- Production cue commands carry `productionRevision`; a stale layout must be refused with 409 and resynced. Scene navigation uses stable scene ids (`goto-scene`), not array indices.
+- `scripts/stage-kiosk.sh` is intentionally argv-only: no sudo, eval or download tools. It accepts only loopback `/stage` URLs and uses a dedicated profile.

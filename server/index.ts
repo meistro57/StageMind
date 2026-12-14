@@ -20,6 +20,11 @@ import { createContinuity, productionFrom } from './continuity.ts';
 import { handleContinuityRoute } from './continuity-http.ts';
 import { composePlanBriefing, deckIdentity } from './presentation-plan.ts';
 import { createQdrantAdapter } from './qdrant-context.ts';
+import { createRolloverPolicy } from './rollover.ts';
+import { createAudioHolder } from './audio-state.ts';
+import { createProductionRuntime } from './production-runtime.ts';
+import { handleProductionRoute } from './production-http.ts';
+import { createShowControl } from './show-tools.ts';
 
 const settings = settingsFromEnv();
 
@@ -68,10 +73,14 @@ const deckPath = settings.deckPath ?? resolve(fileURLToPath(new URL('../', impor
 const narrationDir = process.env.NARRATION_DIR?.trim() || resolve(fileURLToPath(new URL('../', import.meta.url)), 'narration');
 const deck = await loadDeck(deckPath);
 const stage = createStage({ settings, bus, deck });
+const defaultDeck = deck;
 // The music bed's believed state. Created here, beside the stage, because it is
 // per-process presentation state -- and injected into the routes so the remote
 // and the director read the SAME belief rather than each inferring their own.
 const music = createMusicHolder(bus);
+const audio = createAudioHolder(bus);
+const productionRuntime = createProductionRuntime({ stage, bus, defaultDeck });
+const showControl = createShowControl(false);
 // Short-lived, describe-only credentials for the audience page. See server/witness.ts.
 const witness = createWitnessIssuer();
 // Who the audience actually IS. A witness credential is a nonce; admission is the
@@ -97,6 +106,11 @@ const qdrant = settings.contextQdrantUrl && settings.contextQdrantCollection
       ...(settings.contextQdrantApiKey ? { apiKey: settings.contextQdrantApiKey } : {}),
     })
   : null;
+const rollover = createRolloverPolicy({
+  sessionDeadlineMs: settings.maxSessionSeconds * 1000,
+  productionId: production.id,
+  contextMode: continuityMode,
+});
 const continuity = createContinuity({
   store: continuityStore,
   mode: continuityMode,
@@ -187,6 +201,7 @@ const server = createServer(
         delegation: 'client',
         ...(settings.idleTimeoutSeconds === undefined ? {} : { idleTimeoutSeconds: settings.idleTimeoutSeconds }),
       });
+      rollover.sessionStarted({ sessionId: created.session.id });
       return { id: created.session.id, sdp: created.transport.sdp };
     },
     hangupSession: (id) => gateway.hangup(id),
@@ -197,7 +212,23 @@ const server = createServer(
       // Health and update routes first: they are cheapest and they own their
       // own paths. They decline everything else, so ordering only matters for
       // correctness of ownership, not for behaviour.
-      const continuityResult = await handleContinuityRoute(req, res, { continuity, settings });
+      const productionResult = await handleProductionRoute(req, res, { runtime: productionRuntime, settings, stage, showControl });
+      if (productionResult.handled) return productionResult;
+      const continuityResult = await handleContinuityRoute(req, res, {
+        continuity,
+        settings,
+        rollover,
+        rolloverContext: () => {
+          const state = stage.state();
+          return {
+            stopped: state.stopped,
+            muted: state.muted,
+            mode: state.mode,
+            productionId: production.id,
+            contextMode: continuityMode,
+          };
+        },
+      });
       if (continuityResult.handled) return continuityResult;
       const health = await handleHealthAndUpdate(req, res, {
         settings, pairing, root: updateRoot, version: appVersion, isDirector,
@@ -212,9 +243,9 @@ const server = createServer(
       // truthy. Testing the object directly would swallow every request that
       // the remote does not own and turn the whole stage into 404s. Test the
       // field, not the object.
-      const remote = await handleRemoteRoute(req, res, { stage, bus, settings, pairing, music, narrationDir, witness, admission });
+      const remote = await handleRemoteRoute(req, res, { stage, bus, settings, pairing, music, narrationDir, witness, admission, runtime: productionRuntime });
       if (remote.handled) return remote;
-      return handleStageRoute(req, res, { stage, bus, settings, narrationDir, music, witness, admission });
+      return handleStageRoute(req, res, { stage, bus, settings, narrationDir, music, audio, witness, admission, runtime: productionRuntime });
     },
   }),
 );

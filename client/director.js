@@ -25,7 +25,13 @@ const modeButtons = {
   discuss: document.getElementById('mode-discuss'),
   explore: document.getElementById('mode-explore'),
   break: document.getElementById('mode-break'),
+  paused: document.getElementById('pause'),
+  demo: document.getElementById('demo'),
+  eli: document.getElementById('eli'),
 };
+const welcomeBtn = document.getElementById('welcome');
+const startShowBtn = document.getElementById('start-show');
+const continueBtn = document.getElementById('continue');
 
 let current = null;
 let inFlight = false;
@@ -120,6 +126,17 @@ function connect() {
       // ignore a malformed frame
     }
   });
+  source.addEventListener('audio-state', (event) => {
+    try {
+      renderAudio(JSON.parse(event.data).payload);
+    } catch {
+      // ignore a malformed frame; the panel keeps its last honest status
+    }
+  });
+  source.addEventListener('production', () => {
+    void loadActiveProduction();
+    void loadProductions();
+  });
   source.addEventListener('error', () => {
     linkEl.dataset.live = 'false';
     linkEl.textContent = 'reconnecting';
@@ -137,6 +154,9 @@ for (const [mode, button] of Object.entries(modeButtons)) {
 }
 stopBtn.addEventListener('click', () => void send({ type: 'emergency-stop' }));
 clearBtn.addEventListener('click', () => void send({ type: 'clear-emergency' }));
+welcomeBtn?.addEventListener('click', () => void send({ type: 'welcome' }));
+startShowBtn?.addEventListener('click', () => void send({ type: 'present' }));
+continueBtn?.addEventListener('click', () => void send({ type: 'continue' }));
 
 window.addEventListener('keydown', (event) => {
   if (event.metaKey || event.ctrlKey || event.altKey) return;
@@ -944,3 +964,349 @@ contDraftBtn?.addEventListener('click', () => {
 
 void loadContinuity();
 setInterval(() => void loadContinuity(), 10000);
+
+
+// --- continuous voice rollover -------------------------------------------
+//
+// Director-only. Arming is an explicit consent action; the browser never
+// reconnects on its own until the server reports an armed policy. The policy
+// is disarmed by STOP, mute, a mode change, a production/mode switch, a failure
+// or an operator disarm; the server owns those decisions.
+
+const rollStatusEl = document.getElementById('rollover-status');
+const rollConsentEl = document.getElementById('rollover-consent');
+const rollMaxEl = document.getElementById('rollover-max');
+const rollArmBtn = document.getElementById('rollover-arm');
+const rollDisarmBtn = document.getElementById('rollover-disarm');
+let rolloverState = null;
+
+function rolloverSay(text, error = false) {
+  if (!rollStatusEl) return;
+  rollStatusEl.textContent = text;
+  rollStatusEl.dataset.error = String(error);
+}
+
+function renderRollover(rollover) {
+  rolloverState = rollover;
+  if (!rollover) {
+    rolloverSay('Unavailable.', true);
+    return;
+  }
+  const remaining = rollover.remainingSeconds === null ? '—' : `${rollover.remainingSeconds}s`;
+  const expires = rollover.expiresInSeconds === null ? '—' : `${rollover.expiresInSeconds}s`;
+  const active = rollover.activeSessionId ? 'one active session' : 'no active session';
+  rolloverSay(
+    `${rollover.state.toUpperCase()} · sessions ${rollover.sessionCount}/${rollover.maxSessions} · handoff in ${remaining} · ${active}` +
+      (rollover.handoffReason ? ` · ${rollover.handoffReason}` : '') +
+      (rollover.lastError ? ` · ${rollover.lastError}` : '') +
+      ` · budget ${expires}`,
+    Boolean(rollover.lastError),
+  );
+  if (rollDisarmBtn) rollDisarmBtn.disabled = !(rollover.armed || rollover.state === 'transitioning');
+  if (rollArmBtn) rollArmBtn.disabled = rollover.armed || rollover.state === 'transitioning';
+}
+
+async function loadRollover() {
+  try {
+    const response = await fetch('/api/continuity/rollover');
+    if (!response.ok) {
+      rolloverSay(response.status === 401 ? 'Director authentication required.' : `Unavailable (HTTP ${response.status}).`, true);
+      return;
+    }
+    const body = await response.json();
+    renderRollover(body.rollover);
+  } catch {
+    rolloverSay('Could not reach the rollover service.', true);
+  }
+}
+
+async function rolloverCommand(path, body) {
+  try {
+    const response = await fetch(path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body ?? {}),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      rolloverSay(data.error ?? data.reason ?? `Refused (HTTP ${response.status}).`, true);
+      if (data.rollover) renderRollover(data.rollover);
+      return;
+    }
+    if (data.rollover) renderRollover(data.rollover);
+    return data;
+  } catch {
+    rolloverSay('Could not reach the rollover service.', true);
+    return null;
+  }
+}
+
+rollArmBtn?.addEventListener('click', () => {
+  if (!rollConsentEl?.checked) {
+    rolloverSay('Consent is required before arming continuous voice.', true);
+    return;
+  }
+  const maxSessions = Number(rollMaxEl?.value);
+  void rolloverCommand('/api/continuity/rollover/arm', {
+    consent: true,
+    ...(Number.isInteger(maxSessions) ? { maxSessions } : {}),
+  });
+});
+
+rollDisarmBtn?.addEventListener('click', () => {
+  void rolloverCommand('/api/continuity/rollover/disarm', { reason: 'director disarm' });
+});
+
+void loadRollover();
+setInterval(() => void loadRollover(), 2000);
+
+
+// --- audience audio status -------------------------------------------------
+//
+// The audience document owns the gesture and reports what it observed. This
+// panel never derives "ready" from a director action in another window, and it
+// never starts sound. If the report says locked, the operator is told exactly
+// where to click and that a click here will not help.
+
+const audAudioStatusEl = document.getElementById('audio-status');
+let lastAudioState = null;
+
+function audioSay(text, error = false) {
+  if (!audAudioStatusEl) return;
+  audAudioStatusEl.textContent = text;
+  audAudioStatusEl.dataset.error = String(error);
+}
+
+function renderAudio(audio) {
+  lastAudioState = audio;
+  if (!audio || typeof audio.phase !== 'string') {
+    audioSay('No audience audio report yet. Open the stage page and prepare it once before the show.', true);
+    return;
+  }
+  const reason = audio.reason ? ` (${audio.reason})` : '';
+  switch (audio.phase) {
+    case 'armed':
+      audAudioStatusEl.dataset.phase = 'armed';
+      audioSay('Armed in the audience document. Explicit Play controls still decide every sound.');
+      break;
+    case 'playing':
+      audAudioStatusEl.dataset.phase = 'playing';
+      audioSay(`Playing, as reported by the audience document${reason}.`);
+      break;
+    case 'blocked':
+      audAudioStatusEl.dataset.phase = 'blocked';
+      audioSay(`Blocked${reason}. Click once on the audience screen; a director click here cannot grant it.`, true);
+      break;
+    case 'idle':
+      audAudioStatusEl.dataset.phase = 'idle';
+      audioSay(`Idle${reason}. Audio is armed but nothing is playing.`);
+      break;
+    case 'locked':
+      audAudioStatusEl.dataset.phase = 'locked';
+      audioSay('Not prepared. Click once on the audience screen before the show.', true);
+      break;
+    default:
+      audAudioStatusEl.dataset.phase = 'unknown';
+      audioSay(`Unknown${reason}. Reload the audience page and prepare it once.`, true);
+      break;
+  }
+}
+
+async function loadAudioStatus() {
+  try {
+    const response = await fetch('/api/stage/audio');
+    if (!response.ok) {
+      audioSay(response.status === 401 ? 'Director authentication required.' : `Audio status unavailable (HTTP ${response.status}).`, true);
+      return;
+    }
+    const body = await response.json();
+    renderAudio(body.audio);
+  } catch {
+    audioSay('Could not read audience audio status.', true);
+  }
+}
+
+void loadAudioStatus();
+
+
+// --- production cartridge selection ---------------------------------------
+//
+// Director-only. Activation is a deliberate two-step preflight then activate.
+// The remote layout and stage deck are replaced together by the server; this
+// panel never sends a private briefing or scene note anywhere.
+
+const prodSelect = document.getElementById('production-select');
+const prodPreflightBtn = document.getElementById('production-preflight');
+const prodActivateBtn = document.getElementById('production-activate');
+const prodDeactivateBtn = document.getElementById('production-deactivate');
+const prodStatusEl = document.getElementById('production-status');
+const prodFindingsEl = document.getElementById('production-findings');
+let activeProduction = null;
+let productionList = [];
+
+function productionSay(text, error = false) {
+  if (!prodStatusEl) return;
+  prodStatusEl.textContent = text;
+  prodStatusEl.dataset.error = String(error);
+}
+
+function renderFindings(findings) {
+  if (!prodFindingsEl) return;
+  prodFindingsEl.textContent = '';
+  const list = Array.isArray(findings) ? findings : [];
+  if (list.length === 0) return;
+  for (const finding of list) {
+    const line = document.createElement('div');
+    line.textContent = `${finding.code}: ${finding.message}`;
+    line.dataset.error = 'true';
+    prodFindingsEl.appendChild(line);
+  }
+}
+
+function renderActiveProduction(active) {
+  activeProduction = active;
+  if (!active) {
+    productionSay('No production active. The default deck and fixed remote layout are in use.');
+    if (prodDeactivateBtn) prodDeactivateBtn.disabled = true;
+    return;
+  }
+  productionSay(
+    `Active: ${active.title} (${active.id}) · revision ${active.revision} · ${active.sceneCount} scenes · ${active.visualCount} visuals · ${active.remoteButtonCount} remote cues`,
+  );
+  if (prodDeactivateBtn) prodDeactivateBtn.disabled = false;
+}
+
+async function loadProductions() {
+  try {
+    const response = await fetch('/api/production/list');
+    if (!response.ok) {
+      productionSay(response.status === 401 ? 'Director authentication required.' : `Production list unavailable (HTTP ${response.status}).`, true);
+      return;
+    }
+    const body = await response.json();
+    productionList = Array.isArray(body.productions) ? body.productions : [];
+    if (!prodSelect) return;
+    prodSelect.textContent = '';
+    if (productionList.length === 0) {
+      const option = document.createElement('option');
+      option.value = '';
+      option.textContent = 'No valid productions found';
+      prodSelect.appendChild(option);
+      return;
+    }
+    for (const production of productionList) {
+      const option = document.createElement('option');
+      option.value = production.id;
+      option.textContent = `${production.title} · rev ${production.revision} · ${production.sceneCount} scenes`;
+      prodSelect.appendChild(option);
+    }
+  } catch {
+    productionSay('Could not read the production list.', true);
+  }
+}
+
+async function loadActiveProduction() {
+  try {
+    const response = await fetch('/api/production/active');
+    if (!response.ok) return;
+    const body = await response.json();
+    renderActiveProduction(body.active);
+  } catch {
+    // The next stage event or manual refresh will retry.
+  }
+}
+
+async function productionCommand(path, body) {
+  try {
+    const response = await fetch(path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body ?? {}),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      renderFindings(data.findings ?? []);
+      productionSay(data.refused ?? data.error ?? `Refused (HTTP ${response.status}).`, true);
+      return null;
+    }
+    renderFindings(data.findings ?? []);
+    return data;
+  } catch {
+    productionSay('Could not reach the production service.', true);
+    return null;
+  }
+}
+
+prodPreflightBtn?.addEventListener('click', async () => {
+  const id = prodSelect?.value ?? '';
+  if (!id) return productionSay('Select a production first.', true);
+  const data = await productionCommand('/api/production/preflight', { id });
+  if (!data) return;
+  renderFindings(data.findings ?? []);
+  productionSay(data.ok ? `Preflight passed for ${id}.` : `Preflight refused ${id}; see findings.`, !data.ok);
+});
+
+prodActivateBtn?.addEventListener('click', async () => {
+  const id = prodSelect?.value ?? '';
+  if (!id) return productionSay('Select a production first.', true);
+  const data = await productionCommand('/api/production/activate', { id });
+  if (!data) return;
+  renderFindings(data.findings ?? []);
+  if (data.ok) {
+    renderActiveProduction(data.summary);
+    productionSay(`Activated ${data.summary.title} (${data.summary.id}).`);
+  }
+});
+
+prodDeactivateBtn?.addEventListener('click', async () => {
+  const data = await productionCommand('/api/production/deactivate', {});
+  if (data?.ok) {
+    renderActiveProduction(null);
+    productionSay('Returned to the default deck and fixed remote layout.');
+  }
+});
+
+const aiControlEl = document.getElementById('ai-control');
+const aiControlStatusEl = document.getElementById('ai-control-status');
+
+function renderAiControl(enabled) {
+  if (aiControlEl) aiControlEl.checked = enabled;
+  if (aiControlStatusEl) {
+    aiControlStatusEl.textContent = enabled
+      ? 'AI show actions are enabled. Reading scenes and requesting allowlisted actions is permitted.'
+      : 'AI show actions are disabled. Offline/manual control remains available.';
+  }
+}
+
+async function loadAiControl() {
+  try {
+    const response = await fetch('/api/show/ai');
+    if (!response.ok) return;
+    const body = await response.json();
+    renderAiControl(body.enabled === true);
+  } catch {
+    // The next manual action or reload retries.
+  }
+}
+
+aiControlEl?.addEventListener('change', async () => {
+  try {
+    const response = await fetch('/api/show/ai', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ enabled: aiControlEl.checked }),
+    });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      if (aiControlStatusEl) aiControlStatusEl.textContent = body.error ?? 'Could not change AI control.';
+      return;
+    }
+    renderAiControl(body.enabled === true);
+  } catch {
+    if (aiControlStatusEl) aiControlStatusEl.textContent = 'Could not reach the AI control service.';
+  }
+});
+
+void loadProductions();
+void loadActiveProduction();
+void loadAiControl();

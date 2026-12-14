@@ -78,7 +78,7 @@ function loadRenderer() {
   const ctx = vm.createContext({ console, Math, Map, String, Number });
   vm.runInContext(src + '\n;globalThis.__render = { renderVisual, mountVisual, escapeXml, formatNumber };', ctx);
   return (ctx as unknown as { __render: {
-    renderVisual: (d: unknown, o?: { reducedMotion?: boolean }) => string;
+    renderVisual: (d: unknown, o?: { reducedMotion?: boolean; step?: number }) => string;
     escapeXml: (v: unknown) => string;
     formatNumber: (v: unknown) => string;
   } }).__render;
@@ -314,4 +314,48 @@ test('the sample fixture validates and renders deterministically', () => {
   assert.ok(a.includes('visual-counter-value'));
   assert.ok(a.includes('visual-bar'));
   assert.ok(a.includes('visual-step'));
+});
+
+test('a reveal step limits progressive text and timeline without advancing anything else', () => {
+  const { renderVisual } = loadRenderer();
+  const progressive = {
+    version: 1,
+    id: 'reveal',
+    width: 1280,
+    components: [
+      {
+        kind: 'progressive-text',
+        id: 'steps',
+        title: 'Reveal',
+        illustrative: true,
+        source: 'author-authored talking points',
+        steps: ['First point', 'Second point', 'Third point'],
+      },
+    ],
+  };
+  const one = renderVisual(progressive, { reducedMotion: true, step: 1 });
+  assert.match(one, /First point/);
+  assert.doesNotMatch(one, /Second point/);
+  const all = renderVisual(progressive, { reducedMotion: true, step: 3 });
+  assert.match(all, /Third point/);
+
+  const timeline = {
+    version: 1,
+    id: 'timeline',
+    width: 1280,
+    components: [
+      {
+        kind: 'timeline',
+        id: 'milestones',
+        title: 'Timeline',
+        illustrative: true,
+        source: 'illustrative demo data',
+        events: [{ label: 'Doors', at: 0 }, { label: 'Intro', at: 5 }],
+      },
+    ],
+  };
+  const first = renderVisual(timeline, { reducedMotion: true, step: 1 });
+  assert.match(first, /Doors/);
+  assert.doesNotMatch(first, /Intro/);
+  assert.match(renderVisual(timeline, { reducedMotion: true }), /Intro/, 'no step means the full document');
 });

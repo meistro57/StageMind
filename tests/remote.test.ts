@@ -872,3 +872,43 @@ test('a paired phone without a music asset is told why, not given a bare failure
     await app.close();
   }
 });
+
+test('every specified stage key sends a real reducer command, not a placeholder action', async () => {
+  const app = await start();
+  try {
+    const res = await raw(app.port, LAN(app.port), '/remote');
+    const controls = new Map<string, string>();
+    for (const match of res.body.matchAll(/<button class="key[^"]*"([^>]*)>([^<]+)<\/button>/g)) {
+      const attrs = match[1]!;
+      const label = match[2]!.trim();
+      if (attrs.includes('data-music=')) continue;
+      const cmd = /data-cmd='([^']+)'/.exec(attrs)?.[1] ?? '';
+      controls.set(label, cmd);
+    }
+    const expected: Record<string, object> = {
+      Welcome: { type: 'welcome' },
+      Present: { type: 'present' },
+      Discuss: { type: 'mode', mode: 'discuss' },
+      Explore: { type: 'mode', mode: 'explore' },
+      Private: { type: 'private' },
+      Previous: { type: 'previous' },
+      Continue: { type: 'continue' },
+      'Eli takeover': { type: 'mode', mode: 'eli' },
+      Demo: { type: 'mode', mode: 'demo' },
+      Next: { type: 'next' },
+      Mute: { type: 'toggle-mute' },
+      Pause: { type: 'mode', mode: 'paused' },
+      Break: { type: 'mode', mode: 'break' },
+      Blackout: { type: 'mode', mode: 'blackout' },
+    };
+    for (const [label, command] of Object.entries(expected)) {
+      const rawCommand = controls.get(label);
+      assert.ok(rawCommand, `${label} must carry a command`);
+      assert.deepEqual(JSON.parse(rawCommand!), command, `${label} must send ${JSON.stringify(command)}`);
+    }
+    assert.ok(!res.body.includes('data-action='), 'no stage key may still be a placeholder action');
+    assert.match(controls.get('STOP') ?? '', /^$/, 'STOP is its own safety control, not a generic command');
+  } finally {
+    await app.close();
+  }
+});

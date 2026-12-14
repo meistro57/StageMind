@@ -24,6 +24,8 @@ import {
   type MusicEvent,
 } from './music-state.ts';
 import type { Bus } from './events.ts';
+import { audioView, type AudioHolder } from './audio-state.ts';
+import type { ProductionRuntime } from './production-runtime.ts';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 
@@ -118,23 +120,42 @@ export function createMusicHolder(bus: Bus): MusicHolder {
 
 export interface Stage {
   state(): StageState;
+  deck(): Deck;
+  replaceDeck(
+    deck: Deck,
+    options?: { canvas?: StageState['canvas'] },
+  ): { ok: true; state: StageState } | { ok: false; refused: string };
   apply(command: unknown, opts: { privileged: boolean }): { ok: boolean; status: number; body: unknown };
   /** Notes for a slide. Director-only; the caller must have checked auth. */
   notes(slide: number): { title: string; notes: string } | null;
 }
 
 export function createStage({ settings, bus, deck }: StageDeps): Stage {
-  let current = initialStage(deck);
+  let activeDeck = deck;
+  let current = initialStage(activeDeck);
 
   const broadcastState = () =>
     bus.publish({ type: 'state', revision: current.revision, payload: audienceView(current) });
 
   const stage: Stage = {
     state: () => current,
+    deck: () => activeDeck,
+    replaceDeck(nextDeck, options = {}) {
+      if (current.stopped) return { ok: false, refused: 'emergency stop is latched' };
+      const revision = current.revision + 1;
+      current = {
+        ...initialStage(nextDeck),
+        revision,
+        ...(options.canvas !== undefined ? { canvas: options.canvas } : {}),
+      };
+      activeDeck = nextDeck;
+      broadcastState();
+      return { ok: true, state: current };
+    },
     apply(raw, { privileged }) {
       const command = parseCommand(raw);
       if (!command) return { ok: false, status: 400, body: { error: 'Not a stage command.' } };
-      const result = transition(current, deck, command);
+      const result = transition(current, activeDeck, command);
       if (!result.changed) {
         // A refusal is reported with the state that was kept, so a client can
         // re-sync instead of guessing why nothing happened.
@@ -149,8 +170,8 @@ export function createStage({ settings, bus, deck }: StageDeps): Stage {
       return { ok: true, status: 200, body: { changed: true, state: audienceView(current) } };
     },
     notes(slide) {
-      if (!Number.isInteger(slide) || slide < 0 || slide >= deck.slides.length) return null;
-      const s = deck.slides[slide]!;
+      if (!Number.isInteger(slide) || slide < 0 || slide >= activeDeck.slides.length) return null;
+      const s = activeDeck.slides[slide]!;
       return { title: s.title ?? '', notes: typeof s.notes === 'string' ? s.notes : '' };
     },
   };
@@ -170,10 +191,14 @@ export async function loadDeck(path: string): Promise<Deck> {
   if (!Array.isArray(slides) || slides.length === 0) throw new Error(`Deck at ${path} needs a non-empty "slides" array.`);
   slides.forEach((slide, index) => {
     if (typeof slide !== 'object' || slide === null) throw new Error(`Slide ${index} is not an object.`);
-    const s = slide as { title?: unknown; body?: unknown; notes?: unknown };
+    const s = slide as { title?: unknown; body?: unknown; notes?: unknown; sceneId?: unknown; visual?: unknown };
     if (typeof s.title !== 'string') throw new Error(`Slide ${index} needs a string title.`);
     if (typeof s.body !== 'string') throw new Error(`Slide ${index} needs a string body.`);
     if (s.notes !== undefined && typeof s.notes !== 'string') throw new Error(`Slide ${index} notes must be a string.`);
+    if (s.sceneId !== undefined && (typeof s.sceneId !== 'string' || !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(s.sceneId)))
+      throw new Error(`Slide ${index} sceneId must match ${'/^[a-z0-9][a-z0-9._-]{0,63}$/'}.`);
+    if (s.visual !== undefined && (typeof s.visual !== 'string' || !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(s.visual)))
+      throw new Error(`Slide ${index} visual must be a visual id.`);
   });
   // Strip anything the schema does not name, so an unexpected key cannot ride
   // along into a response later.
@@ -255,6 +280,8 @@ export async function handleStageRoute(
     music,
     witness,
     admission,
+    audio,
+    runtime,
   }: {
     stage: Stage;
     bus: Bus;
@@ -284,11 +311,24 @@ export async function handleStageRoute(
      * `music: null` rather than inventing a phase to report.
      */
     music?: MusicHolder;
+    audio?: AudioHolder;
+    runtime?: ProductionRuntime;
   },
 ): Promise<StageRouteResult> {
   const url = new URL(req.url ?? '/', 'http://127.0.0.1');
   const path = url.pathname;
   const loopback = isLoopback(req.socket.remoteAddress);
+
+  if (req.method === 'GET' && path.startsWith('/api/stage/visual/')) {
+    const id = decodeURIComponent(path.slice('/api/stage/visual/'.length));
+    const document = runtime?.visual(id) ?? null;
+    if (!document) {
+      json(res, 404, { error: 'No such visual document in the active production.' });
+      return { handled: true };
+    }
+    json(res, 200, { document });
+    return { handled: true };
+  }
 
   /**
    * Who may hold a witness credential?
@@ -626,6 +666,66 @@ export async function handleStageRoute(
     }
     const grant = witness.issue();
     json(res, 200, { token: grant.token, expiresAt: grant.expiresAt, remaining: grant.remaining });
+    return { handled: true };
+  }
+
+  // --- audio readiness report: the audience client's observation -------------
+  //
+  // Browser autoplay is document-specific. A director click in another window
+  // cannot grant playback to the stage, so the audience document reports whether
+  // its own pre-show gesture actually armed audio. The director console reads
+  // this; the audience display stays clean and never shows a setup control once
+  // the gesture is taken.
+  if (path === '/api/stage/audio/report') {
+    if (req.method !== 'POST') {
+      json(res, 405, { error: 'POST only.' });
+      return { handled: true };
+    }
+    if (!audio) {
+      json(res, 503, { error: 'Audio state is not wired on this server.' });
+      return { handled: true };
+    }
+    const presented = req.headers['x-stage-witness'];
+    const witnessToken = Array.isArray(presented) ? presented[0] : presented;
+    if (witness) {
+      if (admission && !audienceAdmitted()) {
+        json(res, 403, { error: 'This browser is not admitted to the audience seat.' });
+        return { handled: true };
+      }
+      const verdict = witness.check(witnessToken);
+      if (!verdict.ok) {
+        json(res, 401, { error: 'A valid witness credential is required to report audio state.' });
+        return { handled: true };
+      }
+    }
+    let payload: unknown;
+    try {
+      payload = await readJson(req, 1024);
+    } catch {
+      json(res, 400, { error: 'A JSON body is required.' });
+      return { handled: true };
+    }
+    const body = payload as { phase?: unknown; reason?: unknown };
+    const phase = body?.phase;
+    if (phase !== 'unknown' && phase !== 'locked' && phase !== 'armed' && phase !== 'playing' && phase !== 'idle' && phase !== 'blocked') {
+      json(res, 400, { error: 'phase must be unknown, locked, armed, playing, idle or blocked.' });
+      return { handled: true };
+    }
+    const result = audio.apply({ kind: 'report', phase, ...(typeof body.reason === 'string' ? { reason: body.reason } : {}) });
+    json(res, 200, { ok: true, changed: result.changed, audio: audioView(result.state) });
+    return { handled: true };
+  }
+
+  if (path === '/api/stage/audio') {
+    if (req.method !== 'GET') {
+      json(res, 405, { error: 'GET only.' });
+      return { handled: true };
+    }
+    if (authorizeDirector({ token: settings.directorToken, loopback, authorization: req.headers.authorization }) !== 'director' && !hasWitness(req.headers['x-stage-witness'], witness)) {
+      json(res, 401, { error: 'Director or audience witness required.' });
+      return { handled: true };
+    }
+    json(res, 200, { audio: audio ? audioView(audio.state()) : null });
     return { handled: true };
   }
 
@@ -1013,6 +1113,13 @@ export async function handleStageRoute(
   // name only -- no directory walk, no user-supplied path segment.
   if (req.method === 'GET' && path === '/narration-rules.js') {
     const js = await readFile(resolve(root, 'client/narration-rules.js'), 'utf8');
+    res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' });
+    res.end(js);
+    return { handled: true };
+  }
+
+  if (req.method === 'GET' && path === '/visual.js') {
+    const js = await readFile(resolve(root, 'client/visual.js'), 'utf8');
     res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' });
     res.end(js);
     return { handled: true };

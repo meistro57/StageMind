@@ -1,0 +1,154 @@
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { authorizeDirector, isLoopback } from './auth.ts';
+import type { Settings } from './config.ts';
+import type { ProductionRuntime } from './production-runtime.ts';
+import type { Stage } from './stage-http.ts';
+import { executeShowTool, type ShowToolResult } from './show-tools.ts';
+
+export interface ProductionRouteDeps {
+  runtime: ProductionRuntime;
+  settings: Settings;
+  stage: Stage;
+  showControl: { enabled(): boolean; set(value: boolean): boolean };
+}
+
+function json(res: ServerResponse, status: number, body: unknown): void {
+  const payload = JSON.stringify(body);
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+    'content-length': Buffer.byteLength(payload),
+  });
+  res.end(payload);
+}
+
+class BodyTooLarge extends Error {}
+
+async function readJson(req: IncomingMessage, limit: number): Promise<unknown> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += (chunk as Buffer).length;
+    if (size > limit) throw new BodyTooLarge();
+    chunks.push(chunk as Buffer);
+  }
+  const text = Buffer.concat(chunks).toString('utf8');
+  return text.trim() === '' ? null : JSON.parse(text);
+}
+
+export async function handleProductionRoute(
+  req: IncomingMessage,
+  res: ServerResponse,
+  { runtime, settings, stage, showControl }: ProductionRouteDeps,
+): Promise<{ handled: boolean }> {
+  const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+  if (!url.pathname.startsWith('/api/production') && !url.pathname.startsWith('/api/show')) return { handled: false };
+  const loopback = isLoopback(req.socket.remoteAddress);
+  const director =
+    loopback ||
+    authorizeDirector({ token: settings.directorToken, loopback, authorization: req.headers.authorization }) ===
+      'director';
+  if (!director) {
+    json(res, 401, { error: 'Director authentication required.' });
+    return { handled: true };
+  }
+  if (req.method !== 'GET' && req.headers.origin !== `http://${req.headers.host}`) {
+    json(res, 403, { error: 'Unexpected origin.' });
+    return { handled: true };
+  }
+
+  const path = url.pathname;
+  if (req.method === 'GET' && path === '/api/show/ai') {
+    json(res, 200, { enabled: showControl.enabled() });
+    return { handled: true };
+  }
+  if (req.method === 'POST' && path === '/api/show/ai') {
+    let payload: unknown = null;
+    try {
+      payload = await readJson(req, 2048);
+    } catch {
+      json(res, 400, { error: 'A JSON body is required.' });
+      return { handled: true };
+    }
+    const enabled = (payload as { enabled?: unknown })?.enabled;
+    if (typeof enabled !== 'boolean') {
+      json(res, 400, { error: 'enabled must be a boolean.' });
+      return { handled: true };
+    }
+    json(res, 200, { enabled: showControl.set(enabled) });
+    return { handled: true };
+  }
+  if (req.method === 'POST' && path === '/api/show/tools') {
+    let payload: unknown = null;
+    try {
+      payload = await readJson(req, 8192);
+    } catch {
+      json(res, 400, { error: 'A JSON body is required.' });
+      return { handled: true };
+    }
+    const record = (payload ?? {}) as { tool?: unknown; arguments?: unknown };
+    if (typeof record.tool !== 'string') {
+      json(res, 400, { error: 'tool is required.' });
+      return { handled: true };
+    }
+    const raw = typeof record.arguments === 'string' ? record.arguments : JSON.stringify(record.arguments ?? {});
+    const active = runtime.active();
+    const outcome: ShowToolResult = executeShowTool(record.tool, raw, {
+      deck: stage.deck(),
+      state: stage.state(),
+      enabled: showControl.enabled(),
+      visuals: active?.visuals ?? [],
+      apply: (command) => stage.apply(command, { privileged: true }),
+    });
+    json(res, outcome.ok ? 200 : 409, outcome);
+    return { handled: true };
+  }
+  if (req.method === 'GET' && path === '/api/production/list') {
+    json(res, 200, { productions: await runtime.list() });
+    return { handled: true };
+  }
+  if (req.method === 'GET' && path === '/api/production/active') {
+    json(res, 200, { active: runtime.summary() });
+    return { handled: true };
+  }
+
+  let body: unknown = null;
+  if (req.method === 'POST') {
+    try {
+      body = await readJson(req, 4096);
+    } catch (error) {
+      json(res, error instanceof BodyTooLarge ? 413 : 400, {
+        error: error instanceof BodyTooLarge ? 'Request body exceeds 4 KiB.' : 'A JSON body is required.',
+      });
+      return { handled: true };
+    }
+  }
+  const record = (body ?? {}) as Record<string, unknown>;
+  const id = typeof record.id === 'string' ? record.id : '';
+
+  if (req.method === 'POST' && path === '/api/production/preflight') {
+    if (!id) {
+      json(res, 400, { error: 'id is required.' });
+      return { handled: true };
+    }
+    json(res, 200, await runtime.preflight(id));
+    return { handled: true };
+  }
+  if (req.method === 'POST' && path === '/api/production/activate') {
+    if (!id) {
+      json(res, 400, { error: 'id is required.' });
+      return { handled: true };
+    }
+    const result = await runtime.activate(id);
+    json(res, result.ok ? 200 : 409, result);
+    return { handled: true };
+  }
+  if (req.method === 'POST' && path === '/api/production/deactivate') {
+    const result = runtime.deactivate();
+    json(res, result.ok ? 200 : 409, result);
+    return { handled: true };
+  }
+
+  json(res, 404, { error: 'Not found.' });
+  return { handled: true };
+}

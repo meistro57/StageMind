@@ -432,3 +432,9 @@ body {
   border-color: color-mix(in srgb, var(--warn, #d29922) 55%, transparent);
   color: var(--warn, #d29922);
 }
+
+/* Production cues are additive. Fixed safety keys stay in the main pad. */
+.production-panel { margin-top: 1rem; padding-top: .75rem; border-top: 1px solid rgba(255,255,255,.12); }
+.production-panel h2 { font-size: .85rem; letter-spacing: .08em; text-transform: uppercase; opacity: .75; margin: 0 0 .5rem; }
+.production-pad { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.production-key { font-size: .8rem; min-height: 3rem; }

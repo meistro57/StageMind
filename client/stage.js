@@ -5,6 +5,7 @@
 // live. The revision is tracked so a late or out-of-order render is ignored.
 
 import { mayPlayNarration, onPlayResolved, mayMakeSound, shouldDuck, musicGain } from './narration-rules.js';
+import { renderVisual } from './visual.js';
 
 const body = document.body;
 const titleEl = document.getElementById('title');
@@ -12,6 +13,7 @@ const bodyEl = document.getElementById('body');
 const slideNo = document.getElementById('slide-no');
 const badge = document.getElementById('badge');
 const modeWord = document.getElementById('mode-word');
+const canvasEl = document.getElementById('canvas');
 
 let lastRevision = -1;
 
@@ -40,14 +42,51 @@ function render(state) {
   // The conversational modes get a single visible word so the audience knows
   // the stage is deliberately off-slides, not broken. Slides/blank/blackout do
   // not: those are either fully visible or silent/dark by design.
-  const WORD = { discuss: 'Discuss', explore: 'Explore', break: 'Break' };
+  const WORD = { discuss: 'Discuss', explore: 'Explore', break: 'Break', paused: 'Paused', demo: 'Demo', eli: 'Eli takeover' };
   if (modeWord) modeWord.textContent = WORD[state.mode ?? ''] ?? '';
 
+  void renderCanvas(state);
   applyNarrationState(state);
   // Music is re-derived from the same authoritative state, in the same render,
   // so a STOP can never close the gate for one stream and leave the other
   // sounding. This call is the reason the gate is shared.
   applyMusicState();
+}
+
+const visualCache = new Map();
+
+async function loadVisual(id) {
+  if (visualCache.has(id)) return visualCache.get(id);
+  const response = await fetch(`/api/stage/visual/${encodeURIComponent(id)}`, { cache: 'no-store' });
+  if (!response.ok) throw new Error(`visual ${id} unavailable`);
+  const body = await response.json();
+  if (!body?.document) throw new Error(`visual ${id} malformed`);
+  visualCache.set(id, body.document);
+  return body.document;
+}
+
+async function renderCanvas(state) {
+  if (!canvasEl) return;
+  const mode = state.mode ?? 'slides';
+  const canvas = state.canvas;
+  const id = canvas?.documentId ?? state.visualId;
+  const visible = Boolean(id) && mode === 'slides' && !state.stopped;
+  body.dataset.canvas = String(visible);
+  if (!visible) {
+    canvasEl.hidden = true;
+    canvasEl.textContent = '';
+    return;
+  }
+  try {
+    const document = await loadVisual(id);
+    const step = canvas ? canvas.step : undefined;
+    const reducedMotion = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    canvasEl.innerHTML = renderVisual(document, { reducedMotion, ...(step === undefined ? {} : { step }) });
+    canvasEl.hidden = false;
+  } catch {
+    canvasEl.hidden = true;
+    canvasEl.textContent = '';
+  }
 }
 
 // Narration reacts to the authoritative state, it does not keep its own idea of
@@ -174,6 +213,7 @@ function playSlide(slide) {
         // Speech is genuinely sounding: duck the bed now. Driven by this
         // resolve -- an actual playback fact -- not by the slide index.
         if (music.playing) applyMusicGain(false);
+        reportAudio('playing', 'narration started');
       },
       () => {
         // Autoplay was refused: the operator never unlocked, or the gesture was
@@ -181,6 +221,7 @@ function playSlide(slide) {
         narration.playingSlide = -1;
         body.dataset.narrating = 'false';
         reportNarration('blocked', slide);
+        reportAudio('blocked', 'autoplay blocked');
       },
     );
   }
@@ -189,6 +230,7 @@ function playSlide(slide) {
     narration.playingSlide = -1;
     body.dataset.narrating = 'false';
     reportNarration('ended', slide);
+    reportAudio('idle', 'narration ended');
     // Speech stopped: recover the bed. The `ended` event is the only thing that
     // tells us the duck should end, which is exactly why the missing-clip path
     // above has to re-derive the gain itself rather than wait for this.
@@ -318,6 +360,7 @@ function startMusic() {
         music.playing = true;
         body.dataset.music = 'playing';
         applyMusicGain(false);
+        reportAudio('playing', 'music started');
       },
       () => {
         // Autoplay refused: the operator never unlocked. Do not retry in a
@@ -325,6 +368,7 @@ function startMusic() {
         music.playing = false;
         music.problem = 'audio locked';
         body.dataset.music = 'blocked';
+        reportAudio('blocked', 'autoplay blocked');
       },
     );
   }
@@ -367,35 +411,53 @@ function setMusicVolume(v) {
   if (music.playing) applyMusicGain(false);
 }
 
-// --- the unlock control ---------------------------------------------------
+// --- pre-show audio preparation -------------------------------------------
 //
-// A browser will not play audio without a user gesture, so the operator presses
-// this once on the audience machine. It is the only way audio ever starts.
+// Browser autoplay is document-specific: a director click in another window
+// cannot grant playback to this page. The audience document therefore exposes
+// one pre-show gesture, then removes it so the projection is clean while the
+// show is running. The director console reports whether this document is armed,
+// blocked or unknown; it never claims a click elsewhere made this page audible.
 
-function ensureUnlockButton() {
-  let btn = document.getElementById('unlock-audio');
-  if (!btn) {
-    btn = document.createElement('button');
-    btn.id = 'unlock-audio';
-    btn.type = 'button';
-    btn.textContent = 'Enable narration audio';
-    Object.assign(btn.style, {
-      position: 'fixed', left: '50%', bottom: '2rem', transform: 'translateX(-50%)',
-      padding: '.7rem 1.2rem', font: '600 16px/1 ui-sans-serif, system-ui, sans-serif',
-      color: '#08101f', background: '#5b8cff', border: '0', borderRadius: '.5rem',
-      cursor: 'pointer', zIndex: '10',
-    });
-    btn.addEventListener('click', () => {
-      // One gesture unlocks BOTH streams. A second "enable music" button would
-      // be a second consent prompt for the same browser permission, and the
-      // operator would reasonably press only one.
-      narration.unlocked = true;
-      btn.remove();
-      playSlide(narration.slide);
-      if (music.requested) startMusic();
-    });
-    document.body.appendChild(btn);
-  }
+let lastAudioReport = '';
+
+function reportAudio(phase, reason = '') {
+  const key = `${phase}|${reason}`;
+  if (key === lastAudioReport) return;
+  lastAudioReport = key;
+  fetch('/api/stage/audio/report', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...witnessHeaders() },
+    body: JSON.stringify({ phase, reason }),
+  }).catch(() => {
+    lastAudioReport = '';
+  });
+}
+
+function ensureAudioPrep() {
+  if (narration.unlocked) return;
+  if (document.getElementById('audio-prep')) return;
+  const strip = document.createElement('div');
+  strip.id = 'audio-prep';
+  strip.setAttribute('role', 'status');
+  strip.textContent = 'Click once to prepare audio for this screen.';
+  Object.assign(strip.style, {
+    position: 'fixed', left: '50%', bottom: '1.2rem', transform: 'translateX(-50%)',
+    padding: '.55rem .9rem', font: '500 14px/1.2 ui-sans-serif, system-ui, sans-serif',
+    color: '#d9e2ff', background: '#101827cc', border: '1px solid #5b8cff66',
+    borderRadius: '.5rem', zIndex: '10', pointerEvents: 'none',
+  });
+  document.body.appendChild(strip);
+  const unlock = () => {
+    narration.unlocked = true;
+    strip.remove();
+    document.removeEventListener('pointerdown', unlock, true);
+    playSlide(narration.slide);
+    if (music.requested) startMusic();
+    reportAudio('armed', 'pre-show gesture accepted');
+  };
+  document.addEventListener('pointerdown', unlock, { once: true, capture: true });
+  reportAudio('locked', 'pre-show gesture required');
 }
 
 function applyNarrationInfo(detail) {
@@ -418,7 +480,7 @@ function applyNarrationInfo(detail) {
   const map = info.slides ?? info.clips;
   if (map && typeof map === 'object') narration.clips = map;
   if (typeof info.problem === 'string') narration.problem = info.problem;
-  if (info.enabled && !narration.unlocked) ensureUnlockButton();
+  if (info.enabled && !narration.unlocked) ensureAudioPrep();
   if (!info.enabled) cancelClip();
 }
 
@@ -434,6 +496,7 @@ function applyMusicInfo(detail) {
     music.available = info.available;
     if (!info.available) music.problem = 'no music asset';
   }
+  if (info.available && !narration.unlocked) ensureAudioPrep();
   if (typeof info.url === 'string' && info.url) music.url = info.url;
   if (typeof info.volume === 'number') setMusicVolume(info.volume);
   if (!music.available) {
@@ -631,6 +694,7 @@ window.addEventListener('stagemind:music', (event) => {
 // Expose the engine for the director console when it shares this page. The
 // director usually talks over the event stream instead; this is the same state.
 window.__narration = { state: narration, cancel: cancelClip, play: playSlide };
+ensureAudioPrep();
 window.__music = { state: music, start: startMusic, stop: stopMusic, setVolume: setMusicVolume };
 window.__applyMusicGain = applyMusicGain;
 window.__setSlide = (n) => { narration.playingSlide = n; };

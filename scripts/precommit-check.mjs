@@ -56,7 +56,11 @@ const LANES = {
   'stage': [
     'server/stage.ts',
     'server/stage-http.ts',
+    'server/audio-state.ts',
     'tests/stage.test.ts',
+    'tests/stage-client.test.ts',
+    'tests/audio-state.test.ts',
+    'tests/audio-http.test.ts',
   ],
   // Ad-hoc Wi-Fi hotspot (issue #17): the planner/bind-address module, its
   // test, the operator hotspot script, and the config field it hooks into.
@@ -86,13 +90,30 @@ const LANES = {
     'tests/continuity-browser.test.ts',
     'tests/continuity-endurance.test.ts',
     'tests/qdrant-context.test.ts',
+    'server/rollover.ts',
+    'tests/rollover.test.ts',
+    'tests/rollover-http.test.ts',
+  ],
+  'production': [
+    'server/production.ts',
+    'server/production-runtime.ts',
+    'server/production-http.ts',
+    'server/show-tools.ts',
+    'server/visual.ts',
+    'server/canvas.ts',
+    'tests/production.test.ts',
+    'tests/production-runtime.test.ts',
+    'tests/production-http.test.ts',
+    'tests/show-tools.test.ts',
+    'tests/visual.test.ts',
+    'tests/canvas.test.ts',
   ],
   'docs': ['docs/', 'README.md'],
   // The guard and its test are infrastructure, not a product lane. Claimed so
   // the check does not flag its own files as unclaimed (which it correctly did
   // on first run). Changes here still require the docs lane to be declared if
   // combined with product code.
-  'tooling': ['scripts/', 'tests/precommit-check.test.ts'],
+  'tooling': ['scripts/', 'tests/precommit-check.test.ts', 'tests/kiosk.test.ts'],
 };
 
 // Any staged path under these roots must belong to a lane. Unclaimed paths
