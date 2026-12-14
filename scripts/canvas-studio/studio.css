@@ -186,6 +186,17 @@ h3 { margin: 0 0 7px; font-size: 11px; text-transform: uppercase; letter-spacing
 .animation-time-label { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 10px; white-space: nowrap; }
 .animation-time-label input[type="range"] { width: 92px; accent-color: var(--accent); }
 .animation-time-label span { min-width: 46px; text-align: right; font-family: var(--mono); font-size: 10px; }
+.number-input {
+  width: 60px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #080c13;
+  color: var(--text);
+  padding: 3px 5px;
+  font-family: var(--mono);
+  font-size: 11px;
+}
+.number-input:focus { outline: none; border-color: var(--accent); }
 .segmented { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 .seg-btn { border: 0; background: #0b1018; color: var(--muted); padding: 5px 10px; cursor: pointer; font-size: 11px; }
 .seg-btn + .seg-btn { border-left: 1px solid var(--line); }

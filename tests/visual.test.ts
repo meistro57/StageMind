@@ -509,3 +509,77 @@ test('a sketch document has a bounded byte and element budget', () => {
   assert.equal(result.ok, false);
   assert.ok(result.ok === false && result.findings.some((finding) => finding.code === 'component.budget'));
 });
+
+test('sketch framing reserves gutters and footer without changing authored coordinates', () => {
+  const boundary = validateVisual({
+    ...sketchDocument([
+      { id: 'right', kind: 'rect', x: 440, y: 80, w: 60, h: 60, fill: 'accent', stroke: 'ink', strokeWidth: 20 },
+    ], { width: 500, height: 200 }),
+    width: 500,
+  });
+  assert.equal(boundary.ok, true);
+  if (!boundary.ok) return;
+  const { renderVisual } = loadRenderer();
+  const svg = renderVisual(boundary.document);
+  assert.match(svg, /<svg[^>]*width="660"[^>]*height="280"[^>]*viewBox="0 0 660 280"/);
+  assert.match(svg, /<g transform="translate\(80,40\)">/);
+  assert.match(svg, /x="440" y="80" width="60" height="60"/);
+  assert.doesNotMatch(svg, /scale\(/);
+
+  const wide = validateVisual({
+    ...sketchDocument([
+      { id: 'far', kind: 'rect', x: 650, y: 100, w: 50, h: 50, fill: 'ok' },
+    ], { width: 700, height: 250 }),
+    width: 400,
+  });
+  assert.equal(wide.ok, true);
+  if (!wide.ok) return;
+  const wideSvg = renderVisual(wide.document);
+  assert.match(wideSvg, /<svg[^>]*width="860"[^>]*height="330"[^>]*viewBox="0 0 860 330"/);
+  assert.match(wideSvg, /<g transform="translate\(80,40\)">/);
+  assert.match(wideSvg, /x="650" y="100" width="50" height="50"/);
+  assert.doesNotMatch(wideSvg, /scale\(/);
+});
+
+test('mixed chart and sketch documents keep unrelated chart layout content intact', () => {
+  const chart = {
+    version: 1,
+    id: 'mixed-chart',
+    width: 1280,
+    components: [
+      { kind: 'counter', id: 'metric', title: 'Count', illustrative: true, value: 5 },
+    ],
+  };
+  const mixed = {
+    version: 1,
+    id: 'mixed-chart-sketch',
+    width: 1280,
+    components: [
+      { kind: 'counter', id: 'metric', title: 'Count', illustrative: true, value: 5 },
+      {
+        kind: 'sketch',
+        id: 'sketch',
+        title: 'Sketch',
+        illustrative: true,
+        width: 1280,
+        height: 100,
+        elements: [{ id: 'box', kind: 'rect', x: 10, y: 10, w: 40, h: 30, fill: 'accent' }],
+      },
+    ],
+  };
+  const validatedChart = validateVisual(chart);
+  const validatedMixed = validateVisual(mixed);
+  assert.equal(validatedChart.ok && validatedMixed.ok, true);
+  if (!validatedChart.ok || !validatedMixed.ok) return;
+  const { renderVisual } = loadRenderer();
+  const chartSvg = renderVisual(validatedChart.document);
+  const mixedSvg = renderVisual(validatedMixed.document);
+  const componentContent = (svg: string) => {
+    const marker = 'data-component-id="metric">';
+    const start = svg.indexOf(marker) + marker.length;
+    return svg.slice(start, svg.indexOf('</g>', start));
+  };
+  assert.match(chartSvg, /<svg[^>]*width="1280"[^>]*height="190"/);
+  assert.match(mixedSvg, /<svg[^>]*width="1440"[^>]*height="370"/);
+  assert.equal(componentContent(mixedSvg), componentContent(chartSvg), 'chart component layout content must be unchanged by sketch framing');
+});

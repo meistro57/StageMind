@@ -16,6 +16,8 @@ export interface SpatialFixture {
     relationshipTypes?: string[];
     minElements?: number;
     minComponents?: number;
+    renderedWidth?: number;
+    renderedHeight?: number;
     animationSamples?: SpatialFixtureSampleExpectation[];
   };
 }
@@ -169,7 +171,9 @@ const RAW_FIXTURES: RawFixture[] = [
     title: 'Objects touching boundaries',
     description: 'Primitives touch valid local artboard boundaries to probe renderer offsets and clipping.',
     expected: {
-      diagnosticCodes: ['spatial.sketch-viewport-mismatch', 'spatial.viewport-clipping', 'spatial.stroke-extent-overflow'],
+      diagnosticCodes: [],
+      renderedWidth: 660,
+      renderedHeight: 280,
       minElements: 3,
     },
     document: {
@@ -188,6 +192,68 @@ const RAW_FIXTURES: RawFixture[] = [
             { id: 'left-top', kind: 'rect', x: 0, y: 0, w: 80, h: 60, fill: 'accent', stroke: 'ink', strokeWidth: 4 },
             { id: 'right-edge', kind: 'rect', x: 420, y: 0, w: 80, h: 60, fill: 'ok' },
             { id: 'bottom-edge', kind: 'rect', x: 200, y: 140, w: 80, h: 60, fill: 'accent', stroke: 'ink', strokeWidth: 6 },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    id: 'coordinate-boundary-repair',
+    title: 'Coordinate boundary repair',
+    description: 'Maximum-width strokes touch all four validated artboard edges and must remain visible in the rendered viewport.',
+    expected: {
+      diagnosticCodes: [],
+      renderedWidth: 660,
+      renderedHeight: 280,
+      minElements: 4,
+    },
+    document: {
+      version: 1,
+      id: 'fixture-coordinate-boundary-repair',
+      width: 500,
+      components: [
+        {
+          kind: 'sketch',
+          id: 'stroke-boundaries',
+          title: 'Stroke boundaries',
+          illustrative: true,
+          width: 500,
+          height: 200,
+          elements: [
+            { id: 'left-stroke', kind: 'rect', x: 0, y: 80, w: 60, h: 60, fill: 'accent', stroke: 'ink', strokeWidth: 20 },
+            { id: 'right-stroke', kind: 'rect', x: 440, y: 80, w: 60, h: 60, fill: 'ok', stroke: 'accent', strokeWidth: 20 },
+            { id: 'top-stroke', kind: 'rect', x: 220, y: 0, w: 60, h: 60, fill: 'accent', stroke: 'ink', strokeWidth: 20 },
+            { id: 'bottom-stroke', kind: 'rect', x: 220, y: 140, w: 60, h: 60, fill: 'ok', stroke: 'accent', strokeWidth: 20 },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    id: 'wide-sketch-document',
+    title: 'Sketch wider than document',
+    description: 'A sketch wider than its authored document width expands the rendered viewport without scaling or clipping.',
+    expected: {
+      diagnosticCodes: [],
+      renderedWidth: 860,
+      renderedHeight: 330,
+      minElements: 2,
+    },
+    document: {
+      version: 1,
+      id: 'fixture-wide-sketch-document',
+      width: 400,
+      components: [
+        {
+          kind: 'sketch',
+          id: 'wide-sketch',
+          title: 'Wide sketch',
+          illustrative: true,
+          width: 700,
+          height: 250,
+          elements: [
+            { id: 'far-right', kind: 'rect', x: 650, y: 100, w: 50, h: 50, fill: 'accent', stroke: 'ink', strokeWidth: 20 },
+            { id: 'wide-bottom', kind: 'rect', x: 300, y: 200, w: 80, h: 50, fill: 'ok', stroke: 'accent', strokeWidth: 20 },
           ],
         },
       ],
@@ -431,7 +497,7 @@ const RAW_FIXTURES: RawFixture[] = [
             {
               id: 'shifted-group',
               kind: 'group',
-              transform: { translateX: 300, translateY: 40 },
+              transform: { translateX: 340, translateY: 40 },
               children: [
                 { id: 'group-child', kind: 'rect', x: 60, y: 50, w: 80, h: 50, fill: 'accent' },
               ],

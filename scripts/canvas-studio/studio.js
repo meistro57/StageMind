@@ -1,5 +1,11 @@
 import { mountVisual } from '/studio/visual.js';
-import { measureSpatialScene, waitForSpatialReady } from '/studio/spatial.js';
+import {
+  buildVisualQualityReport,
+  hitTestSpatialPoint,
+  measureSpatialScene,
+  measureSpatialTimeline,
+  waitForSpatialReady,
+} from '/studio/spatial.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -48,6 +54,16 @@ const spatialInspector = $('spatial-inspector');
 const spatialDiagnostics = $('spatial-diagnostics');
 const spatialReportStatus = $('spatial-report-status');
 const exportSpatialReport = $('export-spatial-report');
+const timelineInterval = $('timeline-interval');
+const runTimeline = $('run-timeline');
+const timelineStatus = $('timeline-status');
+const timelineSummary = $('timeline-summary');
+const clearanceInput = $('clearance-input');
+const applyClearance = $('apply-clearance');
+const freeSpaceSummary = $('free-space-summary');
+const hitTestResult = $('hit-test-result');
+const qualitySummary = $('quality-summary');
+const exportQualityReport = $('export-quality-report');
 const findingsList = $('findings-list');
 const stageState = $('stage-state');
 const scopeState = $('scope-state');
@@ -88,6 +104,12 @@ let spatialReadiness = null;
 let spatialLoading = false;
 let spatialError = null;
 let spatialRenderSeq = 0;
+let minimumClearance = 12;
+let timelineReport = null;
+let timelineLoading = false;
+let timelineError = null;
+let lastHitTest = null;
+let qualityReport = null;
 const overlayState = {
   bboxes: true,
   centers: false,
@@ -573,7 +595,9 @@ async function updateSpatialMeasurement() {
     renderSpatialInspector();
     renderSpatialDiagnostics();
     updateSpatialReportStatus();
-    renderOverlay();
+    renderTimelinePanel();
+    renderFreeSpaceInspector();
+    refreshQualityReport();
     return;
   }
   spatialLoading = true;
@@ -581,6 +605,9 @@ async function updateSpatialMeasurement() {
   renderSpatialInspector();
   renderSpatialDiagnostics();
   updateSpatialReportStatus();
+  renderTimelinePanel();
+  renderFreeSpaceInspector();
+  refreshQualityReport();
   try {
     const readiness = await waitForSpatialReady(document);
     if (seq !== spatialRenderSeq) return;
@@ -595,6 +622,7 @@ async function updateSpatialMeasurement() {
       ...(sampleTimeMs !== null ? { sampleTimeMs } : {}),
       deterministicSample,
       readiness,
+      minimumClearance,
     });
     if (seq !== spatialRenderSeq) return;
     spatialReport = report;
@@ -604,6 +632,9 @@ async function updateSpatialMeasurement() {
     renderSpatialDiagnostics();
     updateSpatialReportStatus();
     renderOverlay();
+    renderTimelinePanel();
+    renderFreeSpaceInspector();
+    refreshQualityReport();
   } catch (error) {
     if (seq !== spatialRenderSeq) return;
     spatialLoading = false;
@@ -613,6 +644,9 @@ async function updateSpatialMeasurement() {
     renderSpatialDiagnostics();
     updateSpatialReportStatus();
     renderOverlay();
+    renderTimelinePanel();
+    renderFreeSpaceInspector();
+    refreshQualityReport();
   }
 }
 
@@ -813,7 +847,12 @@ function downloadSpatialReport() {
     return;
   }
   const filename = `spatial-report-${state?.scenario?.id ?? 'scenario'}-${selectedSource}-r${selectedRevision() ?? 0}.json`;
-  const blob = new Blob([JSON.stringify(spatialReport, null, 2)], { type: 'application/json' });
+  const payload = {
+    ...spatialReport,
+    ...(timelineReport ? { timeline: timelineReport } : {}),
+    ...(lastHitTest ? { hitTest: lastHitTest } : {}),
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
@@ -824,6 +863,173 @@ function downloadSpatialReport() {
   link.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 0);
   setMessage(controlMessage, `Exported ${filename}.`, 'ok');
+}
+
+function renderTimelinePanel() {
+  if (!timelineStatus || !timelineSummary) return;
+  if (runTimeline) runTimeline.disabled = !spatialReport || spatialLoading || timelineLoading;
+  if (timelineLoading) {
+    timelineStatus.textContent = 'Sampling deterministic animation frames...';
+    timelineSummary.textContent = '';
+    return;
+  }
+  if (timelineError) {
+    timelineStatus.textContent = `Timeline inspection failed: ${timelineError}`;
+    timelineSummary.textContent = '';
+    return;
+  }
+  if (!spatialReport) {
+    timelineStatus.textContent = 'No mounted drawing for timeline inspection.';
+    timelineSummary.textContent = '';
+    return;
+  }
+  if (!timelineReport) {
+    timelineStatus.textContent = 'No multi-frame sample yet. Run timeline to inspect start, intermediate and final frames.';
+    timelineSummary.textContent = '';
+    return;
+  }
+  const sampling = timelineReport.sampling;
+  timelineStatus.textContent = `Sampled ${sampling.sampleCount} frame(s) across ${sampling.durationMs} ms (requested ${sampling.requestedIntervalMs} ms, effective ${sampling.effectiveIntervalMs} ms). Coverage: sampled, not mathematically guaranteed.`;
+  createKV(timelineSummary, [
+    ['Sample times', sampling.sampleTimesMs.join(', ') + ' ms'],
+    ['Coverage', `${sampling.coverage.type}; guaranteed: ${sampling.coverage.mathematicallyGuaranteed}`],
+    ['Scale-origin candidates', timelineReport.scaleOriginDisplacements.map((entry) => entry.id).join(', ') || 'none'],
+    ['Time-indexed collisions', timelineReport.timeIndexedCollisions.length > 0 ? timelineReport.timeIndexedCollisions.map((entry) => `${entry.aId || entry.textId}/${entry.bId || entry.objectId}@${entry.sampleCount}`).join('; ') : 'none'],
+    ['Separation changes', timelineReport.textObjectSeparationChanges.length > 0 ? `${timelineReport.textObjectSeparationChanges.length} pair(s), max ${timelineReport.textObjectSeparationChanges[0].maxChange}` : 'none'],
+    ['Frames compressed', sampling.framesCompressed],
+  ]);
+}
+
+async function runTimelineInspection() {
+  const svg = currentSvg();
+  const visualDocument = selectedDocument();
+  if (!svg || !visualDocument) return;
+  const seq = spatialRenderSeq;
+  const intervalRaw = Number(timelineInterval?.value);
+  const intervalMs = Number.isFinite(intervalRaw) ? Math.max(25, Math.min(5000, intervalRaw)) : 250;
+  if (timelineInterval) timelineInterval.value = String(Math.round(intervalMs));
+  timelineLoading = true;
+  timelineError = null;
+  renderTimelinePanel();
+  try {
+    const report = await measureSpatialTimeline(svg, visualDocument, {
+      revision: selectedRevision(),
+      source: selectedSource,
+      reducedMotion,
+      intervalMs,
+      maxFrames: 24,
+      minimumClearance,
+    });
+    if (seq !== spatialRenderSeq || currentSvg() !== svg) return;
+    timelineReport = report;
+    timelineLoading = false;
+    timelineError = null;
+    renderTimelinePanel();
+    renderFreeSpaceInspector();
+    refreshQualityReport();
+    setMessage(controlMessage, `Sampled ${report.sampling.sampleCount} deterministic timeline frame(s) across ${report.sampling.durationMs} ms.`, 'ok');
+  } catch (error) {
+    if (seq !== spatialRenderSeq) return;
+    timelineLoading = false;
+    timelineError = error instanceof Error ? error.message : String(error);
+    renderTimelinePanel();
+    setMessage(controlMessage, `Timeline inspection failed: ${timelineError}`, 'error');
+  }
+}
+
+function renderFreeSpaceInspector() {
+  if (!freeSpaceSummary || !hitTestResult) return;
+  freeSpaceSummary.textContent = '';
+  hitTestResult.textContent = '';
+  if (spatialLoading) {
+    const loading = document.createElement('div');
+    loading.className = 'findings-empty';
+    loading.textContent = 'Measuring free space...';
+    freeSpaceSummary.appendChild(loading);
+  } else if (!spatialReport?.freeSpace) {
+    const empty = document.createElement('div');
+    empty.className = 'findings-empty';
+    empty.textContent = 'No free-space report for the current document.';
+    freeSpaceSummary.appendChild(empty);
+  } else {
+    const free = spatialReport.freeSpace;
+    const suggestions = free.suggestedLabelRegions ?? [];
+    createKV(freeSpaceSummary, [
+      ['Approximate', `${free.approximate} (${free.method})`],
+      ['Minimum clearance', free.minimumClearance],
+      ['Grid', `${free.grid.columns} x ${free.grid.rowCount} cells @ ${free.grid.cellSize}, ${Math.round(free.grid.blockedRatio * 100)}% blocked`],
+      ['Candidate regions', `${free.candidateEmptyRegions.length}`],
+      ['Suggested label regions', suggestions.length > 0 ? suggestions.map((region) => `${region.bbox.x},${region.bbox.y} ${region.bbox.width}x${region.bbox.height}`).join('; ') : 'none fitting minimum label size'],
+    ]);
+  }
+  if (lastHitTest) {
+    const hit = lastHitTest;
+    createKV(hitTestResult, [
+      ['Hit test point', `${hit.point.document.x}, ${hit.point.document.y} (document)`],
+      ['Top candidate', hit.topCandidate ? `${hit.topCandidate.kind} ${hit.topCandidate.id} [${hit.topCandidate.componentId}]` : 'none'],
+      ['All candidates', hit.hits.length > 0 ? hit.hits.map((entry) => entry.id).join(', ') : 'none'],
+      ['Nearest object', hit.nearestObject ? `${hit.nearestObject.id} at ${hit.nearestObject.distance}${hit.nearestObject.inside ? ' (inside bbox)' : ''}` : 'none'],
+      ['Approximation', 'Bounding-box candidate hit test; exact shape intersection is not established.'],
+    ]);
+  } else {
+    const empty = document.createElement('div');
+    empty.className = 'findings-empty';
+    empty.textContent = 'Click the canvas to run a point hit test and nearest-object query.';
+    hitTestResult.appendChild(empty);
+  }
+}
+
+function refreshQualityReport() {
+  if (!spatialReport) {
+    qualityReport = null;
+    renderQualitySummary();
+    return;
+  }
+  qualityReport = buildVisualQualityReport(spatialReport, {
+    timelineReport,
+    expectationsReport: null,
+    hitTest: lastHitTest,
+  });
+  renderQualitySummary();
+}
+
+function renderQualitySummary() {
+  if (!qualitySummary) return;
+  if (exportQualityReport) exportQualityReport.disabled = !qualityReport;
+  if (!qualityReport) {
+    qualitySummary.textContent = 'No quality report built.';
+    return;
+  }
+  const summary = qualityReport.summary;
+  const counts = summary.counts;
+  qualitySummary.textContent = `Status ${summary.status.toUpperCase()} - geometry ${counts.geometryFindings}, boundary ${counts.boundaryViolations}, animation ${counts.animationFindings}, collisions ${counts.potentialCollisions}, placement ${counts.suggestedLabelRegions}, semantic ${counts.semanticFailed} failed / ${counts.semanticPassed} passed, actions ${counts.suggestedActions}.`;
+}
+
+function downloadQualityReport() {
+  if (!qualityReport) {
+    setMessage(controlMessage, 'No visual quality report is available for the current document.', 'error');
+    return;
+  }
+  const filename = `visual-quality-report-${state?.scenario?.id ?? 'scenario'}-${selectedSource}-r${selectedRevision() ?? 0}.json`;
+  const blob = new Blob([JSON.stringify(qualityReport, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.style.display = 'none';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 0);
+  setMessage(controlMessage, `Exported ${filename}.`, 'ok');
+}
+
+function applyClearanceValue() {
+  const parsed = Number(clearanceInput?.value);
+  const next = Number.isFinite(parsed) ? Math.max(0, Math.min(200, parsed)) : 12;
+  minimumClearance = next;
+  if (clearanceInput) clearanceInput.value = String(Math.round(next));
+  void updateSpatialMeasurement();
 }
 
 function renderCanvas(options = {}) {
@@ -846,6 +1052,11 @@ function renderCanvas(options = {}) {
   spatialReport = null;
   spatialLoading = false;
   spatialError = null;
+  timelineReport = null;
+  timelineLoading = false;
+  timelineError = null;
+  lastHitTest = null;
+  qualityReport = null;
   spatialOverlay.textContent = '';
   spatialOverlay.removeAttribute('width');
   spatialOverlay.removeAttribute('height');
@@ -902,6 +1113,9 @@ function renderCanvas(options = {}) {
   renderSpatialInspector();
   renderSpatialDiagnostics();
   updateSpatialReportStatus();
+  renderTimelinePanel();
+  renderFreeSpaceInspector();
+  refreshQualityReport();
   renderOverlay();
   if (visualDocument && currentSvg()) void updateSpatialMeasurement();
 }
@@ -1354,6 +1568,9 @@ function bindEvents() {
     });
   }
   exportSpatialReport.addEventListener('click', () => downloadSpatialReport());
+  if (runTimeline) runTimeline.addEventListener('click', () => void runTimelineInspection());
+  if (applyClearance) applyClearance.addEventListener('click', () => applyClearanceValue());
+  if (exportQualityReport) exportQualityReport.addEventListener('click', () => downloadQualityReport());
   $('zoom-out').addEventListener('click', () => setZoom(zoom / 1.2));
   $('zoom-in').addEventListener('click', () => setZoom(zoom * 1.2));
   $('fit-canvas').addEventListener('click', () => fitCanvas());
@@ -1420,6 +1637,22 @@ function bindEvents() {
     renderInspector();
     highlightSelected();
     renderOverlay();
+  });
+  canvasViewport.addEventListener('click', (event) => {
+    if (suppressCanvasClick) return;
+    if (!spatialReport || !selectedDocument()) return;
+    const svg = currentSvg();
+    if (!svg || typeof svg.getScreenCTM !== 'function' || typeof DOMPoint !== 'function') return;
+    try {
+      const matrix = svg.getScreenCTM();
+      if (!matrix) return;
+      const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
+      lastHitTest = hitTestSpatialPoint(spatialReport, { x: point.x, y: point.y }, { space: 'document' });
+      renderFreeSpaceInspector();
+      refreshQualityReport();
+    } catch {
+      // Hit testing is optional and must not interfere with normal selection.
+    }
   });
 
   $('run-scenario').addEventListener('click', () => void runScenario());

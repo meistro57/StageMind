@@ -137,7 +137,7 @@ const LANES = {
   // the check does not flag its own files as unclaimed (which it correctly did
   // on first run). Changes here still require the docs lane to be declared if
   // combined with product code.
-  'tooling': ['scripts/', 'tests/precommit-check.test.ts', 'tests/kiosk.test.ts', 'tests/canvas-playground.test.ts', 'tests/canvas-studio.test.ts', 'tests/spatial.test.ts', 'tests/spatial-fixtures.ts'],
+  'tooling': ['scripts/', 'tests/precommit-check.test.ts', 'tests/kiosk.test.ts', 'tests/canvas-playground.test.ts', 'tests/canvas-studio.test.ts', 'tests/spatial.test.ts', 'tests/spatial-fixtures.ts', 'tests/solar-system-inspection.ts'],
 };
 
 // Any staged path under these roots must belong to a lane. Unclaimed paths

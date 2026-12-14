@@ -1,10 +1,28 @@
-export const SPATIAL_REPORT_SCHEMA_VERSION = 1;
+export const SPATIAL_REPORT_SCHEMA_VERSION = 2;
 export const SPATIAL_REPORT_TYPE = 'stagemind.canvas.spatial-inspection';
+export const SPATIAL_TIMELINE_SCHEMA_VERSION = 1;
+export const SPATIAL_TIMELINE_TYPE = 'stagemind.canvas.spatial-timeline';
+export const SPATIAL_QUALITY_REPORT_SCHEMA_VERSION = 1;
+export const SPATIAL_QUALITY_REPORT_TYPE = 'stagemind.canvas.visual-quality';
 
 const EPSILON = 0.01;
 const CONTAINMENT_TOLERANCE = 0.5;
 const NEARBY_DISTANCE = 48;
 const NEARBY_LIMIT = 5;
+const TIMELINE_DEFAULT_INTERVAL_MS = 250;
+const TIMELINE_MIN_INTERVAL_MS = 25;
+const TIMELINE_MAX_INTERVAL_MS = 5000;
+const TIMELINE_DEFAULT_MAX_FRAMES = 24;
+const TIMELINE_MAX_FRAMES = 64;
+const TIMELINE_MAX_DURATION_MS = 30000;
+const DEFAULT_MINIMUM_CLEARANCE = 12;
+const MAX_FREE_SPACE_REGIONS = 8;
+const SUGGESTED_LABEL_WIDTH = 90;
+const SUGGESTED_LABEL_HEIGHT = 28;
+const MAX_GRID_CELLS = 6400;
+const PATH_SAMPLE_COUNT = 128;
+const SEPARATION_CHANGE_THRESHOLD = 2;
+const SCALE_ORIGIN_DISPLACEMENT_TOLERANCE = 0.5;
 
 export async function waitForSpatialReady(view = typeof document !== 'undefined' ? document : null) {
   const fonts = view && view.fonts ? view.fonts : null;
@@ -53,6 +71,121 @@ function roundBox(box, digits = 3) {
     y: round(box.y, digits),
     width: round(box.width, digits),
     height: round(box.height, digits),
+  };
+}
+
+function clamp(value, min, max) {
+  return Math.max(min, Math.min(max, value));
+}
+
+function expandBox(box, amount) {
+  return {
+    x: box.x - amount,
+    y: box.y - amount,
+    width: box.width + amount * 2,
+    height: box.height + amount * 2,
+  };
+}
+
+function pointInBox(point, box) {
+  return point.x >= box.x - EPSILON
+    && point.y >= box.y - EPSILON
+    && point.x <= box.x + box.width + EPSILON
+    && point.y <= box.y + box.height + EPSILON;
+}
+
+function pointToBoxDistance(point, box) {
+  const dx = Math.max(box.x - point.x, 0, point.x - (box.x + box.width));
+  const dy = Math.max(box.y - point.y, 0, point.y - (box.y + box.height));
+  return Math.hypot(dx, dy);
+}
+
+function pointToSegmentDistance(point, start, end) {
+  const dx = end.x - start.x;
+  const dy = end.y - start.y;
+  const lengthSquared = dx * dx + dy * dy;
+  if (lengthSquared <= EPSILON) return Math.hypot(point.x - start.x, point.y - start.y);
+  const t = clamp(((point.x - start.x) * dx + (point.y - start.y) * dy) / lengthSquared, 0, 1);
+  const projected = { x: start.x + t * dx, y: start.y + t * dy };
+  return Math.hypot(point.x - projected.x, point.y - projected.y);
+}
+
+function boxSignedClearance(a, b) {
+  const overlap = boxIntersection(a, b);
+  if (!overlap) return boxDistance(a, b);
+  return -Math.min(overlap.width, overlap.height);
+}
+
+function invertAffineMatrix(matrix) {
+  if (!Array.isArray(matrix) || matrix.length !== 6) return null;
+  const [a, b, c, d, e, f] = matrix;
+  const determinant = a * d - b * c;
+  if (!Number.isFinite(determinant) || Math.abs(determinant) <= EPSILON) return null;
+  return {
+    a: d / determinant,
+    b: -b / determinant,
+    c: -c / determinant,
+    d: a / determinant,
+    e: (c * f - d * e) / determinant,
+    f: (b * e - a * f) / determinant,
+  };
+}
+
+function effectiveOpacity(group, svg) {
+  let value = 1;
+  let node = group;
+  while (node && node !== svg) {
+    let opacity = 1;
+    try {
+      if (typeof getComputedStyle === 'function') {
+        const style = getComputedStyle(node);
+        const parsedStyle = Number.parseFloat(style.opacity || '');
+        if (Number.isFinite(parsedStyle)) opacity = parsedStyle;
+      }
+    } catch {
+      opacity = 1;
+    }
+    if (opacity === 1 && node.getAttribute) {
+      const attr = node.getAttribute('opacity');
+      if (attr !== null) {
+        const parsedAttr = Number.parseFloat(attr);
+        if (Number.isFinite(parsedAttr)) opacity = parsedAttr;
+      }
+    }
+    value *= opacity;
+    node = node.parentElement;
+  }
+  return clamp(value, 0, 1);
+}
+
+function measurePathSamples(pathNode, documentMatrix) {
+  if (!pathNode || typeof pathNode.getTotalLength !== 'function' || typeof pathNode.getPointAtLength !== 'function') return null;
+  let totalLength = 0;
+  try {
+    totalLength = pathNode.getTotalLength();
+  } catch {
+    return null;
+  }
+  if (!Number.isFinite(totalLength) || totalLength <= 0) return null;
+  const points = [];
+  const count = PATH_SAMPLE_COUNT;
+  try {
+    for (let index = 0; index < count; index += 1) {
+      const distance = count === 1 ? 0 : (totalLength * index) / (count - 1);
+      const point = pathNode.getPointAtLength(distance);
+      const transformed = transformPoint(documentMatrix, point.x, point.y);
+      points.push([round(transformed.x), round(transformed.y)]);
+    }
+  } catch {
+    return null;
+  }
+  return {
+    length: round(totalLength),
+    sampleCount: points.length,
+    points,
+    method: 'SVGGeometryElement.getPointAtLength',
+    confidence: 'approximate-sampled-path',
+    note: 'Sampled for generic path proximity checks; not an exact continuous curve representation.',
   };
 }
 
@@ -198,11 +331,14 @@ function strokeInfoFor(group, element) {
     computed = null;
   }
   const strokeValue = (computed && computed.stroke) || visual.getAttribute('stroke') || 'none';
+  const fillValue = (computed && computed.fill) || visual.getAttribute('fill') || 'none';
   const widthValue = (computed && computed.strokeWidth) || visual.getAttribute('stroke-width') || '0';
   const width = Number.parseFloat(widthValue);
   const hasStroke = strokeValue !== 'none' && strokeValue !== '' && Number.isFinite(width) && width > 0;
   return {
     hasStroke,
+    strokeColor: strokeValue,
+    fillColor: fillValue,
     width: Number.isFinite(width) ? round(width) : 0,
     method: computed ? 'getComputedStyle' : 'attribute',
     includesStrokeInBBox: false,
@@ -634,6 +770,12 @@ export function measureSpatialScene(svg, visualDocument, options = {}) {
           if (!computedSupported) limitations.push('getComputedTextLength unavailable; text advance width is unmeasured.');
         }
 
+        let sampledPath = null;
+        if (element.kind === 'path') {
+          sampledPath = measurePathSamples(group.querySelector('path'), measured.documentMatrix);
+          if (sampledPath) limitations.push('Path proximity uses sampled points along the path, not an exact continuous curve.');
+        }
+
         const docBox = measured.documentBox;
         const docCorners = measured.documentCorners;
         const docCenter = measured.documentCenter;
@@ -655,6 +797,21 @@ export function measureSpatialScene(svg, visualDocument, options = {}) {
             bottom: round((sketchBoundsDocument.y + sketchBoundsDocument.height) - (docBox.y + docBox.height)),
           };
         }
+        const opacity = effectiveOpacity(group, svg);
+        const fillVisible = Boolean(strokeBase && strokeBase.fillColor && !['none', 'transparent', 'rgba(0, 0, 0, 0)'].includes(strokeBase.fillColor));
+        const strokeVisible = Boolean(strokeBase && strokeBase.hasStroke);
+        const documentViewportOverflow = outsideAmounts(docBox, documentArtboard);
+        const visibility = {
+          opacity: round(opacity),
+          fillColor: strokeBase ? strokeBase.fillColor : null,
+          strokeColor: strokeBase ? strokeBase.strokeColor : null,
+          fillVisible,
+          strokeVisible,
+          visible: opacity > 0.01 && (element.kind === 'group' ? (docBox.width > 0 || docBox.height > 0) : (fillVisible || strokeVisible)),
+          fullyInsideDocumentViewport: !hasOutsideAmount(documentViewportOverflow),
+          method: 'computed opacity and paint attributes plus measured bounds',
+          limitations: ['Paint occlusion and z-order visibility are not evaluated.'],
+        };
 
         const record = {
           key,
@@ -686,7 +843,9 @@ export function measureSpatialScene(svg, visualDocument, options = {}) {
           distanceToSketchArtboardEdges: sketchEdges,
           nearby: [],
           text,
+          path: sampledPath,
           stroke,
+          visibility,
           confidence,
           limitations,
         };
@@ -806,13 +965,12 @@ export function measureSpatialScene(svg, visualDocument, options = {}) {
         if (stroke && stroke.adjustedDocumentBounds) {
           const strokeOverflowSketch = sketchBoundsDocument ? outsideAmounts(stroke.adjustedDocumentBounds, sketchBoundsDocument) : null;
           const strokeOverflowDocument = outsideAmounts(stroke.adjustedDocumentBounds, documentArtboard);
-          const strokeOverflowActive = (strokeOverflowSketch && hasOutsideAmount(strokeOverflowSketch))
-            || hasOutsideAmount(strokeOverflowDocument);
-          if (strokeOverflowActive && !sketchOverflowActive && !documentOverflowActive) {
+          const strokeOverflowActive = hasOutsideAmount(strokeOverflowDocument);
+          if (strokeOverflowActive && !documentOverflowActive) {
             addDiagnostic(
               'spatial.stroke-extent-overflow',
               'warning',
-              `Element "${element.id}" stroke extent may extend beyond the artboard or document viewport (approximate half-stroke expansion).`,
+              `Element "${element.id}" stroke extent may extend beyond the document viewport (approximate half-stroke expansion).`,
               {
                 elementKey: key,
                 elementId: element.id,
@@ -1114,6 +1272,21 @@ export function measureSpatialScene(svg, visualDocument, options = {}) {
     svgClipsOverflow,
     note: 'Viewport coordinates include studio CSS zoom/pan and browser viewport origin; document coordinates are SVG user units and stay invariant under those CSS transforms.',
   };
+  const minimumClearance = clamp(
+    typeof options.minimumClearance === 'number' && Number.isFinite(options.minimumClearance)
+      ? options.minimumClearance
+      : DEFAULT_MINIMUM_CLEARANCE,
+    0,
+    500,
+  );
+  const freeSpace = analyzeFreeSpaceFromElements(elements, documentArtboard, {
+    minimumClearance,
+    cellSize: options.cellSize,
+    maxRegions: options.maxRegions,
+    labelWidth: options.labelWidth,
+    labelHeight: options.labelHeight,
+    separationChangeThreshold: options.separationChangeThreshold,
+  });
 
   return {
     schemaVersion: SPATIAL_REPORT_SCHEMA_VERSION,
@@ -1122,7 +1295,8 @@ export function measureSpatialScene(svg, visualDocument, options = {}) {
       id: visualDocument.id,
       revision: options.revision ?? null,
       source: options.source ?? null,
-      width: visualDocument.width ?? documentArtboard.width,
+      authoredWidth: visualDocument.width ?? documentArtboard.width,
+      width: documentArtboard.width,
       height: documentArtboard.height,
       componentCount: visualDocument.components.length,
       sketchComponentCount: components.filter((component) => component.kind === 'sketch').length,
@@ -1133,6 +1307,7 @@ export function measureSpatialScene(svg, visualDocument, options = {}) {
       document: {
         origin: 'document artboard top-left',
         axes: 'x right, y down',
+        authoredLayoutWidth: visualDocument.width ?? documentArtboard.width,
         artboard: roundBox(documentArtboard),
         viewBox: roundBox(documentArtboard),
       },
@@ -1149,7 +1324,7 @@ export function measureSpatialScene(svg, visualDocument, options = {}) {
       documentArtboard: roundBox(documentArtboard),
       sketchArtboards,
       discrepancyObserved: sketchArtboards.some((artboard) => artboard.exceedsDocumentViewport),
-      note: 'Read-only boundary investigation. Production layout semantics were not changed.',
+      note: 'Read-only measurement of the mounted renderer. Sketch artboards are framed with left/right gutters and a footer so authored local coordinates fit the rendered viewport.',
     },
     components,
     elements,
@@ -1160,6 +1335,1465 @@ export function measureSpatialScene(svg, visualDocument, options = {}) {
       margins,
       note: 'Bounding-box margins to the document artboard, not a complete free-space polygon.',
     },
+    interaction: {
+      hitTesting: {
+        method: 'bounding-box candidate hit testing',
+        exactShapeHitTest: false,
+        note: 'Use hitTestSpatialPoint(report, point) for point queries; results are bounding-box candidates unless exact shape testing is added separately.',
+      },
+      freeSpace: {
+        method: freeSpace.method,
+        approximate: true,
+        minimumClearance: freeSpace.minimumClearance,
+      },
+    },
+    freeSpace,
+  };
+}
+
+function sanitizeGridCellSize(bounds, requested) {
+  const boundsWidth = Math.max(1, bounds.width);
+  const boundsHeight = Math.max(1, bounds.height);
+  let cellSize = clamp(typeof requested === 'number' && Number.isFinite(requested) ? requested : 20, 8, 200);
+  for (let guard = 0; guard < 20; guard += 1) {
+    const columns = Math.max(1, Math.ceil(boundsWidth / cellSize));
+    const rows = Math.max(1, Math.ceil(boundsHeight / cellSize));
+    if (columns * rows <= MAX_GRID_CELLS) return { cellSize, columns, rows };
+    cellSize *= 1.5;
+  }
+  const columns = Math.max(1, Math.ceil(boundsWidth / cellSize));
+  const rows = Math.max(1, Math.ceil(boundsHeight / cellSize));
+  return { cellSize, columns, rows };
+}
+
+function analyzeFreeSpaceFromElements(elements, bounds, options = {}) {
+  const minimumClearance = clamp(
+    typeof options.minimumClearance === 'number' && Number.isFinite(options.minimumClearance)
+      ? options.minimumClearance
+      : DEFAULT_MINIMUM_CLEARANCE,
+    0,
+    500,
+  );
+  const labelWidth = clamp(typeof options.labelWidth === 'number' && Number.isFinite(options.labelWidth) ? options.labelWidth : SUGGESTED_LABEL_WIDTH, 1, bounds.width);
+  const labelHeight = clamp(typeof options.labelHeight === 'number' && Number.isFinite(options.labelHeight) ? options.labelHeight : SUGGESTED_LABEL_HEIGHT, 1, bounds.height);
+  const maxRegions = clamp(
+    typeof options.maxRegions === 'number' && Number.isFinite(options.maxRegions) ? Math.floor(options.maxRegions) : MAX_FREE_SPACE_REGIONS,
+    1,
+    MAX_FREE_SPACE_REGIONS,
+  );
+  const occupiedRegions = elements
+    .filter((entry) => entry.kind !== 'group' && entry.document && entry.confidence !== 'unsupported')
+    .map((entry) => {
+      const occupiedBox = entry.stroke?.adjustedDocumentBounds || entry.document;
+      return {
+        key: entry.key,
+        id: entry.id,
+        kind: entry.kind,
+        componentId: entry.componentId,
+        bbox: roundBox(occupiedBox),
+        measuredBbox: roundBox(entry.document),
+        usesStrokeApproximation: Boolean(entry.stroke?.adjustedDocumentBounds),
+        approximate: Boolean(entry.stroke?.adjustedDocumentBounds),
+      };
+    });
+  const { cellSize, columns, rows } = sanitizeGridCellSize(bounds, options.cellSize);
+  const blocked = Array.from({ length: rows }, () => new Array(columns).fill(false));
+  const expanded = occupiedRegions.map((region) => ({ ...region, expandedBBox: expandBox(region.bbox, minimumClearance) }));
+  for (let row = 0; row < rows; row += 1) {
+    const y = bounds.y + row * cellSize;
+    const height = Math.min(cellSize, bounds.y + bounds.height - y);
+    for (let col = 0; col < columns; col += 1) {
+      const x = bounds.x + col * cellSize;
+      const width = Math.min(cellSize, bounds.x + bounds.width - x);
+      const cellBox = { x, y, width, height };
+      blocked[row][col] = expanded.some((region) => Boolean(boxIntersection(cellBox, region.expandedBBox)));
+    }
+  }
+  const totalCells = columns * rows;
+  let blockedCellCount = 0;
+  const gridRows = [];
+  for (let row = 0; row < rows; row += 1) {
+    let line = '';
+    for (let col = 0; col < columns; col += 1) {
+      if (blocked[row][col]) {
+        line += '#';
+        blockedCellCount += 1;
+      } else {
+        line += '.';
+      }
+    }
+    gridRows.push(line);
+  }
+  const heights = new Array(columns).fill(0);
+  const rectangles = [];
+  for (let row = 0; row < rows; row += 1) {
+    for (let col = 0; col < columns; col += 1) {
+      heights[col] = blocked[row][col] ? 0 : heights[col] + 1;
+    }
+    const stack = [];
+    for (let col = 0; col <= columns; col += 1) {
+      const height = col === columns ? 0 : heights[col];
+      let start = col;
+      while (stack.length > 0 && stack[stack.length - 1].height > height) {
+        const item = stack.pop();
+        start = item.start;
+        const width = col - item.start;
+        if (width > 0 && item.height > 0) {
+          rectangles.push({
+            col: item.start,
+            row: row - item.height + 1,
+            cols: width,
+            rows: item.height,
+            areaCells: width * item.height,
+          });
+        }
+      }
+      if (height > 0 && (stack.length === 0 || stack[stack.length - 1].height < height)) {
+        stack.push({ start, height });
+      }
+    }
+  }
+  rectangles.sort((a, b) => b.areaCells - a.areaCells || b.cols - a.cols || b.rows - a.rows || a.row - b.row || a.col - b.col);
+  const selectedCells = [];
+  const candidateEmptyRegions = [];
+  const overlapsSelected = (rect) => selectedCells.some((selected) => (
+    rect.col < selected.col + selected.cols
+    && rect.col + rect.cols > selected.col
+    && rect.row < selected.row + selected.rows
+    && rect.row + rect.rows > selected.row
+  ));
+  for (const rect of rectangles) {
+    if (candidateEmptyRegions.length >= maxRegions) break;
+    if (overlapsSelected(rect)) continue;
+    selectedCells.push(rect);
+    const x = bounds.x + rect.col * cellSize;
+    const y = bounds.y + rect.row * cellSize;
+    const width = Math.min(rect.cols * cellSize, bounds.x + bounds.width - x);
+    const height = Math.min(rect.rows * cellSize, bounds.y + bounds.height - y);
+    const regionBox = { x, y, width, height };
+    let nearest = null;
+    for (const occupied of occupiedRegions) {
+      const distance = boxDistance(regionBox, occupied.bbox);
+      if (!nearest || distance < nearest.distance) {
+        nearest = { key: occupied.key, id: occupied.id, kind: occupied.kind, distance: round(distance) };
+      }
+    }
+    candidateEmptyRegions.push({
+      key: `free-${candidateEmptyRegions.length + 1}`,
+      bbox: roundBox(regionBox),
+      area: round(width * height),
+      gridCells: { columns: rect.cols, rows: rect.rows },
+      minimumClearance,
+      clearanceRespected: true,
+      nearestObject: nearest,
+      approximate: true,
+      method: 'occupancy-grid-maximal-rectangle',
+    });
+  }
+  const suggestedLabelRegions = candidateEmptyRegions
+    .filter((region) => region.bbox.width >= labelWidth && region.bbox.height >= labelHeight)
+    .slice(0, 4)
+    .map((region) => ({
+      ...region,
+      suggested: true,
+      labelFit: { width: labelWidth, height: labelHeight },
+      note: 'Approximate placement suggestion only; no drawing was modified.',
+    }));
+  return {
+    schemaVersion: 1,
+    approximate: true,
+    method: 'occupancy-grid-maximal-rectangle',
+    bounds: roundBox(bounds),
+    minimumClearance,
+    occupiedRegions,
+    grid: {
+      cellSize: round(cellSize),
+      columns,
+      rowCount: rows,
+      totalCellCount: totalCells,
+      blockedCellCount,
+      freeCellCount: totalCells - blockedCellCount,
+      blockedRatio: totalCells > 0 ? round(blockedCellCount / totalCells) : 0,
+      legend: { '#': 'blocked by occupied bbox plus minimum clearance', '.': 'free grid cell' },
+      rows: gridRows,
+      note: 'Conservative occupancy grid; cells intersecting occupied stroke-adjusted bboxes expanded by minimum clearance are blocked.',
+    },
+    candidateEmptyRegions,
+    suggestedLabelRegions,
+    limitations: [
+      'Free-space regions are grid approximations, not exact continuous free-space polygons.',
+      'Occupied regions use measured fill bounds, expanded approximately for stroke width where present.',
+      'Suggested label regions use a fixed minimum label rectangle and do not perform text layout.',
+      'No drawing or placement is applied automatically.',
+    ],
+  };
+}
+
+export function analyzeFreeSpace(report, options = {}) {
+  if (!report || !Array.isArray(report.elements)) {
+    throw new Error('analyzeFreeSpace requires a spatial report with elements');
+  }
+  const bounds = report.document?.documentArtboard || report.coordinateSystem?.document?.artboard;
+  return analyzeFreeSpaceFromElements(report.elements, bounds, {
+    minimumClearance: options.minimumClearance ?? report.freeSpace?.minimumClearance,
+    ...options,
+  });
+}
+
+export function hitTestSpatialPoint(report, point, options = {}) {
+  if (!report || !Array.isArray(report.elements)) {
+    throw new Error('hitTestSpatialPoint requires a spatial report with elements');
+  }
+  const input = { x: Number(point?.x), y: Number(point?.y) };
+  if (!Number.isFinite(input.x) || !Number.isFinite(input.y)) {
+    throw new Error('hitTestSpatialPoint requires a finite x/y point');
+  }
+  const space = options.space === 'viewport' ? 'viewport' : 'document';
+  let documentPoint = { x: input.x, y: input.y };
+  let conversion = null;
+  if (space === 'viewport') {
+    const screenMatrix = report.coordinateSystem?.viewport?.svgScreenMatrix;
+    const inverse = invertAffineMatrix(screenMatrix);
+    if (inverse) {
+      documentPoint = {
+        x: inverse.a * input.x + inverse.c * input.y + inverse.e,
+        y: inverse.b * input.x + inverse.d * input.y + inverse.f,
+      };
+      conversion = 'inverse(svg.getScreenCTM())';
+    } else {
+      conversion = 'unavailable; point treated as document coordinates';
+    }
+  }
+  const leaves = report.elements
+    .map((entry, index) => ({ entry, index }))
+    .filter(({ entry }) => entry.kind !== 'group' && entry.document && entry.confidence !== 'unsupported');
+  const hits = leaves
+    .filter(({ entry }) => pointInBox(documentPoint, entry.document))
+    .sort((a, b) => b.index - a.index)
+    .map(({ entry, index }) => ({
+      key: entry.key,
+      id: entry.id,
+      kind: entry.kind,
+      componentId: entry.componentId,
+      drawOrder: index,
+      bbox: roundBox(entry.document),
+      area: round(entry.document.width * entry.document.height),
+      method: 'bbox-candidate',
+      exactShapeHitTest: false,
+      approximate: true,
+      confidence: 'approximate',
+    }));
+  let nearestObject = null;
+  for (const { entry } of leaves) {
+    const distance = pointToBoxDistance(documentPoint, entry.document);
+    if (!nearestObject || distance < nearestObject.distance) {
+      nearestObject = {
+        key: entry.key,
+        id: entry.id,
+        kind: entry.kind,
+        componentId: entry.componentId,
+        distance: round(distance),
+        inside: distance <= EPSILON,
+        bbox: roundBox(entry.document),
+      };
+    }
+  }
+  return {
+    schemaVersion: 1,
+    reportType: 'stagemind.canvas.spatial-hit-test',
+    approximate: true,
+    method: 'bounding-box candidate hit testing',
+    exactShapeHitTest: false,
+    point: {
+      input: { x: round(input.x), y: round(input.y) },
+      space,
+      document: roundPoint(documentPoint),
+      conversion,
+    },
+    hits,
+    topCandidate: hits[0] || null,
+    nearestObject,
+    limitations: [
+      'Hit testing uses measured document bounding boxes; exact fill/stroke geometry intersection is not established.',
+      'Groups are represented by their leaf elements for point hits.',
+      'Draw order is reported as a candidate ordering, not a guarantee of topmost painted geometry.',
+    ],
+  };
+}
+
+function parseTimeStringToMs(value, defaultUnit = 's') {
+  if (typeof value !== 'string') return null;
+  const first = value.split(';')[0].trim();
+  const match = /^(-?\d+(?:\.\d+)?)\s*(ms|s)?$/i.exec(first);
+  if (!match) return null;
+  const amount = Number(match[1]);
+  if (!Number.isFinite(amount)) return null;
+  const unit = (match[2] || defaultUnit).toLowerCase();
+  return unit === 'ms' ? amount : amount * 1000;
+}
+
+function detectAnimationDurationMs(svg, visualDocument, reducedMotion) {
+  if (reducedMotion) return 0;
+  let max = 0;
+  for (const animation of Array.from(svg.querySelectorAll('animate,animateTransform'))) {
+    const duration = parseTimeStringToMs(animation.getAttribute('dur') || '', 's');
+    const begin = parseTimeStringToMs(animation.getAttribute('begin') || '0s', 's') ?? 0;
+    if (duration !== null && duration >= 0) max = Math.max(max, begin + duration);
+  }
+  const walk = (elements) => {
+    for (const element of elements || []) {
+      if (element && element.animate) {
+        const duration = typeof element.animate.durationMs === 'number' ? element.animate.durationMs : 600;
+        const delay = typeof element.animate.delayMs === 'number' ? element.animate.delayMs : 0;
+        max = Math.max(max, delay + duration);
+      }
+      if (element && element.kind === 'group') walk(element.children);
+    }
+  };
+  for (const component of visualDocument.components || []) {
+    if (component.kind === 'sketch') walk(component.elements);
+  }
+  return clamp(max, 0, TIMELINE_MAX_DURATION_MS);
+}
+
+function buildTimelinePlan(durationMs, options = {}) {
+  const requestedRaw = typeof options.intervalMs === 'number' && Number.isFinite(options.intervalMs)
+    ? options.intervalMs
+    : TIMELINE_DEFAULT_INTERVAL_MS;
+  const requestedIntervalMs = clamp(requestedRaw, TIMELINE_MIN_INTERVAL_MS, TIMELINE_MAX_INTERVAL_MS);
+  const maxFrames = clamp(
+    typeof options.maxFrames === 'number' && Number.isFinite(options.maxFrames)
+      ? Math.floor(options.maxFrames)
+      : TIMELINE_DEFAULT_MAX_FRAMES,
+    2,
+    TIMELINE_MAX_FRAMES,
+  );
+  const duration = Number.isFinite(durationMs) && durationMs > 0 ? durationMs : 0;
+  let sampleTimesMs = [];
+  let framesCompressed = false;
+  if (duration === 0) {
+    sampleTimesMs = [0];
+  } else if (duration <= requestedIntervalMs) {
+    sampleTimesMs = [0, round(duration)];
+  } else {
+    for (let time = 0; time < duration - EPSILON; time += requestedIntervalMs) sampleTimesMs.push(round(time));
+    if (sampleTimesMs.length === 0 || sampleTimesMs[0] !== 0) sampleTimesMs.unshift(0);
+    sampleTimesMs.push(round(duration));
+    sampleTimesMs = [...new Set(sampleTimesMs)].sort((a, b) => a - b);
+    if (sampleTimesMs.length > maxFrames) {
+      framesCompressed = true;
+      const compressedStep = duration / (maxFrames - 1);
+      sampleTimesMs = [];
+      for (let index = 0; index < maxFrames - 1; index += 1) sampleTimesMs.push(round(index * compressedStep));
+      sampleTimesMs.push(round(duration));
+    }
+  }
+  const gaps = sampleTimesMs.slice(1).map((time, index) => time - sampleTimesMs[index]);
+  const effectiveIntervalMs = gaps.length > 0 ? round(Math.max(...gaps)) : 0;
+  return {
+    durationMs: round(duration),
+    requestedIntervalMs: round(requestedIntervalMs),
+    effectiveIntervalMs,
+    maxFrames,
+    framesCompressed,
+    sampleCount: sampleTimesMs.length,
+    sampleTimesMs,
+    startMs: sampleTimesMs[0] ?? 0,
+    endMs: sampleTimesMs[sampleTimesMs.length - 1] ?? 0,
+    deterministic: true,
+    method: 'SVGSVGElement.pauseAnimations + setCurrentTime',
+    restorePlaybackState: true,
+    coverage: {
+      type: 'sampled',
+      sampledFrameCount: sampleTimesMs.length,
+      mathematicallyGuaranteed: false,
+      note: 'Findings and trajectory bounds are sampled at deterministic timestamps; motion between samples is not mathematically guaranteed to be covered.',
+    },
+  };
+}
+
+async function awaitAnimationFrames(ownerDocument, count = 2) {
+  const view = ownerDocument && ownerDocument.defaultView
+    ? ownerDocument.defaultView
+    : (typeof window !== 'undefined' ? window : null);
+  await new Promise((resolve) => {
+    if (view && typeof view.requestAnimationFrame === 'function') {
+      let remaining = Math.max(1, count);
+      const tick = () => {
+        remaining -= 1;
+        if (remaining <= 0) resolve();
+        else view.requestAnimationFrame(tick);
+      };
+      view.requestAnimationFrame(tick);
+    } else {
+      setTimeout(resolve, 0);
+    }
+  });
+}
+
+function unionBoxes(boxes) {
+  const valid = boxes.filter(Boolean);
+  if (valid.length === 0) return null;
+  const minX = Math.min(...valid.map((box) => box.x));
+  const minY = Math.min(...valid.map((box) => box.y));
+  const maxX = Math.max(...valid.map((box) => box.x + box.width));
+  const maxY = Math.max(...valid.map((box) => box.y + box.height));
+  return {
+    x: minX,
+    y: minY,
+    width: maxX - minX,
+    height: maxY - minY,
+  };
+}
+
+function compactElementForTimeline(element) {
+  return {
+    key: element.key,
+    id: element.id,
+    kind: element.kind,
+    componentId: element.componentId,
+    parentKey: element.parentKey,
+    ancestors: element.ancestors,
+    local: element.local,
+    document: element.document,
+    viewport: element.viewport,
+    center: element.center,
+    width: element.width,
+    height: element.height,
+    distanceToArtboardEdges: element.distanceToArtboardEdges,
+    distanceToSketchArtboardEdges: element.distanceToSketchArtboardEdges,
+    text: element.text,
+    stroke: element.stroke,
+    visibility: element.visibility,
+    confidence: element.confidence,
+    limitations: element.limitations,
+  };
+}
+
+function collectScaleAnimationMap(svg) {
+  const map = new Map();
+  if (!svg) return map;
+  for (const group of Array.from(svg.querySelectorAll('[data-sketch-id]'))) {
+    const componentEl = group.closest ? group.closest('[data-component-id]') : null;
+    const componentId = componentEl ? componentEl.getAttribute('data-component-id') : '';
+    const id = group.getAttribute('data-sketch-id') || '';
+    const key = `${componentId}:${id}`;
+    const scales = [];
+    for (const child of Array.from(group.children || [])) {
+      if (!child.tagName || child.tagName.toLowerCase() !== 'animatetransform') continue;
+      if ((child.getAttribute('type') || '') !== 'scale') continue;
+      const parseScale = (raw) => {
+        if (raw === null || raw === undefined) return null;
+        const parsed = Number.parseFloat(String(raw).split(/\s+/)[0]);
+        return Number.isFinite(parsed) ? parsed : null;
+      };
+      const from = parseScale(child.getAttribute('from'));
+      const to = parseScale(child.getAttribute('to'));
+      const values = [from, to].filter((value) => value !== null);
+      if (values.length === 0) {
+        scales.push({ from: 1, to: 1, min: 1, max: 1, changing: false });
+        continue;
+      }
+      const min = Math.min(...values);
+      const max = Math.max(...values);
+      scales.push({ from: from ?? values[0], to: to ?? values[values.length - 1], min, max, changing: max - min > EPSILON });
+    }
+    if (scales.length > 0) map.set(key, scales);
+  }
+  return map;
+}
+
+function scaleAnimationForElement(element, scaleMap) {
+  const keys = [...(element.ancestors || []).map((ancestor) => ancestor.key), element.key];
+  const found = [];
+  const sources = [];
+  for (const key of keys) {
+    const scales = scaleMap.get(key);
+    if (scales && scales.length > 0) {
+      found.push(...scales);
+      sources.push(key);
+    }
+  }
+  if (found.length === 0) {
+    return { present: false, changing: false, minScale: 1, maxScale: 1, sources: [] };
+  }
+  const minScale = Math.min(...found.map((entry) => entry.min));
+  const maxScale = Math.max(...found.map((entry) => entry.max));
+  return {
+    present: true,
+    changing: found.some((entry) => entry.changing) || maxScale - minScale > EPSILON,
+    minScale: round(minScale),
+    maxScale: round(maxScale),
+    sources,
+  };
+}
+
+export async function measureSpatialTimeline(svg, visualDocument, options = {}) {
+  if (!svg || !visualDocument || !Array.isArray(visualDocument.components)) {
+    throw new Error('measureSpatialTimeline requires a mounted SVG element and a visual document');
+  }
+  const ownerDocument = svg.ownerDocument || (typeof document !== 'undefined' ? document : null);
+  const readiness = options.readiness ?? (ownerDocument ? await waitForSpatialReady(ownerDocument) : null);
+  const durationMs = detectAnimationDurationMs(svg, visualDocument, Boolean(options.reducedMotion));
+  const plan = buildTimelinePlan(durationMs, options);
+  const wasPaused = typeof svg.animationsPaused === 'function' ? Boolean(svg.animationsPaused()) : null;
+  let originalTime = 0;
+  try {
+    if (typeof svg.getCurrentTime === 'function') originalTime = svg.getCurrentTime();
+  } catch {
+    originalTime = 0;
+  }
+  const frameReports = [];
+  try {
+    if (typeof svg.pauseAnimations === 'function') svg.pauseAnimations();
+    for (const timeMs of plan.sampleTimesMs) {
+      if (typeof svg.setCurrentTime === 'function') svg.setCurrentTime(timeMs / 1000);
+      if (ownerDocument) await awaitAnimationFrames(ownerDocument, 2);
+      const report = measureSpatialScene(svg, visualDocument, {
+        revision: options.revision,
+        source: options.source,
+        reducedMotion: Boolean(options.reducedMotion),
+        sampleTimeMs: timeMs,
+        deterministicSample: true,
+        paused: true,
+        readiness,
+        minimumClearance: options.minimumClearance,
+        cellSize: options.cellSize,
+        maxRegions: options.maxRegions,
+        labelWidth: options.labelWidth,
+        labelHeight: options.labelHeight,
+      });
+      frameReports.push({ timeMs, report });
+    }
+  } finally {
+    try {
+      if (typeof svg.setCurrentTime === 'function') svg.setCurrentTime(originalTime);
+    } catch {
+      // Best-effort playback restoration.
+    }
+    try {
+      if (wasPaused === true) {
+        if (typeof svg.pauseAnimations === 'function') svg.pauseAnimations();
+      } else if (wasPaused === false) {
+        if (typeof svg.unpauseAnimations === 'function') svg.unpauseAnimations();
+      }
+    } catch {
+      // Best-effort playback restoration.
+    }
+  }
+
+  const firstFrame = frameReports[0];
+  if (!firstFrame) {
+    throw new Error('spatial timeline sampling produced no frames');
+  }
+  const scaleMap = collectScaleAnimationMap(svg);
+  const pathGeometry = [];
+  const pathKeys = new Set();
+  const frames = frameReports.map((frame, index) => {
+    for (const element of frame.report.elements) {
+      if (element.path && !pathKeys.has(element.key)) {
+        pathKeys.add(element.key);
+        pathGeometry.push({
+          key: element.key,
+          id: element.id,
+          componentId: element.componentId,
+          kind: element.kind,
+          ...element.path,
+        });
+      }
+    }
+    return {
+      index,
+      timeMs: frame.timeMs,
+      elementCount: frame.report.elements.length,
+      diagnostics: frame.report.diagnostics,
+      relationships: frame.report.relationships,
+      elements: frame.report.elements.map(compactElementForTimeline),
+    };
+  });
+
+  const metaByKey = new Map();
+  const orderedKeys = [];
+  for (const frame of frameReports) {
+    for (const element of frame.report.elements) {
+      if (!metaByKey.has(element.key)) {
+        metaByKey.set(element.key, {
+          key: element.key,
+          id: element.id,
+          kind: element.kind,
+          componentId: element.componentId,
+          ancestors: element.ancestors,
+        });
+        orderedKeys.push(element.key);
+      }
+    }
+  }
+  const timelinesByKey = new Map(orderedKeys.map((key) => [key, []]));
+  for (const frame of frameReports) {
+    for (const element of frame.report.elements) {
+      const list = timelinesByKey.get(element.key);
+      if (list) {
+        list.push({
+          timeMs: frame.timeMs,
+          documentBox: element.document,
+          center: element.document.center,
+          width: element.document.width,
+          height: element.document.height,
+          strokeAdjustedDocumentBounds: element.stroke?.adjustedDocumentBounds || null,
+          visible: element.visibility?.visible ?? null,
+          fullyInsideDocumentViewport: element.visibility?.fullyInsideDocumentViewport ?? null,
+          confidence: element.confidence,
+        });
+      }
+    }
+  }
+  const trajectories = orderedKeys.map((key) => {
+    const meta = metaByKey.get(key);
+    const samples = timelinesByKey.get(key) || [];
+    const documentBoxes = samples.map((sample) => sample.documentBox).filter(Boolean);
+    const strokeBoxes = samples.map((sample) => sample.strokeAdjustedDocumentBounds || sample.documentBox).filter(Boolean);
+    const centers = samples.map((sample) => sample.center).filter(Boolean);
+    const initialCenter = centers[0] || null;
+    const finalCenter = centers[centers.length - 1] || null;
+    let maxFromInitial = 0;
+    let pathLength = 0;
+    for (let index = 0; index < centers.length; index += 1) {
+      if (initialCenter) maxFromInitial = Math.max(maxFromInitial, Math.hypot(centers[index].x - initialCenter.x, centers[index].y - initialCenter.y));
+      if (index > 0) pathLength += Math.hypot(centers[index].x - centers[index - 1].x, centers[index].y - centers[index - 1].y);
+    }
+    const widths = samples.map((sample) => sample.width).filter((value) => Number.isFinite(value));
+    const heights = samples.map((sample) => sample.height).filter((value) => Number.isFinite(value));
+    const widthRange = widths.length > 0 ? { min: Math.min(...widths), max: Math.max(...widths) } : { min: 0, max: 0 };
+    const heightRange = heights.length > 0 ? { min: Math.min(...heights), max: Math.max(...heights) } : { min: 0, max: 0 };
+    const scaleAnimation = scaleAnimationForElement(meta, scaleMap);
+    const sizeChanged = (widthRange.max - widthRange.min) > 0.1 || (heightRange.max - heightRange.min) > 0.1;
+    const scaleOriginDisplacementCandidate = Boolean(
+      (scaleAnimation.changing || sizeChanged)
+      && maxFromInitial > SCALE_ORIGIN_DISPLACEMENT_TOLERANCE,
+    );
+    const displacement = initialCenter && finalCenter ? {
+      initial: roundPoint(initialCenter),
+      final: roundPoint(finalCenter),
+      delta: { x: round(finalCenter.x - initialCenter.x), y: round(finalCenter.y - initialCenter.y) },
+      total: round(Math.hypot(finalCenter.x - initialCenter.x, finalCenter.y - initialCenter.y)),
+      maxFromInitial: round(maxFromInitial),
+      pathLength: round(pathLength),
+    } : null;
+    return {
+      key,
+      id: meta.id,
+      kind: meta.kind,
+      componentId: meta.componentId,
+      sampleCount: samples.length,
+      samples: samples.map((sample) => ({
+        timeMs: sample.timeMs,
+        document: roundBox(sample.documentBox),
+        center: roundPoint(sample.center),
+        width: round(sample.width),
+        height: round(sample.height),
+        strokeAdjustedDocumentBounds: sample.strokeAdjustedDocumentBounds ? roundBox(sample.strokeAdjustedDocumentBounds) : null,
+        visible: sample.visible,
+        fullyInsideDocumentViewport: sample.fullyInsideDocumentViewport,
+        confidence: sample.confidence,
+      })),
+      trajectoryBounds: roundBox(unionBoxes(documentBoxes)),
+      strokeAdjustedTrajectoryBounds: roundBox(unionBoxes(strokeBoxes)),
+      centerDisplacement: displacement,
+      sizeRange: {
+        width: { min: round(widthRange.min), max: round(widthRange.max) },
+        height: { min: round(heightRange.min), max: round(heightRange.max) },
+        changed: sizeChanged,
+      },
+      scaleAnimation,
+      scaleOriginDisplacementCandidate,
+      confidence: 'sampled',
+      limitations: [
+        'Trajectory bounds and displacement are derived from deterministic sampled frames.',
+        'Motion between sampled timestamps is not mathematically guaranteed.',
+      ],
+    };
+  });
+
+  const scaleOriginDisplacements = trajectories
+    .filter((trajectory) => trajectory.scaleOriginDisplacementCandidate)
+    .map((trajectory) => ({
+      key: trajectory.key,
+      id: trajectory.id,
+      kind: trajectory.kind,
+      componentId: trajectory.componentId,
+      maxCentreDisplacement: trajectory.centerDisplacement?.maxFromInitial ?? 0,
+      initialCenter: trajectory.centerDisplacement?.initial ?? null,
+      finalCenter: trajectory.centerDisplacement?.final ?? null,
+      scaleAnimation: trajectory.scaleAnimation,
+      sizeChanged: trajectory.sizeRange.changed,
+      confidence: 'sampled',
+      note: 'Element size or scale changes while its sampled centre moves; verify the intended scale origin or explicit translation.',
+    }));
+
+  const collisionMap = new Map();
+  for (const frame of frameReports) {
+    for (const relationship of frame.report.relationships || []) {
+      if (!['text-to-text-overlap', 'text-to-object-overlap', 'object-overlap'].includes(relationship.type)) continue;
+      const isTextObject = relationship.type === 'text-to-object-overlap';
+      const pairFields = isTextObject
+        ? { textKey: relationship.textKey, textId: relationship.textId, objectKey: relationship.objectKey, objectId: relationship.objectId }
+        : { aKey: relationship.aKey, aId: relationship.aId, bKey: relationship.bKey, bId: relationship.bId };
+      const pairKey = isTextObject
+        ? `${relationship.type}:${[relationship.textKey, relationship.objectKey].sort().join('|')}`
+        : `${relationship.type}:${[relationship.aKey, relationship.bKey].sort().join('|')}`;
+      let entry = collisionMap.get(pairKey);
+      if (!entry) {
+        entry = {
+          type: relationship.type,
+          ...pairFields,
+          timesMs: new Set(),
+          maximumOverlapArea: 0,
+          overlapBox: relationship.overlapBox || null,
+          classification: 'sampled-bbox-collision-candidate',
+          exactIntersection: false,
+          confidence: 'sampled',
+        };
+        collisionMap.set(pairKey, entry);
+      }
+      entry.timesMs.add(frame.timeMs);
+      const area = relationship.overlapBox ? relationship.overlapBox.width * relationship.overlapBox.height : 0;
+      if (area > entry.maximumOverlapArea) {
+        entry.maximumOverlapArea = area;
+        entry.overlapBox = relationship.overlapBox || entry.overlapBox;
+      }
+    }
+  }
+  const timeIndexedCollisions = Array.from(collisionMap.values()).map((entry) => {
+    const times = Array.from(entry.timesMs).sort((a, b) => a - b);
+    return {
+      ...entry,
+      timesMs: times,
+      sampleCount: times.length,
+      persistentAcrossSamples: times.length === frameReports.length && frameReports.length > 1,
+      maximumOverlapArea: round(entry.maximumOverlapArea),
+      mathematicallyGuaranteed: false,
+      note: 'Collision candidate detected at sampled timestamps only; continuous collision between samples is not guaranteed.',
+    };
+  });
+
+  const separationMap = new Map();
+  for (const frame of frameReports) {
+    const leaves = frame.report.elements.filter((entry) => entry.kind !== 'group' && entry.document && entry.confidence !== 'unsupported');
+    const texts = leaves.filter((entry) => entry.kind === 'text');
+    const objects = leaves.filter((entry) => entry.kind !== 'text');
+    for (const text of texts) {
+      for (const object of objects) {
+        if (text.key === object.key) continue;
+        const pairKey = `${text.key}|${object.key}`;
+        let entry = separationMap.get(pairKey);
+        if (!entry) {
+          entry = {
+            textKey: text.key,
+            textId: text.id,
+            objectKey: object.key,
+            objectId: object.id,
+            samples: [],
+          };
+          separationMap.set(pairKey, entry);
+        }
+        entry.samples.push({
+          timeMs: frame.timeMs,
+          clearance: boxSignedClearance(text.document, object.document),
+          centerDistance: Math.hypot(text.center.x - object.center.x, text.center.y - object.center.y),
+        });
+      }
+    }
+  }
+  const separationThreshold = typeof options.separationChangeThreshold === 'number' && Number.isFinite(options.separationChangeThreshold)
+    ? Math.max(0, options.separationChangeThreshold)
+    : SEPARATION_CHANGE_THRESHOLD;
+  const separationChangesAll = [];
+  for (const entry of separationMap.values()) {
+    if (entry.samples.length === 0) continue;
+    const clearances = entry.samples.map((sample) => sample.clearance);
+    const centerDistances = entry.samples.map((sample) => sample.centerDistance);
+    const clearanceMin = Math.min(...clearances);
+    const clearanceMax = Math.max(...clearances);
+    const centerMin = Math.min(...centerDistances);
+    const centerMax = Math.max(...centerDistances);
+    const clearanceRange = clearanceMax - clearanceMin;
+    const centerRange = centerMax - centerMin;
+    const maxChange = Math.max(clearanceRange, centerRange);
+    if (maxChange <= separationThreshold) continue;
+    separationChangesAll.push({
+      textKey: entry.textKey,
+      textId: entry.textId,
+      objectKey: entry.objectKey,
+      objectId: entry.objectId,
+      type: 'text-object-separation-change',
+      timesMs: entry.samples.map((sample) => sample.timeMs),
+      sampleCount: entry.samples.length,
+      clearance: {
+        initial: round(clearances[0]),
+        final: round(clearances[clearances.length - 1]),
+        min: round(clearanceMin),
+        max: round(clearanceMax),
+        range: round(clearanceRange),
+      },
+      centreDistance: {
+        initial: round(centerDistances[0]),
+        final: round(centerDistances[centerDistances.length - 1]),
+        min: round(centerMin),
+        max: round(centerMax),
+        range: round(centerRange),
+      },
+      maxChange: round(maxChange),
+      classification: 'sampled-bbox-separation-change',
+      exactIntersection: false,
+      confidence: 'sampled',
+      note: 'Separation values are bounding-box approximations at sampled timestamps; continuous separation is not mathematically guaranteed.',
+    });
+  }
+  separationChangesAll.sort((a, b) => b.maxChange - a.maxChange || a.textId.localeCompare(b.textId) || a.objectId.localeCompare(b.objectId));
+  const textObjectSeparationChanges = separationChangesAll.slice(0, 200);
+
+  const timelineDiagnostics = [];
+  const addTimelineDiagnostic = (code, severity, message, details = {}) => {
+    timelineDiagnostics.push({ code, severity, message, ...details });
+  };
+  addTimelineDiagnostic(
+    'trajectory.sampled-coverage',
+    'info',
+    `Animation inspection sampled ${plan.sampleCount} deterministic frame(s) across ${plan.durationMs} ms; coverage is sampled, not mathematically guaranteed.`,
+    {
+      sampling: {
+        sampleTimesMs: plan.sampleTimesMs,
+        effectiveIntervalMs: plan.effectiveIntervalMs,
+        requestedIntervalMs: plan.requestedIntervalMs,
+        framesCompressed: plan.framesCompressed,
+      },
+      coverage: plan.coverage,
+      confidence: 'sampled',
+    },
+  );
+  for (const displacement of scaleOriginDisplacements) {
+    addTimelineDiagnostic(
+      'trajectory.scale-origin-displacement',
+      'warning',
+      `Element "${displacement.id}" changes scale/size while its sampled centre moves by ${displacement.maxCentreDisplacement} units; check the intended scale origin.`,
+      {
+        elementKey: displacement.key,
+        elementId: displacement.id,
+        componentId: displacement.componentId,
+        maxCentreDisplacement: displacement.maxCentreDisplacement,
+        initialCenter: displacement.initialCenter,
+        finalCenter: displacement.finalCenter,
+        scaleAnimation: displacement.scaleAnimation,
+        sizeChanged: displacement.sizeChanged,
+        confidence: 'sampled',
+        note: 'Sampled multi-frame candidate; verify intended transform semantics explicitly.',
+      },
+    );
+  }
+  for (const collision of timeIndexedCollisions) {
+    addTimelineDiagnostic(
+      'trajectory.time-indexed-collision',
+      'warning',
+      `Potential ${collision.type} between "${collision.aId || collision.textId}" and "${collision.bId || collision.objectId}" at sampled times ${collision.timesMs.join(', ')} ms.`,
+      {
+        ...collision,
+        confidence: 'sampled',
+        exactIntersection: false,
+      },
+    );
+  }
+  for (const change of separationChangesAll.slice(0, 50)) {
+    addTimelineDiagnostic(
+      'trajectory.text-object-separation-change',
+      'info',
+      `Bounding-box separation between text "${change.textId}" and object "${change.objectId}" changes by ${change.maxChange} units across sampled frames.`,
+      {
+        ...change,
+        confidence: 'sampled',
+        exactIntersection: false,
+      },
+    );
+  }
+
+  return {
+    schemaVersion: SPATIAL_TIMELINE_SCHEMA_VERSION,
+    reportType: SPATIAL_TIMELINE_TYPE,
+    document: firstFrame.report.document,
+    coordinateSystem: firstFrame.report.coordinateSystem,
+    animation: {
+      mode: frameReports[0].report.animation.mode,
+      hasAnimation: frameReports.some((frame) => frame.report.animation.hasAnimation),
+      durationMs: plan.durationMs,
+      sampling: plan,
+      trajectoryScope: 'sampled-frame-sequence',
+      note: 'Sampled frames describe discrete timestamps, not a mathematically guaranteed continuous trajectory.',
+    },
+    sampling: plan,
+    pathGeometry,
+    frames,
+    trajectories,
+    scaleOriginDisplacements,
+    timeIndexedCollisions,
+    textObjectSeparationChanges,
+    diagnostics: timelineDiagnostics,
+    limitations: [
+      'Trajectory bounds, collisions and separation changes are derived from deterministic samples at the listed timestamps.',
+      'Motion between sampled timestamps is not mathematically guaranteed.',
+      'Collision and separation results remain bounding-box candidates, not exact geometric intersections.',
+      'Path proximity uses sampled path points; exact curve-to-point distance is approximate.',
+      'Playback state is restored after sampling on a best-effort basis.',
+    ],
+  };
+}
+
+function timelineFindElement(frame, spec) {
+  if (!frame || !Array.isArray(frame.elements)) return null;
+  if (spec.key) return frame.elements.find((entry) => entry.key === spec.key) || null;
+  const matches = frame.elements.filter((entry) => entry.id === spec.elementId && (!spec.componentId || entry.componentId === spec.componentId));
+  return matches[0] || null;
+}
+
+function timelineFindPath(timelineReport, spec) {
+  const paths = timelineReport.pathGeometry || [];
+  if (spec.pathKey) return paths.find((entry) => entry.key === spec.pathKey) || null;
+  return paths.find((entry) => entry.id === spec.pathElementId && (!spec.pathComponentId || entry.componentId === spec.pathComponentId)) || null;
+}
+
+function distancePointToSampledPath(point, points) {
+  if (!Array.isArray(points) || points.length === 0) return Infinity;
+  if (points.length === 1) return Math.hypot(point.x - points[0][0], point.y - points[0][1]);
+  let minimum = Infinity;
+  for (let index = 1; index < points.length; index += 1) {
+    const start = { x: points[index - 1][0], y: points[index - 1][1] };
+    const end = { x: points[index][0], y: points[index][1] };
+    minimum = Math.min(minimum, pointToSegmentDistance(point, start, end));
+  }
+  return minimum;
+}
+
+export function evaluateSpatialExpectations(timelineReport, expectations, options = {}) {
+  if (!timelineReport || !Array.isArray(timelineReport.frames)) {
+    throw new Error('evaluateSpatialExpectations requires a spatial timeline report');
+  }
+  const list = Array.isArray(expectations) ? expectations : [];
+  const results = list.map((expectation, index) => {
+    const id = typeof expectation.id === 'string' && expectation.id ? expectation.id : `expectation-${index + 1}`;
+    const type = typeof expectation.type === 'string' ? expectation.type : '';
+    const base = {
+      id,
+      title: typeof expectation.title === 'string' && expectation.title ? expectation.title : id,
+      type,
+      explicitExpectation: true,
+      severity: expectation.severity || 'error',
+      confidence: 'sampled',
+      details: {},
+    };
+    const fail = (message, details = {}) => ({ ...base, status: 'failed', message, details: { ...base.details, ...details } });
+    const pass = (message, details = {}) => ({ ...base, status: 'passed', message, details: { ...base.details, ...details } });
+    const unsupported = (message, details = {}) => ({ ...base, status: 'unsupported', message, details: { ...base.details, ...details } });
+    const frames = timelineReport.frames;
+
+    if (type === 'element-centre-stable') {
+      const tolerance = Number.isFinite(expectation.tolerance) ? Math.max(0, expectation.tolerance) : 1;
+      const reference = expectation.expectedCenter && Number.isFinite(expectation.expectedCenter.x) && Number.isFinite(expectation.expectedCenter.y)
+        ? { x: expectation.expectedCenter.x, y: expectation.expectedCenter.y }
+        : null;
+      let maxDistance = 0;
+      let worstTimeMs = null;
+      let firstCenter = null;
+      let checked = 0;
+      for (const frame of frames) {
+        const element = timelineFindElement(frame, expectation);
+        if (!element || !element.center) return fail(`Element "${expectation.elementId || expectation.key}" was not found at ${frame.timeMs} ms.`, { timeMs: frame.timeMs });
+        const target = reference || firstCenter || element.center;
+        if (!firstCenter) firstCenter = element.center;
+        const distance = Math.hypot(element.center.x - target.x, element.center.y - target.y);
+        checked += 1;
+        if (distance > maxDistance) {
+          maxDistance = distance;
+          worstTimeMs = frame.timeMs;
+        }
+      }
+      const details = {
+        reference: reference || firstCenter,
+        referenceSource: reference ? 'explicit expectedCenter' : 'first sampled center',
+        tolerance,
+        maxDistance: round(maxDistance),
+        worstTimeMs,
+        framesChecked: checked,
+      };
+      return maxDistance <= tolerance
+        ? pass(`Centre remains within ${tolerance} units of the reference across sampled frames.`, details)
+        : fail(`Centre moved ${round(maxDistance)} units from the reference (tolerance ${tolerance}).`, details);
+    }
+
+    if (type === 'element-path-proximity') {
+      const tolerance = Number.isFinite(expectation.tolerance) ? Math.max(0, expectation.tolerance) : 2;
+      const path = timelineFindPath(timelineReport, expectation);
+      if (!path || !Array.isArray(path.points) || path.points.length === 0) {
+        return unsupported(`Path "${expectation.pathElementId || expectation.pathKey}" geometry is unavailable.`, { pathElementId: expectation.pathElementId || null });
+      }
+      let maxDistance = 0;
+      let worstTimeMs = null;
+      let checked = 0;
+      for (const frame of frames) {
+        const element = timelineFindElement(frame, expectation);
+        if (!element || !element.center) return fail(`Element "${expectation.elementId || expectation.key}" was not found at ${frame.timeMs} ms.`, { timeMs: frame.timeMs });
+        const distance = distancePointToSampledPath(element.center, path.points);
+        checked += 1;
+        if (distance > maxDistance) {
+          maxDistance = distance;
+          worstTimeMs = frame.timeMs;
+        }
+      }
+      const details = {
+        pathElementId: path.id,
+        pathKey: path.key,
+        tolerance,
+        maxDistance: round(maxDistance),
+        worstTimeMs,
+        framesChecked: checked,
+        pathSampleCount: path.sampleCount,
+        method: 'point-to-sampled-path-polyline',
+        approximate: true,
+        confidence: 'approximate-sampled-path',
+      };
+      return maxDistance <= tolerance
+        ? pass(`Element centre stays within ${tolerance} units of the sampled path across frames.`, details)
+        : fail(`Element centre strayed ${round(maxDistance)} units from the sampled path (tolerance ${tolerance}).`, details);
+    }
+
+    if (type === 'element-proximity') {
+      const maxBBoxGap = Number.isFinite(expectation.maxBBoxGap) ? Math.max(0, expectation.maxBBoxGap) : null;
+      const maxCentreDistance = Number.isFinite(expectation.maxCentreDistance) ? Math.max(0, expectation.maxCentreDistance) : null;
+      let maxGap = 0;
+      let maxCenter = 0;
+      let worstGapTimeMs = null;
+      let worstCenterTimeMs = null;
+      let checked = 0;
+      const gaps = [];
+      const centers = [];
+      for (const frame of frames) {
+        const element = timelineFindElement(frame, expectation);
+        const target = timelineFindElement(frame, expectation.targetKey ? { key: expectation.targetKey } : { elementId: expectation.targetId, componentId: expectation.targetComponentId });
+        if (!element || !target || !element.document || !target.document) {
+          return fail(`Proximity pair could not be resolved at ${frame.timeMs} ms.`, { timeMs: frame.timeMs });
+        }
+        const gap = boxDistance(element.document, target.document);
+        const centerDistance = Math.hypot(element.center.x - target.center.x, element.center.y - target.center.y);
+        gaps.push(gap);
+        centers.push(centerDistance);
+        checked += 1;
+        if (gap > maxGap) {
+          maxGap = gap;
+          worstGapTimeMs = frame.timeMs;
+        }
+        if (centerDistance > maxCenter) {
+          maxCenter = centerDistance;
+          worstCenterTimeMs = frame.timeMs;
+        }
+      }
+      const failedReasons = [];
+      if (maxBBoxGap !== null && maxGap > maxBBoxGap) failedReasons.push(`bbox gap ${round(maxGap)} > ${maxBBoxGap}`);
+      if (maxCentreDistance !== null && maxCenter > maxCentreDistance) failedReasons.push(`centre distance ${round(maxCenter)} > ${maxCentreDistance}`);
+      const details = {
+        targetId: expectation.targetId || expectation.targetKey,
+        tolerance: { maxBBoxGap, maxCentreDistance },
+        maxBBoxGapObserved: round(maxGap),
+        maxCentreDistanceObserved: round(maxCenter),
+        worstGapTimeMs,
+        worstCentreTimeMs: worstCenterTimeMs,
+        minBBoxGapObserved: round(Math.min(...gaps)),
+        maxCentreRange: round(Math.max(...centers) - Math.min(...centers)),
+        framesChecked: checked,
+        method: 'bbox gap and centre distance across sampled frames',
+        approximate: true,
+      };
+      return failedReasons.length === 0
+        ? pass('Proximity relationship remains within configured thresholds across sampled frames.', details)
+        : fail(`Proximity relationship exceeded thresholds: ${failedReasons.join('; ')}.`, details);
+    }
+
+    if (type === 'text-clearance') {
+      const required = Number.isFinite(expectation.minClearance) ? expectation.minClearance : 4;
+      const ignoreIds = new Set(Array.isArray(expectation.ignoreIds) ? expectation.ignoreIds : []);
+      const ignoreKeys = new Set(Array.isArray(expectation.ignoreKeys) ? expectation.ignoreKeys : []);
+      let minClearance = Infinity;
+      let worstPair = null;
+      let worstTimeMs = null;
+      let checked = 0;
+      for (const frame of frames) {
+        const text = timelineFindElement(frame, expectation);
+        if (!text || !text.document) return fail(`Text element "${expectation.elementId || expectation.key}" was not found at ${frame.timeMs} ms.`, { timeMs: frame.timeMs });
+        const others = frame.elements.filter((entry) => (
+          entry.kind !== 'group'
+          && entry.key !== text.key
+          && entry.document
+          && entry.confidence !== 'unsupported'
+          && !ignoreKeys.has(entry.key)
+          && !ignoreIds.has(entry.id)
+          && !text.ancestors?.some((ancestor) => ancestor.key === entry.key)
+        ));
+        for (const other of others) {
+          const clearance = boxSignedClearance(text.document, other.document);
+          checked += 1;
+          if (clearance < minClearance) {
+            minClearance = clearance;
+            worstPair = { key: other.key, id: other.id, kind: other.kind };
+            worstTimeMs = frame.timeMs;
+          }
+        }
+      }
+      if (checked === 0) return unsupported('No comparison elements were available for text clearance.', { requiredMinClearance: required });
+      const details = {
+        requiredMinClearance: required,
+        minClearanceObserved: round(minClearance),
+        worstPair,
+        worstTimeMs,
+        comparisonsChecked: checked,
+        method: 'signed bounding-box clearance (negative means overlap)',
+        approximate: true,
+      };
+      return minClearance >= required
+        ? pass(`Text keeps at least ${required} units of signed bbox clearance across sampled frames.`, details)
+        : fail(`Text clearance ${round(minClearance)} is below required ${required} (worst with "${worstPair?.id}").`, details);
+    }
+
+    if (type === 'elements-visible') {
+      const specs = Array.isArray(expectation.elements)
+        ? expectation.elements
+        : (expectation.elementIds || []).map((elementId) => ({ elementId, key: undefined, componentId: expectation.componentId }));
+      if (specs.length === 0) return unsupported('No target elements were configured for visibility.');
+      const minOpacity = Number.isFinite(expectation.minOpacity) ? expectation.minOpacity : 0.5;
+      const requireStroke = expectation.requireStroke === true;
+      const failures = [];
+      let checked = 0;
+      for (const frame of frames) {
+        for (const spec of specs) {
+          const element = timelineFindElement(frame, spec);
+          const id = spec.elementId || spec.key;
+          checked += 1;
+          if (!element) {
+            failures.push({ elementId: id, timeMs: frame.timeMs, reason: 'element missing' });
+            continue;
+          }
+          const visibility = element.visibility;
+          if (!visibility || visibility.visible !== true) failures.push({ elementId: id, timeMs: frame.timeMs, reason: 'not visible' });
+          if (!visibility || visibility.opacity < minOpacity) failures.push({ elementId: id, timeMs: frame.timeMs, reason: `opacity below ${minOpacity}`, opacity: visibility?.opacity ?? null });
+          if (requireStroke && !visibility?.strokeVisible) failures.push({ elementId: id, timeMs: frame.timeMs, reason: 'stroke not visible' });
+          if (expectation.requireFill === true && !visibility?.fillVisible) failures.push({ elementId: id, timeMs: frame.timeMs, reason: 'fill not visible' });
+        }
+      }
+      const details = {
+        targetIds: specs.map((spec) => spec.elementId || spec.key),
+        minOpacity,
+        requireStroke,
+        framesChecked: frames.length,
+        checks: checked,
+        failures: failures.slice(0, 50),
+        failureCount: failures.length,
+        method: 'sampled opacity and paint visibility plus measured bounds',
+        confidence: 'sampled',
+      };
+      return failures.length === 0
+        ? pass(`${specs.length} element(s) remain visible across sampled frames.`, details)
+        : fail(`${failures.length} visibility check(s) failed across sampled frames.`, details);
+    }
+
+    if (type === 'elements-within-viewport') {
+      const bounds = timelineReport.document?.documentArtboard || timelineReport.coordinateSystem?.document?.artboard;
+      const includeStrokes = expectation.includeStrokes !== false;
+      const margin = Number.isFinite(expectation.margin) ? Math.max(0, expectation.margin) : 0;
+      const targetSpecs = Array.isArray(expectation.elements)
+        ? expectation.elements
+        : Array.isArray(expectation.elementIds)
+          ? expectation.elementIds.map((elementId) => ({ elementId, componentId: expectation.componentId }))
+          : null;
+      const targetKeys = Array.isArray(expectation.keys) ? new Set(expectation.keys) : null;
+      const violations = [];
+      let checked = 0;
+      for (const frame of frames) {
+        const candidates = targetSpecs
+          ? targetSpecs.map((spec) => ({ spec, element: timelineFindElement(frame, spec) }))
+          : frame.elements
+            .filter((entry) => entry.kind !== 'group' && entry.document && entry.confidence !== 'unsupported' && (!targetKeys || targetKeys.has(entry.key)))
+            .map((entry) => ({ spec: { key: entry.key }, element: entry }));
+        for (const { spec, element } of candidates) {
+          const id = spec.elementId || spec.key || 'unknown';
+          if (!element) {
+            violations.push({ elementId: id, timeMs: frame.timeMs, reason: 'element missing' });
+            continue;
+          }
+          const box = includeStrokes ? (element.stroke?.adjustedDocumentBounds || element.document) : element.document;
+          const overflow = outsideAmounts(box, bounds);
+          const adjusted = {
+            left: Math.max(0, overflow.left - margin),
+            top: Math.max(0, overflow.top - margin),
+            right: Math.max(0, overflow.right - margin),
+            bottom: Math.max(0, overflow.bottom - margin),
+          };
+          checked += 1;
+          if (hasOutsideAmount(adjusted)) {
+            violations.push({
+              elementId: element.id,
+              elementKey: element.key,
+              timeMs: frame.timeMs,
+              overflow: {
+                left: round(adjusted.left),
+                top: round(adjusted.top),
+                right: round(adjusted.right),
+                bottom: round(adjusted.bottom),
+              },
+              approximate: includeStrokes && Boolean(element.stroke?.adjustedDocumentBounds),
+            });
+          }
+        }
+      }
+      const details = {
+        bounds: roundBox(bounds),
+        includeStrokes,
+        margin,
+        checks: checked,
+        violationCount: violations.length,
+        violations: violations.slice(0, 50),
+        method: 'measured document bounds at sampled frames',
+      };
+      return violations.length === 0
+        ? pass('All target geometry remains inside the document viewport across sampled frames.', details)
+        : fail(`${violations.length} viewport containment check(s) failed across sampled frames.`, details);
+    }
+
+    return unsupported(`Unsupported semantic expectation type "${type}".`, {});
+  });
+
+  const passed = results.filter((result) => result.status === 'passed').length;
+  const failed = results.filter((result) => result.status === 'failed').length;
+  const unsupportedCount = results.filter((result) => result.status === 'unsupported').length;
+  return {
+    schemaVersion: 1,
+    reportType: 'stagemind.canvas.semantic-expectations',
+    source: options.source ?? null,
+    status: results.length === 0 ? 'not_evaluated' : failed > 0 ? 'failed' : unsupportedCount > 0 ? 'partial' : 'passed',
+    summary: {
+      total: results.length,
+      passed,
+      failed,
+      unsupported: unsupportedCount,
+      failedIds: results.filter((result) => result.status === 'failed').map((result) => result.id),
+    },
+    results,
+    limitations: [
+      'Semantic expectations are evaluated against sampled timeline frames and approximate geometry.',
+      'Explicit expectations are supplied as data; the generic inspection engine contains no scenario-specific rules.',
+    ],
+  };
+}
+
+function actionForFinding(finding) {
+  const targetIds = [finding.elementId, finding.aId, finding.bId, finding.textId, finding.objectId].filter((value) => typeof value === 'string');
+  const base = {
+    severity: finding.severity || 'warning',
+    confidence: finding.confidence || 'measured',
+    targetIds: [...new Set(targetIds)],
+    automatic: false,
+    evidenceCode: finding.code,
+  };
+  switch (finding.code) {
+    case 'spatial.sketch-viewport-mismatch':
+      return { ...base, code: 'boundary.review-sketch-framing', action: 'Review sketch framing and viewport mapping; a sketch artboard extends beyond the document viewport.', data: { overhang: finding.overhang || null } };
+    case 'spatial.object-containment':
+      return { ...base, code: 'objects.review-containment', action: 'Review the candidate containment relationship; intentional containment and accidental overlap require explicit semantic confirmation.', data: { containerId: finding.containerId || null, containedId: finding.containedId || null, intentionalContainment: finding.intentionalContainment ?? null } };
+    case 'spatial.measurement-unsupported':
+      return { ...base, code: 'measurement.review-unsupported', action: 'Review the element whose geometry could not be measured natively.', data: { elementId: finding.elementId || null } };
+    case 'spatial.viewport-clipping':
+    case 'spatial.document-overflow':
+      return { ...base, code: 'geometry.move-or-resize-inside-viewport', action: 'Move or resize the element so measured geometry fits inside the rendered document viewport.', data: { overflow: finding.overflow || null } };
+    case 'spatial.artboard-overflow':
+      return { ...base, code: 'geometry.fit-inside-artboard', action: 'Adjust the element or its transform so it fits inside its sketch artboard.', data: { overflow: finding.overflow || null } };
+    case 'spatial.transformed-group-overflow':
+      return { ...base, code: 'geometry.review-group-transform', action: 'Review the group transform or child placement; transformed bounds exceed the sketch artboard.', data: { overflow: finding.overflow || null } };
+    case 'spatial.text-overflow':
+      return { ...base, code: 'text.fit-or-move', action: 'Shorten the text, reduce font size, or move it so measured text bounds fit available space.', data: { text: finding.text || null } };
+    case 'spatial.text-text-overlap':
+      return { ...base, code: 'text.increase-separation', action: 'Move overlapping labels apart to increase readable clearance.', data: { overlapBox: finding.overlapBox || null } };
+    case 'spatial.text-object-overlap':
+      return { ...base, code: 'text.move-away-from-object', action: 'Reposition the label or object to remove the candidate bounding-box overlap.', data: { overlapBox: finding.overlapBox || null } };
+    case 'spatial.potential-object-interference':
+      return { ...base, code: 'objects.review-bbox-overlap', action: 'Review the overlapping objects; bounding boxes overlap, but exact shape intersection is not established.', data: { overlapBox: finding.overlapBox || null } };
+    case 'spatial.stroke-extent-overflow':
+      return { ...base, code: 'stroke.review-boundary-extent', action: 'Review stroke width or element placement near the viewport boundary.', data: { strokeWidth: finding.strokeWidth ?? null } };
+    case 'trajectory.scale-origin-displacement':
+      return { ...base, code: 'animation.review-scale-origin', action: 'Verify the intended scale origin or adjust the transform/animation so scaling does not unexpectedly displace the element centre.', data: { maxCentreDisplacement: finding.maxCentreDisplacement ?? null, scaleAnimation: finding.scaleAnimation || null } };
+    case 'trajectory.time-indexed-collision':
+      return { ...base, code: 'animation.review-collision-times', action: 'Review the trajectory around the sampled timestamps where a candidate collision occurs.', data: { timesMs: finding.timesMs || [], overlapBox: finding.overlapBox || null } };
+    case 'trajectory.text-object-separation-change':
+      return { ...base, code: 'animation.review-label-association', action: 'Check whether the label remains associated with its intended object throughout the animation.', data: { textId: finding.textId, objectId: finding.objectId, clearance: finding.clearance || null, centreDistance: finding.centreDistance || null } };
+    default:
+      return { ...base, code: 'inspection.review-finding', action: 'Review this inspection finding with the director or author.', data: {} };
+  }
+}
+
+export function buildVisualQualityReport(spatialReport, options = {}) {
+  if (!spatialReport || !Array.isArray(spatialReport.elements)) {
+    throw new Error('buildVisualQualityReport requires a spatial report');
+  }
+  const timelineReport = options.timelineReport || null;
+  const expectationsReport = options.expectationsReport || null;
+  const geometryFindings = Array.isArray(spatialReport.diagnostics) ? spatialReport.diagnostics : [];
+  const boundaryCodes = new Set([
+    'spatial.sketch-viewport-mismatch',
+    'spatial.artboard-overflow',
+    'spatial.transformed-group-overflow',
+    'spatial.viewport-clipping',
+    'spatial.document-overflow',
+    'spatial.stroke-extent-overflow',
+    'spatial.text-overflow',
+  ]);
+  const boundaryViolations = geometryFindings.filter((finding) => boundaryCodes.has(finding.code));
+  const potentialCollisions = (spatialReport.relationships || [])
+    .filter((relationship) => ['text-to-text-overlap', 'text-to-object-overlap', 'object-overlap'].includes(relationship.type))
+    .map((relationship) => ({ ...relationship, severity: 'warning', confidence: relationship.confidence || 'candidate-bbox' }));
+  const animationFindings = timelineReport && Array.isArray(timelineReport.diagnostics) ? timelineReport.diagnostics : [];
+  const semanticFailed = expectationsReport && Array.isArray(expectationsReport.results)
+    ? expectationsReport.results.filter((result) => result.status === 'failed')
+    : [];
+  const semanticUnsupported = expectationsReport && Array.isArray(expectationsReport.results)
+    ? expectationsReport.results.filter((result) => result.status === 'unsupported')
+    : [];
+  const semanticPassed = expectationsReport && Array.isArray(expectationsReport.results)
+    ? expectationsReport.results.filter((result) => result.status === 'passed')
+    : [];
+  const placement = spatialReport.freeSpace ? {
+    approximate: true,
+    method: spatialReport.freeSpace.method,
+    minimumClearance: spatialReport.freeSpace.minimumClearance,
+    bounds: spatialReport.freeSpace.bounds,
+    occupiedRegionCount: spatialReport.freeSpace.occupiedRegions?.length ?? 0,
+    candidateEmptyRegions: spatialReport.freeSpace.candidateEmptyRegions || [],
+    suggestedLabelRegions: spatialReport.freeSpace.suggestedLabelRegions || [],
+    limitations: spatialReport.freeSpace.limitations || [],
+  } : null;
+  const suggestedCorrectiveActions = [];
+  for (const finding of [...geometryFindings, ...animationFindings]) {
+    if (finding.code === 'trajectory.sampled-coverage') continue;
+    suggestedCorrectiveActions.push(actionForFinding(finding));
+  }
+  for (const result of semanticFailed) {
+    const targetIds = [
+      result.details?.worstPair?.id,
+      ...(Array.isArray(result.details?.targetIds) ? result.details.targetIds : []),
+      ...(result.details?.violations || []).map((entry) => entry.elementId),
+    ].filter((value) => typeof value === 'string');
+    suggestedCorrectiveActions.push({
+      code: 'semantic.review-expectation-failure',
+      action: `Review failed explicit expectation "${result.id}": ${result.message}`,
+      severity: 'error',
+      confidence: result.confidence || 'sampled',
+      targetIds: [...new Set(targetIds)],
+      automatic: false,
+      evidenceCode: 'semantic.expectation.failed',
+      data: { expectationId: result.id, type: result.type, details: result.details || {} },
+    });
+  }
+  if (placement) {
+    for (const region of (placement.suggestedLabelRegions || []).slice(0, 2)) {
+      suggestedCorrectiveActions.push({
+        code: 'placement.consider-label-region',
+        action: 'Consider an approximate candidate empty region for label placement; no drawing was modified.',
+        severity: 'info',
+        confidence: 'approximate',
+        targetIds: [],
+        automatic: false,
+        evidenceCode: 'freeSpace.suggestedLabelRegion',
+        data: { region },
+      });
+    }
+  }
+  const severityCounts = { error: 0, warning: 0, info: 0 };
+  for (const finding of [...geometryFindings, ...animationFindings]) {
+    const key = finding.severity === 'error' ? 'error' : finding.severity === 'warning' ? 'warning' : 'info';
+    severityCounts[key] += 1;
+  }
+  severityCounts.error += semanticFailed.length;
+  const animationDetails = timelineReport ? {
+    schemaVersion: timelineReport.schemaVersion,
+    sampling: timelineReport.sampling,
+    trajectoryCount: timelineReport.trajectories?.length ?? 0,
+    trajectories: (timelineReport.trajectories || []).map((trajectory) => ({
+      key: trajectory.key,
+      id: trajectory.id,
+      kind: trajectory.kind,
+      centerDisplacement: trajectory.centerDisplacement,
+      trajectoryBounds: trajectory.trajectoryBounds,
+      sizeRange: trajectory.sizeRange,
+      scaleAnimation: trajectory.scaleAnimation,
+      scaleOriginDisplacementCandidate: trajectory.scaleOriginDisplacementCandidate,
+    })),
+    scaleOriginDisplacements: timelineReport.scaleOriginDisplacements || [],
+    timeIndexedCollisions: timelineReport.timeIndexedCollisions || [],
+    textObjectSeparationChanges: timelineReport.textObjectSeparationChanges || [],
+  } : {
+    status: 'not_sampled',
+    note: 'No multi-frame timeline inspection was attached to this quality report.',
+  };
+  const semantic = expectationsReport || {
+    status: 'not_evaluated',
+    summary: { total: 0, passed: 0, failed: 0, unsupported: 0, failedIds: [] },
+    results: [],
+    note: 'No explicit semantic expectations were evaluated for this report.',
+  };
+  return {
+    schemaVersion: SPATIAL_QUALITY_REPORT_SCHEMA_VERSION,
+    reportType: SPATIAL_QUALITY_REPORT_TYPE,
+    document: spatialReport.document,
+    summary: {
+      status: semanticFailed.length > 0 || severityCounts.error > 0 ? 'failed' : severityCounts.warning > 0 ? 'warning' : 'passed',
+      counts: {
+        geometryFindings: geometryFindings.length,
+        boundaryViolations: boundaryViolations.length,
+        potentialCollisions: potentialCollisions.length,
+        animationFindings: animationFindings.length,
+        scaleOriginDisplacements: timelineReport?.scaleOriginDisplacements?.length ?? 0,
+        timeIndexedCollisions: timelineReport?.timeIndexedCollisions?.length ?? 0,
+        textObjectSeparationChanges: timelineReport?.textObjectSeparationChanges?.length ?? 0,
+        suggestedLabelRegions: placement?.suggestedLabelRegions?.length ?? 0,
+        semanticPassed: semanticPassed.length,
+        semanticFailed: semanticFailed.length,
+        semanticUnsupported: semanticUnsupported.length,
+        suggestedActions: suggestedCorrectiveActions.length,
+      },
+      severityCounts,
+    },
+    geometryFindings,
+    boundaryViolations,
+    potentialCollisions,
+    sampledAnimationFindings: animationFindings,
+    animationSampling: timelineReport ? {
+      mode: timelineReport.animation?.mode ?? 'unknown',
+      sampling: timelineReport.sampling,
+      trajectoryScope: timelineReport.animation?.trajectoryScope || 'sampled-frame-sequence',
+      coverage: timelineReport.sampling?.coverage || null,
+    } : { status: 'not_sampled' },
+    sampledAnimationDetails: animationDetails,
+    availablePlacementRegions: placement,
+    semanticExpectations: semantic,
+    semanticExpectationFailures: semanticFailed,
+    severityCounts,
+    measurementConfidence: {
+      singleFrame: spatialReport.measurement?.confidenceSummary || null,
+      animation: timelineReport ? 'sampled-frame-sequence (not mathematically guaranteed)' : 'not sampled',
+      freeSpace: placement ? 'approximate occupancy grid' : 'unavailable',
+      hitTesting: options.hitTest ? 'approximate bounding-box candidate' : 'not requested',
+    },
+    hitTest: options.hitTest || null,
+    suggestedCorrectiveActions,
+    limitations: [
+      'Read-only inspection report; no automatic drawing modifications are performed.',
+      'Bounding-box overlaps and containment are candidates, not exact geometric intersections.',
+      'Free-space and label-placement regions are approximate occupancy-grid results.',
+      'Animation results cover sampled timestamps only; motion between samples is not mathematically guaranteed.',
+      'Semantic expectations are supplied explicitly as data and evaluated independently of scenario-specific hardcoded rules.',
+    ],
   };
 }
 

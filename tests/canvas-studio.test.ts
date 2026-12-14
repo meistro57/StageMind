@@ -89,7 +89,7 @@ test('studio binds loopback only, serves assets and rejects foreign hosts, origi
     assert.equal(page.status, 200);
     assert.match(page.headers.get('content-type') ?? '', /text\/html/);
     const html = await page.text();
-    for (const id of ['scenario-list', 'canvas-viewport', 'canvas-mount', 'source-pending', 'element-tree', 'event-history', 'patch-json', 'validate-patch', 'apply-patch', 'approve-pending', 'simulate-rollover', 'stop-show', 'recover-show', 'spatial-overlay', 'overlay-bboxes', 'overlay-centers', 'overlay-ids', 'overlay-rulers', 'overlay-collisions', 'overlay-overflow', 'overlay-dimensions', 'spatial-inspector', 'spatial-diagnostics', 'export-spatial-report', 'toggle-pause-animation', 'sample-animation', 'animation-time']) {
+    for (const id of ['scenario-list', 'canvas-viewport', 'canvas-mount', 'source-pending', 'element-tree', 'event-history', 'patch-json', 'validate-patch', 'apply-patch', 'approve-pending', 'simulate-rollover', 'stop-show', 'recover-show', 'spatial-overlay', 'overlay-bboxes', 'overlay-centers', 'overlay-ids', 'overlay-rulers', 'overlay-collisions', 'overlay-overflow', 'overlay-dimensions', 'spatial-inspector', 'spatial-diagnostics', 'export-spatial-report', 'toggle-pause-animation', 'sample-animation', 'animation-time', 'timeline-interval', 'run-timeline', 'timeline-status', 'timeline-summary', 'clearance-input', 'apply-clearance', 'free-space-summary', 'hit-test-result', 'quality-summary', 'export-quality-report']) {
       assert.match(html, new RegExp(`id="${id}"`), `studio HTML must include #${id}`);
     }
     assert.doesNotMatch(html, /https?:\/\//, 'studio page must not load external resources');
@@ -116,7 +116,7 @@ test('studio binds loopback only, serves assets and rejects foreign hosts, origi
     assert.equal(spatialResponse.status, 200);
     assert.match(spatialResponse.headers.get('content-type') ?? '', /text\/javascript/);
     const spatialJs = await spatialResponse.text();
-    for (const api of ['getBBox', 'getCTM', 'getScreenCTM', 'getComputedTextLength', 'DOMPoint', 'DOMMatrix']) {
+    for (const api of ['getBBox', 'getCTM', 'getScreenCTM', 'getComputedTextLength', 'DOMPoint', 'DOMMatrix', 'measureSpatialTimeline', 'hitTestSpatialPoint', 'buildVisualQualityReport']) {
       assert.match(spatialJs, new RegExp(api), `spatial.js must use ${api}`);
     }
     assert.doesNotMatch(spatialJs, /\beval\s*\(/);

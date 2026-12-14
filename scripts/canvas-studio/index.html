@@ -122,6 +122,35 @@
         </div>
       </div>
       <div class="inspect-block">
+        <h3>Temporal inspection</h3>
+        <div class="row">
+          <label class="animation-time-label">Interval
+            <input id="timeline-interval" class="number-input" type="number" min="25" max="5000" step="50" value="250" aria-label="Timeline sampling interval milliseconds"> ms
+          </label>
+          <button id="run-timeline" class="btn small" type="button">Run timeline</button>
+        </div>
+        <div id="timeline-status" class="doc-sub" style="margin-top: 6px;">No multi-frame sample yet.</div>
+        <div id="timeline-summary" class="kv" style="margin-top: 6px;"></div>
+      </div>
+      <div class="inspect-block">
+        <h3>Free space and hit testing</h3>
+        <div class="row">
+          <label class="animation-time-label">Clearance
+            <input id="clearance-input" class="number-input" type="number" min="0" max="200" step="2" value="12" aria-label="Minimum clearance in document units"> px
+          </label>
+          <button id="apply-clearance" class="btn small" type="button">Apply</button>
+        </div>
+        <div id="free-space-summary" class="kv" style="margin-top: 6px;"></div>
+        <div id="hit-test-result" class="kv" style="margin-top: 8px;"></div>
+      </div>
+      <div class="inspect-block">
+        <h3>Visual quality report</h3>
+        <div id="quality-summary" class="doc-sub">No quality report built.</div>
+        <div class="row" style="margin-top: 7px;">
+          <button id="export-quality-report" class="btn small" type="button" disabled>Export quality JSON</button>
+        </div>
+      </div>
+      <div class="inspect-block">
         <h3>Validation findings</h3>
         <div id="findings-list" class="findings-list"></div>
       </div>

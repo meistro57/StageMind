@@ -45,7 +45,10 @@ refuses requests whose socket address or `Host` header is not loopback.
   geometry/local-transformed-viewport coordinates, parent hierarchy, artboard
   distances, nearby objects, potential overlaps, confidence/limitations,
   spatial diagnostics, validation findings, stage state/visibility, session
-  generation/scope, pending/approved status and spatial report export.
+  generation/scope, pending/approved status, multi-frame temporal inspection,
+  configurable-clearance free space and click hit testing, spatial report
+  export and consolidated visual quality report export. See
+  [spatial inspection](SPATIAL-INSPECTION.md).
 - **Bottom execution controls** - Run scenario, Step forward, Reset, Approve,
   Reject, Undo, Clear, Simulate rollover, STOP, Recover, Authoring/Direct toggles
   and scrollable event history.

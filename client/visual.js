@@ -45,6 +45,8 @@ export function formatNumber(value) {
 }
 
 const GUTTER = 80; // horizontal padding inside the artboard
+const SKETCH_HEADER = 40; // title/provenance band above sketch content
+const SKETCH_FOOTER = 40; // frame padding below sketch content for visible strokes
 
 /** A component resolve step produces inner SVG markup plus the height it needs. */
 function renderTitle(id, title) {
@@ -309,15 +311,19 @@ function sketchElement(element, reducedMotion) {
   return '';
 }
 
-function renderSketch(c, reducedMotion) {
-  const width = c.width || 1280;
+function renderSketch(c, reducedMotion, documentWidth) {
+  const width = c.width || documentWidth || 1280;
   const height = c.height || 400;
   let out = renderTitle(c.id, c.title);
   out += renderProvenance(c.source, c.units, c.illustrative);
-  out += `<g transform="translate(${GUTTER},40)">`;
+  out += `<g transform="translate(${GUTTER},${SKETCH_HEADER})">`;
   for (const element of c.elements) out += sketchElement(element, reducedMotion);
   out += '</g>';
-  return { content: out, height: height + 40 };
+  return {
+    content: out,
+    height: height + SKETCH_HEADER + SKETCH_FOOTER,
+    requiredWidth: width + GUTTER * 2,
+  };
 }
 
 const RENDERERS = {
@@ -338,22 +344,28 @@ const RENDERERS = {
  * heights above it. In reduced-motion, every component is its final, still frame.
  */
 export function renderVisual(document, options = {}) {
-  const width = document.width || 1280;
+  const layoutWidth = document.width || 1280;
   const reducedMotion = Boolean(options.reducedMotion);
 
   const groups = [];
   let y = 0;
+  let renderedWidth = layoutWidth;
   for (const component of document.components) {
     const renderer = RENDERERS[component.kind];
     if (!renderer) continue; // refused at validation; never guessed here
-    const { content, height } = renderer(component, reducedMotion, width, options.step);
+    const rendered = renderer(component, reducedMotion, layoutWidth, options.step);
+    const { content, height } = rendered;
+    if (typeof rendered.requiredWidth === 'number' && Number.isFinite(rendered.requiredWidth)) {
+      renderedWidth = Math.max(renderedWidth, rendered.requiredWidth);
+    }
     groups.push(`<g transform="translate(0,${formatNumber(y)})" data-component-id="${escapeXml(component.id)}">${content}</g>`);
     y += height;
   }
 
+  const widthText = formatNumber(renderedWidth);
   return (
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${formatNumber(y)}" ` +
-    `viewBox="0 0 ${width} ${formatNumber(y)}" role="img" class="visual-scene">` +
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${widthText}" height="${formatNumber(y)}" ` +
+    `viewBox="0 0 ${widthText} ${formatNumber(y)}" role="img" class="visual-scene">` +
     groups.join('') +
     `</svg>`
   );

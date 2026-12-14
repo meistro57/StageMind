@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { startCanvasStudio } from './canvas-studio.ts';
+import { validateVisual } from '../server/visual.ts';
 import { spatialFixtures, type SpatialFixture } from '../tests/spatial-fixtures.ts';
+import { solarSystemInspectionScenario } from '../tests/solar-system-inspection.ts';
+import { hitTestSpatialPoint } from './canvas-studio/spatial.js';
 
 const OUT_DIR = '/home/mark/StageMind/.stagemind/spatial-browser';
 const FIXTURE_OUT = join(OUT_DIR, 'fixtures');
@@ -76,6 +81,230 @@ async function measureFixtureInPage(page: any, fixtureDocument: unknown, options
   }, { visualDocument: fixtureDocument, ...options });
 }
 
+async function measureTimelineFixtureInPage(page: any, fixtureDocument: unknown, options: Record<string, unknown> = {}) {
+  return page.evaluate(async (payload: any) => {
+    const visual = await import('/studio/visual.js');
+    const spatial = await import('/studio/spatial.js');
+    let host = document.getElementById('spatial-fixture-host');
+    if (!host) {
+      host = document.createElement('div');
+      host.id = 'spatial-fixture-host';
+      host.style.cssText = 'position:fixed;left:0;top:0;z-index:99999;background:#080b11;padding:12px;';
+      document.body.appendChild(host);
+    }
+    host.textContent = '';
+    host.style.transform = '';
+    const mount = document.createElement('div');
+    host.appendChild(mount);
+    const svg = visual.mountVisual(mount, payload.visualDocument, { reducedMotion: Boolean(payload.reducedMotion) });
+    const readiness = await spatial.waitForSpatialReady(document);
+    const timeline = await spatial.measureSpatialTimeline(svg, payload.visualDocument, {
+      revision: payload.revision ?? 1,
+      source: payload.source ?? 'fixture',
+      reducedMotion: Boolean(payload.reducedMotion),
+      readiness,
+      ...(payload.intervalMs !== undefined ? { intervalMs: payload.intervalMs } : {}),
+      ...(payload.maxFrames !== undefined ? { maxFrames: payload.maxFrames } : {}),
+      minimumClearance: 12,
+    });
+    return {
+      timeline,
+      hasSvg: Boolean(svg),
+      animateCount: svg ? svg.querySelectorAll('animate,animateTransform').length : 0,
+    };
+  }, { visualDocument: fixtureDocument, ...options });
+}
+
+function applyScreenMatrix(matrix: number[], point: { x: number; y: number }) {
+  const [a, b, c, d, e, f] = matrix;
+  return { x: a * point.x + c * point.y + e, y: b * point.x + d * point.y + f };
+}
+
+async function freePort(): Promise<number> {
+  return new Promise((resolvePort, rejectPort) => {
+    const server = createServer();
+    server.once('error', rejectPort);
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      const port = typeof address === 'object' && address ? address.port : 0;
+      server.close(() => resolvePort(port));
+    });
+  });
+}
+
+async function startAudienceStageServer() {
+  const port = await freePort();
+  const child = spawn(process.execPath, ['server/index.ts'], {
+    cwd: '/home/mark/StageMind',
+    env: {
+      ...process.env,
+      PORT: String(port),
+      HOST: '127.0.0.1',
+      DIRECTOR_TOKEN: '',
+      HOTSPOT_MODE: '',
+      OPENAI_API_KEY: '',
+      CONTEXT_RETENTION: '0',
+      DECK_PATH: '/home/mark/StageMind/client/deck.json',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let logs = '';
+  child.stdout.on('data', (chunk) => { logs += String(chunk); });
+  child.stderr.on('data', (chunk) => { logs += String(chunk); });
+  const base = `http://127.0.0.1:${port}`;
+  let healthy = false;
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    try {
+      const response = await fetch(`${base}/healthz`);
+      if (response.ok) {
+        healthy = true;
+        break;
+      }
+    } catch {
+      // Server still starting.
+    }
+    await new Promise((resolveWait) => setTimeout(resolveWait, 100));
+  }
+  if (!healthy) {
+    child.kill('SIGKILL');
+    throw new Error(`Audience stage server did not start: ${logs.slice(-2000)}`);
+  }
+  return {
+    base,
+    logs: () => logs,
+    stop: async () => {
+      child.kill('SIGTERM');
+      await new Promise((resolveWait) => setTimeout(resolveWait, 150));
+      if (child.exitCode === null) child.kill('SIGKILL');
+    },
+  };
+}
+
+async function verifyAudienceStageFit(browser: any) {
+  const rawMixed = {
+    version: 1,
+    id: 'audience-stage-fit-mixed',
+    width: 1280,
+    components: [
+      { kind: 'counter', id: 'metric', title: 'Metric', illustrative: true, value: 42, target: 100 },
+      { kind: 'bar', id: 'bars', title: 'A bar chart', illustrative: true, units: '%', source: 'stage-fit fixture', data: [{ label: 'A', value: 10 }, { label: 'B', value: 25 }] },
+      {
+        kind: 'sketch',
+        id: 'sketch',
+        title: 'Sketch frame',
+        illustrative: true,
+        width: 1280,
+        height: 400,
+        elements: [
+          { id: 'edge', kind: 'rect', x: 1180, y: 300, w: 100, h: 100, fill: 'accent', stroke: 'ink', strokeWidth: 20 },
+          { id: 'label', kind: 'text', x: 30, y: 100, text: 'Audience stage fit check', size: 24, color: 'ink' },
+        ],
+      },
+    ],
+  };
+  const validation = validateVisual(rawMixed);
+  assert.equal(validation.ok, true);
+  if (!validation.ok) throw new Error('stage fit fixture invalid');
+  const mixedDocument = validation.document;
+  const server = await startAudienceStageServer();
+  const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+  const pageErrors: string[] = [];
+  page.on('pageerror', (error: Error) => pageErrors.push(error.message));
+  const viewports = [
+    { width: 1920, height: 1080 },
+    { width: 1280, height: 720 },
+    { width: 1024, height: 768 },
+    { width: 1440, height: 900 },
+    { width: 2560, height: 1080 },
+  ];
+  const measurements: any[] = [];
+  try {
+    for (const viewport of viewports) {
+      await page.setViewportSize(viewport);
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      await page.goto(`${server.base}/stage`, { waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('#canvas', { state: 'attached', timeout: 10000 });
+      await page.waitForTimeout(80);
+      const measured = await page.evaluate(async (visualDocument: any) => {
+        const visual = await import('/visual.js');
+        const canvas = document.querySelector('#canvas');
+        canvas.hidden = false;
+        canvas.innerHTML = visual.renderVisual(visualDocument, { reducedMotion: false });
+        document.body.dataset.canvas = 'true';
+        document.body.dataset.mode = 'slides';
+        const svg = canvas.querySelector('svg');
+        const canvasRect = canvas.getBoundingClientRect();
+        const svgRect = svg.getBoundingClientRect();
+        const edgeGroup = svg.querySelector('[data-sketch-id="edge"]');
+        const edgeRect = edgeGroup.getBoundingClientRect();
+        const labelRect = svg.querySelector('[data-sketch-id="label"] text').getBoundingClientRect();
+        const reducedSvg = visual.renderVisual(visualDocument, { reducedMotion: true });
+        return {
+          canvasRect: { x: canvasRect.x, y: canvasRect.y, width: canvasRect.width, height: canvasRect.height },
+          svgRect: { x: svgRect.x, y: svgRect.y, width: svgRect.width, height: svgRect.height },
+          intrinsicWidth: Number(svg.getAttribute('width')),
+          intrinsicHeight: Number(svg.getAttribute('height')),
+          viewBox: svg.getAttribute('viewBox'),
+          scaleX: svgRect.width / Number(svg.getAttribute('width')),
+          scaleY: svgRect.height / Number(svg.getAttribute('height')),
+          contained: svgRect.x >= canvasRect.x - 1 && svgRect.y >= canvasRect.y - 1 && svgRect.x + svgRect.width <= canvasRect.x + canvasRect.width + 1 && svgRect.y + svgRect.height <= canvasRect.y + canvasRect.height + 1,
+          sketchTransform: svg.querySelector('[data-component-id="sketch"] g[transform]')?.getAttribute('transform'),
+          edgeRect: { x: edgeRect.x, y: edgeRect.y, width: edgeRect.width, height: edgeRect.height },
+          labelHeight: labelRect.height,
+          edgeInsideCanvas: edgeRect.x >= canvasRect.x - 1 && edgeRect.x + edgeRect.width <= canvasRect.x + canvasRect.width + 1,
+          reducedHasAnimate: /<animate/.test(reducedSvg),
+          reducedContainsSketch: reducedSvg.includes('data-sketch-id="edge"'),
+          bodyOverflow: document.body.scrollWidth > window.innerWidth + 1 || document.body.scrollHeight > window.innerHeight + 1,
+          documentOverflow: document.documentElement.scrollWidth > window.innerWidth + 1 || document.documentElement.scrollHeight > window.innerHeight + 1,
+          edgeAttr: { x: edgeGroup.querySelector('rect').getAttribute('x'), y: edgeGroup.querySelector('rect').getAttribute('y'), width: edgeGroup.querySelector('rect').getAttribute('width'), height: edgeGroup.querySelector('rect').getAttribute('height') },
+        };
+      }, mixedDocument);
+      const mediaReduced = await page.evaluate(async (visualDocument: any) => {
+        await window.matchMedia('(prefers-reduced-motion: reduce)');
+        const visual = await import('/visual.js');
+        return { matches: window.matchMedia('(prefers-reduced-motion: reduce)').matches };
+      }, mixedDocument);
+      assert.equal(measured.contained, true, `SVG must fit inside audience stage at ${viewport.width}x${viewport.height}`);
+      assert.equal(measured.bodyOverflow, false, `body must not overflow at ${viewport.width}x${viewport.height}`);
+      assert.equal(measured.documentOverflow, false, `document must not overflow at ${viewport.width}x${viewport.height}`);
+      assert.ok(Math.abs(measured.scaleX - measured.scaleY) < 0.005, 'audience stage must preserve aspect ratio without nonuniform scaling');
+      assert.equal(measured.sketchTransform, 'translate(80,40)', 'authored sketch origin must remain unchanged');
+      assert.deepEqual(measured.edgeAttr, { x: '1180', y: '300', width: '100', height: '100' }, 'authored coordinates must remain unchanged');
+      assert.equal(measured.edgeInsideCanvas, true, 'right-edge geometry must remain inside the fitted canvas');
+      assert.equal(measured.reducedHasAnimate, false, 'reduced-motion rendering must not emit SMIL animation');
+      assert.equal(measured.reducedContainsSketch, true, 'reduced-motion rendering must still contain sketch geometry');
+      assert.ok(measured.scaleX >= 0.65, `rendered scale ${measured.scaleX} too small at ${viewport.width}x${viewport.height}`);
+      assert.ok(measured.labelHeight >= 15, `24px label rendered height ${measured.labelHeight} too small at ${viewport.width}x${viewport.height}`);
+      const pad = 0.03 * viewport.width;
+      const availableWidth = viewport.width - 2 * pad;
+      const availableHeight = viewport.height - 2 * pad;
+      const oldScale = Math.min(availableWidth / 1280, availableHeight / 930);
+      const shrinkRatio = measured.scaleX / oldScale;
+      assert.ok(shrinkRatio >= 0.88, `expanded viewBox caused unacceptable text shrinkage ratio ${shrinkRatio} at ${viewport.width}x${viewport.height}`);
+      measurements.push({ viewport, ...measured, oldScale: Number(oldScale.toFixed(4)), shrinkRatio: Number(shrinkRatio.toFixed(4)), mediaReducedMatches: mediaReduced.matches });
+      if (viewport.width === 1280 && viewport.height === 720) {
+        await page.screenshot({ path: join(OUT_DIR, '05-audience-stage-fit-1280x720.png'), fullPage: false });
+      }
+    }
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const reducedMedia = await page.evaluate(async (visualDocument: any) => {
+      const visual = await import('/visual.js');
+      const matches = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const rendered = visual.renderVisual(visualDocument, { reducedMotion: matches });
+      return { matches, hasAnimate: /<animate/.test(rendered), hasSketch: rendered.includes('data-sketch-id="edge"') };
+    }, mixedDocument);
+    assert.equal(reducedMedia.matches, true);
+    assert.equal(reducedMedia.hasAnimate, false);
+    assert.equal(reducedMedia.hasSketch, true);
+    await writeFile(join(OUT_DIR, 'stage-fit-results.json'), `${JSON.stringify({ measurements, reducedMedia }, null, 2)}\n`);
+    assert.deepEqual(pageErrors, [], 'audience stage page must not report page errors');
+    return { measurements, reducedMedia, pageErrors };
+  } finally {
+    await page.close();
+    await server.stop();
+  }
+}
+
 async function measureStudioInPage(page: any, visualDocument: unknown, revision: number, source: string) {
   return page.evaluate(async (payload: any) => {
     const spatial = await import('/studio/spatial.js');
@@ -113,31 +342,69 @@ try {
     const summary: any = { id: fixture.id, title: fixture.title, expectations: fixture.expected };
     if (fixture.id === 'animated-crossings') {
       const sampleReports: any[] = [];
-      for (const sample of fixture.expected.animationSamples ?? []) {
-        const measured = await measureFixtureInPage(page, fixture.document, { sampleTimeMs: sample.timeMs, revision: 3, source: 'animated-fixture' });
-        const report = measured.report;
-        assert.equal(report.animation.mode, 'animated');
-        assert.equal(report.animation.hasAnimation, true);
-        assert.equal(report.animation.deterministicSample, true);
-        assert.equal(report.animation.sampleTimeMs, sample.timeMs);
-        assert.equal(report.animation.trajectoryScope, 'single-sampled-frame');
-        assert.match(report.animation.note, /not the complete animation trajectory/i);
-        for (const code of sample.diagnosticCodes ?? []) assert.ok(hasDiagnostic(report, code), `${fixture.id} at ${sample.timeMs}ms expected ${code}`);
-        for (const code of sample.absentDiagnosticCodes ?? []) assert.ok(!hasDiagnostic(report, code), `${fixture.id} at ${sample.timeMs}ms did not expect ${code}`);
-        sampleReports.push({ timeMs: sample.timeMs, diagnostics: report.diagnostics.map((entry: any) => entry.code), elements: report.elements.length });
-        if (sample.timeMs === 500) {
-          await page.locator('#spatial-fixture-host').screenshot({ path: join(FIXTURE_OUT, `${fixture.id}-t500.png`) });
-        }
+      const measuredTimeline = await measureTimelineFixtureInPage(page, fixture.document, { intervalMs: 500, maxFrames: 3, revision: 3, source: 'animated-fixture' });
+      const timeline = measuredTimeline.timeline;
+      assert.equal(timeline.schemaVersion, 1);
+      assert.equal(timeline.reportType, 'stagemind.canvas.spatial-timeline');
+      assert.equal(timeline.sampling.durationMs, 1000);
+      assert.deepEqual(timeline.sampling.sampleTimesMs, [0, 500, 1000]);
+      assert.equal(timeline.sampling.sampleCount, 3);
+      assert.equal(timeline.sampling.framesCompressed, false);
+      assert.equal(timeline.sampling.coverage.type, 'sampled');
+      assert.equal(timeline.sampling.coverage.mathematicallyGuaranteed, false);
+      assert.equal(timeline.animation.trajectoryScope, 'sampled-frame-sequence');
+      const collision = timeline.timeIndexedCollisions.find((entry: any) => entry.type === 'text-to-text-overlap');
+      assert.ok(collision, 'animated crossings should record a text-to-text collision');
+      assert.deepEqual(collision.timesMs, [500]);
+      assert.equal(collision.sampleCount, 1);
+      assert.equal(collision.classification, 'sampled-bbox-collision-candidate');
+      assert.equal(collision.exactIntersection, false);
+      assert.equal(collision.mathematicallyGuaranteed, false);
+      const crossA = timeline.trajectories.find((entry: any) => entry.id === 'cross-a');
+      const crossB = timeline.trajectories.find((entry: any) => entry.id === 'cross-b');
+      assert.ok(crossA && crossB);
+      assert.ok(Math.abs(crossA.centerDisplacement.total - 200) < 1);
+      assert.ok(Math.abs(crossB.centerDisplacement.total - 200) < 1);
+      assert.ok(crossA.trajectoryBounds.width > crossA.sizeRange.width.max * 1.5);
+      for (const frame of timeline.frames) {
+        const at = frame.timeMs;
+        const hasOverlap = frame.diagnostics.some((entry: any) => entry.code === 'spatial.text-text-overlap');
+        sampleReports.push({ timeMs: at, diagnostics: frame.diagnostics.map((entry: any) => entry.code), elements: frame.elementCount });
+        if (at === 500) assert.equal(hasOverlap, true);
+        else assert.equal(hasOverlap, false);
       }
-      const reduced = await measureFixtureInPage(page, fixture.document, { reducedMotion: true, revision: 3, source: 'animated-fixture' });
-      assert.equal(reduced.report.animation.mode, 'reduced-motion');
-      assert.equal(reduced.report.animation.hasAnimation, false);
+      const compressed = await measureTimelineFixtureInPage(page, fixture.document, { intervalMs: 100, maxFrames: 5, revision: 3, source: 'animated-fixture' });
+      assert.equal(compressed.timeline.sampling.framesCompressed, true);
+      assert.equal(compressed.timeline.sampling.sampleCount, 5);
+      assert.equal(compressed.timeline.sampling.sampleTimesMs[0], 0);
+      assert.equal(compressed.timeline.sampling.sampleTimesMs[4], 1000);
+      assert.ok(compressed.timeline.sampling.effectiveIntervalMs > compressed.timeline.sampling.requestedIntervalMs);
+      const reduced = await measureTimelineFixtureInPage(page, fixture.document, { reducedMotion: true, intervalMs: 500, revision: 3, source: 'animated-fixture' });
+      assert.equal(reduced.timeline.animation.mode, 'reduced-motion');
+      assert.equal(reduced.timeline.animation.hasAnimation, false);
+      assert.equal(reduced.timeline.sampling.durationMs, 0);
+      assert.deepEqual(reduced.timeline.sampling.sampleTimesMs, [0]);
       assert.equal(reduced.animateCount, 0);
-      animationEvidence = { samples: sampleReports, reducedMotion: { mode: reduced.report.animation.mode, hasAnimation: reduced.report.animation.hasAnimation, animateCount: reduced.animateCount, diagnostics: reduced.report.diagnostics.map((entry: any) => entry.code) } };
+      await measureFixtureInPage(page, fixture.document, { sampleTimeMs: 500, revision: 3, source: 'animated-fixture' });
+      await page.locator('#spatial-fixture-host').screenshot({ path: join(FIXTURE_OUT, `${fixture.id}-t500.png`) });
+      animationEvidence = {
+        samples: sampleReports,
+        sampling: timeline.sampling,
+        collisions: timeline.timeIndexedCollisions,
+        compressedSampling: compressed.timeline.sampling,
+        reducedMotion: {
+          mode: reduced.timeline.animation.mode,
+          hasAnimation: reduced.timeline.animation.hasAnimation,
+          animateCount: reduced.animateCount,
+          sampleTimesMs: reduced.timeline.sampling.sampleTimesMs,
+        },
+      };
       summary.status = 'passed';
       summary.sampleReports = sampleReports;
+      summary.sampling = timeline.sampling;
+      summary.collisions = timeline.timeIndexedCollisions.map((entry: any) => ({ type: entry.type, timesMs: entry.timesMs }));
       summary.reducedMotion = animationEvidence.reducedMotion;
-      await writeFile(join(FIXTURE_OUT, `${fixture.id}.json`), `${JSON.stringify(reduced.report, null, 2)}\n`);
+      await writeFile(join(FIXTURE_OUT, `${fixture.id}.json`), `${JSON.stringify(timeline, null, 2)}\n`);
       fixtureResults.push(summary);
       continue;
     }
@@ -166,15 +433,44 @@ try {
 
     const measured = await measureFixtureInPage(page, fixture.document, { revision: 1, source: 'fixture' });
     const report = measured.report;
-    assert.equal(report.schemaVersion, 1);
+    assert.equal(report.schemaVersion, 2);
     assert.equal(report.reportType, 'stagemind.canvas.spatial-inspection');
+    assert.equal(report.freeSpace?.approximate, true);
+    assert.ok(Array.isArray(report.freeSpace?.candidateEmptyRegions));
+    assert.ok(Array.isArray(report.freeSpace?.suggestedLabelRegions));
     assert.ok(report.measurement.usedApis.includes('getBBox'));
     assert.ok(report.measurement.usedApis.includes('getCTM'));
     assert.ok(report.measurement.usedApis.includes('getScreenCTM'));
     assert.ok(report.elements.length >= (fixture.expected.minElements ?? 0), `${fixture.id} element count`);
     if (fixture.expected.minComponents !== undefined) assert.ok(report.components.length >= fixture.expected.minComponents, `${fixture.id} component count`);
+    if (fixture.expected.renderedWidth !== undefined) assert.equal(report.document.documentArtboard.width, fixture.expected.renderedWidth, `${fixture.id} rendered width`);
+    if (fixture.expected.renderedHeight !== undefined) assert.equal(report.document.documentArtboard.height, fixture.expected.renderedHeight, `${fixture.id} rendered height`);
     for (const code of fixture.expected.diagnosticCodes ?? []) {
       assert.ok(hasDiagnostic(report, code), `${fixture.id} expected diagnostic ${code}; got ${report.diagnostics.map((entry: any) => entry.code).join(', ')}`);
+    }
+    if (fixture.id === 'objects-touching-boundaries' || fixture.id === 'coordinate-boundary-repair' || fixture.id === 'wide-sketch-document') {
+      assert.equal(report.boundaryAnalysis.discrepancyObserved, false, `${fixture.id} must not have a sketch/viewport boundary mismatch`);
+      assert.ok(!hasDiagnostic(report, 'spatial.sketch-viewport-mismatch'), `${fixture.id} must not report sketch viewport mismatch`);
+      assert.ok(!hasDiagnostic(report, 'spatial.viewport-clipping'), `${fixture.id} must not clip elements at the rendered viewport`);
+      assert.ok(!hasDiagnostic(report, 'spatial.document-overflow'), `${fixture.id} must not overflow the rendered document viewport`);
+      assert.ok(!hasDiagnostic(report, 'spatial.stroke-extent-overflow'), `${fixture.id} stroke extents must fit in the rendered document viewport`);
+      const artboard = report.boundaryAnalysis.sketchArtboards[0];
+      assert.ok(artboard, `${fixture.id} should report a sketch artboard`);
+      assert.deepEqual(artboard.overhangFromDocumentArtboard, { left: 0, top: 0, right: 0, bottom: 0 }, `${fixture.id} artboard should fit the document viewport`);
+      for (const element of report.elements) {
+        const documentBox = element.stroke?.adjustedDocumentBounds || element.document;
+        const artboardBox = report.document.documentArtboard;
+        assert.ok(documentBox.x >= artboardBox.x - 0.01, `${fixture.id}/${element.id} left stroke outside viewport`);
+        assert.ok(documentBox.y >= artboardBox.y - 0.01, `${fixture.id}/${element.id} top stroke outside viewport`);
+        assert.ok(documentBox.x + documentBox.width <= artboardBox.x + artboardBox.width + 0.01, `${fixture.id}/${element.id} right stroke outside viewport`);
+        assert.ok(documentBox.y + documentBox.height <= artboardBox.y + artboardBox.height + 0.01, `${fixture.id}/${element.id} bottom stroke outside viewport`);
+      }
+      if (fixture.id === 'wide-sketch-document') {
+        assert.ok(report.document.documentArtboard.width > report.document.authoredWidth, 'wide sketch should expand the rendered viewport beyond authored document width');
+        for (const element of report.elements) {
+          assert.deepEqual(element.localToDocument?.slice(0, 4), [1, 0, 0, 1], `${fixture.id}/${element.id} must not be scaled non-uniformly`);
+        }
+      }
     }
     for (const type of fixture.expected.relationshipTypes ?? []) {
       assert.ok(hasRelationship(report, type), `${fixture.id} expected relationship ${type}`);
@@ -207,27 +503,22 @@ try {
     }
     if (fixture.id === 'objects-touching-boundaries') {
       const artboard = report.boundaryAnalysis.sketchArtboards[0];
-      assert.equal(report.boundaryAnalysis.discrepancyObserved, true);
-      assert.equal(artboard.overhangFromDocumentArtboard.right, 80);
-      assert.equal(artboard.overhangFromDocumentArtboard.left, 0);
-      assert.equal(artboard.overhangFromDocumentArtboard.top, 0);
-      assert.equal(artboard.overhangFromDocumentArtboard.bottom, 0);
+      assert.equal(report.boundaryAnalysis.discrepancyObserved, false);
+      assert.deepEqual(artboard.overhangFromDocumentArtboard, { left: 0, top: 0, right: 0, bottom: 0 });
       const leftTop = fixtureElement(report, 'left-top');
       const rightEdge = fixtureElement(report, 'right-edge');
       const bottomEdge = fixtureElement(report, 'bottom-edge');
       assert.equal(leftTop.distanceToArtboardEdges.left, 80);
       assert.equal(leftTop.distanceToArtboardEdges.top, 40);
-      assert.ok(rightEdge.document.x >= 500, 'right-edge local boundary maps beyond document viewport width');
-      assert.ok(report.diagnostics.some((entry: any) => entry.code === 'spatial.viewport-clipping' && entry.elementId === 'right-edge' && entry.clippedBySvgViewport === true));
-      assert.ok(report.diagnostics.some((entry: any) => entry.code === 'spatial.stroke-extent-overflow' && entry.elementId === 'bottom-edge' && entry.confidence === 'approximate'));
+      assert.equal(rightEdge.distanceToArtboardEdges.right, 80);
+      assert.equal(bottomEdge.distanceToArtboardEdges.bottom, 40);
       boundaryEvidence = {
         documentArtboard: report.document.documentArtboard,
         sketchArtboard: artboard,
-        leftTop: { document: leftTop.document, distanceToArtboardEdges: leftTop.distanceToArtboardEdges },
+        leftTop: { document: leftTop.document, distanceToArtboardEdges: leftTop.distanceToArtboardEdges, stroke: leftTop.stroke },
         rightEdge: { document: rightEdge.document, distanceToArtboardEdges: rightEdge.distanceToArtboardEdges },
         bottomEdge: { document: bottomEdge.document, distanceToArtboardEdges: bottomEdge.distanceToArtboardEdges, stroke: bottomEdge.stroke },
-        viewportOverflow: report.diagnostics.filter((entry: any) => entry.code === 'spatial.viewport-clipping'),
-        strokeOverflow: report.diagnostics.filter((entry: any) => entry.code === 'spatial.stroke-extent-overflow'),
+        diagnostics: report.diagnostics,
       };
     }
     if (fixture.id === 'intentional-containment') {
@@ -237,7 +528,34 @@ try {
       assert.equal(containment.exactShapeContainment, false);
       assert.ok(!hasDiagnostic(report, 'spatial.text-object-overlap'), 'intentional contained text must not be a text-object-overlap warning');
       assert.ok(!hasDiagnostic(report, 'spatial.potential-object-interference'), 'intentional containment must not be an interference warning');
+      const cardHit = hitTestSpatialPoint(report, { x: 150, y: 195 });
+      assert.ok(cardHit.hits.length > 0, 'card point should hit the card bounding box');
+      assert.equal(cardHit.topCandidate.kind, 'rect');
+      assert.equal(cardHit.topCandidate.id, 'card');
+      assert.equal(cardHit.approximate, true);
+      assert.equal(cardHit.exactShapeHitTest, false);
+      const region = report.freeSpace.suggestedLabelRegions[0] || report.freeSpace.candidateEmptyRegions[0];
+      if (region) {
+        const point = { x: region.bbox.x + region.bbox.width / 2, y: region.bbox.y + region.bbox.height / 2 };
+        const emptyHit = hitTestSpatialPoint(report, point);
+        assert.equal(emptyHit.topCandidate, null, 'candidate empty region centre should not hit an element bbox');
+        assert.ok(emptyHit.nearestObject, 'hit test should include nearest object distance');
+        assert.ok(emptyHit.nearestObject.distance > 0);
+        const screenMatrix = report.coordinateSystem.viewport.svgScreenMatrix;
+        if (screenMatrix) {
+          const viewportPoint = applyScreenMatrix(screenMatrix, point);
+          const viewportHit = hitTestSpatialPoint(report, viewportPoint, { space: 'viewport' });
+          assert.equal(viewportHit.topCandidate, null);
+        }
+      }
       summary.containment = containment;
+      summary.freeSpace = {
+        approximate: report.freeSpace.approximate,
+        minimumClearance: report.freeSpace.minimumClearance,
+        candidateRegions: report.freeSpace.candidateEmptyRegions.length,
+        suggestedLabelRegions: report.freeSpace.suggestedLabelRegions.length,
+      };
+      summary.hitTest = { topCandidate: cardHit.topCandidate, nearestObject: cardHit.nearestObject };
     }
     if (fixture.id === 'curved-paths') {
       const overlap = report.relationships.find((entry: any) => entry.type === 'object-overlap');
@@ -281,7 +599,9 @@ try {
   await page.waitForFunction(() => document.querySelector('#top-scenario')?.textContent === '02-animated-solar-system', { timeout: 10000 });
   await page.locator('#run-scenario').click();
   await page.waitForFunction(() => document.querySelector('#scenario-status')?.textContent?.includes('PASSED'), { timeout: 10000 });
-  await page.waitForFunction(() => (document.querySelector('#spatial-report-status')?.textContent ?? '').includes('Report v1'), { timeout: 10000 });
+  await page.waitForFunction(() => (document.querySelector('#spatial-report-status')?.textContent ?? '').includes('Report v2'), { timeout: 10000 });
+  await page.waitForFunction(() => (document.querySelector('#quality-summary')?.textContent ?? '').includes('Status'), { timeout: 10000 });
+  await page.waitForFunction(() => (document.querySelector('#free-space-summary')?.textContent ?? '').includes('Approximate'), { timeout: 10000 });
   await page.evaluate(() => {
     const slider = document.getElementById('animation-time');
     slider.value = '0';
@@ -357,6 +677,27 @@ try {
   assert.ok(await page.locator('#spatial-overlay [data-overlay="bbox"]').count() > 0);
   await page.screenshot({ path: join(OUT_DIR, '01-spatial-overlays-solar.png'), fullPage: false });
 
+  const freeSpaceText = await page.locator('#free-space-summary').textContent();
+  assert.match(freeSpaceText, /Approximate/);
+  assert.match(freeSpaceText, /Suggested label regions/);
+  await page.locator('#timeline-interval').fill('500');
+  await page.locator('#run-timeline').click();
+  await page.waitForFunction(() => (document.querySelector('#timeline-status')?.textContent ?? '').includes('Sampled'), { timeout: 15000 });
+  const timelineStatusText = await page.locator('#timeline-status').textContent();
+  assert.match(timelineStatusText, /Coverage: sampled/i);
+  const timelineSummaryText = await page.locator('#timeline-summary').textContent();
+  assert.match(timelineSummaryText, /sun/);
+  await page.screenshot({ path: join(OUT_DIR, '03-solar-timeline.png'), fullPage: false });
+  const firstGroup = page.locator('#canvas-mount svg [data-sketch-id]').first();
+  const firstGroupBox = await firstGroup.boundingBox();
+  if (firstGroupBox) await page.mouse.click(firstGroupBox.x + firstGroupBox.width / 2, firstGroupBox.y + firstGroupBox.height / 2);
+  await page.waitForFunction(() => (document.querySelector('#hit-test-result')?.textContent ?? '').includes('Hit test point'), { timeout: 10000 });
+  const hitTestText = await page.locator('#hit-test-result').textContent();
+  assert.match(hitTestText, /Nearest object/);
+  const qualitySummaryBeforeExport = await page.locator('#quality-summary').textContent();
+  assert.match(qualitySummaryBeforeExport, /Status/i);
+  assert.match(qualitySummaryBeforeExport, /animation/);
+
   const [download] = await Promise.all([
     page.waitForEvent('download'),
     page.locator('#export-spatial-report').click(),
@@ -364,6 +705,27 @@ try {
   const sampleReportPath = join(OUT_DIR, 'sample-spatial-report.json');
   await download.saveAs(sampleReportPath);
   assert.match(download.suggestedFilename(), /^spatial-report-02-animated-solar-system-approved-r1\.json$/);
+  const savedSpatial = JSON.parse(await readFile(sampleReportPath, 'utf8'));
+  assert.equal(savedSpatial.schemaVersion, 2);
+  assert.equal(savedSpatial.freeSpace.approximate, true);
+  assert.ok(savedSpatial.timeline, 'exported spatial report should include timeline when sampled');
+  assert.equal(savedSpatial.timeline.sampling.coverage.mathematicallyGuaranteed, false);
+  assert.ok(savedSpatial.hitTest, 'exported spatial report should include the last point hit test');
+
+  const [qualityDownload] = await Promise.all([
+    page.waitForEvent('download'),
+    page.locator('#export-quality-report').click(),
+  ]);
+  const sampleQualityPath = join(OUT_DIR, 'sample-quality-report.json');
+  await qualityDownload.saveAs(sampleQualityPath);
+  assert.match(qualityDownload.suggestedFilename(), /^visual-quality-report-02-animated-solar-system-approved-r1\.json$/);
+  const savedQuality = JSON.parse(await readFile(sampleQualityPath, 'utf8'));
+  assert.equal(savedQuality.schemaVersion, 1);
+  assert.equal(savedQuality.reportType, 'stagemind.canvas.visual-quality');
+  assert.equal(savedQuality.semanticExpectations.status, 'not_evaluated');
+  assert.ok(savedQuality.availablePlacementRegions);
+  assert.ok(Array.isArray(savedQuality.suggestedCorrectiveActions));
+  assert.ok(savedQuality.animationSampling.sampling);
 
   await page.locator('#toggle-pause-animation').click();
   await page.waitForFunction(() => (document.querySelector('#spatial-report-status')?.textContent ?? '').includes('(live frame)'), { timeout: 10000 });
@@ -412,7 +774,7 @@ try {
   await page.waitForFunction(() => document.querySelector('#top-scenario')?.textContent === 'studio-spatial-overlap', { timeout: 10000 });
   await page.locator('#run-scenario').click();
   await page.waitForFunction(() => document.querySelector('#scenario-status')?.textContent?.includes('PASSED'), { timeout: 10000 });
-  await page.waitForFunction(() => (document.querySelector('#spatial-report-status')?.textContent ?? '').includes('Report v1'), { timeout: 10000 });
+  await page.waitForFunction(() => (document.querySelector('#spatial-report-status')?.textContent ?? '').includes('Report v2'), { timeout: 10000 });
   await page.waitForFunction(() => (document.querySelector('#spatial-diagnostics')?.textContent ?? '').includes('spatial.text-text-overlap'), { timeout: 10000 });
   const customDiagnostics = await page.locator('#spatial-diagnostics').textContent();
   assert.match(customDiagnostics, /spatial\.text-text-overlap/);
@@ -430,6 +792,85 @@ try {
   await page.locator('#overlay-overflow').click();
   assert.equal(await page.locator('#spatial-overlay [data-overlay="overflow"]').count(), 0);
 
+  await page.locator('#clearance-input').fill('20');
+  await page.locator('#apply-clearance').click();
+  await page.waitForFunction(() => (document.querySelector('#free-space-summary')?.textContent ?? '').includes('20'), { timeout: 10000 });
+
+  const solarScenario = solarSystemInspectionScenario();
+  const solarEvaluation = await page.evaluate(async (payload: any) => {
+    const visual = await import('/studio/visual.js');
+    const spatial = await import('/studio/spatial.js');
+    let host = document.getElementById('spatial-fixture-host');
+    if (!host) {
+      host = document.createElement('div');
+      host.id = 'spatial-fixture-host';
+      host.style.cssText = 'position:fixed;left:0;top:0;z-index:99999;background:#080b11;padding:12px;';
+      document.body.appendChild(host);
+    }
+    host.textContent = '';
+    const mount = document.createElement('div');
+    host.appendChild(mount);
+    const svg = visual.mountVisual(mount, payload.visualDocument, { reducedMotion: false });
+    const readiness = await spatial.waitForSpatialReady(document);
+    const single = spatial.measureSpatialScene(svg, payload.visualDocument, { revision: 1, source: 'approved', readiness, minimumClearance: 12 });
+    const timeline = await spatial.measureSpatialTimeline(svg, payload.visualDocument, {
+      revision: 1,
+      source: 'approved',
+      readiness,
+      intervalMs: payload.sampleIntervalMs,
+      maxFrames: 24,
+      minimumClearance: 12,
+    });
+    const evaluations = spatial.evaluateSpatialExpectations(timeline, payload.expectations, { source: payload.id });
+    const hit = spatial.hitTestSpatialPoint(single, { x: 720, y: 240 });
+    const quality = spatial.buildVisualQualityReport(single, { timelineReport: timeline, expectationsReport: evaluations, hitTest: hit });
+    return { single, timeline, evaluations, quality, hit };
+  }, {
+    visualDocument: solarScenario.document,
+    expectations: solarScenario.expectations,
+    sampleIntervalMs: solarScenario.sampleIntervalMs,
+    id: solarScenario.id,
+  });
+  await page.locator('#spatial-fixture-host').screenshot({ path: join(OUT_DIR, '04-solar-inspection-fixture.png') });
+  await page.evaluate(() => document.getElementById('spatial-fixture-host')?.remove());
+  assert.equal(solarEvaluation.single.schemaVersion, 2);
+  assert.equal(solarEvaluation.timeline.reportType, 'stagemind.canvas.spatial-timeline');
+  assert.equal(solarEvaluation.timeline.sampling.durationMs, 2400);
+  assert.equal(solarEvaluation.timeline.sampling.sampleCount, 11);
+  const automaticCodes = new Set([
+    ...solarEvaluation.single.diagnostics.map((entry: any) => entry.code),
+    ...solarEvaluation.timeline.diagnostics.map((entry: any) => entry.code),
+  ]);
+  for (const code of solarScenario.automaticDetection.diagnosticCodes) {
+    assert.ok(automaticCodes.has(code), `solar inspection should automatically detect ${code}`);
+  }
+  const scaleDisplacement = solarEvaluation.timeline.scaleOriginDisplacements.find((entry: any) => entry.id === 'sun');
+  assert.ok(scaleDisplacement, 'sun scale-origin displacement should be detected automatically');
+  assert.ok(scaleDisplacement.maxCentreDisplacement > 100);
+  const solarCollision = solarEvaluation.timeline.timeIndexedCollisions.find((entry: any) => entry.type === 'text-to-object-overlap' && entry.textId === 'label-sun' && entry.objectId === 'orbit-inner');
+  assert.ok(solarCollision, 'persistent label/orbit bbox overlap should be time-indexed');
+  assert.equal(solarCollision.persistentAcrossSamples, true);
+  assert.equal(solarCollision.mathematicallyGuaranteed, false);
+  const expectationsById = new Map(solarEvaluation.evaluations.results.map((result: any) => [result.id, result]));
+  for (const [expectationId, expectedStatus] of Object.entries(solarScenario.expectedOutcomes)) {
+    const result: any = expectationsById.get(expectationId);
+    assert.ok(result, `missing solar expectation result ${expectationId}`);
+    assert.equal(result.status, expectedStatus, `${expectationId} expected ${expectedStatus}: ${result.message}`);
+  }
+  assert.equal(solarEvaluation.evaluations.summary.passed, 4);
+  assert.equal(solarEvaluation.evaluations.summary.failed, 4);
+  assert.equal(solarEvaluation.quality.reportType, 'stagemind.canvas.visual-quality');
+  assert.equal(solarEvaluation.quality.semanticExpectations.status, 'failed');
+  assert.equal(solarEvaluation.quality.semanticExpectationFailures.length, 4);
+  assert.ok(solarEvaluation.quality.suggestedCorrectiveActions.some((action: any) => action.code === 'animation.review-scale-origin'));
+  assert.ok(solarEvaluation.quality.suggestedCorrectiveActions.some((action: any) => action.code === 'semantic.review-expectation-failure'));
+  assert.ok(solarEvaluation.quality.availablePlacementRegions);
+  assert.ok(solarEvaluation.quality.suggestedCorrectiveActions.every((action: any) => action.automatic === false));
+  await writeFile(join(OUT_DIR, 'solar-inspection-timeline.json'), `${JSON.stringify(solarEvaluation.timeline, null, 2)}\n`);
+  await writeFile(join(OUT_DIR, 'solar-inspection-quality.json'), `${JSON.stringify(solarEvaluation.quality, null, 2)}\n`);
+  await writeFile(join(OUT_DIR, 'solar-inspection-expectations.json'), `${JSON.stringify(solarEvaluation.evaluations, null, 2)}\n`);
+  const stageFit = await verifyAudienceStageFit(browser);
+
   const report = {
     schemaVersion: 1,
     status: 'passed',
@@ -438,6 +879,31 @@ try {
     boundaryEvidence,
     zoomPanEvidence,
     animationEvidence,
+    solarInspection: {
+      scenarioId: solarScenario.id,
+      sourceScenarioId: solarScenario.sourceScenarioId,
+      automaticDiagnosticCodes: [...automaticCodes],
+      scaleOriginDisplacements: solarEvaluation.timeline.scaleOriginDisplacements,
+      timeIndexedCollisions: solarEvaluation.timeline.timeIndexedCollisions.map((entry: any) => ({ type: entry.type, aId: entry.aId, bId: entry.bId, textId: entry.textId, objectId: entry.objectId, timesMs: entry.timesMs, persistentAcrossSamples: entry.persistentAcrossSamples })),
+      textObjectSeparationChanges: solarEvaluation.timeline.textObjectSeparationChanges.length,
+      expectationResults: solarEvaluation.evaluations.results.map((result: any) => ({ id: result.id, status: result.status, message: result.message })),
+      qualitySummary: solarEvaluation.quality.summary,
+    },
+    stageFit: {
+      viewports: stageFit.measurements.map((entry: any) => ({
+        viewport: entry.viewport,
+        contained: entry.contained,
+        scaleX: Number(entry.scaleX.toFixed(4)),
+        scaleY: Number(entry.scaleY.toFixed(4)),
+        shrinkRatio: entry.shrinkRatio,
+        labelHeight: Number(entry.labelHeight.toFixed(2)),
+        overflow: entry.bodyOverflow || entry.documentOverflow,
+        sketchTransform: entry.sketchTransform,
+        edgeInsideCanvas: entry.edgeInsideCanvas,
+        reducedHasAnimate: entry.reducedHasAnimate,
+      })),
+      reducedMedia: stageFit.reducedMedia,
+    },
     studio: {
       overlaySeparation,
       overlayCounts,
@@ -446,6 +912,12 @@ try {
       overflowCount,
       spatialInspectorExcerpt: spatialInspectorText,
       sampleReportPath,
+      sampleQualityPath,
+      timelineStatusText,
+      timelineSummaryText,
+      hitTestText,
+      qualitySummaryBeforeExport,
+      freeSpaceText,
     },
     errors,
   };
@@ -458,10 +930,12 @@ try {
       discrepancyObserved: boundaryEvidence?.sketchArtboard?.exceedsDocumentViewport,
       rightOverhang: boundaryEvidence?.sketchArtboard?.overhangFromDocumentArtboard?.right,
       rightEdgeDocument: boundaryEvidence?.rightEdge?.document,
-      viewportOverflowCodes: boundaryEvidence?.viewportOverflow?.map((entry: any) => `${entry.elementId}:${entry.code}`),
-      strokeOverflowCodes: boundaryEvidence?.strokeOverflow?.map((entry: any) => `${entry.elementId}:${entry.code}`),
+      renderedWidth: boundaryEvidence?.documentArtboard?.width,
+      renderedHeight: boundaryEvidence?.documentArtboard?.height,
+      boundaryDiagnostics: boundaryEvidence?.diagnostics?.map((entry: any) => entry.code),
     },
     animationEvidence,
+    stageFit: report.stageFit,
     studioOverlaySeparation: overlaySeparation,
     overlayCounts,
     sampleReportPath,
