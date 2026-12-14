@@ -16,6 +16,7 @@
     "typecheck": "tsc --noEmit",
     "test": "node --test \"tests/**/*.test.ts\"",
     "check": "npm run typecheck && npm run test",
+    "canvas:playground": "node scripts/canvas-playground.ts",
     "check:staged": "node scripts/precommit-check.mjs"
   },
   "dependencies": {

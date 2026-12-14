@@ -510,6 +510,14 @@ npm run check
 
 Tests run offline, without a billable provider session. Some audio-pack tests require local fixtures; a clean clone may report a named skip rather than a failure. The suite records 575 passing tests offline (4 named skips: one audio-pack fixture and the three opt-in live-bridge tests), with no provider session and no network call.
 
+To exercise the live-canvas pipeline offline without GPT-Live, a microphone or a running server:
+
+```bash
+npm run canvas:playground
+```
+
+This writes deterministic animated/reduced-motion SVG previews, scenario result JSON, a summary and a static gallery under `.stagemind/canvas-playground/`. See [canvas playground](docs/CANVAS-PLAYGROUND.md).
+
 | Path | Purpose |
 | --- | --- |
 | `client/` | Browser stage, director, remote and voice bench |
@@ -555,6 +563,7 @@ Stop the server before updating, then start it again using your usual launch com
 - [Engineering reference and historical release notes](docs/engineering-reference-v0.1.4.md)
 - [Production format v1](docs/PRODUCTION-FORMAT.md)
 - [Live AI-authored canvas](docs/LIVE-CANVAS.md)
+- [Offline canvas playground](docs/CANVAS-PLAYGROUND.md)
 - [Rehearsal studio](docs/REHEARSAL-STUDIO.md)
 - [Rehearsal checklist](docs/REHEARSAL-CHECKLIST.md)
 - [Report a bug or suggest a feature](https://github.com/meistro57/StageMind/issues)
