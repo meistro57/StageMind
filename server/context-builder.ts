@@ -19,6 +19,7 @@ export interface BuildBriefingInput {
   checkpoint: Checkpoint | null;
   plan: PlanBriefing | null;
   recall?: RecallRecord[];
+  liveCanvas?: { revision: number; summary: string; intent: string } | null;
   budgetChars?: number;
 }
 
@@ -175,6 +176,14 @@ export function buildRehydrationBriefing(input: BuildBriefingInput): BuildBriefi
     addBlock('authoritative current show', [
       'Current authoritative show: unavailable. Do not assume a slide, cue or mode from memory.',
     ], true);
+  }
+
+  if (input.liveCanvas) {
+    addBlock('approved live canvas', [
+      `Approved live canvas: revision ${input.liveCanvas.revision}. ${input.liveCanvas.summary}`,
+      ...(input.liveCanvas.intent ? [`Unfinished intent retained by the director: ${input.liveCanvas.intent}`] : []),
+      'This is a summary only. Call read_live_canvas for the current revision; do not replay drawing patches.',
+    ]);
   }
 
   if (checkpoint) {

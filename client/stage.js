@@ -16,12 +16,14 @@ const modeWord = document.getElementById('mode-word');
 const canvasEl = document.getElementById('canvas');
 
 let lastRevision = -1;
+let lastState = null;
 
 function render(state) {
   if (typeof state.revision === 'number') {
     if (state.revision < lastRevision) return; // stale render, ignore
     lastRevision = state.revision;
   }
+  lastState = state;
   titleEl.textContent = state.title ?? '';
   bodyEl.textContent = state.body ?? '';
   slideNo.textContent = `${(state.slide ?? 0) + 1} / ${state.total ?? 1}`;
@@ -70,7 +72,7 @@ async function renderCanvas(state) {
   const mode = state.mode ?? 'slides';
   const canvas = state.canvas;
   const id = canvas?.documentId ?? state.visualId;
-  const visible = Boolean(id) && mode === 'slides' && !state.stopped;
+  const visible = Boolean(id) && ['slides', 'discuss', 'explore', 'eli'].includes(mode) && !state.stopped;
   body.dataset.canvas = String(visible);
   if (!visible) {
     canvasEl.hidden = true;
@@ -738,6 +740,15 @@ function connect() {
   });
   // Director verbs for the bed. The audience client owns the audio element, so
   // it is the only thing that can act on these.
+  source.addEventListener('visual-update', (event) => {
+    try {
+      const payload = JSON.parse(event.data)?.payload ?? {};
+      if (typeof payload.documentId === 'string') visualCache.delete(payload.documentId);
+      if (lastState) void renderCanvas(lastState);
+    } catch {
+      // A malformed update is ignored; the next state render re-syncs.
+    }
+  });
   source.addEventListener('music-command', (event) => {
     try {
       const payload = JSON.parse(event.data)?.payload ?? {};

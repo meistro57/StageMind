@@ -176,3 +176,21 @@ test('missing plan and missing checkpoint degrade honestly', () => {
   assert.equal(result.priorContext, false);
   assert.ok(result.usedChars <= DEFAULT_BRIEFING_BUDGET_CHARS);
 });
+
+test('the live canvas briefing is a bounded summary with retained intent, not a drawing', () => {
+  const result = buildRehydrationBriefing({
+    mode: 'private',
+    checkpoint: null,
+    plan: null,
+    liveCanvas: {
+      revision: 4,
+      summary: '2 rect, 1 text; first text: Connect the boxes',
+      intent: 'Still unfinished: connect the arrow',
+    },
+  });
+  assert.match(result.text, /Approved live canvas: revision 4/);
+  assert.match(result.text, /2 rect, 1 text/);
+  assert.match(result.text, /Unfinished intent/);
+  assert.match(result.text, /do not replay drawing patches/);
+  assert.ok(result.usedChars <= result.budgetChars);
+});

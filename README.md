@@ -9,7 +9,7 @@
 <p align="center">A local-first presentation and rehearsal system with cinematic visuals, scripted narration, ambient music, a dedicated director console, and a pocket-sized remote.</p>
 
 <p align="center">
-  <a href="https://github.com/meistro57/StageMind/releases"><img alt="Version 0.4.0" src="https://img.shields.io/badge/release-v0.4.0-167a8c" /></a>
+  <a href="https://github.com/meistro57/StageMind/releases"><img alt="Version 0.5.0" src="https://img.shields.io/badge/release-v0.5.0-167a8c" /></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-8264ba" /></a>
   <img alt="Node 24.15 or newer" src="https://img.shields.io/badge/Node.js-%E2%89%A524.15-397c45" />
   <img alt="Offline rehearsal" src="https://img.shields.io/badge/rehearsal-offline-167a8c" />
@@ -45,7 +45,7 @@ The presentation and prerecorded audio run locally without an AI service or API 
 | **Offline rehearsal** | Run the stage without a provider connection. |
 | **Live AI voice bench** | Experimental, separate from the presentation state. End-to-end live API operation and AI-driven slide control remain unverified. |
 
-**Current release: v0.4.0.** The maintainer has successfully rehearsed the stage, phone remote and local audio on physical hardware. Full live voice integration is not a released presentation feature.
+**Current release: v0.5.0.** The maintainer has successfully rehearsed the stage, phone remote and local audio on physical hardware. Full live voice integration is not a released presentation feature.
 
 ## Quick start
 
@@ -405,6 +405,29 @@ production with a newer revision creates a distinct scope, so old context is not
 silently reused; stale production cues are refused by the existing revision
 fence. Import/export never changes the live show, arms rollover or clears STOP.
 
+## Live AI-authored canvas
+
+The visual engine now accepts a versioned `sketch` component with closed
+primitives, bounded groups, a fixed colour palette, parsed allowlisted SVG path
+commands, deterministic SVG output and reduced-motion final frames. AI-created
+sketches are explicitly illustrative, never measured data.
+
+The AI uses typed, director-enabled tools (`read_live_canvas`, `canvas-patch`) to
+request bounded patches. The server owns production revision, activation epoch
+and session generation; client-supplied identity is never trusted. Patches are
+validated against the whole document and committed atomically or rolled back with
+named findings.
+
+Preview is the default: pending edits stay director-only. The director approves
+the exact revision or explicitly opts into Direct mode. STOP blocks patching,
+approval and undo; blackout/private hide the projection; the remote can only
+request Clear. Approved canvas and revision survive voice disconnect and A→B→C
+rollover, and new sessions get a bounded revision/summary/intent briefing. A
+server restart does not restore the live canvas.
+
+See [live canvas](docs/LIVE-CANVAS.md) for the schema, patch contract, safety
+rules and the Reassemble export hook.
+
 ## Security and privacy
 
 - Loopback-only by default. LAN access requires a director token and explicit pairing for the phone remote.
@@ -425,7 +448,7 @@ npm test
 npm run check
 ```
 
-Tests run offline, without a billable provider session. Some audio-pack tests require local fixtures; a clean clone may report a named skip rather than a failure. The suite records 544 passing tests offline (4 named skips: one audio-pack fixture and the three opt-in live-bridge tests), with no provider session and no network call.
+Tests run offline, without a billable provider session. Some audio-pack tests require local fixtures; a clean clone may report a named skip rather than a failure. The suite records 566 passing tests offline (4 named skips: one audio-pack fixture and the three opt-in live-bridge tests), with no provider session and no network call.
 
 | Path | Purpose |
 | --- | --- |
@@ -458,6 +481,7 @@ Stop the server before updating, then start it again using your usual launch com
 - [x] Clean audience pre-show audio preparation and optional kiosk launcher
 - [x] Production cartridges, scene-stable cues and dynamic remote layouts
 - [x] Portable .stagemind archives with secure director import/export and revision-scoped context
+- [x] Live AI-authored canvas: validated sketches, revision-fenced patches and continuity summary
 - [x] Declarative visual canvas with reveal steps and reduced-motion fallback
 - [x] Director-opt-in typed AI show tools (offline mock route)
 - [ ] Verified live voice session, presentation integration and real-provider A-to-B continuity
@@ -468,6 +492,7 @@ Stop the server before updating, then start it again using your usual launch com
 
 - [Engineering reference and historical release notes](docs/engineering-reference-v0.1.4.md)
 - [Production format v1](docs/PRODUCTION-FORMAT.md)
+- [Live AI-authored canvas](docs/LIVE-CANVAS.md)
 - [Rehearsal checklist](docs/REHEARSAL-CHECKLIST.md)
 - [Report a bug or suggest a feature](https://github.com/meistro57/StageMind/issues)
 - [Release history](https://github.com/meistro57/StageMind/releases)

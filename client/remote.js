@@ -27,6 +27,8 @@ const el = {
   badgeMuted: $('badge-muted'),
   badgeStopped: $('badge-stopped'),
   unpair: $('unpair'),
+  liveClear: $('live-clear'),
+  liveClearNote: $('live-clear-note'),
   productionPanel: $('production-panel'),
   productionTitle: $('production-title'),
   productionPad: $('production-pad'),
@@ -268,6 +270,36 @@ async function onKey(event) {
 }
 
 for (const key of el.keys) key.addEventListener('click', onKey);
+
+el.liveClear?.addEventListener('click', async () => {
+  if (!paired) return;
+  el.liveClear.disabled = true;
+  try {
+    const { res, body } = await getJson('/api/remote/live-canvas/clear', { method: 'POST' });
+    if (res.status === 401) {
+      showGate('This device is no longer paired. Enter a new code.');
+      return;
+    }
+    if (!res.ok) {
+      if (el.liveClearNote) {
+        el.liveClearNote.hidden = false;
+        el.liveClearNote.textContent = body?.error ?? `Clear refused (HTTP ${res.status}).`;
+      }
+      return;
+    }
+    if (el.liveClearNote) {
+      el.liveClearNote.hidden = false;
+      el.liveClearNote.textContent = 'Live canvas cleared. The phone cannot author, approve or read pending drafts.';
+    }
+  } catch {
+    if (el.liveClearNote) {
+      el.liveClearNote.hidden = false;
+      el.liveClearNote.textContent = 'Could not reach the server. Nothing was cleared.';
+    }
+  } finally {
+    el.liveClear.disabled = false;
+  }
+});
 
 // ---- production cues: dynamic layout from the active cartridge ------------
 //

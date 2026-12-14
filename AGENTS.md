@@ -51,8 +51,10 @@ stage (/stage) <── SSE (/api/stage/events) ── one server-held StageState
 - `server/audio-state.ts`: audience-document audio readiness reports (locked/armed/playing/blocked). Director-only SSE event; used to show actionable audio status.
 - `server/production.ts` + `server/production-runtime.ts` + `server/production-http.ts`: production cartridge loading, preflight, activation, stable scene ids, inline visual documents and dynamic remote layouts. User productions live outside the checkout (`PRODUCTIONS_DIR`, default `~/.stagemind/productions`).
 - `server/cartridge.ts` + `server/cartridge-http.ts`: secure portable `.stagemind` ZIP import/export, staging, checksums, conflict choices, backup/rollback and private-content sanitization. Uses `yauzl`/`yazl`, never shell extraction.
-- `server/show-tools.ts`: closed, typed AI show-tool surface. Director opt-in via `/api/show/ai`; same reducer as human control; STOP and private/mute/blackout are not AI actions.
-- `server/visual.ts` + `server/canvas.ts` + `client/visual.js`: versioned declarative visual schema, deterministic SVG renderer and reveal-step canvas state.
+- `server/live-visual.ts` + `server/live-canvas-http.ts`: StageMind-owned live sketch documents, exact-revision pending/approved state, direct mode, bounded undo, revision/epoch/generation fencing and request replay rejection.
+- `server/show-tools.ts`: closed, typed AI show-tool surface including `read_live_canvas` and `canvas-patch`. Director opt-in via `/api/show/ai`; same reducer as human control; STOP and private/mute/blackout are not AI actions.
+- `server/visual.ts` + `server/canvas.ts` + `client/visual.js`: versioned declarative visual schema, deterministic SVG renderer, reveal-step canvas state and the bounded `sketch` primitive set.
+- Live canvas is in-memory only. Approved canvas survives provider rollover in the same production epoch but not a server restart. Pending drafts are director-only; STOP blocks patch/approve/undo; the remote may only request Clear.
 - `server/updater.ts` / `server/update-*`: the server never runs git, npm or a shell. It queues a request; a separate unprivileged updater consumes it.
 - `client/app.js` is the live voice bench. `client/stage.js`, `client/director.js`, `client/remote.js` are the presentation clients. `client/deck.json` is the example deck; `DECK_PATH` overrides it. `examples/productions/` contains two copyable production cartridges.
 - `narration/` and audio files are gitignored private assets. The stage works without them. `NARRATION_DIR` overrides the directory.

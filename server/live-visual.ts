@@ -1,0 +1,430 @@
+import { createId, sanitiseText } from './context-contract.ts';
+import { validateVisual, type SketchElement, type VisualDocument, type VisualFinding } from './visual.ts';
+
+export const LIVE_VISUAL_ID = 'live-sketch';
+export const LIVE_COMPONENT_ID = 'live';
+export const MAX_PATCH_OPS = 20;
+export const MAX_HISTORY = 20;
+export const MAX_REQUEST_IDS = 200;
+export const MAX_PATCHES_PER_MINUTE = 30;
+
+export interface LiveScope {
+  productionId: string;
+  productionRevision: number;
+  activationEpoch: number;
+  sessionGeneration: number;
+}
+
+export interface LiveSafety {
+  stopped: boolean;
+  muted: boolean;
+  mode: string;
+}
+
+export interface CanvasPatch {
+  productionId: string;
+  productionRevision: number;
+  activationEpoch: number;
+  sessionGeneration: number;
+  baseRevision: number;
+  requestId: string;
+  ops: CanvasPatchOp[];
+}
+
+export type CanvasPatchOp =
+  | { op: 'add'; element: SketchElement; index?: number }
+  | { op: 'update'; id: string; patch: Record<string, unknown> }
+  | { op: 'remove'; id: string }
+  | { op: 'reorder'; id: string; toIndex: number };
+
+export interface LiveCanvasDirectorState {
+  approved: VisualDocument | null;
+  pending: VisualDocument | null;
+  approvedRevision: number;
+  pendingRevision: number | null;
+  scope: LiveScope;
+  directMode: boolean;
+  authoring: boolean;
+  historyLength: number;
+  intent: string;
+  lastFindings: VisualFinding[];
+}
+
+export interface LiveCanvasPublicState {
+  document: VisualDocument | null;
+  revision: number;
+  scope: LiveScope;
+}
+
+export interface PatchResult {
+  ok: boolean;
+  direct: boolean;
+  approvedRevision: number;
+  pendingRevision: number | null;
+  scope: LiveScope;
+  findings?: Array<{ code: string; message: string }>;
+  resync?: LiveCanvasPublicState;
+}
+
+export interface LiveCanvasController {
+  setProduction(productionId: string, productionRevision: number, activationEpoch: number): void;
+  setSessionGeneration(generation: number): void;
+  setDirectMode(value: boolean): void;
+  setAuthoring(value: boolean): void;
+  setIntent(value: string): void;
+  scope(): LiveScope;
+  publicState(): LiveCanvasPublicState;
+  directorState(): LiveCanvasDirectorState;
+  applyPatch(patch: CanvasPatch, safety: LiveSafety): PatchResult;
+  approve(revision: number, safety: LiveSafety): PatchResult;
+  reject(): { ok: true; pendingRevision: null };
+  clear(): { ok: true; approvedRevision: number };
+  undo(safety: LiveSafety): PatchResult;
+  exportVisual(): VisualDocument | null;
+  briefing(): { revision: number; summary: string; intent: string } | null;
+}
+
+const ALLOWED_PATCH_KEYS = new Set([
+  'color', 'opacity', 'transform', 'animate', 'x', 'y', 'w', 'h', 'cx', 'cy', 'r', 'rx', 'ry',
+  'x1', 'y1', 'x2', 'y2', 'points', 'd', 'text', 'size', 'align', 'fill', 'stroke', 'strokeWidth', 'children',
+]);
+const AUTHORING_MODES = new Set(['discuss', 'explore', 'eli']);
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function clone<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+function emptyDocument(elements: SketchElement[] = []): VisualDocument {
+  return {
+    version: 1,
+    id: LIVE_VISUAL_ID,
+    width: 1280,
+    components: [
+      {
+        kind: 'sketch',
+        id: LIVE_COMPONENT_ID,
+        title: 'Live canvas',
+        illustrative: true,
+        source: 'AI-authored illustrative sketch; not measured data',
+        height: 400,
+        elements,
+      },
+    ],
+  };
+}
+
+function sketchElements(document: VisualDocument | null): SketchElement[] {
+  const component = document?.components.find((entry) => entry.kind === 'sketch');
+  return component && component.kind === 'sketch' ? component.elements : [];
+}
+
+function withElements(document: VisualDocument | null, elements: SketchElement[]): VisualDocument {
+  const base = document ? clone(document) : emptyDocument();
+  return {
+    ...base,
+    id: LIVE_VISUAL_ID,
+    components: base.components.map((component) =>
+      component.kind === 'sketch' && component.id === LIVE_COMPONENT_ID ? { ...component, elements } : component,
+    ),
+  };
+}
+
+function findElement(elements: SketchElement[], id: string): { parent: SketchElement[]; index: number } | null {
+  for (let index = 0; index < elements.length; index += 1) {
+    const element = elements[index]!;
+    if (element.id === id) return { parent: elements, index };
+    if (element.kind === 'group') {
+      const nested = findElement(element.children, id);
+      if (nested) return nested;
+    }
+  }
+  return null;
+}
+
+function hasForbiddenKey(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null) return false;
+  if (Array.isArray(value)) return value.some(hasForbiddenKey);
+  return Object.entries(value).some(([key, entry]) => FORBIDDEN_KEYS.has(key) || hasForbiddenKey(entry));
+}
+
+function updateElement(elements: SketchElement[], id: string, patch: Record<string, unknown>): boolean {
+  const found = findElement(elements, id);
+  if (!found) return false;
+  const target = found.parent[found.index]! as unknown as Record<string, unknown>;
+  for (const [key, value] of Object.entries(patch)) {
+    if (key === 'id' || key === 'kind' || !ALLOWED_PATCH_KEYS.has(key)) return false;
+    target[key] = clone(value);
+  }
+  return true;
+}
+
+function summaryOf(document: VisualDocument | null): string {
+  if (!document) return 'no approved live canvas';
+  const elements = sketchElements(document);
+  const counts: Record<string, number> = {};
+  let text = '';
+  const walk = (items: SketchElement[]) => {
+    for (const element of items) {
+      counts[element.kind] = (counts[element.kind] ?? 0) + 1;
+      if (element.kind === 'text' && !text) text = element.text;
+      if (element.kind === 'group') walk(element.children);
+    }
+  };
+  walk(elements);
+  const parts = Object.entries(counts).map(([kind, count]) => `${count} ${kind}`);
+  return `${parts.join(', ') || 'empty'}${text ? `; first text: ${sanitiseText(text, 120)}` : ''}`;
+}
+
+function finding(message: string, code = 'patch.invalid'): { code: string; message: string } {
+  return { code, message };
+}
+
+function resultFrom(self: LiveCanvasController, safety: LiveSafety, findings?: Array<{ code: string; message: string }>, direct = false): PatchResult {
+  const director = self.directorState();
+  return {
+    ok: !findings || findings.length === 0,
+    direct,
+    approvedRevision: director.approvedRevision,
+    pendingRevision: director.pendingRevision,
+    scope: director.scope,
+    ...(findings && findings.length > 0 ? { findings } : {}),
+    ...(findings && findings.length > 0 ? { resync: self.publicState() } : {}),
+  };
+}
+
+export function createLiveCanvas(options: {
+  initialScope?: Partial<LiveScope>;
+  now?: () => number;
+  onPublish?: (document: VisualDocument | null, revision: number, scope: LiveScope) => void;
+} = {}): LiveCanvasController {
+  const now = options.now ?? Date.now;
+  let scope: LiveScope = {
+    productionId: options.initialScope?.productionId ?? 'default',
+    productionRevision: options.initialScope?.productionRevision ?? 0,
+    activationEpoch: options.initialScope?.activationEpoch ?? 0,
+    sessionGeneration: options.initialScope?.sessionGeneration ?? 0,
+  };
+  let approved: VisualDocument | null = null;
+  let pending: VisualDocument | null = null;
+  let approvedRevision = 0;
+  let pendingRevision: number | null = null;
+  let directMode = false;
+  let authoring = false;
+  let intent = '';
+  let lastFindings: VisualFinding[] = [];
+  const history: Array<{ document: VisualDocument | null; revision: number }> = [];
+  const requestIds = new Map<string, number>();
+  const patchTimes: number[] = [];
+
+  const controller: LiveCanvasController = {
+    setProduction(productionId, productionRevision, activationEpoch) {
+      if (
+        scope.productionId === productionId &&
+        scope.productionRevision === productionRevision &&
+        scope.activationEpoch === activationEpoch
+      ) return;
+      scope = { ...scope, productionId, productionRevision, activationEpoch };
+      approved = null;
+      pending = null;
+      approvedRevision = 0;
+      pendingRevision = null;
+      directMode = false;
+      authoring = false;
+      intent = '';
+      lastFindings = [];
+      history.length = 0;
+      requestIds.clear();
+    },
+    setSessionGeneration(generation) {
+      const next = Math.max(0, Math.trunc(generation));
+      if (next !== scope.sessionGeneration) {
+        pending = null;
+        pendingRevision = null;
+        lastFindings = [];
+      }
+      scope = { ...scope, sessionGeneration: next };
+    },
+    setDirectMode(value) {
+      directMode = value === true;
+    },
+    setAuthoring(value) {
+      authoring = value === true;
+    },
+    setIntent(value) {
+      intent = sanitiseText(value, 500);
+    },
+    scope: () => ({ ...scope }),
+    publicState: () => ({ document: approved ? clone(approved) : null, revision: approvedRevision, scope: { ...scope } }),
+    directorState: () => ({
+      approved: approved ? clone(approved) : null,
+      pending: pending ? clone(pending) : null,
+      approvedRevision,
+      pendingRevision,
+      scope: { ...scope },
+      directMode,
+      authoring,
+      historyLength: history.length,
+      intent,
+      lastFindings: clone(lastFindings),
+    }),
+    applyPatch(patch, safety) {
+      const findings: Array<{ code: string; message: string }> = [];
+      if (safety.stopped) {
+        directMode = false;
+        return resultFrom(controller, safety, [finding('STOP is latched; no canvas patch is allowed.', 'safety.stop')]);
+      }
+      if (!authoring) return resultFrom(controller, safety, [finding('Live canvas authoring is disabled.', 'authoring.disabled')]);
+      if (!AUTHORING_MODES.has(safety.mode)) {
+        directMode = false;
+        return resultFrom(controller, safety, [finding('Authoring is only available in Discuss, Explore or Eli takeover.', 'authoring.mode')]);
+      }
+      if (hasForbiddenKey(patch)) return resultFrom(controller, safety, [finding('Patch contains a forbidden object key.', 'patch.forbidden_key')]);
+      if (patch.productionId !== scope.productionId || patch.productionRevision !== scope.productionRevision || patch.activationEpoch !== scope.activationEpoch) {
+        return resultFrom(controller, safety, [finding('The production or activation scope has changed.', 'scope.stale')]);
+      }
+      if (patch.sessionGeneration !== scope.sessionGeneration) {
+        return resultFrom(controller, safety, [finding('This patch belongs to an older session generation.', 'generation.stale')]);
+      }
+      if (typeof patch.requestId !== 'string' || !/^[A-Za-z0-9_.:-]{1,100}$/.test(patch.requestId)) {
+        return resultFrom(controller, safety, [finding('requestId is invalid.', 'request.invalid')]);
+      }
+      const currentBase = pendingRevision ?? approvedRevision;
+      if (patch.baseRevision !== currentBase) {
+        return resultFrom(controller, safety, [finding(`The canvas is at revision ${currentBase}, not ${patch.baseRevision}.`, 'revision.stale')]);
+      }
+      if (requestIds.has(patch.requestId)) {
+        return resultFrom(controller, safety, [finding('This requestId has already been applied.', 'request.replay')]);
+      }
+      if (!Array.isArray(patch.ops) || patch.ops.length === 0 || patch.ops.length > MAX_PATCH_OPS) {
+        return resultFrom(controller, safety, [finding(`A patch must contain 1-${MAX_PATCH_OPS} operations.`, 'patch.budget')]);
+      }
+      const at = now();
+      while (patchTimes.length > 0 && at - patchTimes[0]! > 60_000) patchTimes.shift();
+      if (patchTimes.length >= MAX_PATCHES_PER_MINUTE) return resultFrom(controller, safety, [finding('Canvas patch rate limit reached.', 'patch.rate')]);
+
+      const working = pending ? clone(pending) : approved ? clone(approved) : emptyDocument();
+      const elements = sketchElements(working);
+      for (const [index, op] of patch.ops.entries()) {
+        if (!op || typeof op !== 'object' || hasForbiddenKey(op)) {
+          findings.push(finding(`Operation ${index} is not a safe object.`, 'patch.invalid'));
+          break;
+        }
+        if (op.op === 'add') {
+          if (!op.element || typeof op.element !== 'object') { findings.push(finding(`Operation ${index} add needs an element.`, 'patch.invalid')); break; }
+          const atIndex = op.index === undefined ? elements.length : Math.trunc(op.index);
+          if (!Number.isInteger(atIndex) || atIndex < 0 || atIndex > elements.length) { findings.push(finding(`Operation ${index} add index is out of range.`, 'patch.invalid')); break; }
+          elements.splice(atIndex, 0, clone(op.element));
+        } else if (op.op === 'update') {
+          if (typeof op.id !== 'string' || !op.patch || typeof op.patch !== 'object') { findings.push(finding(`Operation ${index} update needs id and patch.`, 'patch.invalid')); break; }
+          if (!updateElement(elements, op.id, op.patch)) { findings.push(finding(`Operation ${index} update names an unknown element or field.`, 'patch.invalid')); break; }
+        } else if (op.op === 'remove') {
+          if (typeof op.id !== 'string') { findings.push(finding(`Operation ${index} remove needs id.`, 'patch.invalid')); break; }
+          const found = findElement(elements, op.id);
+          if (!found) { findings.push(finding(`Operation ${index} remove names an unknown element.`, 'patch.invalid')); break; }
+          found.parent.splice(found.index, 1);
+        } else if (op.op === 'reorder') {
+          if (typeof op.id !== 'string' || !Number.isInteger(op.toIndex)) { findings.push(finding(`Operation ${index} reorder needs id and toIndex.`, 'patch.invalid')); break; }
+          const from = elements.findIndex((element) => element.id === op.id);
+          if (from === -1) { findings.push(finding(`Operation ${index} reorder names an element that is not top-level.`, 'patch.invalid')); break; }
+          if (op.toIndex < 0 || op.toIndex >= elements.length) { findings.push(finding(`Operation ${index} reorder target is out of range.`, 'patch.invalid')); break; }
+          const [moved] = elements.splice(from, 1);
+          elements.splice(op.toIndex, 0, moved!);
+        } else {
+          findings.push(finding(`Operation ${index} has an unknown op.`, 'patch.invalid'));
+          break;
+        }
+      }
+      if (findings.length > 0) return resultFrom(controller, safety, findings);
+
+      const candidate = withElements(working, elements);
+      const validation = validateVisual(candidate);
+      if (!validation.ok || validation.document.id !== LIVE_VISUAL_ID) {
+        lastFindings = validation.ok ? [] : validation.findings;
+        return resultFrom(controller, safety, (validation.ok ? [] : validation.findings).map((entry) => ({ code: entry.code, message: entry.message })));
+      }
+      requestIds.set(patch.requestId, at);
+      while (requestIds.size > MAX_REQUEST_IDS) {
+        const oldest = requestIds.keys().next().value as string | undefined;
+        if (!oldest) break;
+        requestIds.delete(oldest);
+      }
+      patchTimes.push(at);
+      lastFindings = [];
+      if (directMode) {
+        history.push({ document: approved, revision: approvedRevision });
+        if (history.length > MAX_HISTORY) history.shift();
+        approved = validation.document;
+        approvedRevision = currentBase + 1;
+        pending = null;
+        pendingRevision = null;
+        options.onPublish?.(approved, approvedRevision, { ...scope });
+        return resultFrom(controller, safety, undefined, true);
+      }
+      pending = validation.document;
+      pendingRevision = currentBase + 1;
+      return resultFrom(controller, safety);
+    },
+    approve(revision, safety) {
+      if (safety.stopped) {
+        directMode = false;
+        return resultFrom(controller, safety, [finding('STOP is latched; approval is not allowed.', 'safety.stop')]);
+      }
+      if (!pending || pendingRevision === null || pendingRevision !== revision) {
+        return resultFrom(controller, safety, [finding('The pending revision is stale or missing.', 'approval.stale')]);
+      }
+      const validation = validateVisual(pending);
+      if (!validation.ok) {
+        return resultFrom(controller, safety, validation.findings.map((entry) => ({ code: entry.code, message: entry.message })));
+      }
+      history.push({ document: approved, revision: approvedRevision });
+      if (history.length > MAX_HISTORY) history.shift();
+      approved = validation.document;
+      approvedRevision = revision;
+      pending = null;
+      pendingRevision = null;
+      options.onPublish?.(approved, approvedRevision, { ...scope });
+      return resultFrom(controller, safety);
+    },
+    reject() {
+      pending = null;
+      pendingRevision = null;
+      lastFindings = [];
+      return { ok: true, pendingRevision: null };
+    },
+    clear() {
+      if (approved) {
+        history.push({ document: approved, revision: approvedRevision });
+        if (history.length > MAX_HISTORY) history.shift();
+      }
+      approved = null;
+      pending = null;
+      pendingRevision = null;
+      approvedRevision += 1;
+      lastFindings = [];
+      options.onPublish?.(null, approvedRevision, { ...scope });
+      return { ok: true, approvedRevision };
+    },
+    undo(safety) {
+      if (safety.stopped) {
+        directMode = false;
+        return resultFrom(controller, safety, [finding('STOP is latched; undo is not allowed.', 'safety.stop')]);
+      }
+      const previous = history.pop();
+      if (!previous) return resultFrom(controller, safety, [finding('There is no canvas revision to undo.', 'undo.empty')]);
+      approved = previous.document;
+      approvedRevision += 1;
+      pending = null;
+      pendingRevision = null;
+      options.onPublish?.(approved, approvedRevision, { ...scope });
+      return resultFrom(controller, safety);
+    },
+    exportVisual: () => (approved ? clone(approved) : null),
+    briefing: () => (approved ? { revision: approvedRevision, summary: summaryOf(approved), intent } : null),
+  };
+  return controller;
+}
+
+export function newRequestId(): string {
+  return createId('req');
+}

@@ -190,7 +190,7 @@ test('a document with no components, no id, or a bad version is refused', () => 
 test('the component kind list is the closed, allowlisted vocabulary', () => {
   assert.deepEqual(
     [...VISUAL_COMPONENT_KINDS].sort(),
-    ['bar', 'counter', 'image', 'line', 'node-link', 'progressive-text', 'timeline'].sort(),
+    ['bar', 'counter', 'image', 'line', 'node-link', 'progressive-text', 'sketch', 'timeline'].sort(),
   );
   assert.equal(VISUAL_SCHEMA_VERSION, 1);
 });
@@ -358,4 +358,102 @@ test('a reveal step limits progressive text and timeline without advancing anyth
   assert.match(first, /Doors/);
   assert.doesNotMatch(first, /Intro/);
   assert.match(renderVisual(timeline, { reducedMotion: true }), /Intro/, 'no step means the full document');
+});
+
+function sketchDocument(elements: unknown[], overrides: Record<string, unknown> = {}) {
+  return {
+    version: 1,
+    id: 'live-sketch',
+    width: 1280,
+    components: [
+      {
+        kind: 'sketch',
+        id: 'sketch',
+        title: 'Live sketch',
+        illustrative: true,
+        source: 'AI-authored illustrative sketch',
+        height: 400,
+        elements,
+        ...overrides,
+      },
+    ],
+  };
+}
+
+test('sketch primitives validate and render deterministically with escaped text', () => {
+  const doc = sketchDocument([
+    { id: 'box', kind: 'rect', x: 10, y: 20, w: 100, h: 50, fill: 'accent' },
+    { id: 'dot', kind: 'circle', cx: 200, cy: 80, r: 20, fill: 'ok' },
+    { id: 'oval', kind: 'ellipse', cx: 400, cy: 100, rx: 80, ry: 30, fill: 'danger' },
+    { id: 'edge', kind: 'line', x1: 10, y1: 200, x2: 300, y2: 200, color: 'dim' },
+    { id: 'poly', kind: 'polyline', points: [{ x: 10, y: 300 }, { x: 80, y: 250 }, { x: 150, y: 320 }], color: 'ink' },
+    { id: 'path', kind: 'path', d: 'M 10 10 C 20 20, 30 30, 40 40 A 10 10 0 0 1 50 50 Z', fill: 'accent' },
+    { id: 'label', kind: 'text', x: 600, y: 100, text: '<script>alert(1)</script>', size: 32, align: 'middle' },
+    { id: 'group', kind: 'group', transform: { translateX: 20, translateY: 20, rotate: 15, scale: 1.2 }, children: [
+      { id: 'nested', kind: 'rect', x: 10, y: 10, w: 20, h: 20, fill: 'paper' },
+    ] },
+  ]);
+  const validated = validateVisual(doc);
+  assert.equal(validated.ok, true);
+  if (!validated.ok) return;
+  const { renderVisual } = loadRenderer();
+  const first = renderVisual(validated.document, { reducedMotion: true });
+  const second = renderVisual(validated.document, { reducedMotion: true });
+  assert.equal(first, second, 'deterministic output');
+  assert.match(first, /<rect/);
+  assert.match(first, /<circle/);
+  assert.match(first, /<ellipse/);
+  assert.match(first, /<line/);
+  assert.match(first, /<polyline/);
+  assert.match(first, /<path/);
+  assert.doesNotMatch(first, /<script/);
+  assert.match(first, /&lt;script&gt;/);
+  assert.match(first, /data-sketch-id="group"/);
+  assert.doesNotMatch(first, /<animate/);
+});
+
+test('sketch animation emits bounded SMIL for motion and a static final frame for reduced motion', () => {
+  const doc = sketchDocument([
+    { id: 'box', kind: 'rect', x: 10, y: 20, w: 100, h: 50, fill: 'accent', opacity: 0.3, animate: { opacityFrom: 0, opacityTo: 1, translateXFrom: 0, translateXTo: 40, durationMs: 800, delayMs: 100 } },
+  ]);
+  const validated = validateVisual(doc);
+  assert.equal(validated.ok, true);
+  if (!validated.ok) return;
+  const { renderVisual } = loadRenderer();
+  const motion = renderVisual(validated.document, { reducedMotion: false });
+  assert.match(motion, /<animate /);
+  assert.match(motion, /<animateTransform/);
+  const still = renderVisual(validated.document, { reducedMotion: true });
+  assert.doesNotMatch(still, /<animate/);
+  assert.match(still, /opacity="1"/);
+});
+
+test('sketch rejects malformed paths, out-of-bounds geometry, unknown colours and excessive depth', () => {
+  const cases: Array<[string, unknown[]]> = [
+    ['relative command', [{ id: 'p', kind: 'path', d: 'm 10 10 l 20 20' }]],
+    ['bad arity', [{ id: 'p', kind: 'path', d: 'M 10' }]],
+    ['out of bounds', [{ id: 'p', kind: 'rect', x: 1200, y: 10, w: 200, h: 20 }]],
+    ['unknown colour', [{ id: 'p', kind: 'rect', x: 10, y: 10, w: 20, h: 20, fill: '#ff00ff' }]],
+    ['too deep', [{
+      id: 'g1', kind: 'group', children: [{
+        id: 'g2', kind: 'group', children: [{
+          id: 'g3', kind: 'group', children: [{
+            id: 'g4', kind: 'group', children: [{ id: 'g5', kind: 'group', children: [{ id: 'x', kind: 'rect', x: 1, y: 1, w: 1, h: 1 }] }],
+          }],
+        }],
+      }],
+    }]],
+    ['duplicate id', [{ id: 'same', kind: 'rect', x: 1, y: 1, w: 1, h: 1 }, { id: 'same', kind: 'circle', cx: 5, cy: 5, r: 1 }]],
+  ];
+  for (const [label, elements] of cases) {
+    const result = validateVisual(sketchDocument(elements));
+    assert.equal(result.ok, false, label);
+  }
+});
+
+test('a sketch document has a bounded byte and element budget', () => {
+  const elements = Array.from({ length: 201 }, (_, index) => ({ id: `e${index}`, kind: 'rect', x: 1, y: 1, w: 1, h: 1 }));
+  const result = validateVisual(sketchDocument(elements));
+  assert.equal(result.ok, false);
+  assert.ok(result.ok === false && result.findings.some((finding) => finding.code === 'component.budget'));
 });

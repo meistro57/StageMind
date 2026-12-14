@@ -103,6 +103,33 @@
           </label>
           <div id="ai-control-status" class="pair-ttl"></div>
         </div>
+        <div class="panel" id="live-canvas-panel">
+          <h2>Live canvas</h2>
+          <p class="pair-hint">
+            AI-authored sketches are illustrative, not measured data. Preview is
+            the default: pending edits stay director-only until you approve that
+            exact revision. STOP, blackout and Private hide the canvas; STOP
+            blocks patching, approval and undo. The remote can only request Clear.
+          </p>
+          <div id="live-canvas-status" class="update-status" aria-live="polite">No live canvas.</div>
+          <div class="row">
+            <label class="pair-hint"><input id="live-authoring" type="checkbox"> Allow authoring in Discuss/Explore/Eli</label>
+            <label class="pair-hint"><input id="live-direct" type="checkbox"> Direct mode (commit without approval)</label>
+          </div>
+          <div id="live-canvas-summary" class="pair-ttl"></div>
+          <div id="live-canvas-preview" class="audience-list" style="max-height:280px;overflow:auto;background:#0b0d12;border:1px solid var(--line);border-radius:.4rem;padding:.5rem"></div>
+          <div class="row" style="margin-top:.5rem">
+            <button id="live-approve" type="button" class="primary" disabled>Approve pending revision</button>
+            <button id="live-reject" type="button" disabled>Reject</button>
+            <button id="live-clear" type="button">Clear canvas</button>
+            <button id="live-undo" type="button">Undo</button>
+            <button id="live-export" type="button">Export approved visual</button>
+          </div>
+          <label class="pair-hint" for="live-intent">Retained unfinished intent (optional, summary only)</label>
+          <input id="live-intent" type="text" maxlength="500" placeholder="e.g. connect the arrow to the second box">
+          <button id="live-save-intent" type="button">Save intent</button>
+          <div id="live-canvas-findings" class="audience-list" aria-live="polite"></div>
+        </div>
         <div class="panel" id="cartridge-panel">
           <h2>Cartridge import/export</h2>
           <p class="pair-hint">

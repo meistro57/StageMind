@@ -4,12 +4,15 @@ import type { Settings } from './config.ts';
 import type { ProductionRuntime } from './production-runtime.ts';
 import type { Stage } from './stage-http.ts';
 import { executeShowTool, type ShowToolResult } from './show-tools.ts';
+import type { LiveCanvasController, LiveSafety } from './live-visual.ts';
 
 export interface ProductionRouteDeps {
   runtime: ProductionRuntime;
   settings: Settings;
   stage: Stage;
   showControl: { enabled(): boolean; set(value: boolean): boolean };
+  liveCanvas?: LiveCanvasController;
+  liveSafety?: () => LiveSafety;
 }
 
 function json(res: ServerResponse, status: number, body: unknown): void {
@@ -39,7 +42,7 @@ async function readJson(req: IncomingMessage, limit: number): Promise<unknown> {
 export async function handleProductionRoute(
   req: IncomingMessage,
   res: ServerResponse,
-  { runtime, settings, stage, showControl }: ProductionRouteDeps,
+  { runtime, settings, stage, showControl, liveCanvas, liveSafety }: ProductionRouteDeps,
 ): Promise<{ handled: boolean }> {
   const url = new URL(req.url ?? '/', 'http://127.0.0.1');
   if (!url.pathname.startsWith('/api/production') && !url.pathname.startsWith('/api/show')) return { handled: false };
@@ -98,6 +101,8 @@ export async function handleProductionRoute(
       state: stage.state(),
       enabled: showControl.enabled(),
       visuals: active?.visuals ?? [],
+      ...(liveCanvas ? { liveCanvas } : {}),
+      ...(liveSafety ? { liveSafety: liveSafety() } : {}),
       apply: (command) => stage.apply(command, { privileged: true }),
     });
     json(res, outcome.ok ? 200 : 409, outcome);

@@ -53,6 +53,7 @@ export type StageEvent =
   | { type: 'music-state'; payload: { phase: 'playing' | 'idle' | 'blocked'; reason?: string; volume?: number } }
   | { type: 'audio-state'; payload: { phase: 'unknown' | 'locked' | 'armed' | 'playing' | 'idle' | 'blocked'; reason?: string; at?: number } }
   | { type: 'production'; payload: { active: boolean; id?: string; revision?: number; title?: string } }
+  | { type: 'visual-update'; payload: { documentId: string; revision: number } }
   /**
    * Whether a score exists. A single availability flag, an initial volume and
    * the bed's fixed URL -- it cannot carry notes, so unlike the clip map there
@@ -100,6 +101,9 @@ const AUDIENCE_VISIBLE: Record<StageEvent['type'], boolean> = {
   // Active production metadata is director/remote control-plane state. The
   // audience already sees the scene; it does not need the cartridge identity.
   production: false,
+  // The document id and revision are public canvas metadata; the document itself
+  // is fetched from the approved visual route and is already audience-safe.
+  'visual-update': true,
   notes: false, // speaker notes are director-only
 };
 

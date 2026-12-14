@@ -42,6 +42,7 @@ export interface ContinuityDeps {
   scene?: () => SceneReference | null;
   budgetChars?: number;
   recall?: (checkpoint: Checkpoint) => Promise<RecallRecord[]>;
+  liveCanvas?: () => { revision: number; summary: string; intent: string } | null;
   retentionDefault?: boolean;
 }
 
@@ -392,6 +393,7 @@ export function createContinuity(deps: ContinuityDeps): Continuity {
       checkpoint: current,
       plan,
       ...(recall ? { recall } : {}),
+      ...(deps.liveCanvas?.() ? { liveCanvas: deps.liveCanvas() } : {}),
       ...(deps.budgetChars ? { budgetChars: deps.budgetChars } : {}),
     });
     const generationId = currentGeneration();

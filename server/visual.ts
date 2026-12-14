@@ -32,6 +32,7 @@ export const VISUAL_COMPONENT_KINDS = [
   'progressive-text',
   'node-link',
   'image',
+  'sketch',
 ] as const;
 
 export type VisualComponentKind = (typeof VISUAL_COMPONENT_KINDS)[number];
@@ -45,6 +46,64 @@ const ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 /** The fixed canvas width the renderer is told, in CSS px. Content is authored
  *  against this width so the SVG is deterministic at a given width. */
 export const VISUAL_DEFAULT_WIDTH = 1280;
+export const MAX_VISUAL_COMPONENTS = 20;
+export const MAX_VISUAL_BYTES = 128 * 1024;
+export const MAX_SKETCH_ELEMENTS = 200;
+export const MAX_SKETCH_DEPTH = 4;
+export const MAX_SKETCH_POINTS = 1000;
+export const MAX_SKETCH_TEXT = 4000;
+export const MAX_SKETCH_PATH_CHARS = 2000;
+export const MAX_SKETCH_ANIMATION_MS = 5000;
+
+export const SKETCH_COLORS = ['ink', 'dim', 'muted', 'accent', 'danger', 'ok', 'paper', 'transparent'] as const;
+export type SketchColor = (typeof SKETCH_COLORS)[number];
+
+export interface SketchTransform {
+  translateX?: number;
+  translateY?: number;
+  rotate?: number;
+  scale?: number;
+}
+
+export interface SketchAnimation {
+  opacityFrom?: number;
+  opacityTo?: number;
+  translateXFrom?: number;
+  translateXTo?: number;
+  translateYFrom?: number;
+  translateYTo?: number;
+  rotateFrom?: number;
+  rotateTo?: number;
+  scaleFrom?: number;
+  scaleTo?: number;
+  durationMs?: number;
+  delayMs?: number;
+}
+
+interface SketchBase {
+  id: string;
+  color?: SketchColor;
+  opacity?: number;
+  transform?: SketchTransform;
+  animate?: SketchAnimation;
+}
+
+export type SketchElement =
+  | (SketchBase & { kind: 'rect'; x: number; y: number; w: number; h: number; fill?: SketchColor; stroke?: SketchColor; strokeWidth?: number })
+  | (SketchBase & { kind: 'circle'; cx: number; cy: number; r: number; fill?: SketchColor; stroke?: SketchColor; strokeWidth?: number })
+  | (SketchBase & { kind: 'ellipse'; cx: number; cy: number; rx: number; ry: number; fill?: SketchColor; stroke?: SketchColor; strokeWidth?: number })
+  | (SketchBase & { kind: 'line'; x1: number; y1: number; x2: number; y2: number; strokeWidth?: number })
+  | (SketchBase & { kind: 'polyline'; points: Array<{ x: number; y: number }>; strokeWidth?: number })
+  | (SketchBase & { kind: 'path'; d: string; fill?: SketchColor; stroke?: SketchColor; strokeWidth?: number })
+  | (SketchBase & { kind: 'text'; x: number; y: number; text: string; size?: number; align?: 'start' | 'middle' | 'end' })
+  | (SketchBase & { kind: 'group'; children: SketchElement[] });
+
+export interface SketchComponent extends VisualComponentBase {
+  kind: 'sketch';
+  width?: number;
+  height?: number;
+  elements: SketchElement[];
+}
 
 /** Data shared by every component. `source` is provenance; `units` is the
  *  measurement unit; `illustrative` is mandatory and cannot default. */
@@ -98,6 +157,7 @@ export interface NodeLinkLink {
 }
 
 export type VisualComponent =
+  | SketchComponent
   | (VisualComponentBase & { kind: 'bar'; data: BarDatum[] })
   | (VisualComponentBase & { kind: 'line'; data: LineDatum[] })
   | CounterComponent
@@ -133,6 +193,13 @@ export interface VisualFinding {
     | 'component.invalid_data'
     | 'component.invalid_number'
     | 'component.invalid_path'
+    | 'component.invalid_bounds'
+    | 'component.invalid_color'
+    | 'component.invalid_transform'
+    | 'component.invalid_animation'
+    | 'component.invalid_depth'
+    | 'component.budget'
+    | 'document.too_large'
     | 'node-link.unknown_node';
   message: string;
 }
@@ -224,12 +291,368 @@ function validateDataPoints(
   return out;
 }
 
+const PATH_COMMANDS: Record<string, number> = { M: 2, L: 2, H: 1, V: 1, C: 6, S: 4, Q: 4, T: 2, A: 7, Z: 0 };
+
+function validSketchColor(value: unknown): SketchColor | undefined {
+  return typeof value === 'string' && (SKETCH_COLORS as readonly string[]).includes(value) ? (value as SketchColor) : undefined;
+}
+
+function inRange(value: unknown, min: number, max: number): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max;
+}
+
+function validateTransform(raw: unknown, width: number, height: number, path: string, findings: VisualFinding[]): SketchTransform | undefined {
+  if (raw === undefined) return undefined;
+  if (!isPlainObject(raw)) {
+    findings.push({ code: 'component.invalid_transform', message: `${path} transform must be an object` });
+    return undefined;
+  }
+  const out: SketchTransform = {};
+  if (raw.translateX !== undefined) {
+    if (!inRange(raw.translateX, -width, width)) { findings.push({ code: 'component.invalid_transform', message: `${path} translateX is out of bounds` }); return undefined; }
+    out.translateX = raw.translateX;
+  }
+  if (raw.translateY !== undefined) {
+    if (!inRange(raw.translateY, -height, height)) { findings.push({ code: 'component.invalid_transform', message: `${path} translateY is out of bounds` }); return undefined; }
+    out.translateY = raw.translateY;
+  }
+  if (raw.rotate !== undefined) {
+    if (!inRange(raw.rotate, -360, 360)) { findings.push({ code: 'component.invalid_transform', message: `${path} rotate is out of bounds` }); return undefined; }
+    out.rotate = raw.rotate;
+  }
+  if (raw.scale !== undefined) {
+    if (!inRange(raw.scale, 0.1, 5)) { findings.push({ code: 'component.invalid_transform', message: `${path} scale is out of bounds` }); return undefined; }
+    out.scale = raw.scale;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function validateAnimation(raw: unknown, width: number, height: number, path: string, findings: VisualFinding[]): SketchAnimation | undefined {
+  if (raw === undefined) return undefined;
+  if (!isPlainObject(raw)) {
+    findings.push({ code: 'component.invalid_animation', message: `${path} animate must be an object` });
+    return undefined;
+  }
+  const out: SketchAnimation = {};
+  const opacity = ['opacityFrom', 'opacityTo'] as const;
+  const translateX = ['translateXFrom', 'translateXTo'] as const;
+  const translateY = ['translateYFrom', 'translateYTo'] as const;
+  const rotate = ['rotateFrom', 'rotateTo'] as const;
+  const scale = ['scaleFrom', 'scaleTo'] as const;
+  for (const key of opacity) {
+    if (raw[key] !== undefined) {
+      if (!inRange(raw[key], 0, 1)) { findings.push({ code: 'component.invalid_animation', message: `${path} ${key} is out of bounds` }); return undefined; }
+      out[key] = raw[key];
+    }
+  }
+  for (const key of translateX) {
+    if (raw[key] !== undefined) {
+      if (!inRange(raw[key], -width, width)) { findings.push({ code: 'component.invalid_animation', message: `${path} ${key} is out of bounds` }); return undefined; }
+      out[key] = raw[key];
+    }
+  }
+  for (const key of translateY) {
+    if (raw[key] !== undefined) {
+      if (!inRange(raw[key], -height, height)) { findings.push({ code: 'component.invalid_animation', message: `${path} ${key} is out of bounds` }); return undefined; }
+      out[key] = raw[key];
+    }
+  }
+  for (const key of rotate) {
+    if (raw[key] !== undefined) {
+      if (!inRange(raw[key], -360, 360)) { findings.push({ code: 'component.invalid_animation', message: `${path} ${key} is out of bounds` }); return undefined; }
+      out[key] = raw[key];
+    }
+  }
+  for (const key of scale) {
+    if (raw[key] !== undefined) {
+      if (!inRange(raw[key], 0.1, 5)) { findings.push({ code: 'component.invalid_animation', message: `${path} ${key} is out of bounds` }); return undefined; }
+      out[key] = raw[key];
+    }
+  }
+  if (raw.durationMs !== undefined) {
+    if (!inRange(raw.durationMs, 0, MAX_SKETCH_ANIMATION_MS)) { findings.push({ code: 'component.invalid_animation', message: `${path} durationMs is out of bounds` }); return undefined; }
+    out.durationMs = raw.durationMs;
+  }
+  if (raw.delayMs !== undefined) {
+    if (!inRange(raw.delayMs, 0, MAX_SKETCH_ANIMATION_MS)) { findings.push({ code: 'component.invalid_animation', message: `${path} delayMs is out of bounds` }); return undefined; }
+    out.delayMs = raw.delayMs;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function validatePathData(value: unknown, width: number, height: number, path: string, findings: VisualFinding[]): string | undefined {
+  if (typeof value !== 'string' || value.length === 0 || value.length > MAX_SKETCH_PATH_CHARS) {
+    findings.push({ code: 'component.invalid_path', message: `${path} path d must be a bounded string` });
+    return undefined;
+  }
+  if (!/^[MLHVCSQTAZ0-9eE+.,\-\s]+$/.test(value)) {
+    findings.push({ code: 'component.invalid_path', message: `${path} path d contains unsupported characters` });
+    return undefined;
+  }
+  let index = 0;
+  let commands = 0;
+  while (index < value.length) {
+    while (index < value.length && /\s|,/.test(value[index]!)) index += 1;
+    if (index >= value.length) break;
+    const command = value[index]!;
+    const arity = PATH_COMMANDS[command];
+    if (arity === undefined) {
+      findings.push({ code: 'component.invalid_path', message: `${path} path command ${command} is not allowlisted` });
+      return undefined;
+    }
+    commands += 1;
+    if (commands > 200) {
+      findings.push({ code: 'component.invalid_path', message: `${path} path has too many commands` });
+      return undefined;
+    }
+    index += 1;
+    const numbers: number[] = [];
+    for (let i = 0; i < arity; i += 1) {
+      while (index < value.length && /\s|,/.test(value[index]!)) index += 1;
+      const match = /^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/.exec(value.slice(index));
+      if (!match) {
+        findings.push({ code: 'component.invalid_path', message: `${path} path command ${command} needs ${arity} numbers` });
+        return undefined;
+      }
+      const number = Number(match[0]);
+      if (!Number.isFinite(number)) {
+        findings.push({ code: 'component.invalid_path', message: `${path} path has a non-finite number` });
+        return undefined;
+      }
+      numbers.push(number);
+      index += match[0].length;
+    }
+    const fmt = command;
+    if (fmt === 'H') { if (!inRange(numbers[0], 0, width)) return undefined; }
+    else if (fmt === 'V') { if (!inRange(numbers[0], 0, height)) return undefined; }
+    else if (fmt === 'A') {
+      if (!inRange(numbers[0], 0, width) || !inRange(numbers[1], 0, height) || !inRange(numbers[2], 0, 360) || (numbers[3] !== 0 && numbers[3] !== 1) || (numbers[4] !== 0 && numbers[4] !== 1) || !inRange(numbers[5], 0, width) || !inRange(numbers[6], 0, height)) {
+        findings.push({ code: 'component.invalid_bounds', message: `${path} arc is out of bounds` });
+        return undefined;
+      }
+    } else if (fmt !== 'Z') {
+      const pairs = Math.floor(numbers.length / 2);
+      for (let p = 0; p < pairs; p += 1) {
+        if (!inRange(numbers[p * 2], 0, width) || !inRange(numbers[p * 2 + 1], 0, height)) {
+          findings.push({ code: 'component.invalid_bounds', message: `${path} path coordinate is out of bounds` });
+          return undefined;
+        }
+      }
+    }
+  }
+  return value;
+}
+
+function sketchStrokeWidth(value: unknown): number | undefined {
+  return inRange(value, 0, 20) ? value : undefined;
+}
+
+function sketchColorField(raw: Record<string, unknown>, key: string, findings: VisualFinding[], path: string): SketchColor | undefined | null {
+  if (raw[key] === undefined) return undefined;
+  const color = validSketchColor(raw[key]);
+  if (!color) {
+    findings.push({ code: 'component.invalid_color', message: `${path} ${key} uses a colour outside the fixed palette` });
+    return null;
+  }
+  return color;
+}
+
+function validateSketchElement(
+  raw: unknown,
+  width: number,
+  height: number,
+  path: string,
+  findings: VisualFinding[],
+  budget: { count: number; points: number; text: number; ids: Set<string> },
+  depth: number,
+): SketchElement | null {
+  if (!isPlainObject(raw)) {
+    findings.push({ code: 'component.invalid', message: `${path} is not an object` });
+    return null;
+  }
+  const id = stringField(raw.id, 64);
+  if (!id || !ID_PATTERN.test(id)) {
+    findings.push({ code: 'component.missing_id', message: `${path} needs a stable id` });
+    return null;
+  }
+  if (budget.ids.has(id)) {
+    findings.push({ code: 'component.duplicate_id', message: `${path} duplicates id ${id}` });
+    return null;
+  }
+  budget.ids.add(id);
+  budget.count += 1;
+  if (budget.count > MAX_SKETCH_ELEMENTS) {
+    findings.push({ code: 'component.budget', message: `${path} exceeds the sketch element limit` });
+    return null;
+  }
+  const color = raw.color === undefined ? undefined : validSketchColor(raw.color);
+  if (raw.color !== undefined && color === undefined) {
+    findings.push({ code: 'component.invalid_color', message: `${path} uses a colour outside the fixed palette` });
+    return null;
+  }
+  const opacity = raw.opacity === undefined ? undefined : raw.opacity;
+  if (opacity !== undefined && !inRange(opacity, 0, 1)) {
+    findings.push({ code: 'component.invalid_bounds', message: `${path} opacity is out of bounds` });
+    return null;
+  }
+  const transform = validateTransform(raw.transform, width, height, path, findings);
+  const animate = validateAnimation(raw.animate, width, height, path, findings);
+  const base = { id, ...(color ? { color } : {}), ...(opacity !== undefined ? { opacity } : {}), ...(transform ? { transform } : {}), ...(animate ? { animate } : {}) };
+
+  switch (raw.kind) {
+    case 'rect': {
+      if (!inRange(raw.x, 0, width) || !inRange(raw.y, 0, height) || !inRange(raw.w, 0, width) || !inRange(raw.h, 0, height) || raw.x + raw.w > width || raw.y + raw.h > height) {
+        findings.push({ code: 'component.invalid_bounds', message: `${path} rect is out of bounds` });
+        return null;
+      }
+      const fill = sketchColorField(raw, 'fill', findings, path);
+      const stroke = sketchColorField(raw, 'stroke', findings, path);
+      if (fill === null || stroke === null) return null;
+      const strokeWidth = raw.strokeWidth === undefined ? undefined : sketchStrokeWidth(raw.strokeWidth);
+      if (raw.strokeWidth !== undefined && strokeWidth === undefined) {
+        findings.push({ code: 'component.invalid_bounds', message: `${path} rect strokeWidth is out of bounds` });
+        return null;
+      }
+      return { ...base, kind: 'rect', x: raw.x, y: raw.y, w: raw.w, h: raw.h, ...(fill ? { fill } : {}), ...(stroke ? { stroke } : {}), ...(strokeWidth !== undefined ? { strokeWidth } : {}) };
+    }
+    case 'circle': {
+      if (!inRange(raw.cx, 0, width) || !inRange(raw.cy, 0, height) || !inRange(raw.r, 0, Math.min(width, height)) || raw.cx - raw.r < 0 || raw.cx + raw.r > width || raw.cy - raw.r < 0 || raw.cy + raw.r > height) {
+        findings.push({ code: 'component.invalid_bounds', message: `${path} circle is out of bounds` });
+        return null;
+      }
+      const fill = sketchColorField(raw, 'fill', findings, path);
+      const stroke = sketchColorField(raw, 'stroke', findings, path);
+      if (fill === null || stroke === null) return null;
+      if (raw.strokeWidth !== undefined && sketchStrokeWidth(raw.strokeWidth) === undefined) { findings.push({ code: 'component.invalid_bounds', message: `${path} circle strokeWidth is out of bounds` }); return null; }
+      return { ...base, kind: 'circle', cx: raw.cx, cy: raw.cy, r: raw.r, ...(fill ? { fill } : {}), ...(stroke ? { stroke } : {}), ...(raw.strokeWidth !== undefined ? { strokeWidth: raw.strokeWidth as number } : {}) };
+    }
+    case 'ellipse': {
+      if (!inRange(raw.cx, 0, width) || !inRange(raw.cy, 0, height) || !inRange(raw.rx, 0, width) || !inRange(raw.ry, 0, height) || raw.cx - raw.rx < 0 || raw.cx + raw.rx > width || raw.cy - raw.ry < 0 || raw.cy + raw.ry > height) {
+        findings.push({ code: 'component.invalid_bounds', message: `${path} ellipse is out of bounds` });
+        return null;
+      }
+      const fill = sketchColorField(raw, 'fill', findings, path);
+      const stroke = sketchColorField(raw, 'stroke', findings, path);
+      if (fill === null || stroke === null) return null;
+      if (raw.strokeWidth !== undefined && sketchStrokeWidth(raw.strokeWidth) === undefined) { findings.push({ code: 'component.invalid_bounds', message: `${path} ellipse strokeWidth is out of bounds` }); return null; }
+      return { ...base, kind: 'ellipse', cx: raw.cx, cy: raw.cy, rx: raw.rx, ry: raw.ry, ...(fill ? { fill } : {}), ...(stroke ? { stroke } : {}), ...(raw.strokeWidth !== undefined ? { strokeWidth: raw.strokeWidth as number } : {}) };
+    }
+    case 'line': {
+      if (!inRange(raw.x1, 0, width) || !inRange(raw.y1, 0, height) || !inRange(raw.x2, 0, width) || !inRange(raw.y2, 0, height)) {
+        findings.push({ code: 'component.invalid_bounds', message: `${path} line is out of bounds` });
+        return null;
+      }
+      const stroke = sketchColorField(raw, 'stroke', findings, path);
+      if (stroke === null) return null;
+      if (raw.strokeWidth !== undefined && sketchStrokeWidth(raw.strokeWidth) === undefined) { findings.push({ code: 'component.invalid_bounds', message: `${path} line strokeWidth is out of bounds` }); return null; }
+      return { ...base, kind: 'line', x1: raw.x1, y1: raw.y1, x2: raw.x2, y2: raw.y2, ...(stroke ? { stroke } : {}), ...(raw.strokeWidth !== undefined ? { strokeWidth: raw.strokeWidth as number } : {}) };
+    }
+    case 'polyline': {
+      if (!Array.isArray(raw.points) || raw.points.length < 2 || raw.points.length > 200) {
+        findings.push({ code: 'component.invalid_data', message: `${path} polyline needs 2-200 points` });
+        return null;
+      }
+      const points: Array<{ x: number; y: number }> = [];
+      for (const entry of raw.points) {
+        if (!isPlainObject(entry) || !inRange(entry.x, 0, width) || !inRange(entry.y, 0, height)) {
+          findings.push({ code: 'component.invalid_bounds', message: `${path} polyline point is out of bounds` });
+          return null;
+        }
+        points.push({ x: entry.x, y: entry.y });
+      }
+      budget.points += points.length;
+      if (budget.points > MAX_SKETCH_POINTS) {
+        findings.push({ code: 'component.budget', message: `${path} exceeds the sketch point limit` });
+        return null;
+      }
+      const stroke = sketchColorField(raw, 'stroke', findings, path);
+      if (stroke === null) return null;
+      if (raw.strokeWidth !== undefined && sketchStrokeWidth(raw.strokeWidth) === undefined) { findings.push({ code: 'component.invalid_bounds', message: `${path} polyline strokeWidth is out of bounds` }); return null; }
+      return { ...base, kind: 'polyline', points, ...(stroke ? { stroke } : {}), ...(raw.strokeWidth !== undefined ? { strokeWidth: raw.strokeWidth as number } : {}) };
+    }
+    case 'path': {
+      const d = validatePathData(raw.d, width, height, path, findings);
+      if (!d) return null;
+      const fill = sketchColorField(raw, 'fill', findings, path);
+      const stroke = sketchColorField(raw, 'stroke', findings, path);
+      if (fill === null || stroke === null) return null;
+      if (raw.strokeWidth !== undefined && sketchStrokeWidth(raw.strokeWidth) === undefined) { findings.push({ code: 'component.invalid_bounds', message: `${path} path strokeWidth is out of bounds` }); return null; }
+      return { ...base, kind: 'path', d, ...(fill ? { fill } : {}), ...(stroke ? { stroke } : {}), ...(raw.strokeWidth !== undefined ? { strokeWidth: raw.strokeWidth as number } : {}) };
+    }
+    case 'text': {
+      const text = stringField(raw.text, 200);
+      if (!text || !inRange(raw.x, 0, width) || !inRange(raw.y, 0, height)) {
+        findings.push({ code: 'component.invalid_bounds', message: `${path} text is missing or out of bounds` });
+        return null;
+      }
+      budget.text += text.length;
+      if (budget.text > MAX_SKETCH_TEXT) {
+        findings.push({ code: 'component.budget', message: `${path} exceeds the sketch text limit` });
+        return null;
+      }
+      if (raw.align !== undefined && raw.align !== 'start' && raw.align !== 'middle' && raw.align !== 'end') {
+        findings.push({ code: 'component.invalid', message: `${path} text align is not allowlisted` });
+        return null;
+      }
+      if (raw.size !== undefined && !inRange(raw.size, 8, 200)) {
+        findings.push({ code: 'component.invalid_bounds', message: `${path} text size is out of bounds` });
+        return null;
+      }
+      const align = raw.align as 'start' | 'middle' | 'end' | undefined;
+      return { ...base, kind: 'text', x: raw.x, y: raw.y, text, ...(raw.size !== undefined ? { size: raw.size as number } : {}), ...(align ? { align } : {}) };
+    }
+    case 'group': {
+      if (depth + 1 > MAX_SKETCH_DEPTH) {
+        findings.push({ code: 'component.invalid_depth', message: `${path} exceeds the sketch nesting limit` });
+        return null;
+      }
+      if (!Array.isArray(raw.children) || raw.children.length === 0) {
+        findings.push({ code: 'component.invalid_data', message: `${path} group needs children` });
+        return null;
+      }
+      const children: SketchElement[] = [];
+      for (const [index, child] of raw.children.entries()) {
+        const built = validateSketchElement(child, width, height, `${path}.children[${index}]`, findings, budget, depth + 1);
+        if (built) children.push(built);
+      }
+      return { ...base, kind: 'group', children };
+    }
+    default:
+      findings.push({ code: 'component.unknown_kind', message: `${path} has unknown sketch kind` });
+      return null;
+  }
+}
+
+function validateSketch(raw: Record<string, unknown>, base: VisualComponentBase, documentWidth: number, path: string, findings: VisualFinding[]): SketchComponent | null {
+  const width = raw.width === undefined ? documentWidth : raw.width;
+  const height = raw.height === undefined ? 400 : raw.height;
+  if (!inRange(width, 100, 8192) || !inRange(height, 100, 2000)) {
+    findings.push({ code: 'component.invalid_bounds', message: `${path} sketch width/height are out of bounds` });
+    return null;
+  }
+  if (!Array.isArray(raw.elements) || raw.elements.length === 0) {
+    findings.push({ code: 'component.invalid_data', message: `${path} sketch needs a non-empty elements array` });
+    return null;
+  }
+  const budget = { count: 0, points: 0, text: 0, ids: new Set<string>() };
+  const elements: SketchElement[] = [];
+  for (const [index, element] of raw.elements.entries()) {
+    const built = validateSketchElement(element, width, height, `${path}.elements[${index}]`, findings, budget, 0);
+    if (built) elements.push(built);
+  }
+  return { ...base, kind: 'sketch', width, height, elements };
+}
+
 /** Validate an untrusted payload into a typed, safe VisualDocument. Pure. */
 export function validateVisual(payload: unknown): VisualValidation {
   const findings: VisualFinding[] = [];
 
   if (!isPlainObject(payload)) {
     return { ok: false, findings: [{ code: 'document.malformed', message: 'a visual document must be a JSON object' }] };
+  }
+
+  if (Buffer.byteLength(JSON.stringify(payload), 'utf8') > MAX_VISUAL_BYTES) {
+    return { ok: false, findings: [{ code: 'document.too_large', message: `visual document exceeds ${MAX_VISUAL_BYTES} bytes` }] };
   }
 
   // -- version ------------------------------------------------------------
@@ -258,6 +681,9 @@ export function validateVisual(payload: unknown): VisualValidation {
   if (!Array.isArray(payload.components) || payload.components.length === 0) {
     findings.push({ code: 'component.missing', message: 'a visual document needs a non-empty "components" array' });
   } else {
+    if (payload.components.length > MAX_VISUAL_COMPONENTS) {
+      findings.push({ code: 'component.budget', message: `visual document exceeds ${MAX_VISUAL_COMPONENTS} components` });
+    }
     const seenIds = new Set<string>();
     payload.components.forEach((entry, index) => {
       const path = `components[${index}]`;
@@ -395,6 +821,11 @@ export function validateVisual(payload: unknown): VisualValidation {
             });
           }
           built = { ...base, kind: 'node-link', nodes, links };
+          break;
+        }
+        case 'sketch': {
+          const sketch = validateSketch(raw, base, safeWidth, `${path} "${base.id}"`, findings);
+          if (sketch) built = sketch;
           break;
         }
         case 'image': {

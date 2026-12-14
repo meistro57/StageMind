@@ -207,3 +207,24 @@ test('the two committed example productions preflight and expose different remot
     'the two productions must produce different remote layouts',
   );
 });
+
+test('the live canvas id is reserved and cannot be shipped in a production cartridge', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'stagemind-productions-'));
+  try {
+    await mkdir(join(dir, 'alpha'), { recursive: true });
+    await writeFile(
+      join(dir, 'alpha', 'production.json'),
+      JSON.stringify(production('alpha', {
+        visuals: [{ version: 1, id: 'live-sketch', width: 1280, components: [{ kind: 'counter', id: 'c', title: 'C', illustrative: true, source: 'x', value: 1 }] }],
+      })),
+      'utf8',
+    );
+    const { stage, bus } = makeStage();
+    const runtime = createProductionRuntime({ directory: dir, stage, bus, defaultDeck });
+    const result = await runtime.preflight('alpha');
+    assert.equal(result.ok, false);
+    assert.ok(result.findings.some((finding) => finding.code === 'visual.reserved_id'));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

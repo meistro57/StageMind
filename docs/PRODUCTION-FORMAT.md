@@ -67,7 +67,10 @@ validator are `server/production.ts`; the runtime/filesystem layer is
 
 Visual documents use the versioned schema in `server/visual.ts` and render with
 `client/visual.js`. Components are a closed set: `bar`, `line`, `counter`,
-`timeline`, `progressive-text`, `node-link`, `image`. Every component declares
+`timeline`, `progressive-text`, `node-link`, `image`, `sketch`. The `sketch`
+component is reserved for live AI-authored work and uses the separate `live-sketch`
+document id; a production cartridge may not declare that id. See
+[LIVE-CANVAS.md](LIVE-CANVAS.md). Every component declares
 `illustrative` and, when false, a `source`. The renderer emits fixed SVG tags and
 escapes all data-authored text.
 

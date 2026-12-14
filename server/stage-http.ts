@@ -26,6 +26,7 @@ import {
 import type { Bus } from './events.ts';
 import { audioView, type AudioHolder } from './audio-state.ts';
 import type { ProductionRuntime } from './production-runtime.ts';
+import { LIVE_VISUAL_ID, type LiveCanvasController } from './live-visual.ts';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 
@@ -282,6 +283,7 @@ export async function handleStageRoute(
     admission,
     audio,
     runtime,
+    liveCanvas,
   }: {
     stage: Stage;
     bus: Bus;
@@ -313,6 +315,7 @@ export async function handleStageRoute(
     music?: MusicHolder;
     audio?: AudioHolder;
     runtime?: ProductionRuntime;
+    liveCanvas?: LiveCanvasController;
   },
 ): Promise<StageRouteResult> {
   const url = new URL(req.url ?? '/', 'http://127.0.0.1');
@@ -321,7 +324,7 @@ export async function handleStageRoute(
 
   if (req.method === 'GET' && path.startsWith('/api/stage/visual/')) {
     const id = decodeURIComponent(path.slice('/api/stage/visual/'.length));
-    const document = runtime?.visual(id) ?? null;
+    const document = id === LIVE_VISUAL_ID ? liveCanvas?.publicState().document ?? null : runtime?.visual(id) ?? null;
     if (!document) {
       json(res, 404, { error: 'No such visual document in the active production.' });
       return { handled: true };

@@ -74,6 +74,33 @@ audio reporting and the kiosk argument guard.
 Physical confirmation of the Director upload progress and download prompt remains
 Mark's test; the offline suite only proves the server and DOM contract.
 
+## Live AI-authored canvas
+
+Offline first: run the live canvas, sketch renderer, patch, continuity and HTTP
+tests. Then, without a paid provider:
+
+1. In the director, activate a production and switch to Discuss or Explore.
+2. Enable authoring. Submit a pattern via the mock tool route or the director
+   patch hook and confirm it is **pending only**: the audience `/stage` and
+   `/api/stage/visual/live-sketch` must not show it.
+3. Approve that exact revision. Confirm the projection shows the approved sketch,
+   the revision increments and the remote layout has no pending content.
+4. Submit a second patch with an old generation/revision. Confirm it is refused
+   and the published canvas is unchanged.
+5. Switch Direct mode on, add a component, then press STOP. Confirm Direct resets,
+   patches/approve/undo are refused, Clear still works and STOP remains latched.
+6. Switch productions. Confirm pending/live state is gone, the stage canvas is
+   cleared and returning to the old production does not resurrect the sketch.
+7. Force a voice disconnect/rollover. Confirm the approved canvas/revision is
+   unchanged, the new session briefing names the revision and retained intent,
+   and a delayed old-generation patch is refused.
+8. Export the approved visual. Confirm it is illustrative-labelled, contains no
+   private notes/transcripts/credentials and is not automatically installed into
+   a cartridge.
+
+Physical projector drawing/latency and live GPT-Live tool execution remain
+Mark's separate verification. Do not claim them from mocks.
+
 ## Continuous voice (live provider gate)
 
 Do not run the paid steps without Mark's explicit approval. Until then, record the

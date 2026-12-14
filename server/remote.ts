@@ -24,6 +24,7 @@ import { musicView } from './music-state.ts';
 import { stepVolume, volumeOutcome } from './music-volume.ts';
 import { handleStageRoute, musicInfo, type MusicHolder } from './stage-http.ts';
 import type { ProductionRuntime } from './production-runtime.ts';
+import type { LiveCanvasController } from './live-visual.ts';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 
@@ -106,6 +107,7 @@ export interface RemoteDeps {
    */
   admission?: import('./audience-admission.ts').AdmissionDesk;
   runtime?: ProductionRuntime;
+  liveCanvas?: LiveCanvasController;
 }
 
 function remoteDirector(
@@ -159,7 +161,7 @@ export async function handleRemoteRoute(
   res: ServerResponse,
   deps: RemoteDeps,
 ): Promise<{ handled: boolean }> {
-  const { stage, bus, settings, pairing, music, narrationDir, witness, admission, runtime } = deps;
+  const { stage, bus, settings, pairing, music, narrationDir, witness, admission, runtime, liveCanvas } = deps;
   const url = new URL(req.url ?? '/', 'http://127.0.0.1');
   const path = url.pathname;
 
@@ -370,6 +372,24 @@ export async function handleRemoteRoute(
     res.write(
       `event: state\ndata: ${JSON.stringify({ type: 'state', revision: now.revision, payload: audienceView(now) })}\n\n`,
     );
+    return { handled: true };
+  }
+
+  if (path === '/api/remote/live-canvas/clear') {
+    if (req.method !== 'POST') return handle405(res);
+    if (!remoteDirector(req, deps).ok) {
+      json(res, 401, { error: 'Pairing required.' });
+      return { handled: true };
+    }
+    if (!originOk(req)) {
+      json(res, 403, { error: 'Unexpected origin.' });
+      return { handled: true };
+    }
+    if (!liveCanvas) {
+      json(res, 503, { error: 'Live canvas is not wired on this server.' });
+      return { handled: true };
+    }
+    json(res, 200, liveCanvas.clear());
     return { handled: true };
   }
 

@@ -711,4 +711,49 @@ test('a canvas state loads the active production visual and renders deterministi
   assert.match(canvas!.innerHTML, /<svg/);
   assert.match(canvas!.innerHTML, /Attendance/);
   assert.equal(canvas!.hidden, false);
+  sources[0]!.emit('state', JSON.stringify({ type: 'state', revision: 2, payload: { mode: 'blackout', slide: 0, total: 1, stopped: false, muted: true, canvas: { documentId: 'attendance', step: 1, steps: 1 } } }));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(canvas!.hidden, true, 'blackout/private must hide the canvas');
+});
+
+test('a visual-update frame refetches the live canvas and re-renders it', async () => {
+  let visualCalls = 0;
+  const document = (value: number) => ({
+    version: 1,
+    id: 'live-sketch',
+    width: 1280,
+    components: [
+      {
+        kind: 'sketch',
+        id: 'live',
+        title: 'Live canvas',
+        illustrative: true,
+        source: 'illustrative',
+        height: 400,
+        elements: [
+          { id: 'count', kind: 'text', x: 20, y: 40, text: `revision ${value}`, size: 24 },
+        ],
+      },
+    ],
+  });
+  const { sources, ctx } = bootStage({
+    fetch: async (url) => {
+      if (!url.includes('/api/stage/visual/live-sketch')) return { ok: false, status: 404, json: async () => ({}) };
+      visualCalls += 1;
+      return { ok: true, status: 200, json: async () => ({ document: document(visualCalls) }) };
+    },
+  });
+  const source = sources[0]!;
+  assert.ok(source.types.includes('visual-update'), 'the stage must subscribe to visual-update');
+  source.emit('state', JSON.stringify({
+    type: 'state', revision: 1,
+    payload: { mode: 'slides', slide: 0, total: 1, stopped: false, muted: false, canvas: { documentId: 'live-sketch', step: 1, steps: 1 } },
+  }));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const canvas = (ctx as unknown as { document: { getElementById: (id: string) => { innerHTML: string } } }).document.getElementById('canvas');
+  assert.match(canvas.innerHTML, /revision 1/);
+  source.emit('visual-update', JSON.stringify({ type: 'visual-update', payload: { documentId: 'live-sketch', revision: 2 } }));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.match(canvas.innerHTML, /revision 2/);
+  assert.doesNotMatch(canvas.innerHTML, /revision 1/);
 });

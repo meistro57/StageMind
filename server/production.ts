@@ -140,6 +140,7 @@ export interface Finding {
     | 'button.invalid'
     | 'visual.invalid'
     | 'visual.duplicate_id'
+    | 'visual.reserved_id'
     | 'scene.unknown_visual'
     | 'cue.unknown_visual'
     | 'asset.missing'
@@ -311,6 +312,10 @@ export async function preflightProduction(
             code: 'visual.invalid',
             message: `visual ${index} is invalid: ${result.findings.map((f) => f.message).join('; ')}`,
           });
+          return;
+        }
+        if (result.document.id === 'live-sketch') {
+          findings.push({ code: 'visual.reserved_id', message: 'The visual id "live-sketch" is reserved for the live canvas.' });
           return;
         }
         if (seenVisuals.has(result.document.id)) {

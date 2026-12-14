@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { executeShowTool, SHOW_TOOL_DEFINITIONS, SHOW_TOOL_NAMES } from '../server/show-tools.ts';
 import { initialStage, transition, type Deck, type StageState } from '../server/stage.ts';
+import { createLiveCanvas } from '../server/live-visual.ts';
 import type { VisualDocument } from '../server/visual.ts';
 
 const deck: Deck = {
@@ -51,7 +52,7 @@ function runtimeDeps(state: StageState, enabled = true) {
 }
 
 test('the AI show surface is a closed allowlist and disabled by default', () => {
-  assert.deepEqual([...SHOW_TOOL_NAMES].sort(), ['read_show_outline', 'read_show_state', 'request_show_action']);
+  assert.deepEqual([...SHOW_TOOL_NAMES].sort(), ['canvas-patch', 'read_live_canvas', 'read_show_outline', 'read_show_state', 'request_show_action']);
   const state = initialStage(deck);
   const { calls, deps } = runtimeDeps(state, false);
   assert.equal(executeShowTool('read_show_state', '{}', deps).ok, false);
@@ -109,4 +110,39 @@ test('STOP outranks every AI action', () => {
   assert.equal(result.ok, false);
   assert.match(result.refused ?? '', /stop/i);
   assert.equal(calls.length, 0);
+});
+
+
+test('read_live_canvas and canvas-patch use the server-owned scope and generation', () => {
+  const state = initialStage(deck);
+  const canvas = createLiveCanvas({
+    initialScope: { productionId: 'prod-a', productionRevision: 1, activationEpoch: 1, sessionGeneration: 1 },
+  });
+  canvas.setAuthoring(true);
+  const deps = {
+    deck,
+    state,
+    enabled: true,
+    visuals: [],
+    liveCanvas: canvas,
+    liveSafety: { stopped: false, muted: false, mode: 'discuss' },
+    apply: () => ({ ok: true, status: 200, body: {} }),
+  };
+  const read = executeShowTool('read_live_canvas', '{}', deps);
+  assert.equal(read.ok, true);
+  assert.equal((read.result as { approvedRevision: number }).approvedRevision, 0);
+  const patch = executeShowTool('canvas-patch', JSON.stringify({
+    baseRevision: 0,
+    requestId: 'tool-1',
+    ops: [{ op: 'add', element: { id: 'box', kind: 'rect', x: 10, y: 10, w: 50, h: 50, fill: 'accent' } }],
+  }), deps);
+  assert.equal(patch.ok, true);
+  assert.equal(canvas.directorState().pendingRevision, 1);
+  const pendingRead = executeShowTool('read_live_canvas', '{}', deps);
+  assert.equal((pendingRead.result as { hasPending: boolean }).hasPending, true);
+  assert.equal((pendingRead.result as { pendingRevision: number }).pendingRevision, 1);
+  deps.liveSafety = { stopped: true, muted: false, mode: 'discuss' };
+  const blocked = executeShowTool('canvas-patch', JSON.stringify({ baseRevision: 1, requestId: 'tool-2', ops: [{ op: 'add', element: { id: 'x', kind: 'rect', x: 18, y: 18, w: 10, h: 10, fill: 'ok' } }] }), deps);
+  assert.equal(blocked.ok, false);
+  assert.match(blocked.refused ?? '', /STOP/);
 });

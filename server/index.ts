@@ -25,6 +25,8 @@ import { createAudioHolder } from './audio-state.ts';
 import { createProductionRuntime, defaultProductionsDir } from './production-runtime.ts';
 import { createCartridgeService } from './cartridge.ts';
 import { handleCartridgeRoute } from './cartridge-http.ts';
+import { createLiveCanvas, LIVE_VISUAL_ID } from './live-visual.ts';
+import { handleLiveCanvasRoute } from './live-canvas-http.ts';
 import { handleProductionRoute } from './production-http.ts';
 import { createShowControl } from './show-tools.ts';
 
@@ -110,6 +112,33 @@ const createQdrant = (scope: string) =>
       })
     : null;
 let qdrant = createQdrant(defaultProduction.id);
+let sessionGeneration = 0;
+let activationEpoch = 0;
+const liveCanvas = createLiveCanvas({
+  initialScope: {
+    productionId: defaultProduction.id,
+    productionRevision: 0,
+    activationEpoch: 0,
+    sessionGeneration: 0,
+  },
+  onPublish: (document, revision) => {
+    if (document) {
+      if (stage.state().canvas?.documentId !== LIVE_VISUAL_ID) {
+        stage.apply(
+          { type: 'canvas', command: { type: 'set-document', documentId: LIVE_VISUAL_ID, steps: 1 } },
+          { privileged: true },
+        );
+      }
+    } else if (stage.state().canvas?.documentId === LIVE_VISUAL_ID) {
+      stage.apply({ type: 'canvas', command: { type: 'clear-canvas' } }, { privileged: true });
+    }
+    bus.publish({ type: 'visual-update', payload: { documentId: LIVE_VISUAL_ID, revision } });
+  },
+});
+const liveSafety = () => {
+  const state = stage.state();
+  return { stopped: state.stopped, muted: state.muted, mode: state.mode };
+};
 let runtimeRef: ReturnType<typeof createProductionRuntime> | null = null;
 const activeProductionScope = () => {
   const active = runtimeRef?.summary();
@@ -127,6 +156,7 @@ const continuity = createContinuity({
   production: defaultProduction,
   retentionDefault: settings.contextRetention,
   budgetChars: settings.contextBudgetChars,
+  liveCanvas: () => liveCanvas.briefing(),
   plan: () =>
     composePlanBriefing(stage.deck(), stage.state(), {
       ...(runtimeRef?.summary() ? {} : { deckPath }),
@@ -169,6 +199,12 @@ runtimeRef = createProductionRuntime({
     const scope = summary ? `${summary.id}#${summary.revision}` : defaultProduction.id;
     await continuity.setProduction({ id: scope, ...(summary?.title ? { title: summary.title } : {}) });
     rollover.disarm('production changed');
+    activationEpoch += 1;
+    liveCanvas.setProduction(summary?.id ?? defaultProduction.id, summary?.revision ?? 0, activationEpoch);
+    if (stage.state().canvas?.documentId === LIVE_VISUAL_ID) {
+      stage.apply({ type: 'canvas', command: { type: 'clear-canvas' } }, { privileged: true });
+    }
+    liveCanvas.setSessionGeneration(sessionGeneration);
     qdrant = createQdrant(scope);
   },
 });
@@ -230,6 +266,8 @@ const server = createServer(
         delegation: 'client',
         ...(settings.idleTimeoutSeconds === undefined ? {} : { idleTimeoutSeconds: settings.idleTimeoutSeconds }),
       });
+      sessionGeneration += 1;
+      liveCanvas.setSessionGeneration(sessionGeneration);
       rollover.sessionStarted({ sessionId: created.session.id });
       return { id: created.session.id, sdp: created.transport.sdp };
     },
@@ -241,9 +279,11 @@ const server = createServer(
       // Health and update routes first: they are cheapest and they own their
       // own paths. They decline everything else, so ordering only matters for
       // correctness of ownership, not for behaviour.
+      const liveResult = await handleLiveCanvasRoute(req, res, { liveCanvas, settings, safety: liveSafety });
+      if (liveResult.handled) return liveResult;
       const cartridgeResult = await handleCartridgeRoute(req, res, { service: cartridgeService, settings });
       if (cartridgeResult.handled) return cartridgeResult;
-      const productionResult = await handleProductionRoute(req, res, { runtime: productionRuntime, settings, stage, showControl });
+      const productionResult = await handleProductionRoute(req, res, { runtime: productionRuntime, settings, stage, showControl, liveCanvas, liveSafety });
       if (productionResult.handled) return productionResult;
       const continuityResult = await handleContinuityRoute(req, res, {
         continuity,
@@ -274,9 +314,9 @@ const server = createServer(
       // truthy. Testing the object directly would swallow every request that
       // the remote does not own and turn the whole stage into 404s. Test the
       // field, not the object.
-      const remote = await handleRemoteRoute(req, res, { stage, bus, settings, pairing, music, narrationDir, witness, admission, runtime: productionRuntime });
+      const remote = await handleRemoteRoute(req, res, { stage, bus, settings, pairing, music, narrationDir, witness, admission, runtime: productionRuntime, liveCanvas });
       if (remote.handled) return remote;
-      return handleStageRoute(req, res, { stage, bus, settings, narrationDir, music, audio, witness, admission, runtime: productionRuntime });
+      return handleStageRoute(req, res, { stage, bus, settings, narrationDir, music, audio, witness, admission, runtime: productionRuntime, liveCanvas });
     },
   }),
 );

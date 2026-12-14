@@ -220,6 +220,106 @@ function renderImage(c, reducedMotion) {
   return { content: out, height };
 }
 
+
+const SKETCH_PALETTE = {
+  ink: '#f4f4f6', dim: '#9aa0ab', muted: '#666666', accent: '#5b8cff',
+  danger: '#e5484d', ok: '#2f9e44', paper: '#0b0d12', transparent: 'none',
+};
+
+function sketchColor(value, fallback) {
+  if (typeof value !== 'string') return SKETCH_PALETTE[fallback] || fallback;
+  return SKETCH_PALETTE[value] || SKETCH_PALETTE[fallback] || fallback;
+}
+
+function sketchTransform(value) {
+  if (!value) return '';
+  const parts = [];
+  if (typeof value.translateX === 'number' || typeof value.translateY === 'number')
+    parts.push(`translate(${formatNumber(value.translateX || 0)},${formatNumber(value.translateY || 0)})`);
+  if (typeof value.rotate === 'number') parts.push(`rotate(${formatNumber(value.rotate)})`);
+  if (typeof value.scale === 'number') parts.push(`scale(${formatNumber(value.scale)})`);
+  return parts.join(' ');
+}
+
+function sketchAnimations(value, reducedMotion) {
+  if (!value || reducedMotion) return '';
+  const duration = typeof value.durationMs === 'number' ? value.durationMs : 600;
+  const begin = typeof value.delayMs === 'number' ? value.delayMs / 1000 : 0;
+  let out = '';
+  if (typeof value.opacityFrom === 'number' || typeof value.opacityTo === 'number') {
+    out += `<animate attributeName="opacity" from="${formatNumber(value.opacityFrom ?? 0)}" to="${formatNumber(value.opacityTo ?? 1)}" dur="${formatNumber(duration / 1000)}s" begin="${formatNumber(begin)}s" fill="freeze"/>`;
+  }
+  if (typeof value.translateXFrom === 'number' || typeof value.translateXTo === 'number' || typeof value.translateYFrom === 'number' || typeof value.translateYTo === 'number') {
+    out += `<animateTransform attributeName="transform" type="translate" from="${formatNumber(value.translateXFrom ?? 0)} ${formatNumber(value.translateYFrom ?? 0)}" to="${formatNumber(value.translateXTo ?? 0)} ${formatNumber(value.translateYTo ?? 0)}" dur="${formatNumber(duration / 1000)}s" begin="${formatNumber(begin)}s" fill="freeze" additive="sum"/>`;
+  }
+  if (typeof value.rotateFrom === 'number' || typeof value.rotateTo === 'number') {
+    out += `<animateTransform attributeName="transform" type="rotate" from="${formatNumber(value.rotateFrom ?? 0)}" to="${formatNumber(value.rotateTo ?? 0)}" dur="${formatNumber(duration / 1000)}s" begin="${formatNumber(begin)}s" fill="freeze" additive="sum"/>`;
+  }
+  if (typeof value.scaleFrom === 'number' || typeof value.scaleTo === 'number') {
+    out += `<animateTransform attributeName="transform" type="scale" from="${formatNumber(value.scaleFrom ?? 1)}" to="${formatNumber(value.scaleTo ?? 1)}" dur="${formatNumber(duration / 1000)}s" begin="${formatNumber(begin)}s" fill="freeze" additive="sum"/>`;
+  }
+  return out;
+}
+
+function sketchFinalOpacity(element, reducedMotion) {
+  if (reducedMotion && element.animate && typeof element.animate.opacityTo === 'number') return element.animate.opacityTo;
+  if (typeof element.opacity === 'number') return element.opacity;
+  return undefined;
+}
+
+function sketchElement(element, reducedMotion) {
+  const opacity = sketchFinalOpacity(element, reducedMotion);
+  const opacityAttr = opacity === undefined ? '' : ` opacity="${formatNumber(opacity)}"`;
+  const transform = sketchTransform(element.transform);
+  const transformAttr = transform ? ` transform="${escapeXml(transform)}"` : '';
+  const animation = sketchAnimations(element.animate, reducedMotion);
+  const color = element.color;
+  if (element.kind === 'group') {
+    const children = element.children.map((child) => sketchElement(child, reducedMotion)).join('');
+    return `<g data-sketch-id="${escapeXml(element.id)}"${transformAttr}${opacityAttr}>${animation}${children}</g>`;
+  }
+  if (element.kind === 'rect') {
+    const fill = sketchColor(element.fill || color, 'accent');
+    const stroke = element.stroke === undefined ? '' : ` stroke="${sketchColor(element.stroke, 'ink')}"`;
+    return `<g data-sketch-id="${escapeXml(element.id)}"${transformAttr}${opacityAttr}>${animation}<rect x="${formatNumber(element.x)}" y="${formatNumber(element.y)}" width="${formatNumber(element.w)}" height="${formatNumber(element.h)}" fill="${fill}"${stroke}${element.strokeWidth === undefined ? '' : ` stroke-width="${formatNumber(element.strokeWidth)}"`}/></g>`;
+  }
+  if (element.kind === 'circle') {
+    const fill = sketchColor(element.fill || color, 'accent');
+    return `<g data-sketch-id="${escapeXml(element.id)}"${transformAttr}${opacityAttr}>${animation}<circle cx="${formatNumber(element.cx)}" cy="${formatNumber(element.cy)}" r="${formatNumber(element.r)}" fill="${fill}"/></g>`;
+  }
+  if (element.kind === 'ellipse') {
+    const fill = sketchColor(element.fill || color, 'accent');
+    return `<g data-sketch-id="${escapeXml(element.id)}"${transformAttr}${opacityAttr}>${animation}<ellipse cx="${formatNumber(element.cx)}" cy="${formatNumber(element.cy)}" rx="${formatNumber(element.rx)}" ry="${formatNumber(element.ry)}" fill="${fill}"/></g>`;
+  }
+  if (element.kind === 'line') {
+    return `<g data-sketch-id="${escapeXml(element.id)}"${transformAttr}${opacityAttr}>${animation}<line x1="${formatNumber(element.x1)}" y1="${formatNumber(element.y1)}" x2="${formatNumber(element.x2)}" y2="${formatNumber(element.y2)}" stroke="${sketchColor(element.stroke || color, 'ink')}" stroke-width="${formatNumber(element.strokeWidth ?? 2)}"/></g>`;
+  }
+  if (element.kind === 'polyline') {
+    const points = element.points.map((point) => `${formatNumber(point.x)},${formatNumber(point.y)}`).join(' ');
+    return `<g data-sketch-id="${escapeXml(element.id)}"${transformAttr}${opacityAttr}>${animation}<polyline points="${points}" fill="none" stroke="${sketchColor(element.stroke || color, 'ink')}" stroke-width="${formatNumber(element.strokeWidth ?? 2)}"/></g>`;
+  }
+  if (element.kind === 'path') {
+    const fill = element.fill === undefined ? 'none' : sketchColor(element.fill, 'none');
+    return `<g data-sketch-id="${escapeXml(element.id)}"${transformAttr}${opacityAttr}>${animation}<path d="${escapeXml(element.d)}" fill="${fill}" stroke="${sketchColor(element.stroke || color, 'ink')}" stroke-width="${formatNumber(element.strokeWidth ?? 2)}"/></g>`;
+  }
+  if (element.kind === 'text') {
+    const align = element.align ? ` text-anchor="${element.align}"` : '';
+    return `<g data-sketch-id="${escapeXml(element.id)}"${transformAttr}${opacityAttr}>${animation}<text x="${formatNumber(element.x)}" y="${formatNumber(element.y)}" font-size="${formatNumber(element.size ?? 20)}" fill="${sketchColor(color, 'ink')}"${align}>${escapeXml(element.text)}</text></g>`;
+  }
+  return '';
+}
+
+function renderSketch(c, reducedMotion) {
+  const width = c.width || 1280;
+  const height = c.height || 400;
+  let out = renderTitle(c.id, c.title);
+  out += renderProvenance(c.source, c.units, c.illustrative);
+  out += `<g transform="translate(${GUTTER},40)">`;
+  for (const element of c.elements) out += sketchElement(element, reducedMotion);
+  out += '</g>';
+  return { content: out, height: height + 40 };
+}
+
 const RENDERERS = {
   bar: renderBar,
   line: renderLine,
@@ -228,6 +328,7 @@ const RENDERERS = {
   'progressive-text': renderProgressiveText,
   'node-link': renderNodeLink,
   image: renderImage,
+  sketch: renderSketch,
 };
 
 /**

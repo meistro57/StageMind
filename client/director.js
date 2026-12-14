@@ -1,3 +1,5 @@
+import { renderVisual } from './visual.js';
+
 // Director console. The only client that sends commands.
 //
 // Everything it shows is derived from the server's state: it never assumes a
@@ -1512,3 +1514,160 @@ cartConflictEl?.addEventListener('change', () => {
   if (cartNewIdEl) cartNewIdEl.disabled = cartConflictEl.value !== 'new-id';
   if (cartConfirmEl) cartConfirmEl.disabled = cartConflictEl.value !== 'replace';
 });
+
+
+// --- live AI-authored canvas ----------------------------------------------
+//
+// Director-only. Pending content is never rendered by the audience or remote;
+// this panel renders it locally from the server's typed document. Approval is
+// exact-revision and is revalidated against the current scope and safety state.
+
+const lcStatusEl = document.getElementById('live-canvas-status');
+const lcAuthoringEl = document.getElementById('live-authoring');
+const lcDirectEl = document.getElementById('live-direct');
+const lcSummaryEl = document.getElementById('live-canvas-summary');
+const lcPreviewEl = document.getElementById('live-canvas-preview');
+const lcApproveBtn = document.getElementById('live-approve');
+const lcRejectBtn = document.getElementById('live-reject');
+const lcClearBtn = document.getElementById('live-clear');
+const lcUndoBtn = document.getElementById('live-undo');
+const lcExportBtn = document.getElementById('live-export');
+const lcIntentEl = document.getElementById('live-intent');
+const lcFindingsEl = document.getElementById('live-canvas-findings');
+let liveCanvasState = null;
+
+function liveCanvasSay(text, error = false) {
+  if (!lcStatusEl) return;
+  lcStatusEl.textContent = text;
+  lcStatusEl.dataset.error = String(error);
+}
+
+function liveCanvasFindings(findings) {
+  if (!lcFindingsEl) return;
+  lcFindingsEl.textContent = '';
+  for (const finding of Array.isArray(findings) ? findings : []) {
+    const line = document.createElement('div');
+    line.textContent = typeof finding === 'string' ? finding : `${finding.code}: ${finding.message}`;
+    line.dataset.error = 'true';
+    lcFindingsEl.appendChild(line);
+  }
+}
+
+function liveCanvasDraw(document, label) {
+  if (!lcPreviewEl) return;
+  if (!document) {
+    lcPreviewEl.textContent = 'No live canvas document.';
+    return;
+  }
+  try {
+    lcPreviewEl.innerHTML = renderVisual(document, { reducedMotion: true });
+    const caption = document.createElement('div');
+    caption.className = 'pair-ttl';
+    caption.textContent = label;
+    lcPreviewEl.appendChild(caption);
+  } catch {
+    lcPreviewEl.textContent = 'The live canvas document could not be rendered locally.';
+  }
+}
+
+function renderLiveCanvas(state) {
+  liveCanvasState = state;
+  if (!state) {
+    liveCanvasSay('Live canvas unavailable.', true);
+    return;
+  }
+  const safety = state.safety ?? {};
+  liveCanvasSay(
+    `Approved r${state.approvedRevision} · pending ${state.pendingRevision ?? 'none'} · ` +
+      `direct ${state.directMode ? 'on' : 'off'} · authoring ${state.authoring ? 'on' : 'off'} · ` +
+      `mode ${safety.mode ?? '?'}${safety.stopped ? ' · STOP' : ''} · history ${state.historyLength}`,
+    Boolean(safety.stopped),
+  );
+  if (lcAuthoringEl) lcAuthoringEl.checked = state.authoring === true;
+  if (lcDirectEl) lcDirectEl.checked = state.directMode === true;
+  if (lcIntentEl && document.activeElement !== lcIntentEl) lcIntentEl.value = state.intent ?? '';
+  if (lcApproveBtn) lcApproveBtn.disabled = state.pendingRevision === null || safety.stopped === true;
+  if (lcRejectBtn) lcRejectBtn.disabled = state.pendingRevision === null;
+  if (lcUndoBtn) lcUndoBtn.disabled = safety.stopped === true || state.historyLength === 0;
+  const document = state.pending ?? state.approved;
+  if (lcSummaryEl) {
+    lcSummaryEl.textContent = state.pending
+      ? `Pending revision ${state.pendingRevision} (director-only; not published).`
+      : state.approved
+        ? `Approved revision ${state.approvedRevision} is public.`
+        : 'No approved live canvas.';
+  }
+  liveCanvasDraw(document, state.pending ? `Pending r${state.pendingRevision} — not published` : state.approved ? `Approved r${state.approvedRevision}` : '');
+  liveCanvasFindings(state.lastFindings ?? []);
+}
+
+async function loadLiveCanvas() {
+  try {
+    const response = await fetch('/api/live-canvas/state');
+    if (!response.ok) {
+      liveCanvasSay(response.status === 401 ? 'Director authentication required.' : `Live canvas unavailable (HTTP ${response.status}).`, true);
+      return;
+    }
+    renderLiveCanvas(await response.json());
+  } catch {
+    liveCanvasSay('Could not reach the live canvas service.', true);
+  }
+}
+
+async function liveCanvasCommand(path, body) {
+  try {
+    const response = await fetch(path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body ?? {}),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      liveCanvasFindings([...(data.findings ?? []), ...(data.error ? [{ code: 'refused', message: data.error }] : [])]);
+      if (data.resync) liveCanvasSay('The live canvas moved; the preview has been resynced.', true);
+      else liveCanvasSay(data.error ?? `Refused (HTTP ${response.status}).`, true);
+      return null;
+    }
+    if (data.state) renderLiveCanvas(data.state);
+    else await loadLiveCanvas();
+    return data;
+  } catch {
+    liveCanvasSay('Could not reach the live canvas service.', true);
+    return null;
+  }
+}
+
+lcApproveBtn?.addEventListener('click', () => {
+  if (!liveCanvasState?.pendingRevision) return;
+  void liveCanvasCommand('/api/live-canvas/approve', { revision: liveCanvasState.pendingRevision });
+});
+lcRejectBtn?.addEventListener('click', () => void liveCanvasCommand('/api/live-canvas/reject', {}));
+lcClearBtn?.addEventListener('click', () => void liveCanvasCommand('/api/live-canvas/clear', {}));
+lcUndoBtn?.addEventListener('click', () => void liveCanvasCommand('/api/live-canvas/undo', {}));
+lcAuthoringEl?.addEventListener('change', () => void liveCanvasCommand('/api/live-canvas/authoring', { enabled: lcAuthoringEl.checked }));
+lcDirectEl?.addEventListener('change', () => void liveCanvasCommand('/api/live-canvas/direct', { enabled: lcDirectEl.checked }));
+document.getElementById('live-save-intent')?.addEventListener('click', () => {
+  void liveCanvasCommand('/api/live-canvas/intent', { intent: lcIntentEl?.value ?? '' }).then((data) => {
+    if (data) liveCanvasSay('Retained intent saved as a summary. No drawing was persisted.');
+  });
+});
+lcExportBtn?.addEventListener('click', () => {
+  fetch('/api/live-canvas/export')
+    .then(async (response) => {
+      if (!response.ok) throw new Error(`Export refused (HTTP ${response.status}).`);
+      const blob = await response.blob();
+      const disposition = response.headers.get('content-disposition') ?? '';
+      const filename = /filename="?([^";]+)"?/.exec(disposition)?.[1] ?? 'live-sketch.json';
+      const objectUrl = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = objectUrl;
+      anchor.download = filename;
+      anchor.click();
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+      liveCanvasSay(`Exported the approved visual as ${filename}. This is a Reassemble integration hook, not an automatic save.`);
+    })
+    .catch((error) => liveCanvasSay(error?.message ?? 'Live canvas export failed.', true));
+});
+
+void loadLiveCanvas();
+setInterval(() => void loadLiveCanvas(), 2500);
