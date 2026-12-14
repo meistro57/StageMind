@@ -1,8 +1,10 @@
 # Development handoff — through Mission 015
 
 Baseline: Mission 014 production integration is committed at
-`eb02ef9c7d46012d2f94ca6408c2cdbed2644962`; Mission 015 is the end-of-day
-closeout and documentation update. Do not begin Mission 016 from this closeout.
+`eb02ef9c7d46012d2f94ca6408c2cdbed2644962`; Mission 015 closeout is committed
+at `ed5035fcf071fce07625e9d9125afa728e72b670`. The Mission 015 Canvas Studio
+UX scope (persistent composer) is implemented as a separate follow-up commit.
+Do not begin Mission 016 from this closeout.
 
 ## Completed functionality through Mission 015
 
@@ -30,6 +32,10 @@ closeout and documentation update. Do not begin Mission 016 from this closeout.
   passed, including pending isolation, approval, speech owner routing, visual
   memory save/restore, rollover and STOP cancellation. Usage: 49,398 input /
   1,124 output tokens, 13 responses, estimated cost $0.057624.
+- Mission 015 Canvas Studio UX: persistent chat composer anchored below the
+  scrollable conversation/tool/GPT-Live feed, compact provider controls,
+  collapsible example commands, auto-sizing input, preserved unsent drafts and
+  offline plus real-browser persistent-composer regression coverage.
 - Mission 015 closeout: version 0.8.0, full offline regression, all offline
   browser checks, portability check and this tracked handoff.
 

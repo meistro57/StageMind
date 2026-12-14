@@ -75,6 +75,16 @@ selection, tool activity with revision references and pending-approval
 indicators, and example-command buttons. Text interaction requests no
 microphone or camera permission.
 
+The composer is a persistent footer (`#chat-composer`) outside the scrollable
+conversation, tool-activity and GPT-Live feed (`#chat-scroll`), so the input,
+Send/Stop/Clear controls and request status stay visible at laptop viewport
+heights in both simulator and GPT-Live modes. The feed owns scrolling, scrolls
+to new messages only while the operator is near the latest message, and keeps
+example commands in a collapsible section inside the feed so they never push
+the composer out of view. The textarea grows up to a bounded height, and an
+unsent draft survives provider/model refresh, state updates, panel collapse and
+expand, and feed scrolling.
+
 ### Input modes
 
 | Mode | Behaviour |

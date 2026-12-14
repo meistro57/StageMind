@@ -40,7 +40,7 @@ refuses requests whose socket address or `Host` header is not loopback.
   spatial overlays (bounding boxes, centres, IDs, rulers, collision highlights,
   overflow indicators and selected dimensions). See
   [spatial inspection](SPATIAL-INSPECTION.md).
-- **Conversational chat panel** - integrated, collapsible panel with conversation history, multiline input (Enter sends, Shift+Enter newline), Send, Stop generation, Clear conversation with confirmation, provider/model status and selector, offline simulator / local Ollama / remote text provider input modes, tool activity log, drawing revision references, pending-approval indicator and example commands. The offline simulator is clearly labelled scripted behaviour. Text interaction requires no microphone or camera. See [conversational canvas](CONVERSATIONAL-CANVAS.md).
+- **Conversational chat panel** - integrated, collapsible panel with a persistent composer anchored below a scrollable conversation/tool/GPT-Live feed, conversation history, multiline auto-sizing input (Enter sends, Shift+Enter newline), Send, Stop generation, Clear conversation with confirmation, provider/model status and selector, offline simulator / local Ollama / remote text provider input modes, tool activity log, drawing revision references, pending-approval indicator and collapsible example commands. Unsent drafts survive provider changes, state refreshes and collapse/expand. The offline simulator is clearly labelled scripted behaviour. Text interaction requires no microphone or camera. See [conversational canvas](CONVERSATIONAL-CANVAS.md).
 - **Right inspector** - current document and revision, multi-component sketch
   element hierarchy and IDs, selected element JSON properties, selected spatial
   geometry/local-transformed-viewport coordinates, parent hierarchy, artboard
@@ -213,7 +213,11 @@ Screenshots are written under the ignored directory:
 
 The verification exercised scenario loading, running, stepping, pending/approved
 preview switching, element inspection, patch validation/application,
-rollover, STOP visibility and recovery.
+rollover, STOP visibility and recovery. `scripts/conversation-browser-check.ts`
+also holds a persistent-composer regression scenario that checks the composer
+and input remain fully visible at 1680×1050, 1440×800 and 1280×720 across
+overflowing conversation, GPT-Live mode, provider changes and panel
+collapse/expand while preserving an unsent draft.
 
 ## Limitations
 

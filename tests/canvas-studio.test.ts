@@ -236,6 +236,54 @@ test('studio binds loopback only, serves assets and rejects foreign hosts, origi
   }
 });
 
+test('studio keeps a persistent chat composer outside the scrollable conversation feed', async () => {
+  const studio = await startCanvasStudio({ port: 0 });
+  const base = `http://127.0.0.1:${studio.port}`;
+  try {
+    const html = await (await fetch(`${base}/studio`)).text();
+    const scrollStart = html.indexOf('id="chat-scroll"');
+    const composerStart = html.indexOf('id="chat-composer"');
+    assert.ok(scrollStart > 0, 'studio HTML must include #chat-scroll');
+    assert.ok(composerStart > scrollStart, '#chat-composer must come after #chat-scroll');
+
+    const feedHtml = html.slice(scrollStart, composerStart);
+    for (const id of ['live-panel', 'chat-conversation', 'chat-tool-activity', 'chat-examples']) {
+      assert.match(feedHtml, new RegExp(`id="${id}"`), `scrollable feed must contain #${id}`);
+    }
+    assert.match(feedHtml, /class="chat-meta-row"/, 'scrollable feed must contain the revision indicators');
+    assert.doesNotMatch(feedHtml, /id="chat-input"/, 'composer input must not live inside the scrollable feed');
+
+    const composerEnd = html.indexOf('</aside>', composerStart);
+    assert.ok(composerEnd > composerStart, 'composer must be inside the chat panel');
+    const composerHtml = html.slice(composerStart, composerEnd);
+    for (const id of ['chat-input', 'chat-send', 'chat-stop', 'chat-clear', 'chat-message']) {
+      assert.match(composerHtml, new RegExp(`id="${id}"`), `persistent composer must contain #${id}`);
+    }
+    assert.doesNotMatch(composerHtml, /id="chat-conversation"/, 'conversation feed must stay outside the composer');
+
+    const css = await (await fetch(`${base}/studio.css`)).text();
+    const block = (selector: string) => css.match(new RegExp(`${selector.replace('.', '\\.')}\\s*\\{([^}]*)\\}`))?.[1] ?? '';
+    const bodyBlock = block('.chat-body');
+    const scrollBlock = block('.chat-scroll');
+    const composerBlock = block('.chat-composer');
+    assert.match(bodyBlock, /overflow:\s*hidden/, '.chat-body must clip without scrolling the composer away');
+    assert.match(bodyBlock, /flex-direction:\s*column/);
+    assert.match(scrollBlock, /min-height:\s*0/);
+    assert.match(scrollBlock, /overflow-y:\s*auto/, '.chat-scroll must own feed scrolling');
+    assert.match(composerBlock, /flex:\s*0 0 auto/, '.chat-composer must not shrink away');
+    assert.match(composerBlock, /border-top:/, '.chat-composer must remain visually anchored');
+    assert.match(composerBlock, /z-index:/);
+
+    const js = await (await fetch(`${base}/studio.js`)).text();
+    assert.match(js, /chatScroll\s*=\s*\$\('chat-scroll'\)/);
+    assert.match(js, /function scrollChatToBottom/);
+    assert.match(js, /function resizeChatInput/);
+    assert.match(js, /chatScroll\.addEventListener\('scroll'/);
+  } finally {
+    await studio.close();
+  }
+});
+
 test('studio steps runs scenarios and exposes approval, rejection, undo, clear, rollover, STOP and recovery', async () => {
   const studio = await startCanvasStudio({ port: 0 });
   const base = `http://127.0.0.1:${studio.port}`;

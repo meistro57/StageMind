@@ -94,6 +94,7 @@ const authoringToggle = $('authoring-toggle');
 const directToggle = $('direct-toggle');
 const draftInspectionToggle = $('draft-inspection-toggle');
 const chatPanel = $('chat-panel');
+const chatScroll = $('chat-scroll');
 const chatProviderBadge = $('chat-provider-badge');
 const toggleChat = $('toggle-chat');
 const chatProviderStatus = $('chat-provider-status');
@@ -183,6 +184,8 @@ let liveSelected = false;
 let chatSending = false;
 let liveAudioContext = null;
 let chatCollapsed = false;
+let chatStickToBottom = true;
+let chatRenderedOnce = false;
 let memoryState = null;
 let memorySearchTimer = null;
 const chatModelSelections = {};
@@ -2025,6 +2028,27 @@ function updateChatButtons() {
   renderLive();
 }
 
+function chatIsNearBottom() {
+  if (!chatScroll) return true;
+  return chatScroll.scrollHeight - chatScroll.scrollTop - chatScroll.clientHeight <= 24;
+}
+
+function scrollChatToBottom(force = false) {
+  if (!chatScroll) return;
+  if (!force && !chatStickToBottom) return;
+  chatScroll.scrollTop = chatScroll.scrollHeight;
+  chatStickToBottom = true;
+}
+
+function resizeChatInput() {
+  if (!chatInput) return;
+  const minHeight = 48;
+  const maxHeight = 132;
+  chatInput.style.height = 'auto';
+  const measured = Number.isFinite(chatInput.scrollHeight) && chatInput.scrollHeight > 0 ? chatInput.scrollHeight : minHeight;
+  chatInput.style.height = `${Math.max(minHeight, Math.min(measured, maxHeight))}px`;
+}
+
 function addChatBadge(container, text, extraClass = '') {
   const badge = document.createElement('span');
   badge.className = `chat-tag${extraClass ? ` ${extraClass}` : ''}`;
@@ -2209,6 +2233,9 @@ function renderLive() {
 
 function renderChat() {
   if (!chatConversation || !chatToolActivity) return;
+  const firstRender = !chatRenderedOnce;
+  const messages = Array.isArray(conversationState?.messages) ? conversationState.messages : [];
+  const keepBottom = firstRender ? messages.length > 0 : (chatStickToBottom || chatIsNearBottom());
   const activeId = activeInputMode();
   const provider = activeId === 'gpt-live'
     ? providerStatuses.find((entry) => entry.id === 'gpt-live') ?? null
@@ -2229,7 +2256,9 @@ function renderChat() {
       : provider?.message ?? 'Provider status not loaded yet.';
     const toolsNote = provider && provider.toolsCapable === false && provider.kind !== 'simulated' ? ' Tools are not advertised by this model.' : '';
     const modelLabel = activeId === 'gpt-live' ? liveState?.model ?? provider?.selectedModel ?? 'none' : conversationState?.model ?? provider?.selectedModel ?? 'none';
-    chatProviderStatus.textContent = `${activeLabel} · ${stateLabel} · model ${modelLabel}. ${statusMessage}${toolsNote}`;
+    const statusText = `${activeLabel} · ${stateLabel} · model ${modelLabel}. ${statusMessage}${toolsNote}`;
+    chatProviderStatus.textContent = statusText;
+    chatProviderStatus.title = statusText;
   }
   if (chatModelSelect) {
     const currentModel = activeId === 'gpt-live' ? liveState?.model ?? provider?.selectedModel ?? '' : conversationState?.model ?? provider?.selectedModel ?? '';
@@ -2256,7 +2285,6 @@ function renderChat() {
   }
 
   chatConversation.textContent = '';
-  const messages = Array.isArray(conversationState?.messages) ? conversationState.messages : [];
   if (messages.length === 0) {
     const empty = document.createElement('div');
     empty.className = 'chat-empty';
@@ -2287,7 +2315,6 @@ function renderChat() {
       if (meta.childElementCount > 0) item.appendChild(meta);
       chatConversation.appendChild(item);
     }
-    chatConversation.scrollTop = chatConversation.scrollHeight;
   }
 
   const pendingApproval = conversationState?.pendingApproval;
@@ -2363,6 +2390,15 @@ function renderChat() {
   }
   renderLive();
   updateChatButtons();
+  if (keepBottom) {
+    scrollChatToBottom(true);
+  } else if (firstRender) {
+    if (chatScroll) chatScroll.scrollTop = 0;
+    chatStickToBottom = chatScroll ? chatIsNearBottom() : true;
+  } else {
+    chatStickToBottom = false;
+  }
+  chatRenderedOnce = true;
 }
 
 function renderChatExamples() {
@@ -2375,6 +2411,7 @@ function renderChatExamples() {
     button.textContent = command;
     button.addEventListener('click', () => {
       chatInput.value = command;
+      resizeChatInput();
       updateChatButtons();
       chatInput.focus();
     });
@@ -2426,6 +2463,8 @@ async function selectChatProvider(providerId, model) {
 
 async function sendLiveMessage(message) {
   chatInput.value = '';
+  resizeChatInput();
+  chatStickToBottom = true;
   chatSending = true;
   setMessage(liveMessage, 'Sending typed message to GPT-Live...', '');
   updateChatButtons();
@@ -2492,6 +2531,8 @@ async function sendChatMessage() {
     ...(elementId ? { selectedElementId: elementId, selectedSource } : { selectedElementId: null }),
   };
   chatInput.value = '';
+  resizeChatInput();
+  chatStickToBottom = true;
   chatSending = true;
   setMessage(chatMessage, 'Generating response...', '');
   updateChatButtons();
@@ -3081,8 +3122,16 @@ function bindEvents() {
       toggleChat.setAttribute('aria-expanded', String(!chatCollapsed));
     });
   }
+  if (chatScroll) {
+    chatScroll.addEventListener('scroll', () => {
+      chatStickToBottom = chatIsNearBottom();
+    });
+  }
   if (chatInput) {
-    chatInput.addEventListener('input', () => updateChatButtons());
+    chatInput.addEventListener('input', () => {
+      resizeChatInput();
+      updateChatButtons();
+    });
     chatInput.addEventListener('keydown', (event) => {
       if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
         event.preventDefault();
@@ -3120,6 +3169,7 @@ function bindEvents() {
       void selectChatProvider(currentProvider, chatModelSelect.value);
     });
   }
+  resizeChatInput();
   window.addEventListener('resize', () => { if (state) applyTransform(); });
 }
 

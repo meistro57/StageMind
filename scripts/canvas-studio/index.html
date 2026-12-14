@@ -136,49 +136,58 @@
         </div>
       </div>
       <div id="chat-body" class="chat-body">
-        <div id="live-panel" class="live-panel" hidden aria-label="GPT-Live typed session">
-          <div class="live-status-row">
-            <span id="live-status-badge" class="badge">DISCONNECTED</span>
-            <span id="live-session-status" class="doc-sub">GPT-Live is not connected.</span>
+        <div id="chat-scroll" class="chat-scroll" tabindex="0" aria-label="Conversation and tool activity feed">
+          <div id="live-panel" class="live-panel" hidden aria-label="GPT-Live typed session">
+            <div class="live-status-row">
+              <span id="live-status-badge" class="badge">DISCONNECTED</span>
+              <span id="live-session-status" class="doc-sub">GPT-Live is not connected.</span>
+            </div>
+            <div class="live-actions">
+              <button id="live-connect" class="btn primary small" type="button">Connect</button>
+              <button id="live-disconnect" class="btn small" type="button">Disconnect</button>
+              <button id="live-terminate" class="btn danger small" type="button">End session</button>
+              <label class="toggle-inline"><input type="checkbox" id="live-speak-toggle"> Reply with audio</label>
+            </div>
+            <div id="live-message" class="message" role="status"></div>
+            <div class="chat-section-head">
+              <h3>GPT-Live conversation</h3>
+              <span id="live-message-count" class="badge">0</span>
+            </div>
+            <div id="live-transcript" class="live-transcript" aria-live="polite"></div>
+            <div class="chat-section-head">
+              <h3>GPT-Live tool activity</h3>
+              <span id="live-tool-count" class="badge">0</span>
+            </div>
+            <div id="live-tool-activity" class="live-tool-activity" aria-live="polite"></div>
+            <div class="chat-section-head">
+              <h3>Usage and metrics</h3>
+              <span class="badge">Estimated</span>
+            </div>
+            <div id="live-usage" class="kv"></div>
+            <div id="live-metrics" class="live-metrics"></div>
           </div>
-          <div class="live-actions">
-            <button id="live-connect" class="btn primary small" type="button">Connect</button>
-            <button id="live-disconnect" class="btn small" type="button">Disconnect</button>
-            <button id="live-terminate" class="btn danger small" type="button">End session</button>
-            <label class="toggle-inline"><input type="checkbox" id="live-speak-toggle"> Reply with audio</label>
+          <div id="chat-conversation" class="chat-conversation" aria-live="polite" aria-label="Conversation history"></div>
+          <div class="chat-meta-row">
+            <span id="chat-pending-indicator" class="chat-pill">No pending approval</span>
+            <span id="chat-revision-indicator" class="chat-pill">Approved r0</span>
+            <span id="chat-reference-indicator" class="chat-pill">No reference</span>
           </div>
-          <div id="live-message" class="message" role="status"></div>
-          <div class="chat-section-head">
-            <h3>GPT-Live conversation</h3>
-            <span id="live-message-count" class="badge">0</span>
+          <div class="chat-tool-activity-wrap">
+            <div class="chat-section-head">
+              <h3>Tool activity</h3>
+              <span id="chat-tool-count" class="badge">0</span>
+            </div>
+            <div id="chat-tool-activity" class="chat-tool-activity" aria-live="polite"></div>
           </div>
-          <div id="live-transcript" class="live-transcript" aria-live="polite"></div>
-          <div class="chat-section-head">
-            <h3>GPT-Live tool activity</h3>
-            <span id="live-tool-count" class="badge">0</span>
-          </div>
-          <div id="live-tool-activity" class="live-tool-activity" aria-live="polite"></div>
-          <div class="chat-section-head">
-            <h3>Usage and metrics</h3>
-            <span class="badge">Estimated</span>
-          </div>
-          <div id="live-usage" class="kv"></div>
-          <div id="live-metrics" class="live-metrics"></div>
+          <details class="chat-examples-block" id="chat-examples-block" open>
+            <summary class="chat-examples-summary">
+              <span class="chat-examples-title">Example commands</span>
+              <span class="badge">Simulator scripts</span>
+            </summary>
+            <div id="chat-examples" class="chat-examples"></div>
+          </details>
         </div>
-        <div id="chat-conversation" class="chat-conversation" aria-live="polite" aria-label="Conversation history"></div>
-        <div class="chat-meta-row">
-          <span id="chat-pending-indicator" class="chat-pill">No pending approval</span>
-          <span id="chat-revision-indicator" class="chat-pill">Approved r0</span>
-          <span id="chat-reference-indicator" class="chat-pill">No reference</span>
-        </div>
-        <div class="chat-tool-activity-wrap">
-          <div class="chat-section-head">
-            <h3>Tool activity</h3>
-            <span id="chat-tool-count" class="badge">0</span>
-          </div>
-          <div id="chat-tool-activity" class="chat-tool-activity" aria-live="polite"></div>
-        </div>
-        <div class="chat-composer">
+        <div id="chat-composer" class="chat-composer">
           <textarea id="chat-input" class="chat-input" rows="2" placeholder="Type a drawing request. Enter sends; Shift+Enter adds a newline." aria-label="Chat message"></textarea>
           <div class="chat-actions">
             <button id="chat-send" class="btn primary small" type="button">Send</button>
@@ -186,13 +195,6 @@
             <button id="chat-clear" class="btn ghost small" type="button">Clear conversation</button>
           </div>
           <div id="chat-message" class="message" role="status"></div>
-          <div class="chat-examples-block">
-            <div class="chat-section-head">
-              <h3>Example commands</h3>
-              <span class="badge">Simulator scripts</span>
-            </div>
-            <div id="chat-examples" class="chat-examples"></div>
-          </div>
         </div>
       </div>
     </aside>

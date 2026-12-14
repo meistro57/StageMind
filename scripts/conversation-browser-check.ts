@@ -534,6 +534,145 @@ async function main(): Promise<void> {
         await studio.close();
       }
     }
+
+    // Scenario 4: persistent composer stays visible while the feed scrolls and
+    // preserves typed drafts across provider changes and panel collapse.
+    {
+      const studio = await startCanvasStudio({ port: 0 });
+      const { context, page } = await newPage();
+      try {
+        await openStudio(page, studio.port);
+        const structure = await page.evaluate(() => {
+          const scroll = document.querySelector('#chat-scroll');
+          const composer = document.querySelector('#chat-composer');
+          const body = document.querySelector('#chat-body');
+          const input = document.querySelector('#chat-input');
+          return {
+            scrollExists: Boolean(scroll),
+            composerExists: Boolean(composer),
+            composerOutsideScroll: Boolean(scroll && composer && !scroll.contains(composer)),
+            composerInsideBody: Boolean(body && composer && body.contains(composer)),
+            inputInsideComposer: Boolean(composer && input && composer.contains(input)),
+            composerFollowsScroll: Boolean(scroll && composer && Boolean(scroll.compareDocumentPosition(composer) & Node.DOCUMENT_POSITION_FOLLOWING)),
+          };
+        });
+        assert.deepEqual(structure, {
+          scrollExists: true,
+          composerExists: true,
+          composerOutsideScroll: true,
+          composerInsideBody: true,
+          inputInsideComposer: true,
+          composerFollowsScroll: true,
+        });
+
+        async function composerMetrics() {
+          return page.evaluate(() => {
+            const rect = (selector: string) => {
+              const element = document.querySelector(selector);
+              if (!element) return null;
+              const box = element.getBoundingClientRect();
+              return { top: box.top, bottom: box.bottom, height: box.height, width: box.width };
+            };
+            const scroll = document.querySelector('#chat-scroll') as HTMLElement | null;
+            const input = document.querySelector('#chat-input') as HTMLElement | null;
+            return {
+              viewportHeight: window.innerHeight,
+              panel: rect('#chat-panel'),
+              header: rect('.chat-header'),
+              composer: rect('#chat-composer'),
+              input: rect('#chat-input'),
+              scroll: rect('#chat-scroll'),
+              scrollTop: scroll?.scrollTop ?? 0,
+              scrollHeight: scroll?.scrollHeight ?? 0,
+              clientHeight: scroll?.clientHeight ?? 0,
+              inputVisible: Boolean(input && input.offsetParent !== null),
+            };
+          });
+        }
+
+        async function assertComposerPinned(label: string) {
+          const metrics = await composerMetrics();
+          const panel = metrics.panel as { top: number; bottom: number };
+          const composer = metrics.composer as { top: number; bottom: number; height: number };
+          const input = metrics.input as { top: number; bottom: number; height: number };
+          const scroll = metrics.scroll as { top: number; bottom: number };
+          assert.ok(metrics.inputVisible, `${label}: chat input must be visible`);
+          assert.ok(panel && composer, `${label}: panel and composer must exist`);
+          assert.ok(composer.top >= panel.top - 1, `${label}: composer top must stay inside the chat panel`);
+          assert.ok(composer.bottom <= panel.bottom + 1, `${label}: composer must not be clipped by the chat panel (${composer.bottom} > ${panel.bottom})`);
+          assert.ok(composer.top >= scroll.bottom - 1, `${label}: composer must stay below the scrollable feed`);
+          assert.ok(input.top >= panel.top && input.bottom <= panel.bottom + 1, `${label}: chat input must stay fully visible`);
+          assert.ok(input.height >= 44, `${label}: chat input must retain a usable height`);
+          assert.ok(panel.bottom <= metrics.viewportHeight + 1, `${label}: chat panel must remain within the viewport`);
+          return metrics;
+        }
+
+        for (const viewport of [{ width: 1680, height: 1050 }, { width: 1440, height: 800 }, { width: 1280, height: 720 }]) {
+          await page.setViewportSize(viewport);
+          await settle(60);
+          await assertComposerPinned(`${viewport.width}x${viewport.height} initial`);
+        }
+
+        await page.setViewportSize({ width: 1280, height: 720 });
+        for (let turn = 0; turn < 6; turn += 1) {
+          await sendChat(page, 'Draw a rectangle.', true);
+          await page.waitForFunction((expected) => document.querySelectorAll('.chat-message').length >= expected, (turn + 1) * 2, { timeout: 8000 });
+        }
+        await page.waitForFunction(() => {
+          const scroll = document.querySelector('#chat-scroll') as HTMLElement | null;
+          return Boolean(scroll && scroll.scrollHeight > scroll.clientHeight + 20);
+        });
+        const overflowMetrics = await assertComposerPinned('overflowing conversation');
+        assert.ok(overflowMetrics.scrollHeight > overflowMetrics.clientHeight + 20, 'conversation feed must be the scrolling region');
+        assert.ok(
+          overflowMetrics.scrollTop + overflowMetrics.clientHeight >= overflowMetrics.scrollHeight - 8,
+          'active conversation should auto-scroll to the latest message',
+        );
+        const pinnedTopBeforeScroll = overflowMetrics.composer?.top;
+        await page.evaluate(() => {
+          const scroll = document.querySelector('#chat-scroll') as HTMLElement | null;
+          if (scroll) scroll.scrollTop = 0;
+        });
+        await settle(60);
+        const scrolledUpMetrics = await assertComposerPinned('scrolled feed');
+        assert.equal(scrolledUpMetrics.scrollTop, 0, 'feed scroll position must be user-controlled');
+        assert.equal(scrolledUpMetrics.composer?.top, pinnedTopBeforeScroll, 'composer must not move when the feed scrolls');
+
+        const draft = 'Unsent draft stays in the persistent composer.';
+        await page.fill('#chat-input', draft);
+        await page.selectOption('#chat-provider-select', 'remote');
+        await page.waitForFunction(() => document.querySelector('#chat-provider-status')?.textContent?.includes('not-configured'));
+        assert.equal(await page.$eval('#chat-input', (el: any) => el.value), draft, 'provider change must preserve the composer draft');
+        await page.selectOption('#chat-provider-select', 'simulator');
+        await page.waitForFunction(() => document.querySelector('#chat-provider-status')?.textContent?.includes('Offline Simulator'));
+        assert.equal(await page.$eval('#chat-input', (el: any) => el.value), draft, 'returning to simulator must preserve the composer draft');
+
+        await page.click('#toggle-chat');
+        assert.equal(await page.$eval('#chat-panel', (el: any) => el.classList.contains('collapsed')), true);
+        assert.equal(await page.$eval('#chat-input', (el: any) => el.value), draft, 'collapsing must preserve the composer draft');
+        await page.click('#toggle-chat');
+        assert.equal(await page.$eval('#chat-panel', (el: any) => el.classList.contains('collapsed')), false);
+        assert.equal(await page.$eval('#chat-input', (el: any) => el.value), draft, 'expanding must preserve the composer draft');
+        await assertComposerPinned('after collapse and expand');
+
+        await page.selectOption('#chat-provider-select', 'gpt-live');
+        await page.waitForFunction(() => document.querySelector('#chat-panel')?.classList.contains('live-mode'));
+        const liveMetrics = await assertComposerPinned('GPT-Live mode');
+        assert.ok(liveMetrics.scrollHeight >= liveMetrics.clientHeight, 'GPT-Live feed must scroll above the persistent composer');
+        assert.equal(await page.$eval('#chat-input', (el: any) => el.value), draft, 'switching to GPT-Live must preserve the composer draft');
+        screenshots.push(await shot(page, 'conversation-12-persistent-composer.png'));
+
+        await page.selectOption('#chat-provider-select', 'simulator');
+        await page.waitForFunction(() => document.querySelector('#chat-provider-status')?.textContent?.includes('Offline Simulator'));
+        await page.click('#chat-examples-block summary');
+        assert.equal(await page.$eval('#chat-examples-block', (el: any) => el.open), false, 'example commands block must collapse without affecting the composer');
+        await assertComposerPinned('after collapsing examples');
+        results.push({ name: 'persistent-composer-layout-and-draft', passed: true });
+      } finally {
+        await context.close();
+        await studio.close();
+      }
+    }
   } finally {
     await browser.close();
   }
