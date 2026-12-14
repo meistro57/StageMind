@@ -21,6 +21,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { offlineGitEnv } from './helpers/offline-git.ts';
 
 const CLI = resolve(fileURLToPath(new URL('../server/updater-cli.ts', import.meta.url)));
 
@@ -28,40 +29,6 @@ function deadPid(): number {
   const r = spawnSync(process.execPath, ['-e', '']);
   assert.equal(r.status, 0);
   return r.pid as number;
-}
-
-/**
- * Env that makes any attempt to leave the machine fail immediately.
- *
- * Kepler, 2026-12-10: the previous version of this test let the run proceed to
- * prepareCandidate(), which does a real `git clone` of the pinned GitHub repo and
- * then `npm ci && npm test` on it -- so the suite re-ran itself, live, over the
- * network, recursively (observed: 10 node --test processes and climbing, and a
- * status.json reading {"phase":"testing","version":"0.1.8"}).
- *
- * The lock is taken BEFORE prepareCandidate, and `phase: "fetching"` is written
- * only after takeLock() succeeds. That makes "fetching" an exact witness that the
- * lock was taken, reachable without any network at all. This env then guarantees
- * that if a future change ever does reach the network here, it fails fast and
- * loudly instead of hanging: there is no test that needs the internet.
- */
-function offlineEnv(): Record<string, string> {
-  // git: no credentials prompt, no proxy, no lazy fetch, and a rewrite of the
-  // pinned URL to a path that cannot exist, so a clone fails in milliseconds.
-  const dead = 'file:///nonexistent/stagemind-offline-fixture.git';
-  return {
-    GIT_TERMINAL_PROMPT: '0',
-    GIT_ASKPASS: 'true',
-    GIT_CONFIG_COUNT: '1',
-    GIT_CONFIG_KEY_0: `url.${dead}.insteadOf`,
-    GIT_CONFIG_VALUE_0: 'https://github.com/meistro57/StageMind.git',
-    GIT_HTTP_LOW_SPEED_LIMIT: '1',
-    GIT_HTTP_LOW_SPEED_TIME: '5',
-    // If the candidate gate were ever reached, keep it trivial.
-    npm_config_package_lock: 'false',
-    npm_config_audit: 'false',
-    npm_config_fund: 'false',
-  };
 }
 
 // Health endpoint the CLI accepts: idle, not presenting, nothing in flight.
@@ -114,9 +81,9 @@ function makeRoot(lockPid: number, base: string): string {
 //  (2) A run that gets PAST the lock proceeds to prepareCandidate() -> a real
 //      `git clone` of the pinned GitHub repo, then gateCandidate() -> `npm ci`
 //      && `npm test` on it. That re-ran this very suite inside a test, live, over
-//      the network, recursively. `offlineEnv` now points the pinned URL at a
-//      local bare repo and keeps the candidate gate tiny, so the assertions are
-//      unchanged but the test is deterministic and offline.
+//      the network, recursively. `offlineGitEnv()` rewrites the pinned URL to
+//      a nonexistent local file URL so any accidental clone fails immediately;
+//      the assertions are unchanged but the test is deterministic and offline.
 function runCli(root: string, port: number, extraEnv: Record<string, string> = {}) {
   return new Promise<{ code: number | null; out: string; timedOut: boolean }>((res, rej) => {
     const child = spawn(process.execPath, ['--experimental-strip-types', '--no-warnings', CLI, '--root', root], {
@@ -136,6 +103,7 @@ function runCli(root: string, port: number, extraEnv: Record<string, string> = {
     const watchdog = setTimeout(() => {
       if (settled) return;
       settled = true;
+      clearTimeout(watchdog);
       child.kill('SIGKILL');
       res({ code: null, out, timedOut: true });
     }, 60_000);
@@ -160,7 +128,7 @@ test('the CLI PROCEEDS past a stale (dead-PID) lock instead of wedging', async (
     const base = mkdtempSync(join(tmpdir(), 'sm-cli-lock-'));
     try {
       const root = makeRoot(deadPid(), base);
-      const { out, timedOut } = await runCli(root, port, offlineEnv());
+      const { out, timedOut } = await runCli(root, port, offlineGitEnv());
       // Bounded cleanup: the run must terminate by itself, not be killed here.
       assert.equal(timedOut, false, `the CLI must exit on its own; it was killed. Output:\n${out}`);
 
@@ -227,7 +195,8 @@ test('the CLI REFUSES a lock held by a live process (GUARD: passes on broken cod
     const base = mkdtempSync(join(tmpdir(), 'sm-cli-lock-'));
     try {
       const root = makeRoot(process.pid, base);
-      const { out } = await runCli(root, port, offlineEnv());
+      const { out, timedOut } = await runCli(root, port, offlineGitEnv());
+      assert.equal(timedOut, false, `the CLI must exit on its own; it was killed. Output:\n${out}`);
       let status = '{}';
       try {
         status = readFileSync(join(root, 'queue', 'status.json'), 'utf8');

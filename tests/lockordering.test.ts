@@ -8,6 +8,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
+import { offlineGitEnv } from './helpers/offline-git.ts';
 
 const CLI = resolve(import.meta.dirname, '../server/updater-cli.ts');
 
@@ -37,29 +38,40 @@ function makeRoot(lockPid: number): string {
  * is now kept and cleared on close AND on the fired path, and a watchdog bite
  * is an explicit error rather than a silent null exit code.
  */
-function runCli(root: string, url: string): Promise<{ code: number | null; out: string }> {
+function runCli(root: string, url: string, extraEnv: Record<string, string> = {}): Promise<{ code: number | null; out: string }> {
   return new Promise((res, rej) => {
     const child = spawn(process.execPath,
       ['--experimental-strip-types', '--no-warnings', CLI, '--root', root],
-      { env: { ...process.env, STAGEMIND_HEALTH_URL: url, STAGEMIND_MIN_IDLE_SECONDS: '0' } });
+      {
+        env: {
+          ...process.env,
+          STAGEMIND_HEALTH_URL: url,
+          STAGEMIND_MIN_IDLE_SECONDS: '0',
+          ...extraEnv,
+        },
+      });
     let out = '';
     let settled = false;
     child.stdout.on('data', (d) => (out += d));
     child.stderr.on('data', (d) => (out += d));
 
+    const finish = (settle: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(watchdog);
+      settle();
+    };
+
     const watchdog = setTimeout(() => {
       if (settled) return;
       settled = true;
+      clearTimeout(watchdog);
       child.kill('SIGKILL');
       rej(new Error(`CLI did not exit within 60s; killed. Output so far:\n${out}`));
     }, 60_000);
 
-    child.on('close', (code) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(watchdog); // the fix: no armed timer outlives the child
-      res({ code, out });
-    });
+    child.on('error', (err) => finish(() => rej(err)));
+    child.on('close', (code) => finish(() => res({ code, out })));
   });
 }
 
@@ -77,7 +89,7 @@ test('a run that finds a live lock must not open the health connection at all', 
 
   const root = makeRoot(process.pid); // a live pid: this test process
   try {
-    await runCli(root, `http://127.0.0.1:${port}/healthz`);
+    await runCli(root, `http://127.0.0.1:${port}/healthz`, offlineGitEnv());
     // The property. Not "failed fast", not "said the right words":
     // the locked run must not have reached the network.
     assert.equal(connections, 0,
