@@ -1529,9 +1529,22 @@ export class CanvasPlaygroundSession {
   }
 
   dryRunStep(step: ScenarioStep): ActionOutcome {
+    return this.simulateStep(step).outcome;
+  }
+
+  simulateStep(step: ScenarioStep): {
+    outcome: ActionOutcome;
+    documents: { approved: VisualDocument | null; pending: VisualDocument | null };
+    snapshot: StateSnapshot;
+  } {
     const clone = new CanvasPlaygroundSession(this.scenario);
     for (const applied of this.actionLog) clone.perform(applied);
-    return clone.perform(step);
+    const outcome = clone.perform(step);
+    return {
+      outcome,
+      documents: clone.currentDocuments(),
+      snapshot: clone.snapshot(),
+    };
   }
 }
 

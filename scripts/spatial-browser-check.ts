@@ -8,6 +8,7 @@ import { startCanvasStudio } from './canvas-studio.ts';
 import { validateVisual } from '../server/visual.ts';
 import { spatialFixtures, type SpatialFixture } from '../tests/spatial-fixtures.ts';
 import { solarSystemInspectionScenario } from '../tests/solar-system-inspection.ts';
+import { correctedSolarSystemScenario } from '../tests/solar-system-corrected.ts';
 import { hitTestSpatialPoint } from './canvas-studio/spatial.js';
 
 const OUT_DIR = '/home/mark/StageMind/.stagemind/spatial-browser';
@@ -560,11 +561,60 @@ try {
     if (fixture.id === 'curved-paths') {
       const overlap = report.relationships.find((entry: any) => entry.type === 'object-overlap');
       assert.ok(overlap, 'curved path bboxes should overlap');
-      assert.equal(overlap.classification, 'bbox-overlap-candidate');
+      assert.equal(overlap.bboxOverlap, true);
       assert.equal(overlap.exactIntersection, false);
+      assert.equal(overlap.samplingBased, true);
+      assert.ok(['bbox-overlap-only', 'stroke-path-contact-sample-confirmed', 'stroke-fill-contact-sample', 'filled-and-stroke-visible-interference'].includes(overlap.classification));
+      assert.ok(['sample-contact', 'not-demonstrated'].includes(overlap.strokePathProximity));
       const diagnostic = report.diagnostics.find((entry: any) => entry.code === 'spatial.potential-object-interference');
       assert.equal(diagnostic.exactIntersection, false);
-      summary.overlap = overlap;
+      assert.equal(diagnostic.bboxOverlap, true);
+      summary.overlap = {
+        classification: overlap.classification,
+        filledRegionOverlap: overlap.filledRegionOverlap,
+        strokePathProximity: overlap.strokePathProximity,
+        confirmedVisibleInterference: overlap.confirmedVisibleInterference,
+        uncertainty: overlap.uncertainty,
+      };
+    }
+    if (fixture.id === 'hollow-ellipse-containment') {
+      const containment = report.relationships.find((entry: any) => entry.type === 'contains' && entry.containerId === 'hollow-orbit' && entry.containedId === 'inner-planet');
+      const textContainment = report.relationships.find((entry: any) => entry.type === 'contains' && entry.containerId === 'hollow-orbit' && entry.containedId === 'orbit-label');
+      assert.ok(containment, 'hollow orbit bbox should contain inner planet');
+      assert.ok(textContainment, 'hollow orbit bbox should contain orbit label');
+      assert.equal(containment.intentionalContainment, false);
+      assert.equal(containment.filledRegionContainment, 'not-applicable');
+      assert.equal(containment.exactShapeContainment, false);
+      assert.ok(containment.uncertainty.some((note: string) => /no visible filled region/.test(note)));
+      assert.equal(textContainment.intentionalContainment, false);
+      assert.ok(!hasDiagnostic(report, 'spatial.confirmed-visible-interference'), 'hollow bbox containment must not confirm visible interference');
+      assert.ok(!hasDiagnostic(report, 'spatial.text-object-overlap'), 'hollow bbox containment must not emit text-object overlap');
+      assert.ok(!hasDiagnostic(report, 'spatial.potential-object-interference'), 'hollow bbox containment must not emit object interference');
+      summary.hollowContainment = {
+        containerId: containment.containerId,
+        containedId: containment.containedId,
+        classification: containment.classification,
+        intentionalContainment: containment.intentionalContainment,
+        filledRegionContainment: containment.filledRegionContainment,
+        uncertainty: containment.uncertainty,
+      };
+    }
+    if (fixture.id === 'filled-region-overlap') {
+      const overlap = report.relationships.find((entry: any) => entry.type === 'object-overlap');
+      assert.ok(overlap, 'filled rectangles should overlap');
+      assert.equal(overlap.bboxOverlap, true);
+      assert.equal(overlap.filledRegionOverlap, 'sample-confirmed');
+      assert.equal(overlap.classification, 'filled-region-overlap-sample-confirmed');
+      assert.equal(overlap.confirmedVisibleInterference, true);
+      assert.equal(overlap.exactIntersection, false);
+      assert.ok(overlap.filledRegionEvidence && overlap.filledRegionEvidence.method.includes('isPointInFill'));
+      assert.ok(hasDiagnostic(report, 'spatial.confirmed-visible-interference'));
+      summary.filledOverlap = {
+        classification: overlap.classification,
+        filledRegionOverlap: overlap.filledRegionOverlap,
+        confirmedVisibleInterference: overlap.confirmedVisibleInterference,
+        evidence: overlap.filledRegionEvidence,
+      };
     }
     if (fixture.id === 'multiple-components') {
       const keys = report.elements.map((entry: any) => entry.key);
@@ -780,6 +830,92 @@ try {
   assert.match(customDiagnostics, /spatial\.text-text-overlap/);
   assert.match(customDiagnostics, /spatial\.text-overflow/);
   assert.match(customDiagnostics, /spatial\.viewport-clipping/);
+  const customBaselineState = await (await fetch(`http://127.0.0.1:${studio.port}/api/studio/state`)).json();
+  const customApprovedBaseline = structuredClone(customBaselineState.documents.approved);
+  assert.equal(customBaselineState.snapshot.approvedRevision, 1);
+  assert.equal(customBaselineState.snapshot.pendingRevision, null);
+  await page.locator('#inspect-drawing').click();
+  await page.waitForFunction(() => (document.querySelector('#correction-message')?.textContent ?? '').includes('Baseline inspected'), { timeout: 15000 });
+  await page.locator('#generate-proposals').click();
+  await page.waitForFunction(() => /(proposals-ready|unresolved)/.test(document.querySelector('#correction-status')?.textContent ?? ''), { timeout: 30000 });
+  const correctionStatusText = await page.locator('#correction-status').textContent();
+  assert.match(correctionStatusText, /Report v1/);
+  assert.match(correctionStatusText, /automatic publication: false/);
+  const proposalCount = await page.locator('#correction-proposals .proposal-item').count();
+  assert.ok(proposalCount > 0, 'bounded correction engine should produce at least one safe proposal for overlapping labels');
+  assert.ok(await page.locator('#correction-before-preview svg').count() > 0, 'before preview should mount baseline SVG');
+  assert.ok(await page.locator('#correction-after-preview svg').count() > 0, 'after preview should mount selected candidate SVG');
+  const correctionSummaryText = await page.locator('#correction-summary').textContent();
+  assert.match(correctionSummaryText, /Findings resolved/);
+  assert.match(correctionSummaryText, /New findings introduced/);
+  assert.match(correctionSummaryText, /Remaining unresolved/);
+  assert.match(correctionSummaryText, /Automatic publication/);
+  const correctionExplanationText = await page.locator('#correction-explanation').textContent();
+  assert.ok((correctionExplanationText ?? '').trim().length > 20, 'correction explanation must be present');
+  await page.screenshot({ path: join(OUT_DIR, '06-correction-proposals.png'), fullPage: false });
+  if (proposalCount > 1) {
+    const beforeRejectCount = proposalCount;
+    await page.locator('#correction-proposals .proposal-item').nth(1).click();
+    await page.locator('#reject-proposal').click();
+    await page.waitForFunction((count) => document.querySelectorAll('#correction-proposals .proposal-item').length === count - 1, beforeRejectCount, { timeout: 10000 });
+    const afterRejectState = await (await fetch(`http://127.0.0.1:${studio.port}/api/studio/state`)).json();
+    assert.equal(afterRejectState.snapshot.pendingRevision, null, 'rejecting a proposal must not touch pending state');
+    assert.equal(afterRejectState.snapshot.approvedRevision, 1, 'rejecting a proposal must not touch approved state');
+  }
+  await page.locator('#correction-proposals .proposal-item').first().click();
+  await page.locator('#accept-proposal').click();
+  await page.waitForFunction(() => (document.querySelector('#top-approval')?.textContent ?? '').includes('Pending 2'), { timeout: 15000 });
+  const afterAcceptState = await (await fetch(`http://127.0.0.1:${studio.port}/api/studio/state`)).json();
+  assert.equal(afterAcceptState.snapshot.approvedRevision, 1, 'acceptance must not mutate approved source revision');
+  assert.equal(afterAcceptState.snapshot.pendingRevision, 2, 'acceptance should create a pending preview revision');
+  assert.deepEqual(afterAcceptState.documents.approved, customApprovedBaseline, 'acceptance must not mutate approved source drawing');
+  assert.notDeepEqual(afterAcceptState.documents.pending, customApprovedBaseline, 'pending preview should contain candidate patch');
+  const acceptMessage = await page.locator('#correction-message').textContent();
+  assert.match(acceptMessage, /approved source drawing was not mutated/);
+  await page.locator('#undo-correction').click();
+  await page.waitForFunction(() => (document.querySelector('#top-approval')?.textContent ?? '').includes('Pending none'), { timeout: 15000 });
+  const afterUndoState = await (await fetch(`http://127.0.0.1:${studio.port}/api/studio/state`)).json();
+  assert.equal(afterUndoState.snapshot.approvedRevision, 1);
+  assert.equal(afterUndoState.snapshot.pendingRevision, null);
+  assert.deepEqual(afterUndoState.documents.approved, customApprovedBaseline);
+  const undoMessage = await page.locator('#correction-message').textContent();
+  assert.match(undoMessage, /approved source unchanged/);
+  await page.waitForFunction(() => document.querySelector('#generate-proposals')?.disabled === false, { timeout: 15000 });
+  await page.locator('#generate-proposals').click();
+  await page.waitForFunction(() => /(proposals-ready|unresolved)/.test(document.querySelector('#correction-status')?.textContent ?? ''), { timeout: 30000 });
+  await page.waitForFunction(() => document.querySelectorAll('#correction-proposals .proposal-item').length > 0, { timeout: 15000 });
+  await page.locator('#correction-proposals .proposal-item').first().click();
+  await page.locator('#accept-proposal').click();
+  await page.waitForFunction(() => (document.querySelector('#top-approval')?.textContent ?? '').includes('Pending 2'), { timeout: 15000 });
+  await page.locator('#approve-pending').click();
+  await page.waitForFunction(() => (document.querySelector('#top-approval')?.textContent ?? '').includes('Pending none'), { timeout: 15000 });
+  const afterApproveState = await (await fetch(`http://127.0.0.1:${studio.port}/api/studio/state`)).json();
+  assert.equal(afterApproveState.snapshot.approvedRevision, 2);
+  assert.notDeepEqual(afterApproveState.documents.approved, customApprovedBaseline, 'approved correction should apply the candidate drawing');
+  await page.locator('#undo-correction').click();
+  await page.waitForFunction(() => (document.querySelector('#top-approval')?.textContent ?? '').includes('r3'), { timeout: 15000 });
+  const afterApprovedUndoState = await (await fetch(`http://127.0.0.1:${studio.port}/api/studio/state`)).json();
+  assert.equal(afterApprovedUndoState.snapshot.approvedRevision, 3, 'undo advances the approved revision after restoring prior state');
+  assert.equal(afterApprovedUndoState.snapshot.pendingRevision, null);
+  assert.deepEqual(afterApprovedUndoState.documents.approved, customApprovedBaseline, 'undo after approval must restore the exact prior approved drawing');
+  const approvedUndoMessage = await page.locator('#correction-message').textContent();
+  assert.match(approvedUndoMessage, /Undid approved correction revision/);
+  const [correctionDownload] = await Promise.all([
+    page.waitForEvent('download'),
+    page.locator('#export-correction-report').click(),
+  ]);
+  const correctionReportPath = join(OUT_DIR, 'sample-correction-report.json');
+  await correctionDownload.saveAs(correctionReportPath);
+  assert.match(correctionDownload.suggestedFilename(), /^correction-report-studio-spatial-overlap-r1\.json$/);
+  const savedCorrection = JSON.parse(await readFile(correctionReportPath, 'utf8'));
+  assert.equal(savedCorrection.schemaVersion, 1);
+  assert.equal(savedCorrection.reportType, 'stagemind.canvas.correction-proposals');
+  assert.ok(Array.isArray(savedCorrection.proposals) && savedCorrection.proposals.length > 0);
+  assert.equal(savedCorrection.acceptance.operatorAcceptanceRequired, true);
+  assert.equal(savedCorrection.acceptance.automaticPublication, false);
+  assert.ok(savedCorrection.operatorDecisions.some((entry: any) => entry.decision === 'accepted-into-pending-preview'));
+  assert.ok(savedCorrection.operatorDecisions.some((entry: any) => entry.decision === 'undone'));
+  assert.ok(savedCorrection.operatorDecisions.some((entry: any) => entry.action === 'undo-approved-revision'));
   const collisionCount = await page.locator('#spatial-overlay [data-overlay="collision"]').count();
   const overflowCount = await page.locator('#spatial-overlay [data-overlay="overflow"]').count();
   assert.ok(collisionCount > 0, 'collision overlay should render for overlapping labels');
@@ -832,6 +968,7 @@ try {
     id: solarScenario.id,
   });
   await page.locator('#spatial-fixture-host').screenshot({ path: join(OUT_DIR, '04-solar-inspection-fixture.png') });
+  await page.locator('#spatial-fixture-host').screenshot({ path: join(OUT_DIR, 'before-solar-semantic.png') });
   await page.evaluate(() => document.getElementById('spatial-fixture-host')?.remove());
   assert.equal(solarEvaluation.single.schemaVersion, 2);
   assert.equal(solarEvaluation.timeline.reportType, 'stagemind.canvas.spatial-timeline');
@@ -857,11 +994,19 @@ try {
     assert.ok(result, `missing solar expectation result ${expectationId}`);
     assert.equal(result.status, expectedStatus, `${expectationId} expected ${expectedStatus}: ${result.message}`);
   }
-  assert.equal(solarEvaluation.evaluations.summary.passed, 4);
-  assert.equal(solarEvaluation.evaluations.summary.failed, 4);
+  const expectedPassed = Object.values(solarScenario.expectedOutcomes).filter((status) => status === 'passed').length;
+  const expectedFailed = Object.values(solarScenario.expectedOutcomes).filter((status) => status === 'failed').length;
+  assert.equal(solarEvaluation.evaluations.summary.passed, expectedPassed);
+  assert.equal(solarEvaluation.evaluations.summary.failed, expectedFailed);
+  assert.equal(expectationsById.get('earth-follows-orbital-path')?.status, 'passed', 'proximity measurement remains preserved');
+  for (const id of ['earth-path-progress', 'earth-path-coverage', 'earth-angular-displacement', 'earth-traversal-completion']) {
+    assert.equal(expectationsById.get(id)?.status, 'failed', `${id} must not treat proximity as orbital motion`);
+  }
+  assert.equal(expectationsById.get('earth-direction-of-travel')?.status, 'passed');
+  assert.equal(expectationsById.get('earth-motion-continuity')?.status, 'passed');
   assert.equal(solarEvaluation.quality.reportType, 'stagemind.canvas.visual-quality');
   assert.equal(solarEvaluation.quality.semanticExpectations.status, 'failed');
-  assert.equal(solarEvaluation.quality.semanticExpectationFailures.length, 4);
+  assert.equal(solarEvaluation.quality.semanticExpectationFailures.length, expectedFailed);
   assert.ok(solarEvaluation.quality.suggestedCorrectiveActions.some((action: any) => action.code === 'animation.review-scale-origin'));
   assert.ok(solarEvaluation.quality.suggestedCorrectiveActions.some((action: any) => action.code === 'semantic.review-expectation-failure'));
   assert.ok(solarEvaluation.quality.availablePlacementRegions);
@@ -869,6 +1014,71 @@ try {
   await writeFile(join(OUT_DIR, 'solar-inspection-timeline.json'), `${JSON.stringify(solarEvaluation.timeline, null, 2)}\n`);
   await writeFile(join(OUT_DIR, 'solar-inspection-quality.json'), `${JSON.stringify(solarEvaluation.quality, null, 2)}\n`);
   await writeFile(join(OUT_DIR, 'solar-inspection-expectations.json'), `${JSON.stringify(solarEvaluation.evaluations, null, 2)}\n`);
+
+  const correctedScenario = correctedSolarSystemScenario();
+  const correctedEvaluation = await page.evaluate(async (payload: any) => {
+    const visual = await import('/studio/visual.js');
+    const spatial = await import('/studio/spatial.js');
+    let host = document.getElementById('spatial-fixture-host');
+    if (!host) {
+      host = document.createElement('div');
+      host.id = 'spatial-fixture-host';
+      host.style.cssText = 'position:fixed;left:0;top:0;z-index:99999;background:#080b11;padding:12px;';
+      document.body.appendChild(host);
+    }
+    host.textContent = '';
+    const mount = document.createElement('div');
+    host.appendChild(mount);
+    const svg = visual.mountVisual(mount, payload.visualDocument, { reducedMotion: false });
+    const readiness = await spatial.waitForSpatialReady(document);
+    const single = spatial.measureSpatialScene(svg, payload.visualDocument, { revision: 1, source: 'corrected-example', readiness, minimumClearance: 12 });
+    const timeline = await spatial.measureSpatialTimeline(svg, payload.visualDocument, {
+      revision: 1,
+      source: 'corrected-example',
+      readiness,
+      intervalMs: payload.sampleIntervalMs,
+      maxFrames: 24,
+      minimumClearance: 12,
+    });
+    const evaluations = spatial.evaluateSpatialExpectations(timeline, payload.expectations, { source: payload.id });
+    const quality = spatial.buildVisualQualityReport(single, { timelineReport: timeline, expectationsReport: evaluations });
+    return { single, timeline, evaluations, quality };
+  }, {
+    visualDocument: correctedScenario.document,
+    expectations: correctedScenario.expectations,
+    sampleIntervalMs: correctedScenario.sampleIntervalMs,
+    id: correctedScenario.id,
+  });
+  await page.locator('#spatial-fixture-host').screenshot({ path: join(OUT_DIR, 'after-solar-semantic.png') });
+  await page.evaluate(() => document.getElementById('spatial-fixture-host')?.remove());
+  const correctedResultsById = new Map(correctedEvaluation.evaluations.results.map((result: any) => [result.id, result]));
+  for (const [expectationId, expectedStatus] of Object.entries(correctedScenario.expectedOutcomes)) {
+    const result: any = correctedResultsById.get(expectationId);
+    assert.ok(result, `missing corrected solar expectation result ${expectationId}`);
+    assert.equal(result.status, expectedStatus, `${expectationId} expected ${expectedStatus}: ${result.message}`);
+  }
+  assert.equal(correctedEvaluation.evaluations.summary.failed, 0);
+  assert.equal(correctedEvaluation.evaluations.summary.passed, Object.keys(correctedScenario.expectedOutcomes).length);
+  assert.equal(correctedEvaluation.timeline.sampling.durationMs, 4000);
+  const sunTrajectory = correctedEvaluation.timeline.trajectories.find((entry: any) => entry.id === 'sun');
+  assert.ok(sunTrajectory, 'corrected sun trajectory should exist');
+  assert.ok(sunTrajectory.centerDisplacement.maxFromInitial <= 0.5, `corrected sun centre moved ${sunTrajectory.centerDisplacement.maxFromInitial}`);
+  assert.equal(sunTrajectory.scaleAnimation.present, false, 'corrected Sun must use opacity-only pulse with no scale animation');
+  const earthAngular = correctedResultsById.get('earth-angular-displacement');
+  assert.ok(Math.abs(earthAngular.details.totalSignedDegrees - 360) < 1);
+  const earthCoverage = correctedResultsById.get('earth-path-coverage');
+  assert.ok(earthCoverage.details.coverageFraction >= 0.95);
+  const boundaryCodes = new Set(['spatial.sketch-viewport-mismatch', 'spatial.artboard-overflow', 'spatial.transformed-group-overflow', 'spatial.viewport-clipping', 'spatial.document-overflow', 'spatial.stroke-extent-overflow', 'spatial.text-overflow']);
+  for (const frame of correctedEvaluation.timeline.frames) {
+    for (const diagnostic of frame.diagnostics || []) {
+      assert.equal(boundaryCodes.has(diagnostic.code), false, `corrected example must not have boundary diagnostic ${diagnostic.code}`);
+    }
+  }
+  assert.equal(correctedEvaluation.quality.semanticExpectations.status, 'passed');
+  assert.equal(correctedEvaluation.quality.semanticExpectationFailures.length, 0);
+  await writeFile(join(OUT_DIR, 'corrected-solar-inspection-timeline.json'), `${JSON.stringify(correctedEvaluation.timeline, null, 2)}\n`);
+  await writeFile(join(OUT_DIR, 'corrected-solar-inspection-quality.json'), `${JSON.stringify(correctedEvaluation.quality, null, 2)}\n`);
+  await writeFile(join(OUT_DIR, 'corrected-solar-inspection-expectations.json'), `${JSON.stringify(correctedEvaluation.evaluations, null, 2)}\n`);
   const stageFit = await verifyAudienceStageFit(browser);
 
   const report = {
@@ -904,6 +1114,19 @@ try {
       })),
       reducedMedia: stageFit.reducedMedia,
     },
+    correctedSolarInspection: {
+      scenarioId: correctedScenario.id,
+      sourceScenarioId: correctedScenario.sourceScenarioId,
+      examplePath: correctedScenario.examplePath,
+      expectationResults: correctedEvaluation.evaluations.results.map((result: any) => ({ id: result.id, status: result.status, message: result.message })),
+      sunMaxCentreDisplacement: sunTrajectory.centerDisplacement.maxFromInitial,
+      sunScaleAnimationPresent: sunTrajectory.scaleAnimation.present,
+      earthTotalSignedDegrees: earthAngular.details.totalSignedDegrees,
+      earthCoverageFraction: earthCoverage.details.coverageFraction,
+      boundaryDiagnosticCount: 0,
+      qualitySummary: correctedEvaluation.quality.summary,
+      limitations: correctedScenario.limitations,
+    },
     studio: {
       overlaySeparation,
       overlayCounts,
@@ -918,6 +1141,11 @@ try {
       hitTestText,
       qualitySummaryBeforeExport,
       freeSpaceText,
+      correctionStatusText,
+      correctionProposalCount: proposalCount,
+      correctionReportPath,
+      correctionSummaryText,
+      correctionExplanationText,
     },
     errors,
   };

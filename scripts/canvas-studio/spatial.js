@@ -189,6 +189,337 @@ function measurePathSamples(pathNode, documentMatrix) {
   };
 }
 
+
+function documentPointToGeometryLocal(geometry, docPoint) {
+  if (!geometry || !geometry.documentMatrix || !docPoint) return null;
+  const inverse = invertAffineMatrix(matrixArray(geometry.documentMatrix));
+  if (!inverse) return null;
+  return {
+    x: inverse.a * docPoint.x + inverse.c * docPoint.y + inverse.e,
+    y: inverse.b * docPoint.x + inverse.d * docPoint.y + inverse.f,
+  };
+}
+
+function nativePointInFill(geometry, docPoint) {
+  if (!geometry || !geometry.visual || geometry.kind === 'text') return null;
+  if (typeof geometry.visual.isPointInFill !== 'function') return null;
+  const local = documentPointToGeometryLocal(geometry, docPoint);
+  if (!local) return null;
+  try {
+    const point = typeof DOMPoint === 'function' ? new DOMPoint(local.x, local.y) : local;
+    return Boolean(geometry.visual.isPointInFill(point));
+  } catch {
+    return null;
+  }
+}
+
+function nativePointInStroke(geometry, docPoint) {
+  if (!geometry || !geometry.visual || geometry.kind === 'text') return null;
+  if (typeof geometry.visual.isPointInStroke !== 'function') return null;
+  const local = documentPointToGeometryLocal(geometry, docPoint);
+  if (!local) return null;
+  try {
+    const point = typeof DOMPoint === 'function' ? new DOMPoint(local.x, local.y) : local;
+    return Boolean(geometry.visual.isPointInStroke(point));
+  } catch {
+    return null;
+  }
+}
+
+function nativeOutlinePoints(geometry, count = 48) {
+  if (!geometry || !geometry.visual || geometry.kind === 'text') return null;
+  if (geometry.cachedOutline) return geometry.cachedOutline;
+  const visual = geometry.visual;
+  if (typeof visual.getTotalLength !== 'function' || typeof visual.getPointAtLength !== 'function') return null;
+  let length = 0;
+  try {
+    length = visual.getTotalLength();
+  } catch {
+    return null;
+  }
+  if (!Number.isFinite(length) || length <= 0) return null;
+  const points = [];
+  try {
+    for (let index = 0; index < count; index += 1) {
+      const distance = count === 1 ? 0 : (length * index) / (count - 1);
+      const local = visual.getPointAtLength(distance);
+      const doc = transformPoint(geometry.documentMatrix, local.x, local.y);
+      if (Number.isFinite(doc.x) && Number.isFinite(doc.y)) points.push({ x: doc.x, y: doc.y });
+    }
+  } catch {
+    return null;
+  }
+  if (points.length === 0) return null;
+  geometry.cachedOutline = points;
+  return points;
+}
+
+function gridSamplePoints(box, divisions = 5) {
+  if (!finiteBox(box)) return [];
+  const points = [];
+  for (let row = 0; row < divisions; row += 1) {
+    for (let column = 0; column < divisions; column += 1) {
+      const fx = (column + 0.5) / divisions;
+      const fy = (row + 0.5) / divisions;
+      points.push({
+        x: box.x + box.width * fx,
+        y: box.y + box.height * fy,
+      });
+    }
+  }
+  return points;
+}
+
+function nativeStrokeOrFillContact(source, target) {
+  if (!source || !target || source.kind === 'text' || target.kind === 'text') return null;
+  if (!source.strokeVisible && !source.fillVisible) return null;
+  if (!target.strokeVisible && !target.fillVisible) return null;
+  const outline = nativeOutlinePoints(source, 48);
+  if (!outline) return null;
+  for (const point of outline) {
+    if (target.strokeVisible) {
+      const inStroke = nativePointInStroke(target, point);
+      if (inStroke === true) {
+        return {
+          method: 'SVGGeometryElement.isPointInStroke sampled from source outline',
+          sourcePoint: roundPoint(point),
+          targetHit: 'stroke',
+          sourcePaint: 'stroke',
+          targetPaint: 'stroke',
+        };
+      }
+    }
+    if (target.fillVisible && source.strokeVisible) {
+      const inFill = nativePointInFill(target, point);
+      if (inFill === true) {
+        return {
+          method: 'SVGGeometryElement.isPointInFill target at sampled source outline point',
+          sourcePoint: roundPoint(point),
+          targetHit: 'fill',
+          sourcePaint: 'stroke',
+          targetPaint: 'fill',
+        };
+      }
+    }
+  }
+  return null;
+}
+
+function classifyNativeContainment(container, contained, geometryMap) {
+  const containerGeometry = geometryMap.get(container.key);
+  const uncertainty = [];
+  if (container.visibility?.fillVisible !== true) {
+    uncertainty.push('container has no visible filled region; bounding-box containment does not demonstrate painted containment');
+    return {
+      filledRegionContainment: 'not-applicable',
+      filledRegionContainmentEvidence: null,
+      samplingBased: true,
+      exactShapeContainment: false,
+      uncertainty,
+    };
+  }
+  if (!containerGeometry || typeof containerGeometry.visual?.isPointInFill !== 'function') {
+    uncertainty.push('native isPointInFill is unavailable for the container');
+    return {
+      filledRegionContainment: 'unsupported',
+      filledRegionContainmentEvidence: null,
+      samplingBased: true,
+      exactShapeContainment: false,
+      uncertainty,
+    };
+  }
+  const points = gridSamplePoints(contained.document, 5);
+  let tested = 0;
+  let allInside = true;
+  for (const point of points) {
+    const hit = nativePointInFill(containerGeometry, point);
+    if (hit === null) continue;
+    tested += 1;
+    if (!hit) {
+      allInside = false;
+      break;
+    }
+  }
+  if (tested === 0) {
+    uncertainty.push('native container fill sampling returned no supported points');
+    return {
+      filledRegionContainment: 'unsupported',
+      filledRegionContainmentEvidence: null,
+      samplingBased: true,
+      exactShapeContainment: false,
+      uncertainty,
+    };
+  }
+  const confirmed = allInside;
+  uncertainty.push('containment samples the contained bounding box at grid points; exact child/glyph geometry is not fully enumerated');
+  return {
+    filledRegionContainment: confirmed ? 'sample-confirmed' : 'not-demonstrated',
+    filledRegionContainmentEvidence: {
+      method: 'SVGGeometryElement.isPointInFill for points sampled inside contained bounding box',
+      pointsTested: tested,
+      allSampledPointsInside: confirmed,
+      sampledFrom: 'contained bounding box grid',
+    },
+    samplingBased: true,
+    exactShapeContainment: false,
+    uncertainty,
+  };
+}
+
+function classifyNativePairGeometry(a, b, overlapBox, geometryMap) {
+  const geometryA = geometryMap.get(a.key);
+  const geometryB = geometryMap.get(b.key);
+  const aFill = a.visibility?.fillVisible === true;
+  const bFill = b.visibility?.fillVisible === true;
+  const bothVisible = a.visibility?.visible !== false && b.visibility?.visible !== false;
+  const textInvolved = a.kind === 'text' || b.kind === 'text';
+  const uncertainty = [];
+  let filledRegionOverlap = 'not-applicable';
+  let filledRegionEvidence = null;
+
+  if (aFill && bFill) {
+    if (textInvolved) {
+      filledRegionOverlap = 'uncertain-text-geometry';
+      const geometry = a.kind === 'text' ? geometryB : geometryA;
+      const textBox = a.kind === 'text' ? a.document : b.document;
+      if (geometry && typeof geometry.visual?.isPointInFill === 'function') {
+        const points = gridSamplePoints(overlapBox, 5);
+        let tested = 0;
+        let insideCount = 0;
+        for (const point of points) {
+          const hit = nativePointInFill(geometry, point);
+          if (hit === null) continue;
+          tested += 1;
+          if (hit) insideCount += 1;
+        }
+        if (tested > 0) {
+          filledRegionEvidence = {
+            method: 'SVGGeometryElement.isPointInFill of non-text object at points sampled in overlap bounding box',
+            pointsTested: tested,
+            pointsInsideFilledObject: insideCount,
+            note: 'Text glyph ink geometry is unavailable; this samples the overlap box against the non-text object fill only.',
+          };
+        }
+      }
+      uncertainty.push('text glyph geometry cannot be tested with native isPointInFill/isPointInStroke');
+    } else if (geometryA && geometryB && typeof geometryA.visual?.isPointInFill === 'function' && typeof geometryB.visual?.isPointInFill === 'function') {
+      let tested = 0;
+      let confirmed = null;
+      for (const point of gridSamplePoints(overlapBox, 5)) {
+        const inA = nativePointInFill(geometryA, point);
+        const inB = nativePointInFill(geometryB, point);
+        if (inA === null || inB === null) continue;
+        tested += 1;
+        if (inA && inB) {
+          confirmed = point;
+          break;
+        }
+      }
+      if (confirmed) {
+        filledRegionOverlap = 'sample-confirmed';
+        filledRegionEvidence = {
+          method: 'SVGGeometryElement.isPointInFill for both elements at sampled point in overlap bounding box',
+          point: roundPoint(confirmed),
+          pointsTested: tested,
+        };
+      } else {
+        filledRegionOverlap = 'not-demonstrated';
+        filledRegionEvidence = {
+          method: 'SVGGeometryElement.isPointInFill for both elements at sampled points in overlap bounding box',
+          pointsTested: tested,
+        };
+        uncertainty.push('no sampled point in the bounding-box overlap was inside both filled regions');
+      }
+    } else {
+      filledRegionOverlap = 'unsupported';
+      uncertainty.push('native isPointInFill is unavailable for one or both elements');
+    }
+  } else if (!aFill && !bFill) {
+    uncertainty.push('neither element has a visible filled region');
+  } else {
+    filledRegionOverlap = 'not-applicable';
+    uncertainty.push('one element has no visible filled region; filled-region overlap does not apply');
+  }
+
+  let strokePathProximity = 'not-demonstrated';
+  let strokePathEvidence = null;
+  if (textInvolved) {
+    const nonTextGeometry = a.kind === 'text' ? geometryB : geometryA;
+    const textElement = a.kind === 'text' ? a : b;
+    const outline = nonTextGeometry ? nativeOutlinePoints(nonTextGeometry, 48) : null;
+    if (outline) {
+      const expandedTextBox = expandBox(textElement.document, (nonTextGeometry.strokeWidth || 0) / 2);
+      const contact = outline.find((point) => pointInBox(point, expandedTextBox));
+      if (contact) {
+        strokePathProximity = 'sample-contact';
+        strokePathEvidence = {
+          method: 'non-text element outline sampled against text bounding box expanded by half stroke width',
+          point: roundPoint(contact),
+          note: 'Text ink geometry is unavailable; this is a bounding-box/native-outline contact sample, not proof of glyph intersection.',
+        };
+      } else {
+        strokePathProximity = 'not-demonstrated';
+        uncertainty.push('non-text outline samples did not enter the text bounding box; hollow/outline bounding-box overlap alone does not establish text interference');
+      }
+    } else {
+      strokePathProximity = 'uncertain-text-geometry';
+      uncertainty.push('text glyph geometry cannot be tested with native isPointInFill/isPointInStroke');
+    }
+  } else if (!geometryA || !geometryB) {
+    strokePathProximity = 'unsupported';
+    uncertainty.push('native geometry descriptions are unavailable for one or both elements');
+  } else {
+    const contact = nativeStrokeOrFillContact(geometryA, geometryB) || nativeStrokeOrFillContact(geometryB, geometryA);
+    if (contact) {
+      strokePathProximity = 'sample-contact';
+      strokePathEvidence = {
+        ...contact,
+        note: 'Contact is established only at sampled outline points, not as a continuous exact intersection.',
+      };
+    } else {
+      strokePathProximity = 'not-demonstrated';
+      uncertainty.push('no sampled outline point demonstrated stroke/path contact');
+    }
+  }
+
+  const filledConfirmed = filledRegionOverlap === 'sample-confirmed';
+  const strokeConfirmed = strokePathProximity === 'sample-contact';
+  const strokeStrokeConfirmed = Boolean(strokeConfirmed && strokePathEvidence?.targetHit === 'stroke' && strokePathEvidence?.sourcePaint === 'stroke');
+  const strokeFillContact = Boolean(strokeConfirmed && strokePathEvidence?.targetHit === 'fill');
+  const confirmedVisibleInterference = Boolean(!textInvolved && bothVisible && (filledConfirmed || strokeStrokeConfirmed));
+  let classification = 'bbox-overlap-only';
+  if (textInvolved) {
+    classification = strokeConfirmed
+      ? 'text-bbox-outline-contact-sample-uncertain'
+      : 'bbox-overlap-candidate-text-geometry-uncertain';
+  } else if (filledConfirmed && strokeConfirmed) classification = 'filled-and-stroke-visible-interference';
+  else if (filledConfirmed) classification = 'filled-region-overlap-sample-confirmed';
+  else if (strokeStrokeConfirmed) classification = 'stroke-path-contact-sample-confirmed';
+  else if (strokeFillContact) {
+    classification = 'stroke-fill-contact-sample';
+    uncertainty.push('a stroked outline passes through a sampled filled region; this may be intentional layering or a connector, so it is not treated as confirmed interference automatically');
+  } else if (strokeConfirmed) classification = 'stroke-path-contact-sample';
+  else {
+    uncertainty.push('bounding boxes overlap, but no visible filled-region overlap or stroke/path contact was demonstrated by native sampling');
+  }
+  uncertainty.push('native geometry classification uses sampled points/outlines; exact continuous intersection is not mathematically proven');
+
+  return {
+    bboxOverlap: true,
+    filledRegionOverlap,
+    filledRegionEvidence,
+    strokePathProximity,
+    strokePathEvidence,
+    intentionalContainment: false,
+    confirmedVisibleInterference,
+    classification,
+    exactIntersection: false,
+    samplingBased: true,
+    confidence: confirmedVisibleInterference ? 'native-geometry-sample' : 'candidate-bbox',
+    uncertainty,
+  };
+}
+
 function finiteBox(box) {
   return Boolean(box) && ['x', 'y', 'width', 'height'].every((key) => Number.isFinite(box[key]));
 }
@@ -501,6 +832,7 @@ export function measureSpatialScene(svg, visualDocument, options = {}) {
 
   const diagnostics = [];
   const relationships = [];
+  const nativeGeometryByKey = new Map();
   const components = [];
   const sketchArtboards = [];
   const elements = [];
@@ -812,6 +1144,21 @@ export function measureSpatialScene(svg, visualDocument, options = {}) {
           method: 'computed opacity and paint attributes plus measured bounds',
           limitations: ['Paint occlusion and z-order visibility are not evaluated.'],
         };
+        if (element.kind !== 'group') {
+          const visualNode = Array.from(group.children || []).find((child) => {
+            const tag = child.tagName ? child.tagName.toLowerCase() : '';
+            return tag && !tag.startsWith('animate');
+          }) || null;
+          nativeGeometryByKey.set(key, {
+            visual: visualNode,
+            documentMatrix: measured.documentMatrix,
+            localBox: measured.localBox,
+            kind: element.kind,
+            fillVisible,
+            strokeVisible,
+            strokeWidth: stroke ? stroke.width : 0,
+          });
+        }
 
         const record = {
           key,
@@ -1067,27 +1414,37 @@ export function measureSpatialScene(svg, visualDocument, options = {}) {
       if (strictContainment && !(a.kind === 'text' && b.kind === 'text')) {
         const container = aContainsB ? a : b;
         const contained = aContainsB ? b : a;
-        const containerElement = findDocumentElement(visualDocument, container.componentId, container.id);
         const textualContainment = contained.kind === 'text' && container.kind !== 'text';
-        const containerShape = container.kind === 'rect' || container.kind === 'circle' || container.kind === 'ellipse'
-          || (container.kind === 'path' && containerElement && containerElement.fill !== undefined && containerElement.fill !== 'none');
-        const intentionalContainment = textualContainment || Boolean(containerShape);
+        const containerHasAreaPaint = container.visibility?.fillVisible === true;
+        const containerShape = ['rect', 'circle', 'ellipse', 'path'].includes(container.kind) && containerHasAreaPaint;
+        const intentionalContainment = containerHasAreaPaint && (textualContainment || containerShape);
+        const nativeContainment = classifyNativeContainment(container, contained, nativeGeometryByKey);
         const relationship = {
           type: 'contains',
           containerKey: container.key,
           containedKey: contained.key,
           containerId: container.id,
           containedId: contained.id,
-          classification: 'bbox-containment-candidate',
+          classification: nativeContainment.filledRegionContainment === 'sample-confirmed'
+            ? 'bbox-containment-filled-region-sample-confirmed'
+            : containerHasAreaPaint
+              ? 'bbox-containment-candidate'
+              : 'bbox-containment-hollow-or-unpainted-container-candidate',
           intentionalContainment,
-          containmentReason: textualContainment
-            ? 'text bounding box is contained by a larger object bounding box'
-            : containerShape
-              ? 'smaller object bounding box is contained by a closed shape container bounding box'
-              : 'bounding box containment candidate; exact shape containment not established',
+          containmentReason: !containerHasAreaPaint
+            ? 'bounding box containment only; container has no visible filled region'
+            : textualContainment
+              ? 'text bounding box is contained by a larger visibly filled object bounding box'
+              : containerShape
+                ? 'smaller object bounding box is contained by a closed visibly filled shape container bounding box'
+                : 'bounding box containment candidate; exact shape containment not established',
+          filledRegionContainment: nativeContainment.filledRegionContainment,
+          filledRegionContainmentEvidence: nativeContainment.filledRegionContainmentEvidence,
+          samplingBased: nativeContainment.samplingBased,
+          uncertainty: nativeContainment.uncertainty,
           exactShapeContainment: false,
-          confidence: 'candidate-bbox',
-          note: 'Containment is derived from measured bounding boxes, not exact geometry intersection.',
+          confidence: nativeContainment.filledRegionContainment === 'sample-confirmed' ? 'native-geometry-sample' : 'candidate-bbox',
+          note: 'Containment is derived from measured bounding boxes and optional native fill sampling; exact continuous shape containment is not proven.',
         };
         relationships.push(relationship);
         addDiagnostic(
@@ -1100,7 +1457,11 @@ export function measureSpatialScene(svg, visualDocument, options = {}) {
             containerId: container.id,
             containedId: contained.id,
             intentionalContainment,
-            confidence: 'candidate-bbox',
+            filledRegionContainment: nativeContainment.filledRegionContainment,
+            filledRegionContainmentEvidence: nativeContainment.filledRegionContainmentEvidence,
+            samplingBased: nativeContainment.samplingBased,
+            uncertainty: nativeContainment.uncertainty,
+            confidence: relationship.confidence,
             exactShapeContainment: false,
           },
         );
@@ -1111,6 +1472,7 @@ export function measureSpatialScene(svg, visualDocument, options = {}) {
         const overlapBox = roundBox(overlap);
         const bothText = a.kind === 'text' && b.kind === 'text';
         const oneText = a.kind === 'text' || b.kind === 'text';
+        const nativeClassification = classifyNativePairGeometry(a, b, overlap, nativeGeometryByKey);
         if (bothText) {
           relationships.push({
             type: 'text-to-text-overlap',
@@ -1119,9 +1481,7 @@ export function measureSpatialScene(svg, visualDocument, options = {}) {
             aId: a.id,
             bId: b.id,
             overlapBox,
-            classification: 'bbox-overlap-candidate',
-            exactIntersection: false,
-            confidence: 'candidate-bbox',
+            ...nativeClassification,
             note: 'Bounding-box overlap is a candidate warning; exact glyph intersection was not established.',
           });
           addDiagnostic('spatial.text-text-overlap', 'warning', `Text "${a.id}" and "${b.id}" have overlapping bounding boxes (candidate warning).`, {
@@ -1130,8 +1490,7 @@ export function measureSpatialScene(svg, visualDocument, options = {}) {
             aId: a.id,
             bId: b.id,
             overlapBox,
-            exactIntersection: false,
-            confidence: 'candidate-bbox',
+            ...nativeClassification,
           });
         } else if (oneText) {
           const textElement = a.kind === 'text' ? a : b;
@@ -1143,19 +1502,22 @@ export function measureSpatialScene(svg, visualDocument, options = {}) {
             textId: textElement.id,
             objectId: objectElement.id,
             overlapBox,
-            classification: 'bbox-overlap-candidate',
-            exactIntersection: false,
-            confidence: 'candidate-bbox',
+            ...nativeClassification,
             note: 'Bounding-box overlap is a candidate warning; exact text/shape intersection was not established.',
           });
-          addDiagnostic('spatial.text-object-overlap', 'warning', `Text "${textElement.id}" partially overlaps object "${objectElement.id}" (candidate warning).`, {
+          const textObjectSeverity = nativeClassification.filledRegionOverlap === 'uncertain-text-geometry'
+            || nativeClassification.filledRegionOverlap === 'sample-confirmed'
+            || nativeClassification.filledRegionOverlap === 'not-demonstrated'
+            || nativeClassification.strokePathProximity === 'sample-contact'
+            ? 'warning'
+            : 'info';
+          addDiagnostic('spatial.text-object-overlap', textObjectSeverity, `Text "${textElement.id}" partially overlaps object "${objectElement.id}" (${nativeClassification.classification}).`, {
             textKey: textElement.key,
             objectKey: objectElement.key,
             textId: textElement.id,
             objectId: objectElement.id,
             overlapBox,
-            exactIntersection: false,
-            confidence: 'candidate-bbox',
+            ...nativeClassification,
           });
         } else {
           relationships.push({
@@ -1165,22 +1527,37 @@ export function measureSpatialScene(svg, visualDocument, options = {}) {
             aId: a.id,
             bId: b.id,
             overlapBox,
-            classification: 'bbox-overlap-candidate',
-            exactIntersection: false,
-            confidence: 'candidate-bbox',
-            note: 'Bounding-box overlap is a candidate warning; exact geometric intersection was not established.',
+            ...nativeClassification,
+            note: 'Object relationship is classified using native sampled geometry where available; exact continuous intersection is not proven.',
           });
-          addDiagnostic('spatial.potential-object-interference', 'warning', `Objects "${a.id}" and "${b.id}" have overlapping bounding boxes (candidate interference).`, {
+          const objectOverlapSeverity = nativeClassification.confirmedVisibleInterference
+            || nativeClassification.filledRegionOverlap === 'sample-confirmed'
+            || nativeClassification.classification === 'stroke-path-contact-sample-confirmed'
+            ? 'warning'
+            : 'info';
+          addDiagnostic('spatial.potential-object-interference', objectOverlapSeverity, `Objects "${a.id}" and "${b.id}" have overlapping bounding boxes (${nativeClassification.classification}).`, {
             aKey: a.key,
             bKey: b.key,
             aId: a.id,
             bId: b.id,
             overlapBox,
-            exactIntersection: false,
-            confidence: 'candidate-bbox',
+            ...nativeClassification,
           });
+          if (nativeClassification.confirmedVisibleInterference) {
+            addDiagnostic('spatial.confirmed-visible-interference', 'warning', `Native geometry sampling indicates visible interference between "${a.id}" and "${b.id}" (${nativeClassification.classification}).`, {
+              aKey: a.key,
+              bKey: b.key,
+              aId: a.id,
+              bId: b.id,
+              overlapBox,
+              ...nativeClassification,
+            });
+          }
         }
         continue;
+      }
+
+      if (distance <= NEARBY_DISTANCE) {        continue;
       }
 
       if (distance <= NEARBY_DISTANCE) {
@@ -1939,6 +2316,8 @@ export async function measureSpatialTimeline(svg, visualDocument, options = {}) 
           center: element.document.center,
           width: element.document.width,
           height: element.document.height,
+          localWidth: element.local?.width ?? null,
+          localHeight: element.local?.height ?? null,
           strokeAdjustedDocumentBounds: element.stroke?.adjustedDocumentBounds || null,
           visible: element.visibility?.visible ?? null,
           fullyInsideDocumentViewport: element.visibility?.fullyInsideDocumentViewport ?? null,
@@ -1963,10 +2342,16 @@ export async function measureSpatialTimeline(svg, visualDocument, options = {}) 
     }
     const widths = samples.map((sample) => sample.width).filter((value) => Number.isFinite(value));
     const heights = samples.map((sample) => sample.height).filter((value) => Number.isFinite(value));
+    const localWidths = samples.map((sample) => sample.localWidth).filter((value) => Number.isFinite(value));
+    const localHeights = samples.map((sample) => sample.localHeight).filter((value) => Number.isFinite(value));
     const widthRange = widths.length > 0 ? { min: Math.min(...widths), max: Math.max(...widths) } : { min: 0, max: 0 };
     const heightRange = heights.length > 0 ? { min: Math.min(...heights), max: Math.max(...heights) } : { min: 0, max: 0 };
+    const localWidthRange = localWidths.length > 0 ? { min: Math.min(...localWidths), max: Math.max(...localWidths) } : { min: 0, max: 0 };
+    const localHeightRange = localHeights.length > 0 ? { min: Math.min(...localHeights), max: Math.max(...localHeights) } : { min: 0, max: 0 };
     const scaleAnimation = scaleAnimationForElement(meta, scaleMap);
-    const sizeChanged = (widthRange.max - widthRange.min) > 0.1 || (heightRange.max - heightRange.min) > 0.1;
+    const localSizeChanged = (localWidthRange.max - localWidthRange.min) > 0.1 || (localHeightRange.max - localHeightRange.min) > 0.1;
+    const sizeChanged = localSizeChanged || scaleAnimation.changing;
+    const documentBoundsSizeChanged = (widthRange.max - widthRange.min) > 0.1 || (heightRange.max - heightRange.min) > 0.1;
     const scaleOriginDisplacementCandidate = Boolean(
       (scaleAnimation.changing || sizeChanged)
       && maxFromInitial > SCALE_ORIGIN_DISPLACEMENT_TOLERANCE,
@@ -1991,6 +2376,8 @@ export async function measureSpatialTimeline(svg, visualDocument, options = {}) 
         center: roundPoint(sample.center),
         width: round(sample.width),
         height: round(sample.height),
+        localWidth: sample.localWidth === null ? null : round(sample.localWidth),
+        localHeight: sample.localHeight === null ? null : round(sample.localHeight),
         strokeAdjustedDocumentBounds: sample.strokeAdjustedDocumentBounds ? roundBox(sample.strokeAdjustedDocumentBounds) : null,
         visible: sample.visible,
         fullyInsideDocumentViewport: sample.fullyInsideDocumentViewport,
@@ -2002,7 +2389,11 @@ export async function measureSpatialTimeline(svg, visualDocument, options = {}) 
       sizeRange: {
         width: { min: round(widthRange.min), max: round(widthRange.max) },
         height: { min: round(heightRange.min), max: round(heightRange.max) },
+        localWidth: { min: round(localWidthRange.min), max: round(localWidthRange.max) },
+        localHeight: { min: round(localHeightRange.min), max: round(localHeightRange.max) },
+        documentBoundsChanged: documentBoundsSizeChanged,
         changed: sizeChanged,
+        note: 'changed reflects local size or explicit scale animation; document bounding boxes can change under rotation without scaling.',
       },
       scaleAnimation,
       scaleOriginDisplacementCandidate,
@@ -2052,10 +2443,24 @@ export async function measureSpatialTimeline(svg, visualDocument, options = {}) 
           classification: 'sampled-bbox-collision-candidate',
           exactIntersection: false,
           confidence: 'sampled',
+          bboxOverlap: true,
+          confirmedVisibleInterference: false,
+          geometryClassifications: [],
+          filledRegionOverlapObservations: [],
+          strokePathProximityObservations: [],
+          samplingBased: true,
+          uncertainty: [],
         };
         collisionMap.set(pairKey, entry);
       }
       entry.timesMs.add(frame.timeMs);
+      if (relationship.confirmedVisibleInterference === true) entry.confirmedVisibleInterference = true;
+      if (relationship.classification && !entry.geometryClassifications.includes(relationship.classification)) entry.geometryClassifications.push(relationship.classification);
+      if (relationship.filledRegionOverlap && !entry.filledRegionOverlapObservations.includes(relationship.filledRegionOverlap)) entry.filledRegionOverlapObservations.push(relationship.filledRegionOverlap);
+      if (relationship.strokePathProximity && !entry.strokePathProximityObservations.includes(relationship.strokePathProximity)) entry.strokePathProximityObservations.push(relationship.strokePathProximity);
+      for (const note of relationship.uncertainty || []) {
+        if (!entry.uncertainty.includes(note)) entry.uncertainty.push(note);
+      }
       const area = relationship.overlapBox ? relationship.overlapBox.width * relationship.overlapBox.height : 0;
       if (area > entry.maximumOverlapArea) {
         entry.maximumOverlapArea = area;
@@ -2193,7 +2598,7 @@ export async function measureSpatialTimeline(svg, visualDocument, options = {}) 
   for (const collision of timeIndexedCollisions) {
     addTimelineDiagnostic(
       'trajectory.time-indexed-collision',
-      'warning',
+      collision.confirmedVisibleInterference === true ? 'warning' : 'info',
       `Potential ${collision.type} between "${collision.aId || collision.textId}" and "${collision.bId || collision.objectId}" at sampled times ${collision.timesMs.join(', ')} ms.`,
       {
         ...collision,
@@ -2269,6 +2674,208 @@ function distancePointToSampledPath(point, points) {
     minimum = Math.min(minimum, pointToSegmentDistance(point, start, end));
   }
   return minimum;
+}
+
+
+function preparePathPolyline(path) {
+  const points = Array.isArray(path?.points)
+    ? path.points
+      .filter((entry) => Array.isArray(entry) && entry.length >= 2 && Number.isFinite(entry[0]) && Number.isFinite(entry[1]))
+      .map((entry) => ({ x: entry[0], y: entry[1] }))
+    : [];
+  if (points.length === 0) return { points: [], cumulative: [], totalLength: 0, closed: false };
+  const cumulative = [0];
+  for (let index = 1; index < points.length; index += 1) {
+    cumulative.push(cumulative[index - 1] + Math.hypot(points[index].x - points[index - 1].x, points[index].y - points[index - 1].y));
+  }
+  const totalLength = cumulative[cumulative.length - 1];
+  const first = points[0];
+  const last = points[points.length - 1];
+  const closed = points.length > 2 && Math.hypot(last.x - first.x, last.y - first.y) <= Math.max(1, totalLength * 0.01);
+  return { points, cumulative, totalLength, closed };
+}
+
+function projectPointToPathPolyline(center, polyline) {
+  if (!center || !Number.isFinite(center.x) || !Number.isFinite(center.y)) return null;
+  if (polyline.points.length === 0 || !(polyline.totalLength > 0)) {
+    if (polyline.points.length === 1) {
+      const distance = Math.hypot(center.x - polyline.points[0].x, center.y - polyline.points[0].y);
+      return { distance, arcPosition: 0, progress: 0 };
+    }
+    return null;
+  }
+  let bestDistance = Infinity;
+  let bestPosition = 0;
+  for (let index = 1; index < polyline.points.length; index += 1) {
+    const start = polyline.points[index - 1];
+    const end = polyline.points[index];
+    const dx = end.x - start.x;
+    const dy = end.y - start.y;
+    const lengthSquared = dx * dx + dy * dy;
+    if (lengthSquared <= EPSILON) continue;
+    const t = Math.max(0, Math.min(1, ((center.x - start.x) * dx + (center.y - start.y) * dy) / lengthSquared));
+    const px = start.x + dx * t;
+    const py = start.y + dy * t;
+    const distance = Math.hypot(center.x - px, center.y - py);
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      bestPosition = polyline.cumulative[index - 1] + Math.sqrt(lengthSquared) * t;
+    }
+  }
+  if (!Number.isFinite(bestDistance)) return null;
+  return {
+    distance: bestDistance,
+    arcPosition: bestPosition,
+    progress: Math.max(0, Math.min(1, bestPosition / polyline.totalLength)),
+  };
+}
+
+function analyzeSampledPathMotion(timelineReport, expectation, options = {}) {
+  const elementSpec = {
+    elementId: expectation.elementId,
+    key: expectation.key,
+    componentId: expectation.componentId,
+  };
+  const path = timelineFindPath(timelineReport, expectation);
+  if (!path || !Array.isArray(path.points) || path.points.length === 0) {
+    return {
+      ok: false,
+      unsupported: true,
+      reason: `Path "${expectation.pathElementId || expectation.pathKey}" geometry is unavailable.`,
+      details: { pathElementId: expectation.pathElementId || null, pathKey: expectation.pathKey || null },
+    };
+  }
+  const polyline = preparePathPolyline(path);
+  if (!(polyline.totalLength > 0)) {
+    return {
+      ok: false,
+      unsupported: true,
+      reason: `Path "${path.id}" has zero sampled length.`,
+      details: { pathElementId: path.id, pathKey: path.key, pathLength: 0 },
+    };
+  }
+  const samples = [];
+  for (const frame of timelineReport.frames) {
+    const element = timelineFindElement(frame, elementSpec);
+    if (!element || !element.center) {
+      return {
+        ok: false,
+        unsupported: false,
+        reason: `Element "${expectation.elementId || expectation.key}" was not found at ${frame.timeMs} ms.`,
+        details: { timeMs: frame.timeMs, pathElementId: path.id, pathKey: path.key },
+      };
+    }
+    const projection = projectPointToPathPolyline(element.center, polyline);
+    if (!projection) {
+      return {
+        ok: false,
+        unsupported: false,
+        reason: `Element "${expectation.elementId || expectation.key}" could not be projected onto path "${path.id}" at ${frame.timeMs} ms.`,
+        details: { timeMs: frame.timeMs },
+      };
+    }
+    samples.push({
+      timeMs: frame.timeMs,
+      center: { x: round(element.center.x), y: round(element.center.y) },
+      progress: projection.progress,
+      arcPosition: projection.arcPosition,
+      distance: projection.distance,
+    });
+  }
+  if (samples.length === 0) {
+    return { ok: false, unsupported: true, reason: 'Timeline contains no samples.', details: {} };
+  }
+  const unwrappedSamples = [];
+  let unwrapped = samples[0].progress;
+  let signedProgressDelta = 0;
+  let totalVariation = 0;
+  let monotonicForward = true;
+  let monotonicReverse = true;
+  unwrappedSamples.push({ ...samples[0], progressDelta: 0, unwrappedProgress: unwrapped });
+  for (let index = 1; index < samples.length; index += 1) {
+    let delta = samples[index].progress - samples[index - 1].progress;
+    if (polyline.closed) {
+      while (delta > 0.5) delta -= 1;
+      while (delta < -0.5) delta += 1;
+    }
+    if (delta < -EPSILON) monotonicForward = false;
+    if (delta > EPSILON) monotonicReverse = false;
+    signedProgressDelta += delta;
+    totalVariation += Math.abs(delta);
+    unwrapped += delta;
+    unwrappedSamples.push({ ...samples[index], progressDelta: delta, unwrappedProgress: unwrapped });
+  }
+  const binCount = Math.max(20, Math.min(500, Math.round(Number.isFinite(options.coverageBins) ? options.coverageBins : 100)));
+  const maxInterpolationStep = Math.max(0.01, Math.min(0.5, Number.isFinite(options.maxInterpolationStep) ? options.maxInterpolationStep : (Number.isFinite(expectation.maxInterpolationStep) ? expectation.maxInterpolationStep : 0.25)));
+  const covered = new Array(binCount).fill(false);
+  const markProgress = (progressValue) => {
+    const normalized = ((progressValue % 1) + 1) % 1;
+    const bin = Math.min(binCount - 1, Math.max(0, Math.floor(normalized * binCount)));
+    covered[bin] = true;
+  };
+  markProgress(unwrappedSamples[0].progress);
+  const nonInterpolatedJumps = [];
+  for (let index = 1; index < unwrappedSamples.length; index += 1) {
+    const previous = unwrappedSamples[index - 1];
+    const current = unwrappedSamples[index];
+    markProgress(current.progress);
+    const delta = current.progressDelta;
+    if (Math.abs(delta) <= maxInterpolationStep + EPSILON) {
+      const steps = Math.max(1, Math.ceil(Math.abs(delta) * binCount * 2));
+      for (let step = 0; step <= steps; step += 1) {
+        markProgress(previous.unwrappedProgress + (delta * step) / steps);
+      }
+    } else {
+      nonInterpolatedJumps.push({
+        fromTimeMs: previous.timeMs,
+        toTimeMs: current.timeMs,
+        progressDelta: round(delta),
+      });
+    }
+  }
+  const coveredBins = covered.filter(Boolean).length;
+  const coverageFraction = coveredBins / binCount;
+  const distances = samples.map((sample) => sample.distance);
+  const rawProgresses = samples.map((sample) => sample.progress);
+  const netDelta = signedProgressDelta;
+  const direction = netDelta > 0.01 ? 'forward' : netDelta < -0.01 ? 'reverse' : 'stationary';
+  return {
+    ok: true,
+    pathElementId: path.id,
+    pathKey: path.key,
+    pathLength: round(polyline.totalLength),
+    pathClosed: polyline.closed,
+    pathSampleCount: path.sampleCount ?? polyline.points.length,
+    samples: unwrappedSamples.map((sample) => ({
+      timeMs: sample.timeMs,
+      center: sample.center,
+      progress: round(sample.progress),
+      arcPosition: round(sample.arcPosition),
+      distance: round(sample.distance),
+      progressDelta: round(sample.progressDelta),
+      unwrappedProgress: round(sample.unwrappedProgress),
+    })),
+    startProgress: round(rawProgresses[0]),
+    endProgress: round(rawProgresses[rawProgresses.length - 1]),
+    minProgress: round(Math.min(...rawProgresses)),
+    maxProgress: round(Math.max(...rawProgresses)),
+    signedProgressDelta: round(netDelta),
+    totalProgressVariation: round(totalVariation),
+    direction,
+    monotonicForward,
+    monotonicReverse,
+    maxPathDistance: round(Math.max(...distances)),
+    averagePathDistance: round(distances.reduce((sum, value) => sum + value, 0) / distances.length),
+    coverageFraction: round(coverageFraction),
+    coveredBins,
+    binCount,
+    maxInterpolationStep,
+    nonInterpolatedJumps,
+    method: 'nearest projection onto sampled path polyline; arc-length progress and coverage bins',
+    approximate: true,
+    confidence: 'sampled-approximate',
+    note: 'Progress and coverage are sampled approximations along a sampled path polyline; off-path and between-sample motion are not guaranteed.',
+  };
 }
 
 export function evaluateSpatialExpectations(timelineReport, expectations, options = {}) {
@@ -2435,11 +3042,32 @@ export function evaluateSpatialExpectations(timelineReport, expectations, option
           && !text.ancestors?.some((ancestor) => ancestor.key === entry.key)
         ));
         for (const other of others) {
-          const clearance = boxSignedClearance(text.document, other.document);
+          let clearance;
+          let method = 'bbox';
+          if (other.kind === 'path' && expectation.clearanceMethod !== 'bbox') {
+            const path = timelineFindPath(timelineReport, { pathKey: other.key });
+            if (path && Array.isArray(path.points) && path.points.length > 0) {
+              const halfStroke = Number(other.stroke?.width || 0) / 2;
+              let nearest = Infinity;
+              for (const point of path.points) {
+                const distance = Math.hypot(
+                  Math.max(text.document.x - point[0], 0, point[0] - (text.document.x + text.document.width)),
+                  Math.max(text.document.y - point[1], 0, point[1] - (text.document.y + text.document.height)),
+                );
+                nearest = Math.min(nearest, distance);
+              }
+              clearance = nearest - halfStroke;
+              method = 'sampled-path-stroke';
+            } else {
+              clearance = boxSignedClearance(text.document, other.document);
+            }
+          } else {
+            clearance = boxSignedClearance(text.document, other.document);
+          }
           checked += 1;
           if (clearance < minClearance) {
             minClearance = clearance;
-            worstPair = { key: other.key, id: other.id, kind: other.kind };
+            worstPair = { key: other.key, id: other.id, kind: other.kind, method };
             worstTimeMs = frame.timeMs;
           }
         }
@@ -2451,12 +3079,397 @@ export function evaluateSpatialExpectations(timelineReport, expectations, option
         worstPair,
         worstTimeMs,
         comparisonsChecked: checked,
-        method: 'signed bounding-box clearance (negative means overlap)',
+        method: expectation.clearanceMethod === 'bbox'
+          ? 'signed bounding-box clearance (negative means overlap)'
+          : 'signed bounding-box clearance, with path objects measured against sampled path stroke geometry (negative means stroke overlap)',
+        pathStrokeAware: expectation.clearanceMethod !== 'bbox',
         approximate: true,
+        confidence: 'sampled-approximate',
       };
       return minClearance >= required
         ? pass(`Text keeps at least ${required} units of signed bbox clearance across sampled frames.`, details)
         : fail(`Text clearance ${round(minClearance)} is below required ${required} (worst with "${worstPair?.id}").`, details);
+    }
+
+
+    if (type === 'element-path-progress') {
+      const motion = analyzeSampledPathMotion(timelineReport, expectation);
+      if (!motion.ok) return motion.unsupported ? unsupported(motion.reason, motion.details) : fail(motion.reason, motion.details);
+      const failures = [];
+      const direction = expectation.expectedDirection;
+      if (direction !== undefined && !['forward', 'reverse', 'either'].includes(direction)) {
+        return unsupported(`Unknown expectedDirection "${direction}" for path progress.`, { expectedDirection: direction });
+      }
+      if (direction === 'forward' && motion.signedProgressDelta <= 0.01) failures.push(`net progress ${motion.signedProgressDelta} is not forward`);
+      if (direction === 'reverse' && motion.signedProgressDelta >= -0.01) failures.push(`net progress ${motion.signedProgressDelta} is not reverse`);
+      const numericChecks = [
+        ['minStartProgress', 'startProgress', (a, b) => a >= b],
+        ['maxStartProgress', 'startProgress', (a, b) => a <= b],
+        ['minEndProgress', 'endProgress', (a, b) => a >= b],
+        ['maxEndProgress', 'endProgress', (a, b) => a <= b],
+        ['minSignedProgressDelta', 'signedProgressDelta', (a, b) => a >= b],
+        ['minAbsProgressDelta', 'signedProgressDelta', (a, b) => Math.abs(a) >= b],
+      ];
+      for (const [option, field, check] of numericChecks) {
+        if (Number.isFinite(expectation[option])) {
+          const observed = field === 'signedProgressDelta' ? motion[field] : motion[field];
+          if (!check(observed, expectation[option])) failures.push(`${option} ${expectation[option]} not met (${field} ${observed})`);
+        }
+      }
+      if (expectation.requireMonotonic === true && !motion.monotonicForward && !motion.monotonicReverse) {
+        failures.push('progress is not monotonic across sampled frames');
+      }
+      const details = {
+        ...motion,
+        expectedDirection: direction ?? 'either',
+        requireMonotonic: expectation.requireMonotonic === true,
+        checks: numericChecks.filter(([option]) => Number.isFinite(expectation[option])).map(([option]) => option),
+        limitations: ['Progress requires sampled path geometry and does not by itself prove completed traversal.'],
+      };
+      return failures.length === 0
+        ? pass(`Path progress is consistent with expectations (net ${motion.signedProgressDelta}, direction ${motion.direction}).`, details)
+        : fail(`Path progress expectation failed: ${failures.join('; ')}.`, details);
+    }
+
+    if (type === 'element-path-coverage') {
+      const motion = analyzeSampledPathMotion(timelineReport, expectation);
+      if (!motion.ok) return motion.unsupported ? unsupported(motion.reason, motion.details) : fail(motion.reason, motion.details);
+      const mode = expectation.traversalMode === 'complete' ? 'complete' : expectation.traversalMode === 'partial' ? 'partial' : 'explicit';
+      const requiredCoverage = Number.isFinite(expectation.minCoverageFraction)
+        ? Math.max(0, Math.min(1, expectation.minCoverageFraction))
+        : mode === 'complete' ? 0.95 : 0.05;
+      const failures = [];
+      if (motion.coverageFraction < requiredCoverage - EPSILON) {
+        failures.push(`path coverage ${motion.coverageFraction} below required ${requiredCoverage}`);
+      }
+      if (Number.isFinite(expectation.maxPathDistance) && motion.maxPathDistance > expectation.maxPathDistance) {
+        failures.push(`max path distance ${motion.maxPathDistance} exceeds ${expectation.maxPathDistance}`);
+      }
+      const details = {
+        ...motion,
+        traversalMode: mode,
+        requiredCoverageFraction: requiredCoverage,
+        expectedDirection: expectation.expectedDirection ?? 'either',
+        note: 'Coverage is estimated from sampled progress bins with bounded interpolation between continuous consecutive samples; jumps above the interpolation step are not counted as coverage.',
+      };
+      return failures.length === 0
+        ? pass(`Sampled path coverage ${motion.coverageFraction} meets required ${requiredCoverage} (${mode}).`, details)
+        : fail(`Path coverage expectation failed: ${failures.join('; ')}.`, details);
+    }
+
+    if (type === 'element-path-completion' || type === 'element-traversal-completion') {
+      const motion = analyzeSampledPathMotion(timelineReport, expectation);
+      if (!motion.ok) return motion.unsupported ? unsupported(motion.reason, motion.details) : fail(motion.reason, motion.details);
+      const mode = expectation.traversalMode === 'partial' ? 'partial' : 'complete';
+      const requiredCoverage = Number.isFinite(expectation.minCoverageFraction)
+        ? Math.max(0, Math.min(1, expectation.minCoverageFraction))
+        : mode === 'complete' ? 0.95 : 0.05;
+      const requiredProgress = Number.isFinite(expectation.requiredProgress)
+        ? Math.max(0, expectation.requiredProgress)
+        : mode === 'complete' ? 0.9 : null;
+      const expectedDirection = expectation.expectedDirection;
+      const failures = [];
+      if (motion.coverageFraction < requiredCoverage - EPSILON) failures.push(`coverage ${motion.coverageFraction} below ${requiredCoverage}`);
+      if (requiredProgress !== null) {
+        const progressObserved = expectedDirection === 'forward'
+          ? motion.signedProgressDelta
+          : expectedDirection === 'reverse'
+            ? -motion.signedProgressDelta
+            : Math.abs(motion.signedProgressDelta);
+        if (progressObserved < requiredProgress - EPSILON) failures.push(`progress ${round(progressObserved)} below required ${requiredProgress}`);
+      }
+      if (expectedDirection === 'forward' && motion.signedProgressDelta <= 0.01) failures.push('traversal did not proceed forward');
+      if (expectedDirection === 'reverse' && motion.signedProgressDelta >= -0.01) failures.push('traversal did not proceed in reverse');
+      const details = {
+        ...motion,
+        traversalMode: mode,
+        requiredCoverageFraction: requiredCoverage,
+        requiredProgress,
+        expectedDirection: expectedDirection ?? 'either',
+      };
+      return failures.length === 0
+        ? pass(`Intended ${mode} traversal completed within sampled coverage requirements.`, details)
+        : fail(`Traversal completion failed: ${failures.join('; ')}.`, details);
+    }
+
+    if (type === 'element-angular-displacement') {
+      const hasReferencePoint = expectation.referencePoint && Number.isFinite(expectation.referencePoint.x) && Number.isFinite(expectation.referencePoint.y);
+      const referenceSpec = expectation.referenceKey
+        ? { key: expectation.referenceKey }
+        : expectation.referenceElementId
+          ? { elementId: expectation.referenceElementId, componentId: expectation.referenceComponentId }
+          : null;
+      if (!hasReferencePoint && !referenceSpec) {
+        return unsupported('Angular displacement requires referencePoint or referenceElementId/referenceKey.', {});
+      }
+      const samples = [];
+      for (const frame of frames) {
+        const element = timelineFindElement(frame, expectation);
+        if (!element || !element.center) return fail(`Element "${expectation.elementId || expectation.key}" was not found at ${frame.timeMs} ms.`, { timeMs: frame.timeMs });
+        let reference = hasReferencePoint ? { x: expectation.referencePoint.x, y: expectation.referencePoint.y } : null;
+        if (!reference) {
+          const refElement = timelineFindElement(frame, referenceSpec);
+          if (!refElement || !refElement.center) {
+            return fail(`Reference element was not found at ${frame.timeMs} ms.`, { timeMs: frame.timeMs, referenceElementId: expectation.referenceElementId || null, referenceKey: expectation.referenceKey || null });
+          }
+          reference = { x: refElement.center.x, y: refElement.center.y };
+        }
+        const dx = element.center.x - reference.x;
+        const dy = element.center.y - reference.y;
+        if (Math.hypot(dx, dy) <= EPSILON) {
+          return fail(`Element and reference point coincide at ${frame.timeMs} ms; angle is undefined.`, { timeMs: frame.timeMs });
+        }
+        samples.push({
+          timeMs: frame.timeMs,
+          center: { x: round(element.center.x), y: round(element.center.y) },
+          reference: { x: round(reference.x), y: round(reference.y) },
+          angleDegrees: Math.atan2(dy, dx) * 180 / Math.PI,
+        });
+      }
+      let signedDegrees = 0;
+      let absoluteDegrees = 0;
+      let maxAngularStepDegrees = 0;
+      for (let index = 1; index < samples.length; index += 1) {
+        let delta = samples[index].angleDegrees - samples[index - 1].angleDegrees;
+        while (delta > 180) delta -= 360;
+        while (delta < -180) delta += 360;
+        signedDegrees += delta;
+        absoluteDegrees += Math.abs(delta);
+        maxAngularStepDegrees = Math.max(maxAngularStepDegrees, Math.abs(delta));
+        samples[index].angularDeltaDegrees = round(delta);
+      }
+      samples[0].angularDeltaDegrees = 0;
+      const direction = signedDegrees > 0.1 ? 'clockwise' : signedDegrees < -0.1 ? 'counterclockwise' : 'stationary';
+      const expectedDirection = expectation.expectedDirection && expectation.expectedDirection !== 'either' ? expectation.expectedDirection : null;
+      const minDegrees = Number.isFinite(expectation.minDegrees)
+        ? Math.max(0, expectation.minDegrees)
+        : Number.isFinite(expectation.minAbsoluteDegrees)
+          ? Math.max(0, expectation.minAbsoluteDegrees)
+          : null;
+      const maxDegrees = Number.isFinite(expectation.maxDegrees) ? Math.max(0, expectation.maxDegrees) : null;
+      const failures = [];
+      if (minDegrees !== null && absoluteDegrees < minDegrees - EPSILON) failures.push(`angular displacement ${round(absoluteDegrees)}° below ${minDegrees}°`);
+      if (maxDegrees !== null && absoluteDegrees > maxDegrees + EPSILON) failures.push(`angular displacement ${round(absoluteDegrees)}° exceeds ${maxDegrees}°`);
+      if (expectedDirection) {
+        if (expectedDirection !== 'clockwise' && expectedDirection !== 'counterclockwise') {
+          return unsupported(`Unknown angular expectedDirection "${expectedDirection}".`, { expectedDirection });
+        }
+        if (!(Math.abs(signedDegrees) > 0.1)) failures.push('angular motion is stationary');
+        else if (direction !== expectedDirection) failures.push(`direction ${direction} does not match expected ${expectedDirection}`);
+      }
+      const details = {
+        reference: hasReferencePoint ? { x: expectation.referencePoint.x, y: expectation.referencePoint.y } : { key: expectation.referenceKey || null, elementId: expectation.referenceElementId || null },
+        samples: samples.map((sample) => ({
+          timeMs: sample.timeMs,
+          center: sample.center,
+          reference: sample.reference,
+          angleDegrees: round(sample.angleDegrees),
+          angularDeltaDegrees: sample.angularDeltaDegrees,
+        })),
+        totalSignedDegrees: round(signedDegrees),
+        totalAbsoluteDegrees: round(absoluteDegrees),
+        maxAngularStepDegrees: round(maxAngularStepDegrees),
+        direction,
+        expectedDirection: expectedDirection || 'either',
+        minDegrees,
+        maxDegrees,
+        screenCoordinateNote: 'Angles use screen coordinates (x right, y down), where increasing atan2 angle is visually clockwise.',
+        method: 'sampled element centre angle around a fixed or per-frame reference point with shortest-step unwrapping',
+        approximate: true,
+        confidence: 'sampled-approximate',
+        limitations: ['Angular displacement is sampled; revolutions larger than the sampling resolution or between-sample jumps cannot be guaranteed.'],
+      };
+      return failures.length === 0
+        ? pass(`Angular displacement ${round(absoluteDegrees)}° (${direction}) satisfies expectations.`, details)
+        : fail(`Angular displacement expectation failed: ${failures.join('; ')}.`, details);
+    }
+
+    if (type === 'element-direction-of-travel') {
+      const axis = expectation.axis === 'y' ? 'y' : 'x';
+      const expectedRaw = expectation.expectedDirection ?? (expectation.expectedSign === -1 ? 'negative' : 'positive');
+      const expectedDirection = ['positive', 'increasing', 'forward', '+'].includes(expectedRaw)
+        ? 'positive'
+        : ['negative', 'decreasing', 'reverse', '-'].includes(expectedRaw)
+          ? 'negative'
+          : expectedRaw === 'either' ? 'either' : null;
+      if (!expectedDirection) return unsupported(`Unknown expectedDirection "${expectedRaw}" for travel direction.`, { expectedDirection: expectedRaw });
+      const centers = [];
+      for (const frame of frames) {
+        const element = timelineFindElement(frame, expectation);
+        if (!element || !element.center) return fail(`Element "${expectation.elementId || expectation.key}" was not found at ${frame.timeMs} ms.`, { timeMs: frame.timeMs });
+        centers.push({ timeMs: frame.timeMs, center: element.center });
+      }
+      if (centers.length < 2) return unsupported('At least two sampled frames are required to measure travel direction.', { sampleCount: centers.length });
+      const start = centers[0].center;
+      const end = centers[centers.length - 1].center;
+      const delta = axis === 'x' ? end.x - start.x : end.y - start.y;
+      const minDisplacement = Number.isFinite(expectation.minDisplacement) ? Math.max(0, expectation.minDisplacement) : 0;
+      const observedDirection = delta > 0.01 ? 'positive' : delta < -0.01 ? 'negative' : 'stationary';
+      const failures = [];
+      if (expectedDirection !== 'either' && observedDirection !== expectedDirection) failures.push(`observed ${observedDirection} travel on ${axis}, expected ${expectedDirection}`);
+      if (Math.abs(delta) < minDisplacement - EPSILON) failures.push(`displacement ${round(Math.abs(delta))} below minimum ${minDisplacement}`);
+      const details = {
+        axis,
+        expectedDirection,
+        minDisplacement,
+        startCenter: { x: round(start.x), y: round(start.y) },
+        endCenter: { x: round(end.x), y: round(end.y) },
+        signedDisplacement: round(delta),
+        observedDirection,
+        samplesChecked: centers.length,
+        method: 'first-to-last sampled centre displacement along one axis',
+        approximate: true,
+        confidence: 'sampled-approximate',
+      };
+      return failures.length === 0
+        ? pass(`Travel direction along ${axis} is ${observedDirection} (displacement ${round(delta)}).`, details)
+        : fail(`Travel direction expectation failed: ${failures.join('; ')}.`, details);
+    }
+
+    if (type === 'element-motion-continuity') {
+      const specs = Array.isArray(expectation.elements)
+        ? expectation.elements
+        : Array.isArray(expectation.elementIds)
+          ? expectation.elementIds.map((elementId) => ({ elementId, componentId: expectation.componentId }))
+          : expectation.elementId || expectation.key
+            ? [{ elementId: expectation.elementId, key: expectation.key, componentId: expectation.componentId }]
+            : [];
+      if (specs.length === 0) return unsupported('No targets configured for motion continuity.', {});
+      const maxStepDistance = Number.isFinite(expectation.maxStepDistance) ? Math.max(0, expectation.maxStepDistance) : null;
+      const maxSpeed = Number.isFinite(expectation.maxSpeed) ? Math.max(0, expectation.maxSpeed) : null;
+      let maxStepFractionOfPath = Number.isFinite(expectation.maxStepFractionOfPath) ? Math.max(0, expectation.maxStepFractionOfPath) : null;
+      let pathLength = null;
+      if (maxStepFractionOfPath !== null) {
+        const path = timelineFindPath(timelineReport, expectation);
+        if (!path || !Array.isArray(path.points) || path.points.length < 2) {
+          return unsupported('maxStepFractionOfPath requires available path geometry.', { pathElementId: expectation.pathElementId || null });
+        }
+        pathLength = path.length ?? preparePathPolyline(path).totalLength;
+        if (!(pathLength > 0)) return unsupported('Path has zero length for maxStepFractionOfPath.', { pathElementId: path.id });
+      }
+      if (maxStepDistance === null && maxSpeed === null && maxStepFractionOfPath === null) {
+        return unsupported('Motion continuity requires maxStepDistance, maxSpeed or maxStepFractionOfPath.', {});
+      }
+      const violations = [];
+      const targetResults = [];
+      let maxStepObserved = 0;
+      let maxSpeedObserved = 0;
+      let stepsChecked = 0;
+      for (const spec of specs) {
+        const centers = [];
+        for (const frame of frames) {
+          const element = timelineFindElement(frame, spec);
+          if (!element || !element.center) {
+            return fail(`Element "${spec.elementId || spec.key}" was not found at ${frame.timeMs} ms.`, { timeMs: frame.timeMs });
+          }
+          centers.push({ timeMs: frame.timeMs, center: element.center });
+        }
+        let maxForTarget = 0;
+        for (let index = 1; index < centers.length; index += 1) {
+          const previous = centers[index - 1];
+          const current = centers[index];
+          const dtSeconds = (current.timeMs - previous.timeMs) / 1000;
+          if (!(dtSeconds > 0)) continue;
+          const distance = Math.hypot(current.center.x - previous.center.x, current.center.y - previous.center.y);
+          const speed = distance / dtSeconds;
+          stepsChecked += 1;
+          maxStepObserved = Math.max(maxStepObserved, distance);
+          maxSpeedObserved = Math.max(maxSpeedObserved, speed);
+          maxForTarget = Math.max(maxForTarget, distance);
+          const limits = [];
+          if (maxStepDistance !== null) limits.push(maxStepDistance);
+          if (maxSpeed !== null) limits.push(maxSpeed * dtSeconds);
+          if (maxStepFractionOfPath !== null && pathLength !== null) limits.push(maxStepFractionOfPath * pathLength);
+          const allowed = Math.min(...limits);
+          if (distance > allowed + EPSILON) {
+            violations.push({
+              elementId: spec.elementId,
+              key: spec.key,
+              fromTimeMs: previous.timeMs,
+              toTimeMs: current.timeMs,
+              distance: round(distance),
+              speed: round(speed),
+              allowedStepDistance: round(allowed),
+              progressStepEstimate: pathLength ? round(distance / pathLength) : null,
+            });
+          }
+        }
+        targetResults.push({ elementId: spec.elementId || null, key: spec.key || null, maxStepObserved: round(maxForTarget), samplesChecked: centers.length });
+      }
+      const details = {
+        targets: targetResults,
+        thresholds: {
+          maxStepDistance,
+          maxSpeed,
+          maxStepFractionOfPath,
+          pathElementId: expectation.pathElementId || expectation.pathKey || null,
+          pathLength: pathLength === null ? null : round(pathLength),
+        },
+        stepsChecked,
+        maxStepObserved: round(maxStepObserved),
+        maxSpeedObserved: round(maxSpeedObserved),
+        violationCount: violations.length,
+        violations: violations.slice(0, 50),
+        method: 'sampled consecutive centre displacement thresholds',
+        confidence: 'sampled',
+        limitations: ['Teleportation or high-speed motion between sampled timestamps cannot be ruled out when it happens to land on valid sampled positions.'],
+      };
+      return violations.length === 0
+        ? pass('Sampled motion is continuous within configured step thresholds.', details)
+        : fail(`${violations.length} sampled motion jump(s) exceeded continuity thresholds.`, details);
+    }
+
+    if (type === 'element-scale-centre-stable') {
+      const trajectory = (timelineReport.trajectories || []).find((entry) => (
+        expectation.key
+          ? entry.key === expectation.key
+          : entry.id === expectation.elementId && (!expectation.componentId || entry.componentId === expectation.componentId)
+      ));
+      if (!trajectory) {
+        return unsupported(`Trajectory for element "${expectation.elementId || expectation.key}" is unavailable.`, {});
+      }
+      const scalePresent = trajectory.scaleAnimation?.present === true;
+      const scaleChanging = trajectory.scaleAnimation?.changing === true || trajectory.scaleAnimation?.present === true && trajectory.scaleAnimation?.minScale !== trajectory.scaleAnimation?.maxScale;
+      const sizeChanged = trajectory.sizeRange?.changed === true;
+      if (!scaleChanging && !sizeChanged) {
+        return unsupported('No sampled scale or size change was present to evaluate scale-centre stability.', {
+          scaleAnimation: trajectory.scaleAnimation || null,
+          sizeRange: trajectory.sizeRange || null,
+        });
+      }
+      const tolerance = Number.isFinite(expectation.tolerance) ? Math.max(0, expectation.tolerance) : 1;
+      const expectedCenter = expectation.expectedCenter && Number.isFinite(expectation.expectedCenter.x) && Number.isFinite(expectation.expectedCenter.y)
+        ? { x: expectation.expectedCenter.x, y: expectation.expectedCenter.y }
+        : null;
+      const samples = Array.isArray(trajectory.samples) ? trajectory.samples : [];
+      if (samples.length === 0) return unsupported('Trajectory has no samples.', {});
+      const reference = expectedCenter || samples[0].center;
+      let maxDistance = 0;
+      let worstTimeMs = null;
+      for (const sample of samples) {
+        if (!sample.center) continue;
+        const distance = Math.hypot(sample.center.x - reference.x, sample.center.y - reference.y);
+        if (distance > maxDistance) {
+          maxDistance = distance;
+          worstTimeMs = sample.timeMs;
+        }
+      }
+      const details = {
+        reference,
+        referenceSource: expectedCenter ? 'explicit expectedCenter' : 'first sampled center',
+        tolerance,
+        maxDistance: round(maxDistance),
+        worstTimeMs,
+        framesChecked: samples.length,
+        scaleAnimation: trajectory.scaleAnimation,
+        sizeRange: trajectory.sizeRange,
+        scalePresent,
+        method: 'sampled trajectory centre displacement during scale or size change',
+        confidence: 'sampled',
+      };
+      return maxDistance <= tolerance
+        ? pass(`Scale or size change keeps the centre within ${tolerance} units of the reference across sampled frames.`, details)
+        : fail(`Centre moved ${round(maxDistance)} units while scaling (tolerance ${tolerance}).`, details);
     }
 
     if (type === 'elements-visible') {
@@ -2619,7 +3632,9 @@ function actionForFinding(finding) {
     case 'spatial.text-object-overlap':
       return { ...base, code: 'text.move-away-from-object', action: 'Reposition the label or object to remove the candidate bounding-box overlap.', data: { overlapBox: finding.overlapBox || null } };
     case 'spatial.potential-object-interference':
-      return { ...base, code: 'objects.review-bbox-overlap', action: 'Review the overlapping objects; bounding boxes overlap, but exact shape intersection is not established.', data: { overlapBox: finding.overlapBox || null } };
+      return { ...base, code: 'objects.review-bbox-overlap', action: 'Review the overlapping objects; bounding boxes overlap, but exact shape intersection is not established.', data: { overlapBox: finding.overlapBox || null, classification: finding.classification || null, filledRegionOverlap: finding.filledRegionOverlap || null, strokePathProximity: finding.strokePathProximity || null, confirmedVisibleInterference: finding.confirmedVisibleInterference === true, uncertainty: finding.uncertainty || [] } };
+    case 'spatial.confirmed-visible-interference':
+      return { ...base, code: 'objects.review-confirmed-visible-interference', action: 'Review the sampled native-geometry evidence for visible interference; sampled proof is not a mathematically exact continuous intersection.', data: { overlapBox: finding.overlapBox || null, classification: finding.classification || null, filledRegionOverlap: finding.filledRegionOverlap || null, filledRegionEvidence: finding.filledRegionEvidence || null, strokePathProximity: finding.strokePathProximity || null, strokePathEvidence: finding.strokePathEvidence || null, uncertainty: finding.uncertainty || [] } };
     case 'spatial.stroke-extent-overflow':
       return { ...base, code: 'stroke.review-boundary-extent', action: 'Review stroke width or element placement near the viewport boundary.', data: { strokeWidth: finding.strokeWidth ?? null } };
     case 'trajectory.scale-origin-displacement':

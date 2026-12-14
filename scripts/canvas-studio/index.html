@@ -150,6 +150,34 @@
           <button id="export-quality-report" class="btn small" type="button" disabled>Export quality JSON</button>
         </div>
       </div>
+      <div class="inspect-block correction-panel" id="correction-panel">
+        <h3>Inspection and correction</h3>
+        <div class="row">
+          <button id="inspect-drawing" class="btn small" type="button">Inspect drawing</button>
+          <button id="generate-proposals" class="btn small primary" type="button">Generate proposals</button>
+        </div>
+        <div id="correction-status" class="doc-sub" style="margin-top: 6px;">No correction proposals yet.</div>
+        <div class="correction-previews">
+          <div class="preview-column">
+            <div class="preview-label">Before</div>
+            <div id="correction-before-preview" class="preview-box" data-preview="before"></div>
+          </div>
+          <div class="preview-column">
+            <div class="preview-label">After</div>
+            <div id="correction-after-preview" class="preview-box" data-preview="after"></div>
+          </div>
+        </div>
+        <div id="correction-proposals" class="proposal-list"></div>
+        <div id="correction-summary" class="kv" style="margin-top: 6px;"></div>
+        <div id="correction-explanation" class="doc-sub" style="margin-top: 6px;"></div>
+        <div class="row" style="margin-top: 7px;">
+          <button id="accept-proposal" class="btn small good" type="button" disabled>Accept into pending preview</button>
+          <button id="reject-proposal" class="btn small warning" type="button" disabled>Reject proposal</button>
+          <button id="undo-correction" class="btn small" type="button" disabled>Undo</button>
+          <button id="export-correction-report" class="btn small" type="button" disabled>Export correction JSON</button>
+        </div>
+        <div id="correction-message" class="message" role="status"></div>
+      </div>
       <div class="inspect-block">
         <h3>Validation findings</h3>
         <div id="findings-list" class="findings-list"></div>

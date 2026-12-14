@@ -1,11 +1,13 @@
 import { mountVisual } from '/studio/visual.js';
 import {
   buildVisualQualityReport,
+  evaluateSpatialExpectations,
   hitTestSpatialPoint,
   measureSpatialScene,
   measureSpatialTimeline,
   waitForSpatialReady,
 } from '/studio/spatial.js';
+import { runCorrectionProposalEngine } from '/studio/corrections.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -64,6 +66,19 @@ const freeSpaceSummary = $('free-space-summary');
 const hitTestResult = $('hit-test-result');
 const qualitySummary = $('quality-summary');
 const exportQualityReport = $('export-quality-report');
+const inspectDrawing = $('inspect-drawing');
+const generateProposals = $('generate-proposals');
+const correctionStatus = $('correction-status');
+const correctionBeforePreview = $('correction-before-preview');
+const correctionAfterPreview = $('correction-after-preview');
+const correctionProposals = $('correction-proposals');
+const correctionSummary = $('correction-summary');
+const correctionExplanation = $('correction-explanation');
+const acceptProposal = $('accept-proposal');
+const rejectProposal = $('reject-proposal');
+const undoCorrection = $('undo-correction');
+const exportCorrectionReport = $('export-correction-report');
+const correctionMessage = $('correction-message');
 const findingsList = $('findings-list');
 const stageState = $('stage-state');
 const scopeState = $('scope-state');
@@ -110,6 +125,13 @@ let timelineLoading = false;
 let timelineError = null;
 let lastHitTest = null;
 let qualityReport = null;
+let correctionReport = null;
+let correctionSelectedId = null;
+let correctionLoading = false;
+let correctionError = null;
+let correctionAcceptedPendingRevision = null;
+let correctionAcceptedBaselineRevision = null;
+let correctionBaselineDocument = null;
 const overlayState = {
   bboxes: true,
   centers: false,
@@ -598,6 +620,7 @@ async function updateSpatialMeasurement() {
     renderTimelinePanel();
     renderFreeSpaceInspector();
     refreshQualityReport();
+    renderCorrectionPanel();
     return;
   }
   spatialLoading = true;
@@ -635,6 +658,7 @@ async function updateSpatialMeasurement() {
     renderTimelinePanel();
     renderFreeSpaceInspector();
     refreshQualityReport();
+    renderCorrectionPanel();
   } catch (error) {
     if (seq !== spatialRenderSeq) return;
     spatialLoading = false;
@@ -647,6 +671,7 @@ async function updateSpatialMeasurement() {
     renderTimelinePanel();
     renderFreeSpaceInspector();
     refreshQualityReport();
+    renderCorrectionPanel();
   }
 }
 
@@ -1024,6 +1049,522 @@ function downloadQualityReport() {
   setMessage(controlMessage, `Exported ${filename}.`, 'ok');
 }
 
+
+function ensureCorrectionMeasureHost() {
+  let host = document.getElementById('correction-measure-host');
+  if (!host) {
+    host = document.createElement('div');
+    host.id = 'correction-measure-host';
+    host.setAttribute('aria-hidden', 'true');
+    host.style.cssText = 'position:fixed;left:-200000px;top:0;width:1600px;height:1200px;overflow:hidden;opacity:0;pointer-events:none;';
+    document.body.appendChild(host);
+  }
+  return host;
+}
+
+async function simulateCorrectionCandidate(candidate) {
+  const { data, ok } = await http('/api/studio/corrections/simulate', {
+    method: 'POST',
+    body: candidate.patchEnvelope,
+  });
+  return {
+    ok: ok && data.ok !== false,
+    message: responseMessage(data, 'Candidate simulation rejected.'),
+    findings: Array.isArray(data.findings) ? data.findings : [],
+    resultingDocument: data.resultingDocument ?? null,
+    beforeSnapshot: data.beforeSnapshot ?? null,
+    snapshot: data.snapshot ?? null,
+  };
+}
+
+async function measureCorrectionCandidateDocument(visualDocument, candidate, baseline) {
+  const host = ensureCorrectionMeasureHost();
+  host.textContent = '';
+  const mount = document.createElement('div');
+  host.appendChild(mount);
+  let svg = null;
+  try {
+    svg = mountVisual(mount, visualDocument, { reducedMotion: false });
+    if (!svg) throw new Error('Candidate document could not be mounted.');
+    const readiness = await waitForSpatialReady(document);
+    const revision = candidate?.simulation?.snapshot?.pendingRevision ?? candidate?.patchEnvelope?.baseRevision ?? baseline.baseRevision;
+    const spatial = measureSpatialScene(svg, visualDocument, {
+      revision,
+      source: 'correction-candidate',
+      reducedMotion: false,
+      readiness,
+      minimumClearance,
+    });
+    let timeline = null;
+    if (baseline.timelineReport) {
+      try {
+        timeline = await measureSpatialTimeline(svg, visualDocument, {
+          revision,
+          source: 'correction-candidate',
+          reducedMotion: false,
+          intervalMs: baseline.timelineReport.sampling?.requestedIntervalMs ?? 250,
+          maxFrames: baseline.timelineReport.sampling?.maxFrames ?? 24,
+          minimumClearance,
+          readiness,
+        });
+      } catch {
+        timeline = null;
+      }
+    }
+    const expectationsReport = timeline && Array.isArray(baseline.expectations) && baseline.expectations.length > 0
+      ? evaluateSpatialExpectations(timeline, baseline.expectations, { source: 'correction-candidate' })
+      : null;
+    const quality = buildVisualQualityReport(spatial, {
+      timelineReport: timeline,
+      expectationsReport,
+      hitTest: null,
+    });
+    return {
+      document: visualDocument,
+      spatialReport: spatial,
+      timelineReport: timeline,
+      expectationsReport,
+      qualityReport: quality,
+    };
+  } finally {
+    host.textContent = '';
+  }
+}
+
+function currentCorrectionProposalId() {
+  return correctionSelectedId || correctionReport?.selectedProposalId || null;
+}
+
+function selectedCorrectionProposal() {
+  if (!correctionReport) return null;
+  const id = currentCorrectionProposalId();
+  if (!id) return null;
+  const found = (correctionReport.proposals ?? []).find((proposal) => proposal.id === id);
+  if (!found) return null;
+  const candidateRecord = (correctionReport.candidates ?? []).find((candidate) => candidate.id === id);
+  const previewProposal = correctionReport.selectedProposal?.id === id ? correctionReport.selectedProposal : null;
+  return {
+    ...found,
+    beforePreviewDocument: previewProposal?.beforePreviewDocument || correctionReport.selectedProposal?.beforePreviewDocument || correctionBaselineDocument || null,
+    afterPreviewDocument: candidateRecord?.measurementDocument || previewProposal?.afterPreviewDocument || null,
+  };
+}
+
+function correctionReportForExport() {
+  if (!correctionReport) return null;
+  const copy = JSON.parse(JSON.stringify(correctionReport));
+  for (const candidate of copy.candidates ?? []) delete candidate.measurementDocument;
+  if (copy.selectedProposal) {
+    delete copy.selectedProposal.beforePreviewDocument;
+    delete copy.selectedProposal.afterPreviewDocument;
+  }
+  return copy;
+}
+
+function renderCorrectionPreviews() {
+  if (!correctionBeforePreview || !correctionAfterPreview) return;
+  const proposal = selectedCorrectionProposal();
+  const beforeDocument = proposal?.beforePreviewDocument || correctionBaselineDocument || selectedDocument();
+  const afterDocument = proposal?.afterPreviewDocument || null;
+  correctionBeforePreview.textContent = '';
+  if (beforeDocument) mountVisual(correctionBeforePreview, beforeDocument, { reducedMotion: true });
+  else {
+    const empty = document.createElement('div');
+    empty.className = 'findings-empty';
+    empty.textContent = 'No baseline drawing.';
+    correctionBeforePreview.appendChild(empty);
+  }
+  correctionAfterPreview.textContent = '';
+  if (afterDocument) mountVisual(correctionAfterPreview, afterDocument, { reducedMotion: true });
+  else {
+    const empty = document.createElement('div');
+    empty.className = 'findings-empty';
+    empty.textContent = correctionLoading ? 'Evaluating candidates...' : 'No selected proposal preview.';
+    correctionAfterPreview.appendChild(empty);
+  }
+}
+
+function renderCorrectionPanel() {
+  if (!correctionStatus) return;
+  const canInspect = Boolean(selectedDocument()) && !spatialLoading;
+  const canGenerate = Boolean(state?.documents?.approved) && state?.snapshot?.pendingRevision === null && !spatialLoading && !correctionLoading;
+  const proposal = selectedCorrectionProposal();
+  if (inspectDrawing) inspectDrawing.disabled = !canInspect;
+  if (generateProposals) generateProposals.disabled = !canGenerate;
+  if (acceptProposal) acceptProposal.disabled = !proposal || correctionLoading || state?.snapshot?.pendingRevision !== null;
+  if (rejectProposal) rejectProposal.disabled = !proposal || correctionLoading;
+  if (undoCorrection) undoCorrection.disabled = correctionLoading || (correctionAcceptedPendingRevision === null && !correctionReport);
+  if (exportCorrectionReport) exportCorrectionReport.disabled = !correctionReport;
+
+  if (!correctionStatus) return;
+  if (correctionLoading) {
+    correctionStatus.textContent = 'Running bounded inspection and correction loop on isolated copies...';
+  } else if (correctionError) {
+    correctionStatus.textContent = `Correction engine failed: ${correctionError}`;
+  } else if (!correctionReport) {
+    correctionStatus.textContent = 'No correction proposals yet. Inspect the drawing, then generate bounded proposals.';
+  } else {
+    const generation = correctionReport.generation;
+    correctionStatus.textContent = `Report v${correctionReport.schemaVersion} - ${correctionReport.status} - ${generation.generatedCount} generated, ${generation.acceptedCount} accepted, ${generation.rejectedCount} rejected, ${generation.iterationsUsed} iteration(s) - automatic publication: ${correctionReport.acceptance?.automaticPublication === true}`;
+  }
+
+  if (correctionProposals) {
+    correctionProposals.textContent = '';
+    const proposals = correctionReport?.proposals ?? [];
+    if (proposals.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'findings-empty';
+      empty.textContent = correctionReport
+        ? 'No safe improvement proposal survived acceptance rules; see unresolved findings.'
+        : 'No proposals generated.';
+      correctionProposals.appendChild(empty);
+    } else {
+      for (const entry of proposals) {
+        const item = document.createElement('button');
+        item.type = 'button';
+        item.className = `proposal-item${entry.id === currentCorrectionProposalId() ? ' selected' : ''}`;
+        item.dataset.proposalId = entry.id;
+        const rank = document.createElement('span');
+        rank.className = 'proposal-rank';
+        rank.textContent = `#${entry.rank}`;
+        const label = document.createElement('span');
+        label.textContent = `${entry.type}: ${entry.title}`;
+        item.append(rank, label);
+        item.addEventListener('click', () => {
+          correctionSelectedId = entry.id;
+          if (correctionReport) correctionReport.selectedProposalId = entry.id;
+          renderCorrectionPanel();
+        });
+        correctionProposals.appendChild(item);
+      }
+    }
+  }
+
+  renderCorrectionPreviews();
+
+  if (correctionSummary) {
+    if (!correctionReport) {
+      correctionSummary.textContent = '';
+    } else if (proposal) {
+      const decisions = (correctionReport.operatorDecisions ?? []).filter((decision) => decision.proposalId === proposal.id);
+      const lastDecision = decisions.length > 0 ? decisions[decisions.length - 1] : null;
+      createKV(correctionSummary, [
+        ['Status', correctionReport.status],
+        ['Selected proposal', `${proposal.id} (rank ${proposal.rank})`],
+        ['Type', proposal.type],
+        ['Findings resolved', proposal.resolvedFindings.length > 0 ? proposal.resolvedFindings.map((finding) => finding.code).join(', ') : 'none'],
+        ['New findings introduced', proposal.introducedFindings.length > 0 ? proposal.introducedFindings.map((finding) => finding.code).join(', ') : 'none'],
+        ['Remaining unresolved', proposal.remainingUnresolvedFindings.length > 0 ? proposal.remainingUnresolvedFindings.map((finding) => finding.code).join(', ') : 'none'],
+        ['Semantic constraints', proposal.semanticPreservation?.passed === true ? 'preserved' : 'review required'],
+        ['Candidate operations', JSON.stringify(proposal.ops)],
+        ['Automatic publication', 'never - explicit operator acceptance required'],
+        ['Operator decision', lastDecision ? `${lastDecision.decision}${lastDecision.pendingRevision ? ` (pending r${lastDecision.pendingRevision})` : ''}` : 'none'],
+        ['Baseline revision', `approved r${correctionReport.baseline?.baseRevision ?? '?'}`],
+      ]);
+    } else {
+      createKV(correctionSummary, [
+        ['Status', correctionReport.status],
+        ['Candidates evaluated', correctionReport.generation?.evaluatedCount ?? 0],
+        ['Candidates rejected', correctionReport.generation?.rejectedCount ?? 0],
+        ['Repeated candidate rejections', correctionReport.generation?.repeatedCandidatesRejected ?? 0],
+        ['Oscillation detections', correctionReport.generation?.oscillationDetections ?? 0],
+        ['Remaining unresolved', (correctionReport.unresolvedFindings ?? []).length],
+        ['Automatic publication', 'never'],
+      ]);
+    }
+  }
+  if (correctionExplanation) {
+    if (correctionError) {
+      correctionExplanation.textContent = correctionError;
+    } else if (proposal) {
+      const limitations = Array.isArray(proposal.limitations) && proposal.limitations.length > 0 ? ` Limitations: ${proposal.limitations.join(' ')}` : '';
+      correctionExplanation.textContent = `${proposal.explanation}${limitations}`;
+    } else if (correctionReport) {
+      const unresolved = (correctionReport.unresolvedFindings ?? []).slice(0, 6).map((finding) => `${finding.code}: ${finding.message || ''}`).join(' | ');
+      correctionExplanation.textContent = correctionReport.status === 'unresolved'
+        ? `No safe candidate survived acceptance rules. ${unresolved || 'No further bounded correction is available.'}`
+        : 'Select a proposal to compare before and after previews.';
+    } else {
+      correctionExplanation.textContent = '';
+    }
+  }
+}
+
+async function inspectCorrectionDrawing() {
+  if (!selectedDocument()) {
+    setMessage(correctionMessage, 'No drawing is selected for inspection.', 'error');
+    return;
+  }
+  setMessage(correctionMessage, 'Inspecting native SVG geometry and recording baseline quality report...', '');
+  await updateSpatialMeasurement();
+  if (!spatialReport) {
+    setMessage(correctionMessage, `Baseline inspection failed: ${spatialError || 'no spatial report'}`, 'error');
+    renderCorrectionPanel();
+    return;
+  }
+  refreshQualityReport();
+  correctionReport = null;
+  correctionSelectedId = null;
+  correctionError = null;
+  correctionAcceptedPendingRevision = null;
+  correctionAcceptedBaselineRevision = null;
+  correctionBaselineDocument = selectedDocument() ? JSON.parse(JSON.stringify(selectedDocument())) : null;
+  renderCorrectionPanel();
+  const summary = qualityReport?.summary;
+  const counts = summary?.counts;
+  setMessage(correctionMessage, `Baseline inspected: status ${summary?.status ?? 'unknown'}, geometry ${counts?.geometryFindings ?? 0}, boundary ${counts?.boundaryViolations ?? 0}, collisions ${counts?.potentialCollisions ?? 0}, suggested actions ${counts?.suggestedActions ?? 0}.`, 'ok');
+}
+
+async function ensureCorrectionBaselineTimeline(visualDocument, svg) {
+  if (timelineReport || !svg || !svg.querySelector('animate,animateTransform') || reducedMotion) return;
+  const intervalRaw = Number(timelineInterval?.value);
+  const intervalMs = Number.isFinite(intervalRaw) ? Math.max(25, Math.min(5000, intervalRaw)) : 250;
+  try {
+    timelineReport = await measureSpatialTimeline(svg, visualDocument, {
+      revision: selectedRevision(),
+      source: selectedSource,
+      reducedMotion: false,
+      intervalMs,
+      maxFrames: 24,
+      minimumClearance,
+    });
+    timelineError = null;
+    renderTimelinePanel();
+    refreshQualityReport();
+  } catch (error) {
+    timelineError = error instanceof Error ? error.message : String(error);
+    timelineReport = null;
+    renderTimelinePanel();
+  }
+}
+
+async function generateCorrectionProposals() {
+  if (!state || correctionLoading) return;
+  if (state.snapshot.pendingRevision !== null) {
+    setMessage(correctionMessage, 'Resolve or approve the pending draft before generating corrections; proposals start from the approved drawing only.', 'error');
+    renderCorrectionPanel();
+    return;
+  }
+  if (!state.documents?.approved) {
+    setMessage(correctionMessage, 'No approved drawing is available to inspect.', 'error');
+    return;
+  }
+  if (selectedSource !== 'approved') {
+    selectedSource = 'approved';
+    renderCanvas({ fit: false });
+    renderInspector();
+    renderControls();
+  }
+  if (!currentSvg()) renderCanvas({ fit: false });
+  await updateSpatialMeasurement();
+  if (!spatialReport) {
+    setMessage(correctionMessage, 'Cannot generate corrections without a spatial baseline report.', 'error');
+    renderCorrectionPanel();
+    return;
+  }
+  await ensureCorrectionBaselineTimeline(state.documents.approved, currentSvg());
+  refreshQualityReport();
+  const baselineDocument = JSON.parse(JSON.stringify(state.documents.approved));
+  const baselineSpatial = spatialReport;
+  const baselineTimeline = timelineReport;
+  const baselineQuality = qualityReport;
+  const baselineRevision = state.snapshot.approvedRevision;
+  const baselineScope = { ...state.snapshot.scope };
+  correctionLoading = true;
+  correctionError = null;
+  correctionReport = null;
+  correctionSelectedId = null;
+  correctionAcceptedPendingRevision = null;
+  correctionAcceptedBaselineRevision = null;
+  correctionBaselineDocument = JSON.parse(JSON.stringify(baselineDocument));
+  renderCorrectionPanel();
+  setMessage(correctionMessage, 'Generating bounded correction candidates and evaluating isolated copies...', '');
+  try {
+    const report = await runCorrectionProposalEngine({
+      document: baselineDocument,
+      spatialReport: baselineSpatial,
+      timelineReport: baselineTimeline,
+      qualityReport: baselineQuality,
+      expectations: [],
+      baseRevision: baselineRevision,
+      scope: baselineScope,
+      maxCandidates: 8,
+      maxIterations: 1,
+      minimumClearance,
+      stageRevision: state.snapshot.stageRevision,
+      requestPrefix: `corr-r${baselineRevision}-${(state.history?.length ?? 0)}`,
+      ...(selectedElementKey ? { selectedElementKey } : {}),
+      simulateCandidate: simulateCorrectionCandidate,
+      measureCandidate: measureCorrectionCandidateDocument,
+    });
+    report.operatorDecisions = [];
+    correctionLoading = false;
+    correctionError = null;
+    correctionReport = report;
+    correctionSelectedId = report.selectedProposalId;
+    renderCorrectionPanel();
+    if (report.status === 'proposals-ready') {
+      setMessage(correctionMessage, `Generated ${report.generation.generatedCount} candidate(s): ${report.generation.acceptedCount} proposal(s) survived acceptance rules, ${report.generation.rejectedCount} rejected. Preview and explicitly accept one into pending preview.`, 'ok');
+    } else {
+      setMessage(correctionMessage, `No safe improvement found after evaluating ${report.generation.evaluatedCount} candidate(s); ${report.generation.rejectedCount} rejected. Unresolved findings remain in the report.`, 'error');
+    }
+  } catch (error) {
+    correctionLoading = false;
+    correctionError = error instanceof Error ? error.message : String(error);
+    correctionReport = null;
+    correctionSelectedId = null;
+    renderCorrectionPanel();
+    setMessage(correctionMessage, `Correction proposal generation failed: ${correctionError}`, 'error');
+  }
+}
+
+async function acceptSelectedCorrectionProposal() {
+  const proposal = selectedCorrectionProposal();
+  if (!proposal || !correctionReport || !state) return;
+  if (state.snapshot.pendingRevision !== null) {
+    setMessage(correctionMessage, 'A pending draft already exists; reject or approve it before applying another correction.', 'error');
+    return;
+  }
+  if (state.snapshot.directMode === true) {
+    correctionReport.operatorDecisions = correctionReport.operatorDecisions || [];
+    correctionReport.operatorDecisions.push({ proposalId: proposal.id, decision: 'rejected-direct-mode', reason: 'Direct mode is enabled; correction acceptance must not publish directly.' });
+    setMessage(correctionMessage, 'Direct mode is enabled; correction acceptance cannot publish directly. Disable Direct mode so acceptance creates a pending preview.', 'error');
+    renderCorrectionPanel();
+    return;
+  }
+  const baseline = correctionReport.baseline;
+  const scopeMatches = ['productionId', 'productionRevision', 'activationEpoch', 'sessionGeneration']
+    .every((key) => baseline?.scope?.[key] === state.snapshot.scope?.[key]);
+  const expectedBaselineDocument = correctionBaselineDocument || proposal.beforePreviewDocument;
+  const documentMatches = expectedBaselineDocument && state.documents?.approved
+    && JSON.stringify(expectedBaselineDocument) === JSON.stringify(state.documents.approved);
+  const stageMatches = baseline?.stageRevision === undefined || baseline?.stageRevision === null
+    || baseline.stageRevision === state.snapshot.stageRevision;
+  const stoppedStale = state.snapshot.stageStopped === true;
+  if (state.snapshot.approvedRevision !== baseline?.baseRevision || !scopeMatches || !documentMatches || !stageMatches || stoppedStale) {
+    correctionReport.operatorDecisions = correctionReport.operatorDecisions || [];
+    correctionReport.operatorDecisions.push({ proposalId: proposal.id, decision: 'rejected-stale', reason: 'Baseline revision, scope, stage state or document changed before acceptance.' });
+    setMessage(correctionMessage, 'Proposal is stale: baseline revision, scope, stage state or document changed. Inspect and generate proposals again.', 'error');
+    renderCorrectionPanel();
+    return;
+  }
+  try {
+    const { data, ok } = await http('/api/studio/corrections/accept', {
+      method: 'POST',
+      body: {
+        patch: proposal.patchEnvelope,
+        baseline: {
+          baseRevision: baseline?.baseRevision ?? null,
+          scope: baseline?.scope ?? null,
+          stageRevision: baseline?.stageRevision ?? null,
+        },
+      },
+    });
+    const accepted = ok && data.ok !== false;
+    if (!accepted) {
+      setMessage(correctionMessage, responseMessage(data, 'Proposal acceptance was refused.'), 'error');
+      renderPatchFindings(data.findings ?? []);
+      if (data.state) applyState(data.state);
+      return;
+    }
+    if (data.state) {
+      if (data.state.documents?.pending) selectedSource = 'pending';
+      applyState(data.state);
+    }
+    correctionAcceptedBaselineRevision = baseline.baseRevision;
+    correctionAcceptedPendingRevision = data.state?.snapshot?.pendingRevision ?? null;
+    correctionReport.operatorDecisions = correctionReport.operatorDecisions || [];
+    correctionReport.operatorDecisions.push({
+      proposalId: proposal.id,
+      decision: 'accepted-into-pending-preview',
+      baselineRevision: baseline.baseRevision,
+      pendingRevision: correctionAcceptedPendingRevision,
+      approvedRevisionUnchanged: data.state?.snapshot?.approvedRevision ?? baseline.baseRevision,
+    });
+    correctionReport.status = 'accepted-into-pending-preview';
+    renderCorrectionPanel();
+    setMessage(correctionMessage, `Accepted proposal ${proposal.id} into pending preview r${correctionAcceptedPendingRevision}. The approved source drawing was not mutated or published.`, 'ok');
+  } catch (error) {
+    setMessage(correctionMessage, `Acceptance failed: ${error instanceof Error ? error.message : String(error)}`, 'error');
+  }
+}
+
+function rejectSelectedCorrectionProposal() {
+  const proposal = selectedCorrectionProposal();
+  if (!proposal || !correctionReport) return;
+  correctionReport.operatorDecisions = correctionReport.operatorDecisions || [];
+  correctionReport.operatorDecisions.push({ proposalId: proposal.id, decision: 'rejected-by-operator', baselineRevision: correctionReport.baseline?.baseRevision ?? null });
+  correctionReport.proposals = (correctionReport.proposals ?? []).filter((entry) => entry.id !== proposal.id);
+  const next = correctionReport.proposals[0] || null;
+  correctionReport.selectedProposalId = next?.id ?? null;
+  correctionReport.selectedProposal = next || null;
+  correctionSelectedId = next?.id ?? null;
+  if (!next) correctionReport.status = 'no-operator-selected-proposal';
+  renderCorrectionPanel();
+  setMessage(correctionMessage, `Rejected proposal ${proposal.id}; no drawing or pending draft was changed.`, 'ok');
+}
+
+async function undoAcceptedCorrection() {
+  if (!correctionReport) {
+    setMessage(correctionMessage, 'No correction action is available to undo.', '');
+    return;
+  }
+  correctionReport.operatorDecisions = correctionReport.operatorDecisions || [];
+  if (state?.snapshot?.pendingRevision !== null && correctionAcceptedPendingRevision === state?.snapshot?.pendingRevision) {
+    const result = await directorAction('reject', {}, 'Undid accepted correction pending preview.');
+    if (result.ok) {
+      correctionReport.operatorDecisions.push({
+        proposalId: correctionReport.selectedProposalId,
+        decision: 'undone',
+        action: 'reject-pending-preview',
+        pendingRevision: correctionAcceptedPendingRevision,
+      });
+      correctionAcceptedPendingRevision = null;
+      correctionReport.status = 'proposal-undone';
+      renderCorrectionPanel();
+      setMessage(correctionMessage, 'Undid correction: pending preview rejected; approved source unchanged.', 'ok');
+    }
+    return;
+  }
+  if (state?.snapshot?.pendingRevision === null && correctionAcceptedPendingRevision !== null && state?.snapshot?.approvedRevision === correctionAcceptedPendingRevision) {
+    const result = await directorAction('undo', {}, 'Undid approved correction revision.');
+    if (result.ok) {
+      correctionReport.operatorDecisions.push({
+        proposalId: correctionReport.selectedProposalId,
+        decision: 'undone',
+        action: 'undo-approved-revision',
+        approvedRevision: correctionAcceptedPendingRevision,
+      });
+      correctionAcceptedPendingRevision = null;
+      correctionReport.status = 'proposal-undone';
+      renderCorrectionPanel();
+      setMessage(correctionMessage, 'Undid approved correction revision.', 'ok');
+    }
+    return;
+  }
+  setMessage(correctionMessage, 'No accepted correction to undo.', '');
+}
+
+function downloadCorrectionReport() {
+  if (!correctionReport) {
+    setMessage(correctionMessage, 'No correction report is available.', 'error');
+    return;
+  }
+  const payload = correctionReportForExport();
+  const filename = `correction-report-${state?.scenario?.id ?? 'scenario'}-r${correctionReport.baseline?.baseRevision ?? 0}.json`;
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.style.display = 'none';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 0);
+  setMessage(correctionMessage, `Exported ${filename}.`, 'ok');
+}
+
 function applyClearanceValue() {
   const parsed = Number(clearanceInput?.value);
   const next = Number.isFinite(parsed) ? Math.max(0, Math.min(200, parsed)) : 12;
@@ -1116,6 +1657,7 @@ function renderCanvas(options = {}) {
   renderTimelinePanel();
   renderFreeSpaceInspector();
   refreshQualityReport();
+  renderCorrectionPanel();
   renderOverlay();
   if (visualDocument && currentSvg()) void updateSpatialMeasurement();
 }
@@ -1355,6 +1897,15 @@ function applyState(next, messageText, tone = '') {
   const scenarioChanged = lastScenarioId !== state.scenario.id;
   const sourceChanged = lastSource !== selectedSource;
   if (scenarioChanged || sourceChanged) selectedElementKey = null;
+  if (scenarioChanged) {
+    correctionReport = null;
+    correctionSelectedId = null;
+    correctionError = null;
+    correctionAcceptedPendingRevision = null;
+    correctionAcceptedBaselineRevision = null;
+    correctionBaselineDocument = null;
+    correctionLoading = false;
+  }
   const selected = selectedDocument();
   if (selectedElementKey && !findElementByKey(selected, selectedElementKey)) selectedElementKey = null;
   const docNow = Boolean(selected);
@@ -1571,6 +2122,12 @@ function bindEvents() {
   if (runTimeline) runTimeline.addEventListener('click', () => void runTimelineInspection());
   if (applyClearance) applyClearance.addEventListener('click', () => applyClearanceValue());
   if (exportQualityReport) exportQualityReport.addEventListener('click', () => downloadQualityReport());
+  if (inspectDrawing) inspectDrawing.addEventListener('click', () => void inspectCorrectionDrawing());
+  if (generateProposals) generateProposals.addEventListener('click', () => void generateCorrectionProposals());
+  if (acceptProposal) acceptProposal.addEventListener('click', () => void acceptSelectedCorrectionProposal());
+  if (rejectProposal) rejectProposal.addEventListener('click', () => rejectSelectedCorrectionProposal());
+  if (undoCorrection) undoCorrection.addEventListener('click', () => void undoAcceptedCorrection());
+  if (exportCorrectionReport) exportCorrectionReport.addEventListener('click', () => downloadCorrectionReport());
   $('zoom-out').addEventListener('click', () => setZoom(zoom / 1.2));
   $('zoom-in').addEventListener('click', () => setZoom(zoom * 1.2));
   $('fit-canvas').addEventListener('click', () => fitCanvas());

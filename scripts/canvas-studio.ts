@@ -29,6 +29,7 @@ const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const STUDIO_DIR = resolve(SCRIPT_DIR, 'canvas-studio');
 const VISUAL_JS_PATH = resolve(SCRIPT_DIR, '..', 'client', 'visual.js');
 const SPATIAL_JS_PATH = resolve(STUDIO_DIR, 'spatial.js');
+const CORRECTIONS_JS_PATH = resolve(STUDIO_DIR, 'corrections.js');
 
 export interface StudioScenarioSummary {
   id: string;
@@ -92,6 +93,21 @@ export interface StudioPatchValidation {
   ok: boolean;
   findings: NamedFinding[];
   message: string;
+}
+
+export interface StudioPatchSimulation extends StudioPatchValidation {
+  resultingDocument: VisualDocument | null;
+  beforeSnapshot: StateSnapshot;
+  snapshot: StateSnapshot;
+  documents: {
+    approved: VisualDocument | null;
+    pending: VisualDocument | null;
+  };
+}
+
+export interface StudioCorrectionAcceptance extends StudioPatchValidation {
+  state: StudioState;
+  outcome?: unknown;
 }
 
 class BodyTooLargeError extends Error {}
@@ -283,6 +299,90 @@ export class CanvasStudioController {
       message: outcome.actual.ok
         ? 'Patch validates against the current state. It has not been applied.'
         : `Patch rejected: ${formatFindings(outcome.actual.findings)}`,
+    };
+  }
+
+  simulatePatch(step: PatchStep): StudioPatchSimulation {
+    const beforeSnapshot = this.session.snapshot();
+    const simulated = this.session.simulateStep(step);
+    const ok = simulated.outcome.actual.ok;
+    return {
+      ok,
+      findings: clone(simulated.outcome.actual.findings),
+      message: ok
+        ? 'Patch simulated on an isolated copy of the current session; live state was not mutated.'
+        : `Patch simulation rejected: ${formatFindings(simulated.outcome.actual.findings)}`,
+      resultingDocument: simulated.documents.pending ?? simulated.documents.approved,
+      beforeSnapshot,
+      snapshot: simulated.snapshot,
+      documents: simulated.documents,
+    };
+  }
+
+  acceptCorrection(patch: PatchStep, baselineInput: unknown): StudioCorrectionAcceptance {
+    const snapshot = this.session.snapshot();
+    const baseline = isPlainObject(baselineInput) ? baselineInput : {};
+    const reject = (code: string, message: string): StudioCorrectionAcceptance => {
+      this.recordEvent(
+        'correction',
+        'correction acceptance refused',
+        { ok: false, findings: [{ code, message }] },
+        snapshot,
+        snapshot,
+        false,
+        message,
+      );
+      return { ok: false, findings: [{ code, message }], message, state: this.state() };
+    };
+    if (snapshot.directMode) {
+      return reject('correction.direct-mode', 'Correction acceptance cannot directly publish while Direct mode is enabled; disable Direct mode so acceptance creates a pending preview.');
+    }
+    if (snapshot.stageStopped) {
+      return reject('correction.stale-stop', 'STOP is latched; correction proposals from before STOP are stale.');
+    }
+    if (snapshot.pendingRevision !== null) {
+      return reject('correction.pending-exists', 'A pending revision already exists; accept a correction only from the approved drawing with no unrelated pending draft.');
+    }
+    if (isPlainObject(baseline.scope)) {
+      const keys = ['productionId', 'productionRevision', 'activationEpoch', 'sessionGeneration'] as const;
+      if (keys.some((key) => baseline.scope && (baseline.scope as Record<string, unknown>)[key] !== snapshot.scope[key])) {
+        return reject('correction.stale-scope', 'Production or session scope changed; the correction proposal is stale.');
+      }
+    }
+    if (Number.isFinite(baseline.baseRevision) && baseline.baseRevision !== snapshot.approvedRevision) {
+      return reject('correction.stale-revision', `Baseline revision ${String(baseline.baseRevision)} no longer matches approved revision ${snapshot.approvedRevision}.`);
+    }
+    if (Number.isFinite(baseline.stageRevision) && baseline.stageRevision !== snapshot.stageRevision) {
+      return reject('correction.stale-stage', 'Stage state changed since proposal generation; the correction proposal is stale.');
+    }
+    const outcome = this.session.perform(patch);
+    const accepted = outcome.actual.ok === true && outcome.after.approvedRevision === outcome.before.approvedRevision;
+    const summary = accepted
+      ? 'Correction proposal accepted into pending preview.'
+      : outcome.actual.ok && outcome.after.approvedRevision !== outcome.before.approvedRevision
+        ? 'Correction acceptance refused: accepted patch would publish directly.'
+        : outcome.actual.refused ?? outcome.actual.error ?? formatFindings(outcome.actual.findings);
+    const findings = accepted
+      ? []
+      : outcome.actual.ok && outcome.after.approvedRevision !== outcome.before.approvedRevision
+        ? [{ code: 'correction.direct-publish-refused', message: summary }]
+        : outcome.actual.findings;
+    this.recordEvent(
+      'patch',
+      'correction accepted into pending preview',
+      { ...outcome.actual, ok: accepted, findings },
+      outcome.before,
+      outcome.after,
+      accepted,
+      summary,
+      outcome.actual.result,
+    );
+    return {
+      ok: accepted,
+      findings,
+      message: summary,
+      state: this.state(),
+      outcome,
     };
   }
 
@@ -511,6 +611,10 @@ export async function handleStudioRequest(
       await serveAsset(res, SPATIAL_JS_PATH, 'text/javascript; charset=utf-8');
       return;
     }
+    if (url.pathname === '/studio/corrections.js') {
+      await serveAsset(res, CORRECTIONS_JS_PATH, 'text/javascript; charset=utf-8');
+      return;
+    }
     if (url.pathname === '/api/studio/scenarios') {
       json(res, 200, { scenarios: controller.listScenarios() });
       return;
@@ -583,6 +687,44 @@ export async function handleStudioRequest(
       return;
     }
     respondInteractive(res, controller, parsed.step, 'Patch applied.');
+    return;
+  }
+
+  if (url.pathname === '/api/studio/corrections/simulate') {
+    const body = await readObjectBody(req, res);
+    if (!body) return;
+    const parsed = validatePatchInput(body);
+    if (!parsed.ok) {
+      json(res, 400, { ok: false, findings: parsed.findings, message: formatFindings(parsed.findings) });
+      return;
+    }
+    const simulation = controller.simulatePatch(parsed.step);
+    json(res, 200, {
+      ok: simulation.ok,
+      findings: simulation.findings,
+      message: simulation.message,
+      resultingDocument: simulation.resultingDocument,
+      beforeSnapshot: simulation.beforeSnapshot,
+      snapshot: simulation.snapshot,
+      documentsPresent: {
+        approved: simulation.documents.approved !== null,
+        pending: simulation.documents.pending !== null,
+      },
+    });
+    return;
+  }
+
+  if (url.pathname === '/api/studio/corrections/accept') {
+    const body = await readObjectBody(req, res);
+    if (!body) return;
+    const patchRaw = isPlainObject(body.patch) ? body.patch : body;
+    const parsed = validatePatchInput(patchRaw);
+    if (!parsed.ok) {
+      json(res, 400, { ok: false, findings: parsed.findings, message: formatFindings(parsed.findings) });
+      return;
+    }
+    const acceptance = controller.acceptCorrection(parsed.step, body.baseline);
+    json(res, acceptance.ok ? 200 : 409, acceptance);
     return;
   }
 

@@ -17,6 +17,7 @@ export interface SolarInspectionExpectation {
   requireStroke?: boolean;
   minOpacity?: number;
   includeStrokes?: boolean;
+  [key: string]: unknown;
 }
 
 export interface SolarSystemInspectionScenario {
@@ -44,18 +45,70 @@ export function solarSystemInspectionScenario(): SolarSystemInspectionScenario {
     {
       id: 'sun-centred-during-scaling',
       title: 'Sun remains centred during scaling',
-      type: 'element-centre-stable',
+      type: 'element-scale-centre-stable',
       elementId: 'sun',
       expectedCenter: { x: 720, y: 240 },
       tolerance: 1.5,
     },
     {
       id: 'earth-follows-orbital-path',
-      title: 'Earth follows its intended orbital path',
+      title: 'Earth stays within a tolerance of its intended orbital path',
       type: 'element-path-proximity',
       elementId: 'planet-earth',
       pathElementId: 'orbit-inner',
       tolerance: 2,
+    },
+    {
+      id: 'earth-path-progress',
+      title: 'Earth makes meaningful progress along its intended orbital path',
+      type: 'element-path-progress',
+      elementId: 'planet-earth',
+      pathElementId: 'orbit-inner',
+      expectedDirection: 'forward',
+      minAbsProgressDelta: 0.3,
+    },
+    {
+      id: 'earth-path-coverage',
+      title: 'Earth covers a meaningful fraction of its intended orbital path',
+      type: 'element-path-coverage',
+      elementId: 'planet-earth',
+      pathElementId: 'orbit-inner',
+      traversalMode: 'partial',
+      minCoverageFraction: 0.25,
+    },
+    {
+      id: 'earth-angular-displacement',
+      title: 'Earth sweeps a meaningful angle around the Sun',
+      type: 'element-angular-displacement',
+      elementId: 'planet-earth',
+      referenceElementId: 'sun',
+      expectedDirection: 'clockwise',
+      minDegrees: 90,
+    },
+    {
+      id: 'earth-direction-of-travel',
+      title: 'Earth horizontal travel direction is reported independently',
+      type: 'element-direction-of-travel',
+      elementId: 'planet-earth',
+      axis: 'x',
+      expectedDirection: 'positive',
+      minDisplacement: 10,
+    },
+    {
+      id: 'earth-motion-continuity',
+      title: 'Earth sampled motion is continuous',
+      type: 'element-motion-continuity',
+      elementId: 'planet-earth',
+      maxStepDistance: 10,
+    },
+    {
+      id: 'earth-traversal-completion',
+      title: 'Earth completes an intended orbital traversal',
+      type: 'element-path-completion',
+      elementId: 'planet-earth',
+      pathElementId: 'orbit-inner',
+      traversalMode: 'complete',
+      expectedDirection: 'forward',
     },
     {
       id: 'label-sun-associated',
@@ -114,6 +167,12 @@ export function solarSystemInspectionScenario(): SolarSystemInspectionScenario {
     expectedOutcomes: {
       'sun-centred-during-scaling': 'failed',
       'earth-follows-orbital-path': 'passed',
+      'earth-path-progress': 'failed',
+      'earth-path-coverage': 'failed',
+      'earth-angular-displacement': 'failed',
+      'earth-direction-of-travel': 'passed',
+      'earth-motion-continuity': 'passed',
+      'earth-traversal-completion': 'failed',
       'label-sun-associated': 'failed',
       'label-earth-associated': 'passed',
       'label-sun-readable-clearance': 'failed',
@@ -135,6 +194,12 @@ export function solarSystemInspectionScenario(): SolarSystemInspectionScenario {
     requiresExplicitSemantics: [
       'sun-centred-during-scaling',
       'earth-follows-orbital-path',
+      'earth-path-progress',
+      'earth-path-coverage',
+      'earth-angular-displacement',
+      'earth-direction-of-travel',
+      'earth-motion-continuity',
+      'earth-traversal-completion',
       'label-sun-associated',
       'label-earth-associated',
       'label-sun-readable-clearance',

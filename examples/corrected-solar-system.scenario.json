@@ -1,0 +1,119 @@
+{
+  "schemaVersion": 1,
+  "id": "corrected-solar-system-example",
+  "title": "Corrected solar system example",
+  "description": "Separate corrected solar-system example with an opacity-only Sun pulse, a genuinely rotating Earth pivot that traverses a circular orbit path, readable labels and viewport-safe framing. The original solar regression fixture remains unchanged.",
+  "illustrative": true,
+  "disclaimer": "Illustrative solar-system model: distances, sizes and orbital paths are not to scale and are not measured data.",
+  "initial": {
+    "mode": "explore",
+    "authoring": true,
+    "aiEnabled": true,
+    "intent": "Corrected solar system semantic verification"
+  },
+  "steps": [
+    {
+      "kind": "tool",
+      "tool": "canvas-patch",
+      "label": "Submit corrected solar system sketch",
+      "arguments": {
+        "baseRevision": 0,
+        "requestId": "solar-corrected-1",
+        "ops": [
+          {
+            "op": "add",
+            "element": {
+              "id": "sun",
+              "kind": "circle",
+              "cx": 640,
+              "cy": 200,
+              "r": 34,
+              "fill": "accent",
+              "animate": {
+                "opacityFrom": 0.82,
+                "opacityTo": 1,
+                "durationMs": 1800
+              }
+            }
+          },
+          {
+            "op": "add",
+            "element": {
+              "id": "orbit",
+              "kind": "path",
+              "d": "M 520 200 A 120 120 0 1 1 760 200 A 120 120 0 1 1 520 200",
+              "fill": "transparent",
+              "stroke": "dim",
+              "strokeWidth": 2
+            }
+          },
+          {
+            "op": "add",
+            "element": {
+              "id": "earth-orbit",
+              "kind": "group",
+              "transform": {
+                "translateX": 640,
+                "translateY": 200
+              },
+              "animate": {
+                "rotateFrom": 0,
+                "rotateTo": 360,
+                "durationMs": 4000
+              },
+              "children": [
+                {
+                  "id": "planet-earth",
+                  "kind": "circle",
+                  "cx": 96,
+                  "cy": 72,
+                  "r": 14,
+                  "fill": "ok"
+                }
+              ]
+            }
+          },
+          {
+            "op": "add",
+            "element": {
+              "id": "label-sun",
+              "kind": "text",
+              "x": 596,
+              "y": 150,
+              "text": "Sun",
+              "size": 22,
+              "color": "ink"
+            }
+          },
+          {
+            "op": "add",
+            "element": {
+              "id": "label-orbit",
+              "kind": "text",
+              "x": 785,
+              "y": 120,
+              "text": "Orbit",
+              "size": 20,
+              "color": "muted"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "ok": true,
+        "pendingRevision": 1,
+        "approvedRevision": 0
+      }
+    },
+    {
+      "kind": "director",
+      "action": "approve",
+      "revision": 1,
+      "expect": {
+        "ok": true,
+        "approvedRevision": 1,
+        "pendingRevision": null
+      }
+    }
+  ]
+}

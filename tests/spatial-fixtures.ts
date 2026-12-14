@@ -507,6 +507,65 @@ const RAW_FIXTURES: RawFixture[] = [
       ],
     },
   },
+  {
+    id: 'hollow-ellipse-containment',
+    title: 'Hollow ellipse bounding-box containment',
+    description: 'A hollow elliptical path bounding box contains a planet and a label without visible filled-region interference.',
+    expected: {
+      diagnosticCodes: ['spatial.object-containment'],
+      relationshipTypes: ['contains'],
+      minElements: 3,
+    },
+    document: {
+      version: 1,
+      id: 'fixture-hollow-ellipse-containment',
+      width: 500,
+      components: [
+        {
+          kind: 'sketch',
+          id: 'hollow',
+          title: 'Hollow ellipse',
+          illustrative: true,
+          width: 360,
+          height: 220,
+          elements: [
+            { id: 'hollow-orbit', kind: 'path', d: 'M 40 110 A 140 80 0 1 0 320 110 A 140 80 0 1 0 40 110', fill: 'transparent', stroke: 'accent', strokeWidth: 2 },
+            { id: 'inner-planet', kind: 'circle', cx: 260, cy: 110, r: 14, fill: 'ok' },
+            { id: 'orbit-label', kind: 'text', x: 150, y: 80, text: 'Orbit', size: 16, color: 'ink' },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    id: 'filled-region-overlap',
+    title: 'Filled region overlap',
+    description: 'Two solid filled rectangles partially overlap so native fill sampling can confirm visible interference at sampled points.',
+    expected: {
+      diagnosticCodes: ['spatial.potential-object-interference', 'spatial.confirmed-visible-interference'],
+      relationshipTypes: ['object-overlap'],
+      minElements: 2,
+    },
+    document: {
+      version: 1,
+      id: 'fixture-filled-region-overlap',
+      width: 500,
+      components: [
+        {
+          kind: 'sketch',
+          id: 'filled',
+          title: 'Filled overlap',
+          illustrative: true,
+          width: 360,
+          height: 200,
+          elements: [
+            { id: 'filled-a', kind: 'rect', x: 80, y: 60, w: 120, h: 80, fill: 'accent' },
+            { id: 'filled-b', kind: 'rect', x: 150, y: 90, w: 120, h: 80, fill: 'ok' },
+          ],
+        },
+      ],
+    },
+  },
 ];
 
 export function spatialFixtures(): SpatialFixture[] {

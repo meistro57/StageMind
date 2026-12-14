@@ -47,7 +47,12 @@ refuses requests whose socket address or `Host` header is not loopback.
   spatial diagnostics, validation findings, stage state/visibility, session
   generation/scope, pending/approved status, multi-frame temporal inspection,
   configurable-clearance free space and click hit testing, spatial report
-  export and consolidated visual quality report export. See
+  export and consolidated visual quality report export. The Inspection and
+  correction panel runs the bounded closed-loop proposal engine on isolated
+  copies, shows before/after previews, resolved/introduced/remaining findings
+  and explanations, supports explicit Accept into pending preview, Reject,
+  Undo and machine-readable correction report export. No proposal is auto-
+  published or used to mutate the approved source directly. See
   [spatial inspection](SPATIAL-INSPECTION.md).
 - **Bottom execution controls** - Run scenario, Step forward, Reset, Approve,
   Reject, Undo, Clear, Simulate rollover, STOP, Recover, Authoring/Direct toggles
@@ -98,7 +103,10 @@ patches produce human-readable rejection messages and rejected history entries.
   `server/index.ts` does not import it.
 - `scripts/canvas-studio/` contains the static HTML, CSS and browser module.
   The browser imports the existing production renderer from
-  `/studio/visual.js` (`client/visual.js`) and uses `mountVisual`.
+  `/studio/visual.js` (`client/visual.js`) and uses `mountVisual`. Correction
+  proposals are generated and accepted through `/studio/corrections.js`,
+  `/studio/spatial.js` and the existing validated patch routes. The separate
+  corrected solar example is `examples/corrected-solar-system.scenario.json`.
 - All mutation routes are `POST` and require an exact same-origin `Origin`
   header matching the loopback `Host` header. Missing or foreign origins are
   refused with `403`.
@@ -120,6 +128,9 @@ All routes are available only on the loopback studio server:
 - `POST /api/studio/reset`
 - `POST /api/studio/patch/validate`
 - `POST /api/studio/patch`
+- `POST /api/studio/corrections/simulate` - validate and apply a candidate
+  correction patch envelope to an isolated replay session, returning the
+  resulting document and before/after snapshots without mutating live state
 - `POST /api/studio/director`
 - `POST /api/studio/stage`
 - `POST /api/studio/rollover`

@@ -77,6 +77,59 @@ function customStudioScenario(): PlaygroundScenario {
   };
 }
 
+
+function approvedDrawingScenario(id = 'studio-approved'): PlaygroundScenario {
+  return {
+    schemaVersion: 1,
+    id,
+    title: 'Studio approved drawing',
+    description: 'A custom scenario producing one approved drawing for correction acceptance tests.',
+    illustrative: true,
+    initial: { mode: 'explore', authoring: true, aiEnabled: true },
+    steps: [
+      {
+        kind: 'tool',
+        tool: 'canvas-patch',
+        arguments: {
+          baseRevision: 0,
+          requestId: `${id}-base`,
+          ops: [
+            { op: 'add', element: { id: 'box', kind: 'rect', x: 40, y: 40, w: 120, h: 80, fill: 'accent' } },
+            { op: 'add', element: { id: 'label', kind: 'text', x: 60, y: 160, text: 'Label', size: 20 } },
+          ],
+        },
+        expect: { ok: true, pendingRevision: 1 },
+      },
+      { kind: 'director', action: 'approve', revision: 1, expect: { ok: true, approvedRevision: 1, pendingRevision: null } },
+    ],
+  };
+}
+
+async function loadApprovedDrawing(base: string, id: string) {
+  const loaded = await post(base, '/api/studio/load', { scenario: approvedDrawingScenario(id) });
+  assert.equal(loaded.status, 200);
+  const run = await post(base, '/api/studio/run', {});
+  assert.equal(run.status, 200);
+  const body = await run.json();
+  assert.equal(body.state.snapshot.approvedRevision, 1);
+  return body.state;
+}
+
+function correctionAcceptanceBody(state: any, requestId: string) {
+  return {
+    patch: {
+      baseRevision: state.snapshot.approvedRevision,
+      requestId,
+      ops: [{ op: 'update', id: 'label', patch: { x: 80, y: 180 } }],
+    },
+    baseline: {
+      baseRevision: state.snapshot.approvedRevision,
+      scope: state.snapshot.scope,
+      stageRevision: state.snapshot.stageRevision,
+    },
+  };
+}
+
 test('studio binds loopback only, serves assets and rejects foreign hosts, origins and remote clients', async () => {
   const studio = await startCanvasStudio({ port: 0 });
   const base = `http://127.0.0.1:${studio.port}`;
@@ -89,7 +142,7 @@ test('studio binds loopback only, serves assets and rejects foreign hosts, origi
     assert.equal(page.status, 200);
     assert.match(page.headers.get('content-type') ?? '', /text\/html/);
     const html = await page.text();
-    for (const id of ['scenario-list', 'canvas-viewport', 'canvas-mount', 'source-pending', 'element-tree', 'event-history', 'patch-json', 'validate-patch', 'apply-patch', 'approve-pending', 'simulate-rollover', 'stop-show', 'recover-show', 'spatial-overlay', 'overlay-bboxes', 'overlay-centers', 'overlay-ids', 'overlay-rulers', 'overlay-collisions', 'overlay-overflow', 'overlay-dimensions', 'spatial-inspector', 'spatial-diagnostics', 'export-spatial-report', 'toggle-pause-animation', 'sample-animation', 'animation-time', 'timeline-interval', 'run-timeline', 'timeline-status', 'timeline-summary', 'clearance-input', 'apply-clearance', 'free-space-summary', 'hit-test-result', 'quality-summary', 'export-quality-report']) {
+    for (const id of ['scenario-list', 'canvas-viewport', 'canvas-mount', 'source-pending', 'element-tree', 'event-history', 'patch-json', 'validate-patch', 'apply-patch', 'approve-pending', 'simulate-rollover', 'stop-show', 'recover-show', 'spatial-overlay', 'overlay-bboxes', 'overlay-centers', 'overlay-ids', 'overlay-rulers', 'overlay-collisions', 'overlay-overflow', 'overlay-dimensions', 'spatial-inspector', 'spatial-diagnostics', 'export-spatial-report', 'toggle-pause-animation', 'sample-animation', 'animation-time', 'timeline-interval', 'run-timeline', 'timeline-status', 'timeline-summary', 'clearance-input', 'apply-clearance', 'free-space-summary', 'hit-test-result', 'quality-summary', 'export-quality-report', 'inspect-drawing', 'generate-proposals', 'correction-status', 'correction-before-preview', 'correction-after-preview', 'correction-proposals', 'correction-summary', 'correction-explanation', 'accept-proposal', 'reject-proposal', 'undo-correction', 'export-correction-report', 'correction-message']) {
       assert.match(html, new RegExp(`id="${id}"`), `studio HTML must include #${id}`);
     }
     assert.doesNotMatch(html, /https?:\/\//, 'studio page must not load external resources');
@@ -123,6 +176,18 @@ test('studio binds loopback only, serves assets and rejects foreign hosts, origi
     assert.doesNotMatch(spatialJs, /innerHTML\s*=/);
     assert.doesNotMatch(spatialJs, /getUserMedia/);
     assert.doesNotMatch(spatialJs, /https?:\/\//);
+
+    const correctionsResponse = await fetch(`${base}/studio/corrections.js`);
+    assert.equal(correctionsResponse.status, 200);
+    assert.match(correctionsResponse.headers.get('content-type') ?? '', /text\/javascript/);
+    const correctionsJs = await correctionsResponse.text();
+    for (const api of ['generateCorrectionCandidates', 'evaluateCorrectionCandidate', 'rankCorrectionCandidates', 'runCorrectionProposalEngine', 'operatorAcceptanceRequired']) {
+      assert.match(correctionsJs, new RegExp(api), `corrections.js must expose ${api}`);
+    }
+    assert.doesNotMatch(correctionsJs, /\beval\s*\(/);
+    assert.doesNotMatch(correctionsJs, /innerHTML\s*=/);
+    assert.doesNotMatch(correctionsJs, /getUserMedia/);
+    assert.doesNotMatch(correctionsJs, /https?:\/\//);
 
     const foreignOrigin = await post(base, '/api/studio/run', {}, 'https://evil.example');
     assert.equal(foreignOrigin.status, 403);
@@ -311,6 +376,19 @@ test('studio validates and applies JSON patches through the production controlle
     assert.ok(invalidBody.findings.some((finding: { code: string }) => finding.code === 'component.invalid_bounds'));
     assert.match(invalidBody.message, /component\.invalid_bounds/);
 
+    const simulated = await post(base, '/api/studio/corrections/simulate', validPatch);
+    assert.equal(simulated.status, 200);
+    const simulatedBody = await simulated.json();
+    assert.equal(simulatedBody.ok, true);
+    assert.ok(simulatedBody.resultingDocument);
+    assert.ok(simulatedBody.resultingDocument.components[0].elements.some((element: { id: string }) => element.id === 'studio-box'));
+    assert.equal(simulatedBody.beforeSnapshot.pendingRevision, null);
+    assert.equal(simulatedBody.snapshot.pendingRevision, 1);
+    assert.match(simulatedBody.message, /isolated copy/i);
+    const afterSimulation = await getState(base);
+    assert.equal(afterSimulation.snapshot.pendingRevision, null, 'simulation must not mutate live state');
+    assert.equal(afterSimulation.history.length, initialState.history.length, 'simulation must not add history entries');
+
     const apply = await post(base, '/api/studio/patch', validPatch);
     assert.equal(apply.status, 200);
     const applyBody = await apply.json();
@@ -381,6 +459,99 @@ test('studio loads validated custom scenarios and rejects malformed scenario inp
         return true;
       },
     );
+  } finally {
+    await studio.close();
+  }
+});
+
+test('correction acceptance cannot publish directly in Direct mode or overwrite an unrelated pending revision', async () => {
+  const studio = await startCanvasStudio({ port: 0 });
+  const base = `http://127.0.0.1:${studio.port}`;
+  try {
+    let state = await loadApprovedDrawing(base, 'studio-direct-guard');
+    const baselineApproved = structuredClone(state.documents.approved);
+    const direct = await post(base, '/api/studio/director', { action: 'direct', enabled: true });
+    assert.equal(direct.status, 200);
+    state = (await direct.json()).state;
+    assert.equal(state.snapshot.directMode, true);
+    const directAttempt = await post(base, '/api/studio/corrections/accept', correctionAcceptanceBody(state, 'corr-direct'));
+    assert.equal(directAttempt.status, 409);
+    const directBody = await directAttempt.json();
+    assert.equal(directBody.ok, false);
+    assert.ok(directBody.findings.some((finding: any) => finding.code === 'correction.direct-mode'));
+    assert.equal(directBody.state.snapshot.approvedRevision, 1, 'Direct mode acceptance must not publish a new approved revision');
+    assert.deepEqual(directBody.state.documents.approved, baselineApproved, 'Direct mode acceptance must not mutate the approved drawing');
+    assert.equal(directBody.state.snapshot.pendingRevision, null);
+
+    const directOff = await post(base, '/api/studio/director', { action: 'direct', enabled: false });
+    assert.equal(directOff.status, 200);
+    state = (await directOff.json()).state;
+
+    const pendingPatch = await post(base, '/api/studio/patch', {
+      baseRevision: 1,
+      requestId: 'unrelated-pending',
+      ops: [{ op: 'add', element: { id: 'unrelated', kind: 'circle', cx: 300, cy: 120, r: 18, fill: 'ok' } }],
+    });
+    assert.equal(pendingPatch.status, 200);
+    const pendingBody = await pendingPatch.json();
+    const pendingDocument = structuredClone(pendingBody.state.documents.pending);
+    assert.equal(pendingBody.state.snapshot.pendingRevision, 2);
+    const staleAcceptance = await post(base, '/api/studio/corrections/accept', correctionAcceptanceBody({ ...state, snapshot: { ...state.snapshot, approvedRevision: 1 } }, 'corr-pending'));
+    assert.equal(staleAcceptance.status, 409);
+    const staleBody = await staleAcceptance.json();
+    assert.equal(staleBody.ok, false);
+    assert.ok(staleBody.findings.some((finding: any) => finding.code === 'correction.pending-exists'));
+    assert.equal(staleBody.state.snapshot.pendingRevision, 2, 'unrelated pending revision must be preserved');
+    assert.deepEqual(staleBody.state.documents.pending, pendingDocument, 'unrelated pending document must not be overwritten');
+    assert.equal(staleBody.state.snapshot.approvedRevision, 1);
+  } finally {
+    await studio.close();
+  }
+});
+
+test('correction acceptance rejects stale proposals after rollover, STOP and production scope changes', async () => {
+  const studio = await startCanvasStudio({ port: 0 });
+  const base = `http://127.0.0.1:${studio.port}`;
+  try {
+    let state = await loadApprovedDrawing(base, 'studio-stale-proposal');
+    const baseline = correctionAcceptanceBody(state, 'corr-baseline');
+    const rollover = await post(base, '/api/studio/rollover', {});
+    assert.equal(rollover.status, 200);
+    state = (await rollover.json()).state;
+    const afterRollover = await post(base, '/api/studio/corrections/accept', baseline);
+    assert.equal(afterRollover.status, 409);
+    const rolloverBody = await afterRollover.json();
+    assert.ok(rolloverBody.findings.some((finding: any) => finding.code === 'correction.stale-scope'));
+    assert.equal(rolloverBody.state.snapshot.pendingRevision, null);
+
+    state = await loadApprovedDrawing(base, 'studio-stopped-proposal');
+    const beforeStop = correctionAcceptanceBody(state, 'corr-stop');
+    const stop = await post(base, '/api/studio/stage', { command: { type: 'emergency-stop' } });
+    assert.equal(stop.status, 200);
+    state = (await stop.json()).state;
+    const afterStop = await post(base, '/api/studio/corrections/accept', beforeStop);
+    assert.equal(afterStop.status, 409);
+    const stopBody = await afterStop.json();
+    assert.ok(stopBody.findings.some((finding: any) => finding.code === 'correction.stale-stop'));
+    assert.equal(stopBody.state.snapshot.approvedRevision, 1);
+    assert.equal(stopBody.state.snapshot.pendingRevision, null);
+
+    const recover = await post(base, '/api/studio/stage', { command: { type: 'clear-emergency' } });
+    assert.equal(recover.status, 200);
+    state = (await recover.json()).state;
+    const afterRecover = await post(base, '/api/studio/corrections/accept', beforeStop);
+    assert.equal(afterRecover.status, 409);
+    const recoverBody = await afterRecover.json();
+    assert.ok(recoverBody.findings.some((finding: any) => finding.code === 'correction.stale-stage'));
+    assert.equal(recoverBody.state.snapshot.pendingRevision, null);
+
+    const wrongProduction = correctionAcceptanceBody(state, 'corr-production');
+    wrongProduction.baseline.scope = { ...wrongProduction.baseline.scope, productionId: 'previous-production' };
+    const afterActivation = await post(base, '/api/studio/corrections/accept', wrongProduction);
+    assert.equal(afterActivation.status, 409);
+    const activationBody = await afterActivation.json();
+    assert.ok(activationBody.findings.some((finding: any) => finding.code === 'correction.stale-scope'));
+    assert.equal(activationBody.state.snapshot.pendingRevision, null);
   } finally {
     await studio.close();
   }

@@ -207,9 +207,34 @@ data-driven expectations without scenario-specific rules:
   stroke/fill requirements across sampled frames.
 - `elements-within-viewport` - target/all leaf geometry remains inside the
   document viewport across sampled frames.
+- `element-path-progress` - projected progress along a sampled path, net
+  signed/absolute progress, monotonicity and optional direction/progress
+  thresholds. A proximity pass alone does not establish progress.
+- `element-path-coverage` - minimum path coverage fraction from sampled
+  progress bins with bounded interpolation between continuous consecutive
+  samples; partial or complete traversal modes are explicit.
+- `element-angular-displacement` - signed/absolute angle swept around a fixed
+  point or reference element, with clockwise/counterclockwise direction in
+  screen coordinates (x right, y down, increasing atan2 angle is visually
+  clockwise).
+- `element-direction-of-travel` - first-to-last sampled centre displacement
+  along an explicit axis and expected sign.
+- `element-motion-continuity` - maximum sampled step distance, speed or path
+  fraction between consecutive frames; teleportation between valid sampled
+  positions is rejected when it exceeds the configured step limit.
+- `element-path-completion` (alias `element-traversal-completion`) - completion
+  of a partial or complete traversal using coverage and progress thresholds.
+- `element-scale-centre-stable` - centre stability while scale or size changes
+  are actually present; returns unsupported when no scale/size change exists.
 
 Expectations are data only. The generic engine contains no solar-system-specific
-IDs or rules.
+IDs or rules. Proximity (`element-path-proximity`) is preserved as a separate
+measurement and cannot by itself establish orbital motion or traversal
+completion. Negative regressions in `tests/spatial-semantic.test.ts` cover a
+stationary object on a path, horizontal translation near an ellipse,
+oscillation over a short path segment, wrong-direction travel, motion ending
+before required coverage, teleportation between valid sample positions, and a
+complete passing circular traversal.
 
 ### Solar-system regression
 
@@ -220,24 +245,67 @@ derives its approved document and supplies explicit intended expectations.
 Observed results (250 ms sampling, 11 frames across 2400 ms):
 
 - **Automatically detected by generic inspection**: scale-origin displacement
-  of `sun` (107.284 units centre movement with scale animation), time-indexed
-  collisions (including persistent `label-sun`/`orbit-inner` bbox overlap and
-  `sun`/`planet-earth` overlap at 1500..2400 ms), eight text-to-object
-  separation changes, geometry candidate overlaps and containment candidates.
-- **Explicit semantic expectations**:
-  - Failed: `sun-centred-during-scaling` (53.642 units from intended centre,
-    tolerance 1.5), `label-sun-associated` (centre distance 87.416 > 60),
-    `label-sun-readable-clearance` (-16 < 4),
-    `label-earth-readable-clearance` (-16 < 4).
-  - Passed: `earth-follows-orbital-path` (max 0.175 units from sampled path),
+  of `sun` (53.642 units centre movement across the sampled frames with scale
+  animation), time-indexed collisions (including persistent
+  `label-sun`/`orbit-inner` overlap and `orbit-inner`/`planet-earth` or Mars
+  stroke/fill contact), text-to-object separation changes, geometry candidate
+  overlaps and hollow-path containment candidates.
+- **Explicit semantic expectations** (14 total, 6 passed / 8 failed):
+  - Failed: `sun-centred-during-scaling` (53.642 > 1.5),
+    `earth-path-progress` (net progress 0.033 < 0.3),
+    `earth-path-coverage` (0.04 < 0.25),
+    `earth-angular-displacement` (74.535 degrees < 90),
+    `earth-traversal-completion` (coverage 0.04 < 0.95 and progress 0.033 <
+    0.9), `label-sun-associated` (centre distance 87.416 > 60),
+    `label-sun-readable-clearance` (-9.321 < 4 with `planet-earth`),
+    `label-earth-readable-clearance` (3.764 < 4 with `orbit-outer`).
+  - Passed: `earth-follows-orbital-path` proximity (max 0.175 units),
+    `earth-direction-of-travel` (x positive, displacement 24),
+    `earth-motion-continuity` (linear motion is continuous),
     `label-earth-associated`, `orbital-paths-visible`,
     `geometry-inside-viewport`.
 
-This demonstrates the split: generic inspection detects measurable anomalies
-and candidate issues automatically; intended design relationships (which object
-should stay centred, which path a planet intends to follow, label association
-and readable-clearance semantics, required visibility) must be supplied
-explicitly as expectations.
+This demonstrates both the original false positive and its correction: Earth
+passes proximity (it is near the ellipse) and horizontal direction/continuity,
+but fails separate progress, coverage, angular-displacement and traversal
+completion expectations. The original fixture is unchanged.
+
+### Collision classification
+
+`measureSpatialScene` separates overlap categories and reports uncertainty
+rather than claiming exact intersections:
+
+- **Bounding-box overlap**: always recorded with `bboxOverlap: true` and
+  `exactIntersection: false`.
+- **Filled-region overlap**: tested with native `SVGGeometryElement.isPointInFill`
+  at sampled points inside the bounding-box overlap. Result is
+  `sample-confirmed`, `not-demonstrated`, `not-applicable`,
+  `uncertain-text-geometry` or `unsupported`, never an exact continuous proof.
+- **Stroke/path proximity**: samples geometry outlines with
+  `getPointAtLength()` and tests native `isPointInStroke` / `isPointInFill`.
+  `strokePathProximity` is `sample-contact`, `not-demonstrated`,
+  `uncertain-text-geometry` or `unsupported`; stroke-through-fill contact is
+  classified separately from confirmed interference because connectors and
+  layering may be intentional.
+- **Intentional containment**: only likely when the container has a visible
+  filled region and native fill sampling confirms contained bbox samples.
+  Hollow paths have `filledRegionContainment: "not-applicable"` and
+  `intentionalContainment: false` for bbox containment.
+- **Confirmed visible interference**: true only for sampled filled-region
+  overlap or sampled stroke-to-stroke contact with visible paint; evidence and
+  sampling uncertainty are retained, and `exactIntersection` stays `false`.
+- **Uncertain/unsupported geometry**: text glyphs, unavailable native APIs and
+  unsampled regions remain explicit uncertainty entries. Text overlap stays a
+  candidate and is never marked confirmed.
+
+Native fill/stroke classification adds `spatial.confirmed-visible-interference`
+only for sampled-confirmed cases; `spatial.potential-object-interference`
+retains the candidate finding with classification fields. Hollow elliptical
+path containment (`hollow-ellipse-containment`) produces no confirmed
+interference warning; overlapping filled rectangles (`filled-region-overlap`)
+confirm sampled fill overlap. Timeline collisions retain sampled classification
+fields (`geometryClassifications`, `confirmedVisibleInterference`,
+`samplingBased`, `uncertainty`) and `mathematicallyGuaranteed: false`.
 
 ## Free space and hit testing
 
@@ -274,6 +342,101 @@ produces `stagemind.canvas.visual-quality` schema version 1 containing:
 - suggested corrective actions as plain data (`automatic: false`; no drawing
   modification)
 
+## Closed-loop correction proposals
+
+`scripts/canvas-studio/corrections.js` is a deterministic, bounded proposal
+engine inside Canvas Studio. It never mutates the approved source drawing and
+never auto-publishes.
+
+Workflow:
+
+1. Inspect the original mounted drawing and record the baseline quality report.
+2. Generate bounded deterministic candidate patches (`maxCandidates <= 16`,
+   bounded operations and iterations).
+3. Simulate each candidate on an isolated replay session through
+   `POST /api/studio/corrections/simulate`, which uses the existing
+   `CanvasPlaygroundSession` / `createLiveCanvas.applyPatch` validated patch
+   pipeline. Live state and history are untouched.
+4. Mount the resulting candidate document offscreen, wait for fonts/layout and
+   re-measure spatial geometry, timeline and quality.
+5. Compare against baseline and reject regressions:
+   - new boundary violations
+   - new high-severity findings
+   - element identity changes
+   - semantic regressions and failed immutable expectations
+   - stale base revision or changed production/session scope
+   - repeated candidate documents or oscillation back to baseline
+   - candidates with no measurable improvement
+6. Rank survivors lexicographically (semantic constraints first, then
+   introduced severity, resolved weighted severity, remaining severity,
+   deterministic order) rather than one aggregate score.
+7. Present before/after previews, resolved/introduced/remaining findings and an
+   explanation for each proposal.
+8. Require explicit operator acceptance into pending preview through
+   `POST /api/studio/patch`; approve/reject/undo remain explicit operations.
+   Undo rejects the pending preview (or undoes the approved revision if it was
+   later approved).
+
+Supported correction types:
+
+- `label-repositioning` - bounded local clearance offsets or approximate
+  suggested label regions for overlapping labels.
+- `minimum-clearance-recovery` - label movement driven by text-clearance
+  semantic failures.
+- `viewport-containment` - shift simple elements inside document/sketch bounds
+  using authored coordinate fields; groups/paths that cannot be safely updated
+  remain unresolved.
+- `scale-origin-stabilization` - where the existing schema can represent it by
+  removing scale animation while preserving other animation fields (for
+  example an opacity pulse). The schema has no transform-origin; centred
+  scaling is documented as requiring a separate schema extension.
+- `element-alignment` - simple horizontal/vertical centre alignment to a
+  selected/reference element.
+
+Generated candidate patch envelopes use `baseRevision`, unique `requestId` and
+typed `ops` only. The machine-readable report
+(`stagemind.canvas.correction-proposals`, schema version 1) contains baseline
+identity/revision/scope/quality summary, candidate ops and simulation findings,
+acceptance rejection reasons, resolved/introduced/remaining findings, ranking
+keys, selected proposal, unresolved findings, operator decisions and explicit
+limitations. `tests/spatial-corrections.test.ts` covers bounded generation,
+all supported types, acceptance rules, stale revision/scope/identity rejection,
+semantic and immutable constraints, repeated/oscillating candidates, ranking
+and validated document output.
+
+### Corrected solar-system example
+
+`examples/corrected-solar-system.scenario.json` is a separate corrected example
+derived and tested in `tests/solar-system-corrected.ts` /
+`tests/solar-system-corrected.test.ts`; the original
+`02-animated-solar-system` fixture is preserved unchanged.
+
+The corrected example demonstrates:
+
+- stationary Sun centre (0 sampled centre displacement) during an opacity-only
+  pulse (opacity varies 0.82..1; no scale animation);
+- genuine circular orbital traversal using a translated group pivot plus
+  rotate animation (Earth path coverage 1.0, 360 degrees clockwise angular
+  displacement, continuous sampled motion, completed traversal);
+- readable Sun and Orbit labels with passing clearance and stable association
+  expectations;
+- zero boundary diagnostics and all 14 semantic expectations passing;
+- before/after semantic inspection: original solar has 8 failed expectations
+  (including proximity passing while progress/coverage/angular/completion
+  fail), corrected example has 0 failed;
+- screenshots: `.stagemind/spatial-browser/before-solar-semantic.png` and
+  `after-solar-semantic.png`; reports:
+  `solar-inspection-*.json` and `corrected-solar-inspection-*.json`.
+
+Schema limitation documented rather than faked: existing animation supports
+linear translate/opacity/rotate/scale around the SVG origin, not arbitrary
+path-following or transform-origin. Circular orbital traversal is represented
+with a translated rotating pivot; true elliptical path following and
+orientation-preserving labels attached to a moving body would require a
+separate schema extension (for example `path-follow` motion with explicit
+anchor/orientation semantics). A static Earth label is intentionally omitted
+rather than claiming unstable association.
+
 ## Studio UI and overlays
 
 Separate `<svg id="spatial-overlay">` sibling to `#canvas-mount` with
@@ -284,13 +447,20 @@ selected object dimensions.
 
 Additional read-only panels: Temporal inspection (interval + Run timeline),
 Free space and hit testing (clearance, occupied grid, suggested regions, hit
-test), Spatial report export and Visual quality report export.
+test), Spatial report export and Visual quality report export. The Inspection
+and correction panel adds Inspect drawing, Generate proposals, before/after
+previews, proposal list, resolved/new/remaining findings, explanations, Accept
+into pending preview, Reject proposal, Undo and correction report export. All
+actions remain operator-driven; production stage routes are untouched.
 
 ## Fixtures and browser verification
 
-`tests/spatial-fixtures.ts` contains 14 validated fixtures covering required
-scenarios plus coordinate boundary repair and wide sketches. Offline tests are
-in `tests/spatial.test.ts` and `tests/visual.test.ts`.
+`tests/spatial-fixtures.ts` contains 16 validated fixtures covering required
+scenarios, coordinate boundary repair, wide sketches, hollow-ellipse
+containment and filled-region overlap. Offline tests are in
+`tests/spatial.test.ts`, `tests/spatial-semantic.test.ts`,
+`tests/spatial-corrections.test.ts`, `tests/visual.test.ts` and
+`tests/solar-system-corrected.test.ts`.
 
 Real browser verification:
 
@@ -298,9 +468,12 @@ Real browser verification:
 PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs npm run canvas:spatial-check
 ```
 
-It verifies all fixtures, coordinate regression fixtures, multi-frame sampling
-and compression, bounding, reduced motion, solar expectations, overlays,
-hit-testing, free-space, report exports and absence of page/console errors.
+It verifies all 16 fixtures, coordinate regression fixtures, multi-frame
+sampling and compression, reduced motion, original and corrected solar
+semantic expectations, before/after screenshots, overlays, hit-testing,
+free-space, report exports, audience stage fit, the interactive correction
+panel (inspect, generate, previews, reject, accept into pending, undo,
+machine-readable correction report) and absence of page/console errors.
 
 Evidence directory:
 
@@ -311,17 +484,26 @@ Evidence directory:
 
 ## Limitations and next steps
 
-- Inspection and placement are read-only; no automatic drawing corrections.
+- Inspection and correction generation are read-only; proposals require
+  explicit operator acceptance into pending preview and never auto-publish or
+  directly mutate the approved source drawing.
 - Bounding-box relationships and hit testing remain candidates, not exact shape
-  intersections.
+  intersections. Native fill/stroke classification uses sampled points/outlines
+  and preserves uncertainty.
 - Occupancy-grid free space and label regions are approximate.
-- Text metrics depend on fonts/browser layout.
+- Text metrics depend on fonts/browser layout; offscreen candidate measurement
+  can differ by subpixel amounts from the on-screen baseline, so finding
+  identity comparison is based on code/target/time rather than exact overflow
+  values.
 - Stroke joins/caps/markers are approximate; sampled path distance is
   approximate.
 - Timeline findings are sampled-frame findings; continuous trajectory coverage
-  is not mathematically guaranteed.
-- Suggested corrective actions are plain data only; applying changes requires
-  explicit future authoring authorization.
+  is not mathematically guaranteed. Trajectory scale-origin detection now
+  distinguishes local size/scale changes from document-AABB changes caused by
+  rotation without scaling.
+- Schema extension proposed separately: explicit transform-origin for centred
+  scale animation, and path-following motion with orientation/association
+  semantics for elliptical orbits and moving labels.
 - Future work: exact path/shape intersection, continuous animation bounds,
   text wrapping/fit diagnostics, semantic expectation authoring UI, and a
   read-only AI adapter consuming the quality report without drawing authority.

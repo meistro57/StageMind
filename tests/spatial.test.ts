@@ -38,6 +38,8 @@ test('spatial fixtures cover required geometry and diagnostics scenarios', () =>
     'multiple-components',
     'zoom-pan-invariance',
     'animated-crossings',
+    'hollow-ellipse-containment',
+    'filled-region-overlap',
   ]) {
     assert.ok(ids.includes(required), `missing fixture ${required}`);
   }
