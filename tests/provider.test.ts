@@ -17,6 +17,7 @@ import {
   type ProviderProbe,
   type ProviderService,
 } from '../server/provider.ts';
+import { lanIPv4 } from './helpers/lan.ts';
 
 const baseEnv = { PORT: '3031', OPENAI_API_KEY: 'sk-start-secret' } as NodeJS.ProcessEnv;
 
@@ -482,7 +483,7 @@ test('cross-origin, invalid-key and oversized provider requests are refused safe
 });
 
 test('a LAN client is refused even with a director token', async () => {
-  const lanIp = process.env.STAGEMIND_TEST_LAN_IP ?? '10.0.0.40';
+  const lanIp = lanIPv4();
   const settings = settingsFromEnv({
     ...baseEnv,
     HOST: lanIp,
