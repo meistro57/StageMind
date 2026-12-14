@@ -778,3 +778,169 @@ if (audListEl) {
 
 void loadAudience();
 setInterval(() => void loadAudience(), 20000);
+
+// --- continuity controls --------------------------------------------------
+//
+// Director-only. Retention is opt-in and defaults off; these controls never
+// start a provider session, reopen a microphone or move the show. Resume only
+// arms the next session's bounded briefing, and the operator still presses
+// Connect on the voice bench.
+
+const contStatusEl = document.getElementById('continuity-status');
+const contRetentionBtn = document.getElementById('continuity-retention');
+const contResumeBtn = document.getElementById('continuity-resume');
+const contClearBtn = document.getElementById('continuity-clear');
+const contQuestionsEl = document.getElementById('continuity-questions');
+const contNotesEl = document.getElementById('continuity-notes');
+const contConsentEl = document.getElementById('continuity-consent');
+const contSaveBtn = document.getElementById('continuity-save-notes');
+const contDraftBtn = document.getElementById('continuity-draft');
+const contFollowUpEl = document.getElementById('continuity-followup');
+
+let continuityState = null;
+
+function continuitySay(text, error = false) {
+  if (!contStatusEl) return;
+  contStatusEl.textContent = text;
+  contStatusEl.dataset.error = String(error);
+}
+
+function continuityRender(status) {
+  continuityState = status;
+  if (!status) {
+    continuitySay('Continuity status unavailable.', true);
+    return;
+  }
+  const age = status.checkpoint.ageSeconds === null ? 'no checkpoint' : `${status.checkpoint.ageSeconds}s old`;
+  const usage = status.checkpoint.exists
+    ? `${status.checkpoint.estimatedContextChars} chars (~${status.checkpoint.estimatedTokens} estimated tokens)`
+    : 'no retained context';
+  const ready = status.resumeReady ? 'ready' : 'not ready';
+  continuitySay(
+    `Retention ${status.retentionEnabled ? 'on' : 'off'} · ${age} · ${usage} · resume ${ready}` +
+      (status.handoffReason ? ` · handoff: ${status.handoffReason}` : '') +
+      (status.lastError ? ` · ${status.lastError}` : ''),
+    Boolean(status.lastError),
+  );
+  if (contRetentionBtn) {
+    contRetentionBtn.textContent = status.retentionEnabled ? 'Retention on' : 'Retention off';
+    contRetentionBtn.setAttribute('aria-pressed', String(status.retentionEnabled));
+  }
+  if (contResumeBtn) contResumeBtn.disabled = !status.resumeReady;
+  if (contClearBtn) contClearBtn.disabled = !status.checkpoint.exists;
+}
+
+async function loadContinuity() {
+  try {
+    const response = await fetch('/api/continuity/status');
+    if (!response.ok) {
+      continuitySay(response.status === 401 ? 'Director authentication required.' : `Continuity unavailable (HTTP ${response.status}).`, true);
+      return;
+    }
+    continuityRender(await response.json());
+    await loadContinuityNotes();
+  } catch {
+    continuitySay('Could not reach the continuity service.', true);
+  }
+}
+
+async function loadContinuityNotes() {
+  try {
+    const response = await fetch('/api/continuity/notes');
+    if (!response.ok) return;
+    const data = await response.json();
+    if (contNotesEl && typeof data.meetingNotes === 'string') contNotesEl.value = data.meetingNotes;
+    if (contQuestionsEl) {
+      const items = Array.isArray(data.openQuestions) ? data.openQuestions : [];
+      contQuestionsEl.textContent = items.length > 0 ? `Open questions: ${items.join(' · ')}` : '';
+    }
+    if (contFollowUpEl && typeof data.followUpDraft === 'string' && data.followUpDraft) {
+      contFollowUpEl.hidden = false;
+      contFollowUpEl.textContent = data.followUpDraft;
+    }
+  } catch {
+    // A notes read failure is reported by the status line on the next refresh.
+  }
+}
+
+async function continuityCommand(path, body) {
+  try {
+    const response = await fetch(path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body ?? {}),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      continuitySay(data.error ?? data.reason ?? `Refused (HTTP ${response.status}).`, true);
+      return null;
+    }
+    if (data.status) continuityRender(data.status);
+    return data;
+  } catch {
+    continuitySay('Could not reach the continuity service.', true);
+    return null;
+  }
+}
+
+contRetentionBtn?.addEventListener('click', () => {
+  const enabled = !(continuityState?.retentionEnabled === true);
+  void continuityCommand('/api/continuity/retention', { enabled }).then((data) => {
+    if (data && enabled) continuitySay('Retention on. Completed turns will be checkpointed locally until you clear or disable it.');
+  });
+});
+
+contResumeBtn?.addEventListener('click', () => {
+  void continuityCommand('/api/continuity/resume', {}).then((data) => {
+    if (data?.ok) {
+      continuitySay('Resume armed. Open the voice bench and press Connect; it will receive one bounded briefing.');
+    }
+  });
+});
+
+contClearBtn?.addEventListener('click', () => {
+  if (typeof window.confirm === 'function' && !window.confirm('Delete this production checkpoint? This cannot be undone.')) return;
+  void continuityCommand('/api/continuity/clear', {}).then(() => {
+    if (contNotesEl) contNotesEl.value = '';
+    if (contQuestionsEl) contQuestionsEl.textContent = '';
+    if (contFollowUpEl) {
+      contFollowUpEl.hidden = true;
+      contFollowUpEl.textContent = '';
+    }
+  });
+});
+
+contSaveBtn?.addEventListener('click', () => {
+  const consent = contConsentEl?.checked === true;
+  void continuityCommand('/api/continuity/notes', {
+    text: contNotesEl?.value ?? '',
+    consent,
+    followUp: false,
+  }).then((data) => {
+    if (!data) return;
+    if (!consent) continuitySay('Notes were not saved: explicit consent is required.', true);
+    else continuitySay('Meeting notes saved for this production.');
+  });
+});
+
+contDraftBtn?.addEventListener('click', () => {
+  const consent = contConsentEl?.checked === true;
+  void continuityCommand('/api/continuity/notes', {
+    text: contNotesEl?.value ?? '',
+    consent,
+    followUp: true,
+  }).then((data) => {
+    if (!data?.ok) {
+      if (!consent) continuitySay('Follow-up draft not made: explicit consent is required.', true);
+      return;
+    }
+    if (contFollowUpEl) {
+      contFollowUpEl.hidden = false;
+      contFollowUpEl.textContent = data.followUpDraft ?? 'No retained decisions or open questions.';
+    }
+    continuitySay('Follow-up draft created locally. Nothing is sent or printed automatically.');
+  });
+});
+
+void loadContinuity();
+setInterval(() => void loadContinuity(), 10000);

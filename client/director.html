@@ -183,6 +183,33 @@
           <div id="audience-list" class="audience-list" aria-live="polite"></div>
           <div id="audience-note" class="update-note" hidden></div>
         </div>
+        <div class="panel" id="continuity-panel">
+          <h2>Continuity</h2>
+          <p class="pair-hint">
+            Provider-independent working state for this production. Retention is
+            off by default. A resumed session receives one bounded briefing; the
+            provider conversation identity does not persist. Resuming never
+            advances slides, clears STOP or changes the show.
+          </p>
+          <div id="continuity-status" class="update-status" aria-live="polite">Unavailable.</div>
+          <div class="row">
+            <button id="continuity-retention" type="button" aria-pressed="false">Retention off</button>
+            <button id="continuity-resume" type="button" disabled>Resume</button>
+            <button id="continuity-clear" type="button" disabled>Clear checkpoint</button>
+          </div>
+          <div id="continuity-questions" class="audience-list" aria-live="polite"></div>
+          <label class="pair-hint" for="continuity-notes">Production-scoped meeting notes</label>
+          <textarea id="continuity-notes" rows="4" style="width:100%"></textarea>
+          <label class="pair-hint">
+            <input id="continuity-consent" type="checkbox">
+            I consent to retaining these identifiable notes on this machine.
+          </label>
+          <div class="row">
+            <button id="continuity-save-notes" type="button">Save notes</button>
+            <button id="continuity-draft" type="button">Make follow-up draft</button>
+          </div>
+          <div id="continuity-followup" class="update-note" hidden></div>
+        </div>
         <div class="panel">
           <h2>Director status</h2>
           <div id="status"></div>

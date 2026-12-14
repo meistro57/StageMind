@@ -63,6 +63,7 @@ function teardown() {
   peer = null;
   channel = null;
   openingContext = null;
+  continuityOpening = null;
   micStream = null;
   starting = false;
   player.srcObject = null;
@@ -73,6 +74,7 @@ function teardown() {
 async function disconnect(reason) {
   const id = sessionId;
   sessionId = null;
+  void checkpointContinuity(reason || 'disconnect').then(() => markContinuityHandoff(reason || 'disconnect'));
   teardown();
   setStatus('idle', 'Idle');
   if (reason) log('sys', 'info', reason);
@@ -167,6 +169,9 @@ async function connect() {
     // live stage at creation time. Hold it until the channel opens, then send it
     // once as an instruction append so the first "what are we doing" is answerable.
     openingContext = typeof created?.context?.opening === 'string' ? created.context.opening : null;
+    continuityOpening = created?.context?.rehydration && typeof created.context.rehydration === 'object'
+      ? created.context.rehydration
+      : null;
 
     await peer.setRemoteDescription({ type: 'answer', sdp: created.sdp });
     setStatus('connecting', 'Connected — waiting for session.started');
@@ -228,7 +233,7 @@ function applyTranscriptDelta(state, kind, speaker, event) {
     if (id !== null && last.id === null) last.id = id;
     return last;
   }
-  const turn = { kind, speaker, id, closed: false, text: delta, interrupted: false };
+  const turn = { kind, speaker, id, closed: false, text: delta, interrupted: false, createdAt: Date.now() };
   state.turns.push(turn);
   return turn;
 }
@@ -243,6 +248,7 @@ function closeTranscriptTurn(state, kind) {
     if (turn.closed) continue;
     if (kind && turn.kind !== kind) return null;
     turn.closed = true;
+    turn.completedAt = Date.now();
     return turn;
   }
   return null;
@@ -277,6 +283,9 @@ const turnNodes = new Map();
 let contextAvailable = false;
 /** Opening presentation briefing from session creation, sent once on connect. */
 let openingContext = null;
+let continuityOpening = null;
+let continuityCheckpointTimer = null;
+let lastContinuityCheckpoint = '';
 /** Tool names this session was actually granted, as reported by the server. */
 let availableTools = [];
 /** True when the live presentation plan is part of the granted surface. */
@@ -443,6 +452,58 @@ async function answerDelegation(delegation) {
   for (const append of commentaryAppends(id, outcome.spoke)) send(append);
 }
 
+function continuityTurns() {
+  return transcriptState.turns
+    .filter((turn) => turn.closed && typeof turn.text === 'string' && turn.text.trim() !== '')
+    .map((turn) => ({
+      role: turn.kind === 'agent' ? 'assistant' : 'user',
+      text: turn.text,
+      completed: true,
+      interrupted: Boolean(turn.interrupted),
+      ...(typeof turn.id === 'string' && turn.id ? { providerRef: turn.id } : {}),
+      ...(Number.isFinite(turn.createdAt) ? { startedAt: turn.createdAt } : {}),
+      ...(Number.isFinite(turn.completedAt) ? { completedAt: turn.completedAt } : {}),
+    }));
+}
+
+async function checkpointContinuity(reason) {
+  const turns = continuityTurns();
+  if (turns.length === 0) return;
+  const signature = JSON.stringify(turns);
+  if (signature === lastContinuityCheckpoint) return;
+  lastContinuityCheckpoint = signature;
+  try {
+    await fetch('/api/continuity/checkpoint', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ turns, reason }),
+    });
+  } catch {
+    // Retention is opt-in and the checkpoint is best-effort. A failure is not a
+    // reason to interrupt the show.
+  }
+}
+
+async function markContinuityHandoff(reason) {
+  try {
+    await fetch('/api/continuity/handoff', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ reason }),
+    });
+  } catch {
+    // The handoff marker is advisory; the checkpoint itself is the durable part.
+  }
+}
+
+function scheduleContinuityCheckpoint(reason) {
+  if (continuityCheckpointTimer !== null) clearTimeout(continuityCheckpointTimer);
+  continuityCheckpointTimer = setTimeout(() => {
+    continuityCheckpointTimer = null;
+    void checkpointContinuity(reason);
+  }, 400);
+}
+
 function renderTurn(turn) {
   if (!turn) return;
   let node = turnNodes.get(turn);
@@ -486,6 +547,19 @@ function handleServerEvent(raw) {
         channel.send(JSON.stringify({ type: 'session.instructions.append', content: openingContext }));
         openingContext = null;
       }
+      if (continuityOpening && channel && channel.readyState === 'open') {
+        const briefing = typeof continuityOpening.briefing === 'string' ? continuityOpening.briefing : '';
+        if (briefing) channel.send(JSON.stringify({ type: 'session.instructions.append', content: briefing }));
+        const injectionId = typeof continuityOpening.injectionId === 'string' ? continuityOpening.injectionId : '';
+        continuityOpening = null;
+        if (injectionId) {
+          void fetch('/api/continuity/ack', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ injectionId }),
+          }).catch(() => undefined);
+        }
+      }
       break;
     case 'session.input_transcript.delta':
       renderTurn(applyTranscriptDelta(transcriptState, 'user', 'you', event));
@@ -495,13 +569,16 @@ function handleServerEvent(raw) {
       break;
     case 'session.input_transcript.done':
       closeTranscriptTurn(transcriptState, 'user');
+      scheduleContinuityCheckpoint('turn_done');
       break;
     case 'session.output_transcript.done':
       closeTranscriptTurn(transcriptState, 'agent');
+      scheduleContinuityCheckpoint('turn_done');
       break;
     case 'session.output_transcript.interrupted':
     case 'session.interruption':
       renderTurn(markInterrupted(transcriptState, 'agent'));
+      scheduleContinuityCheckpoint('interrupted');
       break;
     case 'session.delegation.created':
       log('sys', 'info', `Delegation ${event.delegation?.id ?? '?'} created (target ${event.delegation?.target ?? '?'}).`);
@@ -534,6 +611,15 @@ stopButton.addEventListener('click', () => void disconnect('Disconnected by user
 // server-side reaper, which hangs up at the same deadline regardless of what
 // happens in this tab.
 window.addEventListener('pagehide', () => {
+  const turns = continuityTurns();
+  if (turns.length > 0) navigator.sendBeacon?.(
+    '/api/continuity/checkpoint',
+    new Blob([JSON.stringify({ turns, reason: 'pagehide' })], { type: 'application/json' }),
+  );
+  navigator.sendBeacon?.(
+    '/api/continuity/handoff',
+    new Blob([JSON.stringify({ reason: 'pagehide' })], { type: 'application/json' }),
+  );
   if (sessionId) navigator.sendBeacon?.(
     '/api/sessions/close',
     new Blob([JSON.stringify({ id: sessionId })], { type: 'application/json' }),
