@@ -69,6 +69,7 @@ export interface PatchResult {
 export interface LiveCanvasController {
   setProduction(productionId: string, productionRevision: number, activationEpoch: number): void;
   setSessionGeneration(generation: number): void;
+  syncSafety(safety: Pick<LiveSafety, 'stopped' | 'mode'>): void;
   setDirectMode(value: boolean): void;
   setAuthoring(value: boolean): void;
   setIntent(value: string): void;
@@ -211,11 +212,19 @@ export function createLiveCanvas(options: {
   let pendingRevision: number | null = null;
   let directMode = false;
   let authoring = false;
+  let stopped = false;
+  let authoringMode = true;
   let intent = '';
   let lastFindings: VisualFinding[] = [];
   const history: Array<{ document: VisualDocument | null; revision: number }> = [];
   const requestIds = new Map<string, number>();
   const patchTimes: number[] = [];
+
+  const syncSafetyState = (safety: Pick<LiveSafety, 'stopped' | 'mode'>): void => {
+    stopped = safety.stopped === true;
+    if (typeof safety.mode === 'string') authoringMode = AUTHORING_MODES.has(safety.mode);
+    if (stopped || !authoringMode) directMode = false;
+  };
 
   const controller: LiveCanvasController = {
     setProduction(productionId, productionRevision, activationEpoch) {
@@ -245,11 +254,15 @@ export function createLiveCanvas(options: {
       }
       scope = { ...scope, sessionGeneration: next };
     },
+    syncSafety(safety) {
+      syncSafetyState(safety);
+    },
     setDirectMode(value) {
-      directMode = value === true;
+      directMode = value === true && authoring && !stopped && authoringMode;
     },
     setAuthoring(value) {
       authoring = value === true;
+      if (!authoring) directMode = false;
     },
     setIntent(value) {
       intent = sanitiseText(value, 500);
@@ -270,13 +283,12 @@ export function createLiveCanvas(options: {
     }),
     applyPatch(patch, safety) {
       const findings: Array<{ code: string; message: string }> = [];
+      syncSafetyState(safety);
       if (safety.stopped) {
-        directMode = false;
         return resultFrom(controller, safety, [finding('STOP is latched; no canvas patch is allowed.', 'safety.stop')]);
       }
       if (!authoring) return resultFrom(controller, safety, [finding('Live canvas authoring is disabled.', 'authoring.disabled')]);
       if (!AUTHORING_MODES.has(safety.mode)) {
-        directMode = false;
         return resultFrom(controller, safety, [finding('Authoring is only available in Discuss, Explore or Eli takeover.', 'authoring.mode')]);
       }
       if (hasForbiddenKey(patch)) return resultFrom(controller, safety, [finding('Patch contains a forbidden object key.', 'patch.forbidden_key')]);
@@ -366,8 +378,8 @@ export function createLiveCanvas(options: {
       return resultFrom(controller, safety);
     },
     approve(revision, safety) {
+      syncSafetyState(safety);
       if (safety.stopped) {
-        directMode = false;
         return resultFrom(controller, safety, [finding('STOP is latched; approval is not allowed.', 'safety.stop')]);
       }
       if (!pending || pendingRevision === null || pendingRevision !== revision) {
@@ -406,8 +418,8 @@ export function createLiveCanvas(options: {
       return { ok: true, approvedRevision };
     },
     undo(safety) {
+      syncSafetyState(safety);
       if (safety.stopped) {
-        directMode = false;
         return resultFrom(controller, safety, [finding('STOP is latched; undo is not allowed.', 'safety.stop')]);
       }
       const previous = history.pop();

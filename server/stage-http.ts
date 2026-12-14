@@ -76,6 +76,7 @@ export interface StageDeps {
   deck: Deck;
   /** Overridable so tests can drive the clock-free path without a socket. */
   ready?: () => boolean;
+  onChange?: (state: StageState) => void;
 }
 
 /**
@@ -131,7 +132,8 @@ export interface Stage {
   notes(slide: number): { title: string; notes: string } | null;
 }
 
-export function createStage({ settings, bus, deck }: StageDeps): Stage {
+export function createStage(deps: StageDeps): Stage {
+  const { settings, bus, deck } = deps;
   let activeDeck = deck;
   let current = initialStage(activeDeck);
 
@@ -150,6 +152,7 @@ export function createStage({ settings, bus, deck }: StageDeps): Stage {
         ...(options.canvas !== undefined ? { canvas: options.canvas } : {}),
       };
       activeDeck = nextDeck;
+      deps.onChange?.(current);
       broadcastState();
       return { ok: true, state: current };
     },
@@ -167,6 +170,7 @@ export function createStage({ settings, bus, deck }: StageDeps): Stage {
         };
       }
       current = result.state;
+      deps.onChange?.(current);
       broadcastState();
       return { ok: true, status: 200, body: { changed: true, state: audienceView(current) } };
     },

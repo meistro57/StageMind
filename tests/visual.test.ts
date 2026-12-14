@@ -451,6 +451,58 @@ test('sketch rejects malformed paths, out-of-bounds geometry, unknown colours an
   }
 });
 
+test('sketch path boundaries are accepted while out-of-bounds H/V paths produce named findings', () => {
+  const boundary = validateVisual(sketchDocument([
+    { id: 'edge', kind: 'path', d: 'M 0 0 H 1280 V 400 H 0 Z' },
+  ]));
+  assert.equal(boundary.ok, true, 'coordinates on the artboard boundary are valid');
+  if (boundary.ok) {
+    const sketch = boundary.document.components[0];
+    assert.equal(sketch?.kind, 'sketch');
+    if (sketch?.kind === 'sketch') assert.equal(sketch.elements.length, 1);
+  }
+
+  for (const d of ['H 1281', 'H -1', 'V 401', 'V -1']) {
+    const result = validateVisual(sketchDocument([{ id: 'bad', kind: 'path', d }]));
+    assert.equal(result.ok, false, `${d} must be refused`);
+    if (!result.ok) {
+      assert.ok(
+        result.findings.some((finding) => finding.code === 'component.invalid_bounds'),
+        `${d} must produce a named bounds finding`,
+      );
+      assert.ok(
+        result.findings.every((finding) => finding.message.length > 0),
+        `${d} must not return an unnamed rejection`,
+      );
+    }
+  }
+});
+
+test('invalid sketch elements are never silently dropped or accepted as an empty sketch', () => {
+  const mixed = validateVisual(sketchDocument([
+    { id: 'good', kind: 'rect', x: 10, y: 10, w: 20, h: 20, fill: 'accent' },
+    { id: 'bad', kind: 'path', d: 'H 2000' },
+  ]));
+  assert.equal(mixed.ok, false, 'a bad element must fail the whole document');
+  if (!mixed.ok) {
+    assert.ok(mixed.findings.some((finding) => finding.code === 'component.invalid_bounds'));
+  }
+
+  const onlyBad = validateVisual(sketchDocument([{ id: 'bad', kind: 'path', d: 'H 2000' }]));
+  assert.equal(onlyBad.ok, false, 'an empty post-validation sketch must be refused');
+  if (!onlyBad.ok) {
+    assert.ok(onlyBad.findings.some((finding) => finding.code === 'component.invalid_bounds'));
+  }
+});
+
+test('a whitespace-only sketch path is rejected with a named finding', () => {
+  const result = validateVisual(sketchDocument([{ id: 'blank', kind: 'path', d: '   ' }]));
+  assert.equal(result.ok, false);
+  if (!result.ok) {
+    assert.ok(result.findings.some((finding) => finding.code === 'component.invalid_path'));
+  }
+});
+
 test('a sketch document has a bounded byte and element budget', () => {
   const elements = Array.from({ length: 201 }, (_, index) => ({ id: `e${index}`, kind: 'rect', x: 1, y: 1, w: 1, h: 1 }));
   const result = validateVisual(sketchDocument(elements));

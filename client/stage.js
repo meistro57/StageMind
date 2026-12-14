@@ -56,19 +56,32 @@ function render(state) {
 }
 
 const visualCache = new Map();
+let canvasRenderSeq = 0;
 
-async function loadVisual(id) {
-  if (visualCache.has(id)) return visualCache.get(id);
+async function loadVisual(id, revision, seq) {
+  const cached = visualCache.get(id);
+  if (typeof revision === 'number' && cached && cached.revision === revision) return cached.document;
   const response = await fetch(`/api/stage/visual/${encodeURIComponent(id)}`, { cache: 'no-store' });
   if (!response.ok) throw new Error(`visual ${id} unavailable`);
   const body = await response.json();
   if (!body?.document) throw new Error(`visual ${id} malformed`);
-  visualCache.set(id, body.document);
+  if (seq === canvasRenderSeq) {
+    const latestCached = visualCache.get(id);
+    if (
+      typeof revision !== 'number' ||
+      !latestCached ||
+      typeof latestCached.revision !== 'number' ||
+      latestCached.revision <= revision
+    ) {
+      visualCache.set(id, { document: body.document, revision });
+    }
+  }
   return body.document;
 }
 
 async function renderCanvas(state) {
   if (!canvasEl) return;
+  const seq = ++canvasRenderSeq;
   const mode = state.mode ?? 'slides';
   const canvas = state.canvas;
   const id = canvas?.documentId ?? state.visualId;
@@ -79,13 +92,16 @@ async function renderCanvas(state) {
     canvasEl.textContent = '';
     return;
   }
+  const revision = typeof state.revision === 'number' ? state.revision : null;
   try {
-    const document = await loadVisual(id);
+    const document = await loadVisual(id, revision, seq);
+    if (seq !== canvasRenderSeq) return;
     const step = canvas ? canvas.step : undefined;
     const reducedMotion = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     canvasEl.innerHTML = renderVisual(document, { reducedMotion, ...(step === undefined ? {} : { step }) });
     canvasEl.hidden = false;
   } catch {
+    if (seq !== canvasRenderSeq) return;
     canvasEl.hidden = true;
     canvasEl.textContent = '';
   }

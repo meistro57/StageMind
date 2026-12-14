@@ -423,9 +423,17 @@ function validatePathData(value: unknown, width: number, height: number, path: s
       index += match[0].length;
     }
     const fmt = command;
-    if (fmt === 'H') { if (!inRange(numbers[0], 0, width)) return undefined; }
-    else if (fmt === 'V') { if (!inRange(numbers[0], 0, height)) return undefined; }
-    else if (fmt === 'A') {
+    if (fmt === 'H') {
+      if (!inRange(numbers[0], 0, width)) {
+        findings.push({ code: 'component.invalid_bounds', message: `${path} horizontal path coordinate is out of bounds` });
+        return undefined;
+      }
+    } else if (fmt === 'V') {
+      if (!inRange(numbers[0], 0, height)) {
+        findings.push({ code: 'component.invalid_bounds', message: `${path} vertical path coordinate is out of bounds` });
+        return undefined;
+      }
+    } else if (fmt === 'A') {
       if (!inRange(numbers[0], 0, width) || !inRange(numbers[1], 0, height) || !inRange(numbers[2], 0, 360) || (numbers[3] !== 0 && numbers[3] !== 1) || (numbers[4] !== 0 && numbers[4] !== 1) || !inRange(numbers[5], 0, width) || !inRange(numbers[6], 0, height)) {
         findings.push({ code: 'component.invalid_bounds', message: `${path} arc is out of bounds` });
         return undefined;
@@ -439,6 +447,10 @@ function validatePathData(value: unknown, width: number, height: number, path: s
         }
       }
     }
+  }
+  if (commands === 0) {
+    findings.push({ code: 'component.invalid_path', message: `${path} path d must contain at least one command` });
+    return undefined;
   }
   return value;
 }
@@ -612,8 +624,16 @@ function validateSketchElement(
       }
       const children: SketchElement[] = [];
       for (const [index, child] of raw.children.entries()) {
+        const before = findings.length;
         const built = validateSketchElement(child, width, height, `${path}.children[${index}]`, findings, budget, depth + 1);
         if (built) children.push(built);
+        else if (findings.length === before) {
+          findings.push({ code: 'component.invalid', message: `${path}.children[${index}] could not be validated` });
+        }
+      }
+      if (children.length === 0) {
+        findings.push({ code: 'component.invalid_data', message: `${path} group has no valid children` });
+        return null;
       }
       return { ...base, kind: 'group', children };
     }
@@ -637,8 +657,16 @@ function validateSketch(raw: Record<string, unknown>, base: VisualComponentBase,
   const budget = { count: 0, points: 0, text: 0, ids: new Set<string>() };
   const elements: SketchElement[] = [];
   for (const [index, element] of raw.elements.entries()) {
+    const before = findings.length;
     const built = validateSketchElement(element, width, height, `${path}.elements[${index}]`, findings, budget, 0);
     if (built) elements.push(built);
+    else if (findings.length === before) {
+      findings.push({ code: 'component.invalid', message: `${path}.elements[${index}] could not be validated` });
+    }
+  }
+  if (elements.length === 0) {
+    findings.push({ code: 'component.invalid_data', message: `${path} "${base.id}" has no valid elements after validation` });
+    return null;
   }
   return { ...base, kind: 'sketch', width, height, elements };
 }

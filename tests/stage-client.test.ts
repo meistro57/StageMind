@@ -18,6 +18,8 @@ import vm from 'node:vm';
 
 type Listener = (event: { data?: string; detail?: unknown }) => void;
 
+type FetchResult = { ok: boolean; status: number; json: () => Promise<unknown> };
+
 interface StubSource {
   addEventListener: (type: string, fn: Listener) => void;
   emit: (type: string, data?: string) => void;
@@ -756,6 +758,274 @@ test('a visual-update frame refetches the live canvas and re-renders it', async 
   await new Promise((resolve) => setTimeout(resolve, 20));
   assert.match(canvas.innerHTML, /revision 2/);
   assert.doesNotMatch(canvas.innerHTML, /revision 1/);
+});
+
+test('identical visual IDs across different productions are refetched after a revision change', async () => {
+  let calls = 0;
+  const document = (label: string) => ({
+    version: 1,
+    id: 'shared',
+    width: 1280,
+    components: [
+      {
+        kind: 'counter',
+        id: 'value',
+        title: label,
+        illustrative: true,
+        source: 'test fixture',
+        value: 1,
+      },
+    ],
+  });
+  const fetched: string[] = [];
+  const { sources, ctx } = bootStage({
+    fetch: async (url) => {
+      fetched.push(url);
+      if (!url.includes('/api/stage/visual/shared')) return { ok: false, status: 404, json: async () => ({}) };
+      calls += 1;
+      return { ok: true, status: 200, json: async () => ({ document: document(calls === 1 ? 'Production A' : 'Production B') }) };
+    },
+  });
+  const canvas = (ctx as unknown as { document: { getElementById: (id: string) => { innerHTML: string; hidden: boolean } } })
+    .document.getElementById('canvas');
+  const source = sources[0]!;
+  source.emit('state', JSON.stringify({
+    type: 'state',
+    revision: 1,
+    payload: { mode: 'slides', slide: 0, total: 1, stopped: false, muted: false, canvas: { documentId: 'shared', step: 1, steps: 1 } },
+  }));
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.match(canvas.innerHTML, /Production A/);
+
+  source.emit('state', JSON.stringify({
+    type: 'state',
+    revision: 2,
+    payload: { mode: 'slides', slide: 0, total: 1, stopped: false, muted: false, canvas: { documentId: 'shared', step: 1, steps: 1 } },
+  }));
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(
+    fetched.filter((url) => url.includes('/api/stage/visual/shared')).length,
+    2,
+    'the same visual id in a new state/production must not reuse the old cached document',
+  );
+  assert.match(canvas.innerHTML, /Production B/);
+  assert.doesNotMatch(canvas.innerHTML, /Production A/);
+});
+
+test('out-of-order visual fetches cannot overwrite a newer state render', async () => {
+  const pending = new Map<string, (value: FetchResult) => void>();
+  const document = (label: string) => ({
+    version: 1,
+    id: 'visual',
+    width: 1280,
+    components: [{ kind: 'counter', id: 'value', title: label, illustrative: true, source: 'test fixture', value: 1 }],
+  });
+  const { sources, ctx } = bootStage({
+    fetch: (url) => new Promise<FetchResult>((resolve) => pending.set(url, resolve)),
+  });
+  const canvas = (ctx as unknown as { document: { getElementById: (id: string) => { innerHTML: string; hidden: boolean } } })
+    .document.getElementById('canvas');
+  const source = sources[0]!;
+  source.emit('state', JSON.stringify({
+    type: 'state',
+    revision: 1,
+    payload: { mode: 'slides', slide: 0, total: 1, stopped: false, muted: false, canvas: { documentId: 'visual-a', step: 1, steps: 1 } },
+  }));
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  source.emit('state', JSON.stringify({
+    type: 'state',
+    revision: 2,
+    payload: { mode: 'slides', slide: 0, total: 1, stopped: false, muted: false, canvas: { documentId: 'visual-b', step: 1, steps: 1 } },
+  }));
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  const resolveA = pending.get('/api/stage/visual/visual-a');
+  const resolveB = pending.get('/api/stage/visual/visual-b');
+  assert.ok(resolveA && resolveB, 'both visual fetches should be in flight');
+  resolveB!({ ok: true, status: 200, json: async () => ({ document: document('Visual B') }) });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.match(canvas.innerHTML, /Visual B/);
+
+  resolveA!({ ok: true, status: 200, json: async () => ({ document: document('Visual A') }) });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.match(canvas.innerHTML, /Visual B/, 'the newer render must remain');
+  assert.doesNotMatch(canvas.innerHTML, /Visual A/, 'a late response from an older render must be ignored');
+});
+
+test('late visual responses cannot reappear after canvas clear', async () => {
+  let resolveFetch: ((value: FetchResult) => void) | undefined;
+  const document = {
+    version: 1,
+    id: 'late',
+    width: 1280,
+    components: [{ kind: 'counter', id: 'value', title: 'Late visual', illustrative: true, source: 'test fixture', value: 1 }],
+  };
+  const { sources, ctx } = bootStage({ fetch: () => new Promise<FetchResult>((resolve) => { resolveFetch = resolve; }) });
+  const canvas = (ctx as unknown as { document: { getElementById: (id: string) => { innerHTML: string; hidden: boolean } } })
+    .document.getElementById('canvas');
+  const source = sources[0]!;
+  source.emit('state', JSON.stringify({
+    type: 'state',
+    revision: 1,
+    payload: { mode: 'slides', slide: 0, total: 1, stopped: false, muted: false, canvas: { documentId: 'late', step: 1, steps: 1 } },
+  }));
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  source.emit('state', JSON.stringify({
+    type: 'state',
+    revision: 2,
+    payload: { mode: 'slides', slide: 0, total: 1, stopped: false, muted: false, canvas: null },
+  }));
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(canvas.hidden, true, 'clear hides the canvas immediately');
+  resolveFetch!({ ok: true, status: 200, json: async () => ({ document }) });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(canvas.hidden, true, 'a response arriving after clear must not reappear');
+  assert.doesNotMatch(String(canvas.innerHTML ?? ''), /Late visual/);
+});
+
+test('late visual responses cannot reappear after STOP', async () => {
+  let resolveFetch: ((value: FetchResult) => void) | undefined;
+  const document = {
+    version: 1,
+    id: 'late',
+    width: 1280,
+    components: [{ kind: 'counter', id: 'value', title: 'Stopped visual', illustrative: true, source: 'test fixture', value: 1 }],
+  };
+  const { sources, ctx } = bootStage({ fetch: () => new Promise<FetchResult>((resolve) => { resolveFetch = resolve; }) });
+  const canvas = (ctx as unknown as { document: { getElementById: (id: string) => { innerHTML: string; hidden: boolean } } })
+    .document.getElementById('canvas');
+  const source = sources[0]!;
+  source.emit('state', JSON.stringify({
+    type: 'state',
+    revision: 1,
+    payload: { mode: 'slides', slide: 0, total: 1, stopped: false, muted: false, canvas: { documentId: 'late', step: 1, steps: 1 } },
+  }));
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  source.emit('state', JSON.stringify({
+    type: 'state',
+    revision: 2,
+    payload: { mode: 'blackout', slide: 0, total: 1, stopped: true, muted: true, canvas: { documentId: 'late', step: 1, steps: 1 } },
+  }));
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(canvas.hidden, true, 'STOP hides the canvas immediately');
+  resolveFetch!({ ok: true, status: 200, json: async () => ({ document }) });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(canvas.hidden, true, 'a response arriving after STOP must not reappear');
+  assert.doesNotMatch(String(canvas.innerHTML ?? ''), /Stopped visual/);
+});
+
+function liveSketchDocument(label: string) {
+  return {
+    version: 1,
+    id: 'live-sketch',
+    width: 1280,
+    components: [
+      {
+        kind: 'sketch',
+        id: 'live',
+        title: 'Live canvas',
+        illustrative: true,
+        source: 'test fixture',
+        height: 400,
+        elements: [{ id: 'label', kind: 'text', x: 20, y: 40, text: label, size: 24 }],
+      },
+    ],
+  };
+}
+
+test('successive live-sketch publications at the same stage revision keep the newest visual across cache hits', async () => {
+  const pending: Array<(value: FetchResult) => void> = [];
+  const fetched: string[] = [];
+  const { sources, ctx } = bootStage({
+    fetch: (url) => {
+      fetched.push(url);
+      if (!url.startsWith('/api/stage/visual/')) return Promise.resolve({ ok: false, status: 404, json: async () => ({}) });
+      return new Promise<FetchResult>((resolve) => pending.push(resolve));
+    },
+  });
+  const canvas = (ctx as unknown as { document: { getElementById: (id: string) => { innerHTML: string; hidden: boolean } } })
+    .document.getElementById('canvas');
+  const source = sources[0]!;
+  const stateFrame = JSON.stringify({
+    type: 'state',
+    revision: 1,
+    payload: { revision: 1, mode: 'slides', slide: 0, total: 1, stopped: false, muted: false, canvas: { documentId: 'live-sketch', step: 1, steps: 1 } },
+  });
+  source.emit('state', stateFrame);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  source.emit('visual-update', JSON.stringify({ type: 'visual-update', payload: { documentId: 'live-sketch', revision: 2 } }));
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  source.emit('visual-update', JSON.stringify({ type: 'visual-update', payload: { documentId: 'live-sketch', revision: 3 } }));
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(pending.length, 3, 'each visual-update at one stage revision must start a fresh fetch');
+
+  pending[2]!({ ok: true, status: 200, json: async () => ({ document: liveSketchDocument('Visual 3') }) });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.match(canvas.innerHTML, /Visual 3/);
+
+  pending[1]!({ ok: true, status: 200, json: async () => ({ document: liveSketchDocument('Visual 2') }) });
+  pending[0]!({ ok: true, status: 200, json: async () => ({ document: liveSketchDocument('Visual 1') }) });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.match(canvas.innerHTML, /Visual 3/, 'late older responses must not replace the newest visual');
+  assert.doesNotMatch(canvas.innerHTML, /Visual 1|Visual 2/);
+
+  const fetchesBeforeCacheHit = fetched.length;
+  source.emit('state', stateFrame);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(fetched.length, fetchesBeforeCacheHit, 'a subsequent same-revision render may use the cache');
+  assert.match(canvas.innerHTML, /Visual 3/, 'the cache hit must still show the newest visual');
+  assert.doesNotMatch(canvas.innerHTML, /Visual 1|Visual 2/, 'cache writes must not resurrect stale drawings');
+});
+
+test('visual-update invalidation and cache writes cannot resurrect a stale drawing', async () => {
+  const pending: Array<(value: FetchResult) => void> = [];
+  const fetched: string[] = [];
+  const { sources, ctx } = bootStage({
+    fetch: (url) => {
+      fetched.push(url);
+      if (!url.startsWith('/api/stage/visual/')) return Promise.resolve({ ok: false, status: 404, json: async () => ({}) });
+      return new Promise<FetchResult>((resolve) => pending.push(resolve));
+    },
+  });
+  const canvas = (ctx as unknown as { document: { getElementById: (id: string) => { innerHTML: string; hidden: boolean } } })
+    .document.getElementById('canvas');
+  const source = sources[0]!;
+  const stateFrame = JSON.stringify({
+    type: 'state',
+    revision: 1,
+    payload: { revision: 1, mode: 'slides', slide: 0, total: 1, stopped: false, muted: false, canvas: { documentId: 'live-sketch', step: 1, steps: 1 } },
+  });
+
+  source.emit('state', stateFrame);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  pending[0]!({ ok: true, status: 200, json: async () => ({ document: liveSketchDocument('Visual A') }) });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.match(canvas.innerHTML, /Visual A/);
+
+  source.emit('visual-update', JSON.stringify({ type: 'visual-update', payload: { documentId: 'live-sketch', revision: 2 } }));
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(pending.length, 2, 'visual-update must invalidate the populated cache');
+  pending[1]!({ ok: true, status: 200, json: async () => ({ document: liveSketchDocument('Visual B') }) });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.match(canvas.innerHTML, /Visual B/);
+
+  source.emit('visual-update', JSON.stringify({ type: 'visual-update', payload: { documentId: 'live-sketch', revision: 3 } }));
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  source.emit('state', stateFrame);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(pending.length, 4, 'both the visual update and repeated state render must miss the invalidated cache');
+  pending[3]!({ ok: true, status: 200, json: async () => ({ document: liveSketchDocument('Visual D') }) });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.match(canvas.innerHTML, /Visual D/);
+  pending[2]!({ ok: true, status: 200, json: async () => ({ document: liveSketchDocument('Visual C') }) });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.match(canvas.innerHTML, /Visual D/, 'the older invalidated response must not replace the latest render');
+
+  const fetchesBeforeCacheHit = fetched.length;
+  source.emit('state', stateFrame);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(fetched.length, fetchesBeforeCacheHit, 'the newest visual should be cached');
+  assert.match(canvas.innerHTML, /Visual D/);
+  assert.doesNotMatch(canvas.innerHTML, /Visual A|Visual B|Visual C/, 'no stale drawing may return from cache');
 });
 
 // --- director console boot ---------------------------------------------------

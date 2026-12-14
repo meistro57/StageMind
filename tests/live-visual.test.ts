@@ -114,6 +114,54 @@ test('authoring is restricted to discuss/explore/eli and requires the director g
   assert.equal(allowed.ok, true);
 });
 
+test('disabling authoring resets direct mode immediately and requires explicit re-enablement', () => {
+  const { canvas, published } = makeCanvas(true);
+  assert.equal(canvas.directorState().directMode, true);
+
+  canvas.setAuthoring(false);
+  assert.equal(canvas.directorState().authoring, false);
+  assert.equal(canvas.directorState().directMode, false, 'disabling authoring must reset direct mode');
+
+  canvas.setDirectMode(true);
+  assert.equal(canvas.directorState().directMode, false, 'direct mode cannot be enabled while authoring is disabled');
+
+  canvas.setAuthoring(true);
+  assert.equal(canvas.directorState().directMode, false, 're-enabling authoring must not silently restore direct mode');
+
+  const pending = canvas.applyPatch(patch({ ops: [{ op: 'add', element: rect('needs-approval') }] }), safety());
+  assert.equal(pending.ok, true);
+  assert.equal(pending.direct, false, 'a re-enabled authoring grant is still preview-first');
+  assert.equal(canvas.publicState().document, null);
+  assert.equal(canvas.directorState().pendingRevision, 1);
+  assert.equal(published.length, 0);
+
+  canvas.setDirectMode(true);
+  assert.equal(canvas.directorState().directMode, true);
+  const direct = canvas.applyPatch(patch({ baseRevision: 1, ops: [{ op: 'add', element: rect('explicit') }] }), safety());
+  assert.equal(direct.ok, true);
+  assert.equal(direct.direct, true, 'explicit direct re-enablement must work');
+});
+
+test('syncSafety resets direct mode on STOP and when leaving authoring modes', () => {
+  const { canvas } = makeCanvas(true);
+  assert.equal(canvas.directorState().directMode, true);
+
+  canvas.syncSafety({ stopped: true, mode: 'explore' });
+  assert.equal(canvas.directorState().directMode, false, 'STOP resets direct mode');
+  canvas.setDirectMode(true);
+  assert.equal(canvas.directorState().directMode, false, 'direct mode cannot be enabled while stopped');
+
+  canvas.syncSafety({ stopped: false, mode: 'explore' });
+  assert.equal(canvas.directorState().directMode, false, 'clearing STOP does not restore direct mode');
+  canvas.setDirectMode(true);
+  assert.equal(canvas.directorState().directMode, true);
+
+  canvas.syncSafety({ stopped: false, mode: 'slides' });
+  assert.equal(canvas.directorState().directMode, false, 'leaving authoring modes resets direct mode');
+  canvas.setDirectMode(true);
+  assert.equal(canvas.directorState().directMode, false, 'direct mode is refused outside authoring modes');
+});
+
 test('stale production, epoch, generation, revision and replayed requests are refused', () => {
   const { canvas } = makeCanvas();
   assert.equal(canvas.applyPatch(patch({ ops: [{ op: 'add', element: rect() }] }), safety()).ok, true);
@@ -155,6 +203,29 @@ test('invalid operations roll back atomically and prototype keys are refused', (
   assert.equal(badUpdate.ok, false);
 });
 
+test('a patch with an out-of-bounds H/V path rejects atomically and leaves approved state unchanged', () => {
+  const { canvas, published } = makeCanvas();
+  const baseline = canvas.applyPatch(patch({ baseRevision: 0, ops: [{ op: 'add', element: rect('base') }] }), safety());
+  assert.equal(baseline.ok, true);
+  assert.equal(canvas.approve(1, safety()).ok, true);
+  const before = canvas.publicState();
+
+  const bad = canvas.applyPatch(patch({
+    baseRevision: 1,
+    ops: [
+      { op: 'add', element: rect('would-be-valid') },
+      { op: 'add', element: { id: 'bad-path', kind: 'path', d: 'H 2000' } },
+    ],
+  }), safety());
+
+  assert.equal(bad.ok, false);
+  assert.ok(bad.findings?.some((finding) => finding.code === 'component.invalid_bounds'));
+  assert.equal(canvas.publicState().revision, before.revision, 'revision must not move on a rejected patch');
+  assert.deepEqual(canvas.publicState().document, before.document, 'approved document must be unchanged');
+  assert.equal(canvas.directorState().pending, null, 'no partial pending draft may be left behind');
+  assert.equal(published.length, 1, 'nothing new may be published');
+});
+
 test('production changes clear approved and pending state; generation rollover preserves approved canvas', () => {
   const { canvas } = makeCanvas(true);
   canvas.applyPatch(patch({ ops: [{ op: 'add', element: rect() }] }), safety());
@@ -167,6 +238,8 @@ test('production changes clear approved and pending state; generation rollover p
   canvas.setProduction('prod-b', 1, 2);
   assert.equal(canvas.publicState().document, null);
   assert.equal(canvas.directorState().pending, null);
+  assert.equal(canvas.directorState().directMode, false, 'production changes reset direct mode');
+  assert.equal(canvas.directorState().authoring, false, 'production changes reset authoring authorization');
   assert.equal(canvas.scope().activationEpoch, 2);
 });
 

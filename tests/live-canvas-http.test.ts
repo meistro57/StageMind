@@ -18,7 +18,13 @@ const deck: Deck = { slides: [{ title: 'One', body: 'First' }] };
 async function start() {
   const settings = settingsFromEnv({ PORT: '3043', HOST: '127.0.0.1' } as NodeJS.ProcessEnv);
   const bus = createBus();
-  const stage = createStage({ settings, bus, deck });
+  let liveCanvasController: ReturnType<typeof createLiveCanvas> | undefined;
+  const stage = createStage({
+    settings,
+    bus,
+    deck,
+    onChange: (state) => liveCanvasController?.syncSafety({ stopped: state.stopped, mode: state.mode }),
+  });
   const pairing = createPairing();
   const liveCanvas = createLiveCanvas({
     initialScope: { productionId: 'prod-a', productionRevision: 1, activationEpoch: 1, sessionGeneration: 1 },
@@ -33,6 +39,8 @@ async function start() {
       bus.publish({ type: 'visual-update', payload: { documentId: LIVE_VISUAL_ID, revision } });
     },
   });
+  liveCanvasController = liveCanvas;
+  liveCanvas.syncSafety({ stopped: stage.state().stopped, mode: stage.state().mode });
   liveCanvas.setAuthoring(true);
   const safety = () => {
     const state = stage.state();
@@ -159,6 +167,101 @@ test('the paired remote can clear but cannot author, approve or read pending con
     assert.equal(app.liveCanvas.directorState().approvedRevision, 1, 'clear is monotonic and does not reveal content');
     const remoteAuthor = await fetch(app.base + '/api/remote/live-canvas/patch', { method: 'POST' });
     assert.notEqual(remoteAuthor.status, 200, 'the remote has no authoring route');
+  } finally {
+    await app.close();
+  }
+});
+
+test('disabling authoring resets direct mode in server and Director state', async () => {
+  const app = await start();
+  try {
+    await app.stage.apply({ type: 'mode', mode: 'explore' }, { privileged: true });
+    await post(app.base, '/api/live-canvas/direct', { enabled: true });
+    let state = await (await fetch(app.base + '/api/live-canvas/state')).json();
+    assert.equal(state.directMode, true);
+
+    const off = await post(app.base, '/api/live-canvas/authoring', { enabled: false });
+    assert.equal(off.status, 200);
+    const offBody = await off.json();
+    assert.equal(offBody.state.directMode, false, 'authoring response reflects the reset');
+    state = await (await fetch(app.base + '/api/live-canvas/state')).json();
+    assert.equal(state.authoring, false);
+    assert.equal(state.directMode, false, 'Director state must reflect direct mode reset');
+
+    await post(app.base, '/api/live-canvas/direct', { enabled: true });
+    state = await (await fetch(app.base + '/api/live-canvas/state')).json();
+    assert.equal(state.directMode, false, 'direct mode cannot be re-enabled without authoring');
+
+    await post(app.base, '/api/live-canvas/authoring', { enabled: true });
+    state = await (await fetch(app.base + '/api/live-canvas/state')).json();
+    assert.equal(state.authoring, true);
+    assert.equal(state.directMode, false, 're-enabling authoring requires explicit direct re-enablement');
+
+    await post(app.base, '/api/live-canvas/direct', { enabled: true });
+    state = await (await fetch(app.base + '/api/live-canvas/state')).json();
+    assert.equal(state.directMode, true);
+  } finally {
+    await app.close();
+  }
+});
+
+test('STOP resets direct mode immediately, blocks re-enablement, and clear does not re-arm it', async () => {
+  const app = await start();
+  try {
+    await app.stage.apply({ type: 'mode', mode: 'explore' }, { privileged: true });
+    await post(app.base, '/api/live-canvas/direct', { enabled: true });
+    let state = await (await fetch(app.base + '/api/live-canvas/state')).json();
+    assert.equal(state.directMode, true);
+
+    await app.stage.apply({ type: 'emergency-stop' }, { privileged: true });
+    state = await (await fetch(app.base + '/api/live-canvas/state')).json();
+    assert.equal(state.safety.stopped, true);
+    assert.equal(state.directMode, false, 'STOP must reset direct mode immediately');
+
+    await post(app.base, '/api/live-canvas/direct', { enabled: true });
+    state = await (await fetch(app.base + '/api/live-canvas/state')).json();
+    assert.equal(state.directMode, false, 'direct mode cannot be enabled while STOP is latched');
+
+    await app.stage.apply({ type: 'clear-emergency' }, { privileged: true });
+    state = await (await fetch(app.base + '/api/live-canvas/state')).json();
+    assert.equal(state.safety.stopped, false);
+    assert.equal(state.directMode, false, 'clearing STOP must not silently restore direct mode');
+
+    await app.stage.apply({ type: 'mode', mode: 'explore' }, { privileged: true });
+    await post(app.base, '/api/live-canvas/direct', { enabled: true });
+    state = await (await fetch(app.base + '/api/live-canvas/state')).json();
+    assert.equal(state.directMode, true, 'explicit re-enablement after STOP is allowed');
+  } finally {
+    await app.close();
+  }
+});
+
+test('clearing live canvas under STOP clears stage canvas state without releasing STOP or enabling authoring', async () => {
+  const app = await start();
+  try {
+    await app.stage.apply({ type: 'mode', mode: 'explore' }, { privileged: true });
+    await post(app.base, '/api/live-canvas/patch', patchBody(0));
+    const approved = await post(app.base, '/api/live-canvas/approve', { revision: 1 });
+    assert.equal(approved.status, 200);
+    assert.equal(app.stage.state().canvas?.documentId, LIVE_VISUAL_ID);
+
+    await post(app.base, '/api/live-canvas/authoring', { enabled: false });
+    await app.stage.apply({ type: 'emergency-stop' }, { privileged: true });
+    const before = app.stage.state();
+
+    const clear = await post(app.base, '/api/live-canvas/clear', {});
+    assert.equal(clear.status, 200);
+    const after = app.stage.state();
+    assert.equal(app.liveCanvas.publicState().document, null);
+    assert.equal(after.canvas, null, 'stage canvas state must agree with the cleared live canvas');
+    assert.equal(after.stopped, true, 'clear must not release STOP');
+    assert.equal(after.mode, 'blackout', 'clear must not reveal the stage');
+    assert.equal(after.muted, true, 'clear must not resume audio');
+    assert.equal(after.revision, before.revision + 1, 'the accepted clear publishes one stage revision');
+    assert.equal(app.liveCanvas.directorState().authoring, false, 'clear must not enable authoring');
+    assert.equal(app.liveCanvas.directorState().directMode, false, 'clear must not enable direct mode');
+    const visual = await fetch(app.base + '/api/stage/visual/live-sketch');
+    assert.equal(visual.status, 404, 'no cleared content may remain publicly fetchable');
   } finally {
     await app.close();
   }

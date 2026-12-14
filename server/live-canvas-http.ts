@@ -94,6 +94,7 @@ export async function handleLiveCanvasRoute(
       json(res, 400, { error: 'enabled must be a boolean.' });
       return { handled: true };
     }
+    liveCanvas.syncSafety(safety());
     liveCanvas.setAuthoring(record.enabled);
     json(res, 200, { ok: true, state: liveCanvas.directorState() });
     return { handled: true };
@@ -103,6 +104,7 @@ export async function handleLiveCanvasRoute(
       json(res, 400, { error: 'enabled must be a boolean.' });
       return { handled: true };
     }
+    liveCanvas.syncSafety(safety());
     liveCanvas.setDirectMode(record.enabled);
     json(res, 200, { ok: true, state: liveCanvas.directorState() });
     return { handled: true };

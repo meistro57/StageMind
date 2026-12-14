@@ -178,7 +178,8 @@ function same(a: StageState, b: StageState): boolean {
  *     wrap during a talk is a surprise the presenter did not ask for.
  */
 export function transition(state: StageState, deck: Deck, command: Command): TransitionResult {
-  if (state.stopped && command.type !== 'clear-emergency') {
+  const isStoppedCanvasClear = command.type === 'canvas' && command.command.type === 'clear-canvas';
+  if (state.stopped && command.type !== 'clear-emergency' && !isStoppedCanvasClear) {
     return { state, changed: false, refused: 'emergency stop is latched' };
   }
 

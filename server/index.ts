@@ -81,7 +81,15 @@ const deckPath = settings.deckPath ?? resolve(fileURLToPath(new URL('../', impor
 // unavailable and the slides keep working.
 const narrationDir = process.env.NARRATION_DIR?.trim() || resolve(fileURLToPath(new URL('../', import.meta.url)), 'narration');
 const deck = await loadDeck(deckPath);
-const stage = createStage({ settings, bus, deck });
+let liveCanvasNotifier: ReturnType<typeof createLiveCanvas> | undefined;
+const stage = createStage({
+  settings,
+  bus,
+  deck,
+  onChange: (state) => {
+    liveCanvasNotifier?.syncSafety({ stopped: state.stopped, mode: state.mode });
+  },
+});
 const defaultDeck = deck;
 // The music bed's believed state. Created here, beside the stage, because it is
 // per-process presentation state -- and injected into the routes so the remote
@@ -140,6 +148,8 @@ const liveCanvas = createLiveCanvas({
     bus.publish({ type: 'visual-update', payload: { documentId: LIVE_VISUAL_ID, revision } });
   },
 });
+liveCanvasNotifier = liveCanvas;
+liveCanvas.syncSafety({ stopped: stage.state().stopped, mode: stage.state().mode });
 const liveSafety = () => {
   const state = stage.state();
   return { stopped: state.stopped, muted: state.muted, mode: state.mode };
