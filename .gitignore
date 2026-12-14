@@ -19,3 +19,6 @@ narration/
 queue/
 releases/
 current
+
+# Provider-independent continuity checkpoints. Local, opt-in, never tracked.
+.stagemind/

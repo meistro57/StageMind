@@ -67,6 +67,25 @@ const LANES = {
     'server/index.ts',
     'package.json',
   ],
+  // Provider-independent continuity (parent #21): checkpoint contract/store,
+  // bounded briefing, handoff state machine, director controls and the
+  // two-hour endurance harness.
+  'continuity': [
+    'server/context-contract.ts',
+    'server/checkpoint-store.ts',
+    'server/context-builder.ts',
+    'server/continuity.ts',
+    'server/continuity-http.ts',
+    'server/qdrant-context.ts',
+    'tests/context-contract.test.ts',
+    'tests/checkpoint-store.test.ts',
+    'tests/context-builder.test.ts',
+    'tests/continuity.test.ts',
+    'tests/continuity-http.test.ts',
+    'tests/continuity-browser.test.ts',
+    'tests/continuity-endurance.test.ts',
+    'tests/qdrant-context.test.ts',
+  ],
   'docs': ['docs/', 'README.md'],
   // The guard and its test are infrastructure, not a product lane. Claimed so
   // the check does not flag its own files as unclaimed (which it correctly did

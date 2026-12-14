@@ -1,0 +1,98 @@
+# AGENTS.md
+
+StageMind is a local-first presentation stage: a Node server holds the show state, browser clients render the audience stage, director console, pocket remote and voice bench, and optional local narration/music play from the audience laptop. TypeScript runs directly with Node 24, with no build step.
+
+## Commands
+
+```sh
+npm ci
+npm run stage          # loopback stage + director on 127.0.0.1:3000
+npm run stage:lan      # LAN bind; DIRECTOR_TOKEN is mandatory
+npm run stage:adhoc    # laptop-hosted hotspot bind (needs scripts/ad-hoc-hotspot.sh)
+npm run dev            # voice bench, reads .env if present
+npm run typecheck      # tsc --noEmit
+npm test               # offline Node test runner over tests/**/*.test.ts
+npm run check          # typecheck + tests
+node scripts/precommit-check.mjs   # run after staging, before commit
+```
+
+The suite binds test servers to a LAN address to prove remote auth. If that address is not assigned locally, set one of this machine's addresses:
+
+```sh
+STAGEMIND_TEST_LAN_IP=10.0.0.151 npm test
+```
+
+Android (only when touching `android/`):
+
+```sh
+cd android && ./gradlew --no-daemon assembleDebug
+```
+
+CI builds the debug APK only; it does not sign or publish.
+
+## Architecture and data flow
+
+```
+phone (/remote) ─┐
+director (/director) ─┼─ HTTP commands ─> server/stage.ts transition()
+stage (/stage) <── SSE (/api/stage/events) ── one server-held StageState
+```
+
+- `server/index.ts` composes the process: settings, deck, stage, music, witness/admission, pairing, context gateway, continuity and the update manager.
+- `server/http.ts` owns Phase 1 voice routes and the shared Host/Origin gates. It delegates to `server/stage-http.ts`, then `server/remote.ts`, then the health/update handler.
+- `server/stage.ts` is a pure reducer. `transition(state, deck, command)` is the only legal set of moves. Refusals return the identical state object and do not bump `revision`.
+- `server/stage-http.ts` owns stage routes, deck loading, narration/music serving and the audience view. `server/remote.ts` is the paired-phone surface and reuses the same stage object.
+- `server/events.ts` is the single place that decides audience visibility. `AUDIENCE_VISIBLE` is an exhaustive allow-list: a new event type fails to compile until classified. Notes are director-only.
+- `server/auth.ts`: loopback is trusted as director; non-loopback needs a constant-time bearer token. An unset token refuses remote access rather than degrading to open.
+- `server/pairing.ts`: in-memory one-time codes, SHA-256 digests, HttpOnly `sm_remote` cookie. Pairing does not survive restart by design; see `docs/PAIRING-CONTINUITY.md`.
+- `server/context-bridge.ts` + `server/presentation-plan.ts`: private-mode, read-only recall and live plan briefing. The browser never receives the bridge URL or credential.
+- `server/continuity.ts` + `server/context-contract.ts` + `server/checkpoint-store.ts` + `server/context-builder.ts`: opt-in provider-independent checkpoints, bounded rehydration and handoff. Continuity reads the live stage; it never applies commands. Retention is off by default. See `docs/CONTINUITY.md`.
+- `server/updater.ts` / `server/update-*`: the server never runs git, npm or a shell. It queues a request; a separate unprivileged updater consumes it.
+- `client/app.js` is the live voice bench. `client/stage.js`, `client/director.js`, `client/remote.js` are the presentation clients. `client/deck.json` is the example deck; `DECK_PATH` overrides it.
+- `narration/` and audio files are gitignored private assets. The stage works without them. `NARRATION_DIR` overrides the directory.
+
+## Security and invariants
+
+- Default bind is loopback. Any non-loopback `HOST` requires `DIRECTOR_TOKEN` (>=16 chars) or the server refuses to start.
+- Speaker notes must never reach the audience view or the audience SSE stream. `audienceView()` has no notes field; the bus enforces the event allow-list.
+- STOP is atomic and latched: it sets `stopped`, `blackout` and `muted` in one revision. Every other command is refused until `clear-emergency`. Clearing does not resume audio.
+- Audience music reports require an admitted browser and a witness credential. A witness may describe the bed, never command it. See `server/witness.ts` and `server/audience-admission.ts`.
+- Pairing and admission are server-side records; ignore a client claim that it is the audience or a director without checking the server record.
+- Continuity must never persist credentials, raw audio, private-mode material into public output, or write to shared Hive memory. Meeting notes require explicit consent.
+- The provider conversation identity does not persist across sessions. A resumed session receives one local briefing; do not claim provider memory continuity.
+- No automatic reconnect, provider spend or microphone reopening. Resume only arms the next briefing; the operator presses Connect.
+
+## Testing conventions
+
+- Tests are TypeScript files under `tests/`, run directly by `node --test`. Import server modules with the `.ts` extension.
+- The suite is offline: provider calls, bridge calls and Qdrant calls are injected or stubbed. Never add a test that can spend money or require the network.
+- Prefer pure functions and injected dependencies. The stage, music, continuity, context builder and checkpoint store are all testable without a socket.
+- HTTP tests start a real server on an ephemeral port and use `fetch`; include an exact `origin` header on POSTs.
+- `tests/app-*.test.ts` and `tests/continuity-browser.test.ts` run the shipped `client/app.js` inside `node:vm` with a DOM stub. Append a `globalThis.__bench = { ... }` export in the test when you need to reach lexical state; do not add test-only exports to `client/app.js`.
+- Fake native audio fixtures may produce a named skip on a clean clone. That is expected.
+- After changing behavior, run `npm run check`, then run the narrow test file while iterating.
+
+## Git and review workflow
+
+This repository has a documented one-writer-per-branch rule after a real contamination incident. Read `docs/ENGINEERING-RULES.md` before committing.
+
+- Stage explicit paths. Never `git add -A` or `git add .`.
+- Run `git status --short --branch` and `git diff --cached --stat` before committing. The stat must contain only paths you touched.
+- Use per-command identity if an identity is needed; do not set global git config.
+- `scripts/precommit-check.mjs` refuses a staged set spanning multiple lanes unless the commit message contains an exact `lanes: ...` line. New paths under `server/` or `tests/` must be claimed in the lane table or the check fails closed.
+- Preserve evidence. Do not `git reset --hard`, `git clean -fd` or force-push to recover from a bad commit.
+- Do not push unless asked.
+
+## Gotchas
+
+- `package.json` uses ESM (`"type": "module"`), so imports include `.ts`; there is no bundler or compile output.
+- `npm run dev`/`stage` use `node --env-file-if-exists=.env`; `npm test` does not load `.env`. Tests pass explicit env objects.
+- `server/index.ts` route wrappers: `handleRemoteRoute` returns `{ handled }`, which is always truthy. Always test `.handled`, not the object.
+- `client/director.html` must keep the `<!-- operator-chrome -->` marker; `decorateOperatorHtml` throws without it.
+- The audience page must never load `director.js` or show the version badge; tests assert this.
+- `client/deck.json` changes require a server restart. Deck loading validates shape and strips unknown keys.
+- Music is a side-channel belief held outside `StageState` in `createMusicHolder`. Do not add a `music` case to the stage reducer; it would put unobservable browser state inside the deterministic table.
+- Continuity store default is `.stagemind/checkpoints` relative to the repository, gitignored. Use `CONTEXT_STORE_DIR` to move it. Files are `0600`, atomic rename, and corrupt files are quarantined as `*.corrupt-<timestamp>`.
+- Context budgets are character based and labelled as estimates. Do not present `estimatedTokens` as a provider tokenizer count.
+- Environment variables that matter: `PORT`, `HOST`, `DIRECTOR_TOKEN`, `OPENAI_API_KEY`, `OPENAI_LIVE_MODEL`, `OPENAI_LIVE_VOICE`, `OPENAI_CONVERSATION_MODE` (`guide`/`eli`), `MAX_SESSION_SECONDS`, `MAX_SESSION_REAPER`, `IDLE_TIMEOUT_SECONDS`, `DECK_PATH`, `NARRATION_DIR`, `HOTSPOT_MODE`, `HOTSPOT_HOST`, `ELI_CONTEXT_ENABLED`, `ELI_BRIDGE_URL`, `ELI_BRIDGE_TOKEN`, `ELI_CONTEXT_COLLECTIONS`, `ELI_PLAN_NOTES`, `CONTEXT_RETENTION`, `CONTEXT_STORE_DIR`, `CONTEXT_BUDGET_CHARS`, `CONTEXT_QDRANT_URL`, `CONTEXT_QDRANT_COLLECTION`, `CONTEXT_QDRANT_API_KEY`.
+- The update manager is not a phone-installable upgrade. The phone can see availability; installation is a local operator action.

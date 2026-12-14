@@ -9,7 +9,7 @@
 <p align="center">A local-first presentation and rehearsal system with cinematic visuals, scripted narration, ambient music, a dedicated director console, and a pocket-sized remote.</p>
 
 <p align="center">
-  <a href="https://github.com/meistro57/StageMind/releases"><img alt="Version 0.1.5" src="https://img.shields.io/badge/release-v0.1.5-167a8c" /></a>
+  <a href="https://github.com/meistro57/StageMind/releases"><img alt="Version 0.2.0" src="https://img.shields.io/badge/release-v0.2.0-167a8c" /></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-8264ba" /></a>
   <img alt="Node 24.15 or newer" src="https://img.shields.io/badge/Node.js-%E2%89%A524.15-397c45" />
   <img alt="Offline rehearsal" src="https://img.shields.io/badge/rehearsal-offline-167a8c" />
@@ -45,7 +45,7 @@ The presentation and prerecorded audio run locally without an AI service or API 
 | **Offline rehearsal** | Run the stage without a provider connection. |
 | **Live AI voice bench** | Experimental, separate from the presentation state. End-to-end live API operation and AI-driven slide control remain unverified. |
 
-**Current release: v0.1.5.** The maintainer has successfully rehearsed the stage, phone remote and local audio on physical hardware. Full live voice integration is not a released presentation feature.
+**Current release: v0.2.0.** The maintainer has successfully rehearsed the stage, phone remote and local audio on physical hardware. Full live voice integration is not a released presentation feature.
 
 ## Quick start
 
@@ -265,6 +265,31 @@ Tests cover two different decks, navigation between slides (fresh composition, n
 
 See the [engineering reference](docs/engineering-reference-v0.1.4.md) for the original API research, architecture, safety controls and known limitations. The live voice bench is not yet wired to drive the deck.
 
+## Continuity across provider sessions
+
+The presentation state is authoritative and local. A separate, opt-in continuity layer can retain the working state of a conversation across a provider session ending, a disconnect or the server-enforced deadline. It is **off by default**.
+
+What it does:
+
+- Stores a versioned checkpoint under `.stagemind/checkpoints/` (gitignored, `0600`, atomic rename). The store is scoped by conversation mode (`private` or `public`) and by production, so one show cannot read another show's retained context.
+- Retains bounded completed turns, interrupted turns, approved decisions, unresolved questions and provenance. Provider IDs are metadata only; the provider conversation identity does **not** persist.
+- Builds one deterministic, character-bounded briefing for the next session. The live plan is read from the current deck and stage at call time; no stage command, cue, STOP clear or mode change is ever replayed. The size is a labelled estimate, not a tokenizer measurement.
+- Exposes checkpoint age, estimated context usage, handoff reason, resume readiness, retention consent and clear/delete in the **director console only**. Meeting notes and a local follow-up draft require explicit consent; nothing is sent or printed automatically.
+- Optionally queries a configured Qdrant collection. Queries and deletes are filtered to this production's scope; local offline operation is unchanged when Qdrant is absent.
+
+Operator flow:
+
+1. In the director console, turn **Retention on** (or set `CONTEXT_RETENTION=1` before start-up).
+2. Run the session normally. Completed turns are checkpointed; interrupted turns are labelled, not deleted.
+3. After a disconnect or deadline, open **Continuity** in the director. Check the checkpoint age and resume readiness.
+4. Press **Resume**. This arms the next briefing; it does not reconnect, reopen the microphone, spend money or move the show.
+5. Open the voice bench and press **Connect** deliberately. The new session receives the bounded briefing once, after `session.started`.
+6. Use **Clear checkpoint** to delete retained state. Disabling retention stops future writes; clearing deletes what is stored.
+
+Settings: `CONTEXT_RETENTION` (default off), `CONTEXT_STORE_DIR`, `CONTEXT_BUDGET_CHARS` (300-16000, default 4000), optional `CONTEXT_QDRANT_URL`, `CONTEXT_QDRANT_COLLECTION` and `CONTEXT_QDRANT_API_KEY`. The optional Redis adapter is a module for embedding a client; it is not required and no network dependency is created unless an operator wires one.
+
+See [the continuity runbook](docs/CONTINUITY.md) for the manual laptop/phone and real-provider checklist. Live GPT-Live A-to-B continuity has **not** been verified without owner approval, and the offline suite uses a deterministic fake provider.
+
 ## Security and privacy
 
 - Loopback-only by default. LAN access requires a director token and explicit pairing for the phone remote.
@@ -285,7 +310,7 @@ npm test
 npm run check
 ```
 
-Tests run offline, without a billable provider session. Some audio-pack tests require local fixtures; a clean clone may report a named skip rather than a failure. The suite records 269 passing tests offline (4 named skips: one audio-pack fixture and the three opt-in live-bridge tests), with no provider session and no network call.
+Tests run offline, without a billable provider session. Some audio-pack tests require local fixtures; a clean clone may report a named skip rather than a failure. The suite records 486 passing tests offline (4 named skips: one audio-pack fixture and the three opt-in live-bridge tests), with no provider session and no network call.
 
 | Path | Purpose |
 | --- | --- |
@@ -313,7 +338,9 @@ Stop the server before updating, then start it again using your usual launch com
 - [x] Scripted narration and ambient audio
 - [x] Animated pre-show experience
 - [x] Secure operator-controlled update manager
-- [ ] Verified live voice session and presentation integration
+- [x] Provider-independent continuity checkpoints and bounded rehydration
+- [ ] Verified live voice session, presentation integration and real-provider A-to-B continuity
+- [ ] Physical laptop/phone continuity drill with the real provider (owner approval required)
 - [ ] Additional audience interaction and show modes
 
 ## Documentation and support
