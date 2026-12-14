@@ -15,6 +15,11 @@ import { createPairing } from './pairing.ts';
 import { handleRemoteRoute } from './remote.ts';
 import { handleHealthAndUpdate } from './health.ts';
 import { readAppVersion } from './stage-http.ts';
+import { createFileCheckpointStore, defaultCheckpointDir } from './checkpoint-store.ts';
+import { createContinuity, productionFrom } from './continuity.ts';
+import { handleContinuityRoute } from './continuity-http.ts';
+import { composePlanBriefing, deckIdentity } from './presentation-plan.ts';
+import { createQdrantAdapter } from './qdrant-context.ts';
 
 const settings = settingsFromEnv();
 
@@ -79,6 +84,53 @@ const context = createContextGateway({
   settings,
   plan: { deck: () => deck, state: () => stage.state(), deckPath },
 });
+const continuityMode = settings.conversationMode === 'eli' ? 'private' : 'public';
+const production = productionFrom(deckIdentity(deckPath, deck));
+const continuityStore = createFileCheckpointStore({
+  dir: settings.contextStoreDir ?? process.env.CONTEXT_STORE_DIR?.trim() ?? defaultCheckpointDir(),
+});
+const qdrant = settings.contextQdrantUrl && settings.contextQdrantCollection
+  ? createQdrantAdapter({
+      baseUrl: settings.contextQdrantUrl,
+      collection: settings.contextQdrantCollection,
+      scope: `${continuityMode}:${production.id}`,
+      ...(settings.contextQdrantApiKey ? { apiKey: settings.contextQdrantApiKey } : {}),
+    })
+  : null;
+const continuity = createContinuity({
+  store: continuityStore,
+  mode: continuityMode,
+  production,
+  retentionDefault: settings.contextRetention,
+  budgetChars: settings.contextBudgetChars,
+  plan: () => composePlanBriefing(deck, stage.state(), { deckPath, disclosure: settings.presenterNotes }),
+  scene: () => {
+    const state = stage.state();
+    return {
+      deckId: deckIdentity(deckPath, deck),
+      slide: state.slide,
+      total: state.total,
+      mode: state.mode,
+      stopped: state.stopped,
+      muted: state.muted,
+      revision: state.revision,
+      capturedAt: Date.now(),
+    };
+  },
+  ...(qdrant
+    ? {
+        recall: async (checkpoint) => {
+          const query =
+            checkpoint.decisions[checkpoint.decisions.length - 1]?.text ??
+            checkpoint.openQuestions[checkpoint.openQuestions.length - 1]?.text ??
+            production.title ??
+            production.id;
+          const result = await qdrant.search(query, 5);
+          return result.ok ? result.records : [];
+        },
+      }
+    : {}),
+});
 if (context.enabled) {
   const parts = [context.memoryEnabled ? 'memory' : null, context.planEnabled ? 'presentation plan' : null].filter(Boolean).join(' + ');
   console.log(`Eli Context Gateway  -> active (private mode, read-only: ${parts}).`);
@@ -140,10 +192,13 @@ const server = createServer(
     hangupSession: (id) => gateway.hangup(id),
     reaper,
     context,
+    continuity: { takeOpening: () => continuity.takeOpening() },
     stage: async (req, res) => {
       // Health and update routes first: they are cheapest and they own their
       // own paths. They decline everything else, so ordering only matters for
       // correctness of ownership, not for behaviour.
+      const continuityResult = await handleContinuityRoute(req, res, { continuity, settings });
+      if (continuityResult.handled) return continuityResult;
       const health = await handleHealthAndUpdate(req, res, {
         settings, pairing, root: updateRoot, version: appVersion, isDirector,
         runningVersion: appVersion,

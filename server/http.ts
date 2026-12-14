@@ -125,6 +125,19 @@ export interface HttpDeps {
    * when present it is still gated on OPENAI_CONVERSATION_MODE=eli.
    */
   context?: ContextGateway;
+  continuity?: {
+    takeOpening(): Promise<{
+      generationId: string;
+      injectionId: string;
+      briefing: string;
+      usedChars: number;
+      budgetChars: number;
+      estimatedTokens: number;
+      estimateLabel: 'estimated';
+      degraded: boolean;
+      omitted: string[];
+    } | null>;
+  };
   /**
    * Phase 2. When present, the stage routes are served before the Phase 1
    * 404. Phase 1 routes are unchanged and still take precedence, so adding a
@@ -209,7 +222,7 @@ function isLanHost(host: string, port: number): boolean {
   return name.endsWith('.local') || name.endsWith('.lan') || name.endsWith('.home.arpa');
 }
 
-export function createHandler({ settings, createSession, hangupSession, reaper, stage, context }: HttpDeps) {
+export function createHandler({ settings, createSession, hangupSession, reaper, stage, context, continuity }: HttpDeps) {
   return async function handle(req: IncomingMessage, res: ServerResponse) {
     const url = new URL(req.url ?? '/', settings.origin);
 
@@ -358,7 +371,34 @@ export function createHandler({ settings, createSession, hangupSession, reaper, 
         // behaves exactly as before, and it is absent when the plan is off.
         const briefing = context?.planBriefing?.() ?? null;
         const opening = openingContext(briefing);
-        json(res, 201, opening ? { ...created, context: { opening } } : created);
+        let rehydration: Awaited<ReturnType<NonNullable<HttpDeps['continuity']>['takeOpening']>> = null;
+        if (continuity) {
+          try {
+            rehydration = await continuity.takeOpening();
+          } catch {
+            rehydration = null;
+          }
+        }
+        const contextPayload = {
+          ...(opening ? { opening } : {}),
+          ...(rehydration
+            ? {
+                rehydration: {
+                  generationId: rehydration.generationId,
+                  injectionId: rehydration.injectionId,
+                  briefing: rehydration.briefing,
+                  usedChars: rehydration.usedChars,
+                  budgetChars: rehydration.budgetChars,
+                  estimatedTokens: rehydration.estimatedTokens,
+                  estimateLabel: rehydration.estimateLabel,
+                  degraded: rehydration.degraded,
+                  omitted: rehydration.omitted,
+                  providerConversationIdentity: 'does_not_persist',
+                },
+              }
+            : {}),
+        };
+        json(res, 201, Object.keys(contextPayload).length > 0 ? { ...created, context: contextPayload } : created);
       } catch (error) {
         // Upstream create failed. Report an allowlisted diagnosis, not a bare
         // status: quota vs throttle vs bad key must be distinguishable, and the

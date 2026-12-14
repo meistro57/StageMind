@@ -31,6 +31,12 @@ export interface Settings {
    * that rule exists to prevent. Requires private mode to take effect.
    */
   presenterNotes: 'off' | 'current';
+  contextStoreDir?: string;
+  contextRetention: boolean;
+  contextBudgetChars: number;
+  contextQdrantUrl?: string;
+  contextQdrantCollection?: string;
+  contextQdrantApiKey?: string;
   port: number;
   origin: string;
   maxSessionSeconds: number;
@@ -129,6 +135,15 @@ export function settingsFromEnv(env: NodeJS.ProcessEnv = process.env): Settings 
   if (notesRaw !== 'off' && notesRaw !== 'current')
     throw new Error("ELI_PLAN_NOTES must be 'off' or 'current'.");
   const presenterNotes = notesRaw === 'current' && conversationMode === 'eli' ? 'current' : 'off';
+  const retentionRaw = env.CONTEXT_RETENTION?.trim().toLowerCase();
+  const contextRetention = retentionRaw === '1' || retentionRaw === 'true';
+  const contextBudgetChars = integer(env, 'CONTEXT_BUDGET_CHARS', 4000, 300, 16000);
+  const contextStoreDir = env.CONTEXT_STORE_DIR?.trim() || undefined;
+  const contextQdrantUrl = env.CONTEXT_QDRANT_URL?.trim() || undefined;
+  const contextQdrantCollection = env.CONTEXT_QDRANT_COLLECTION?.trim() || undefined;
+  const contextQdrantApiKey = env.CONTEXT_QDRANT_API_KEY?.trim() || undefined;
+  if (contextQdrantCollection && !/^[A-Za-z0-9_-]{1,120}$/.test(contextQdrantCollection))
+    throw new Error('CONTEXT_QDRANT_COLLECTION has an invalid collection name.');
   // Phase 2: a non-loopback HOST is now allowed, but only with a director token.
   // The blanket refusal that used to live here would have made the rule below
   // unreachable; stageProblems() owns that decision now, in one place.
@@ -161,6 +176,12 @@ export function settingsFromEnv(env: NodeJS.ProcessEnv = process.env): Settings 
     ...(contextBridgeToken === undefined ? {} : { contextBridgeToken }),
     contextCollections,
     presenterNotes,
+    ...(contextStoreDir === undefined ? {} : { contextStoreDir }),
+    contextRetention,
+    contextBudgetChars,
+    ...(contextQdrantUrl === undefined ? {} : { contextQdrantUrl }),
+    ...(contextQdrantCollection === undefined ? {} : { contextQdrantCollection }),
+    ...(contextQdrantApiKey === undefined ? {} : { contextQdrantApiKey }),
     port,
     origin: `http://127.0.0.1:${port}`,
     maxSessionSeconds: integer(env, 'MAX_SESSION_SECONDS', 120, 30, 600),
