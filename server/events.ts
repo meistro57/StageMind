@@ -100,11 +100,15 @@ interface Subscriber {
   res: ServerResponse;
   /** Director connections may receive notes; audience connections never do. */
   privileged: boolean;
+  /** The paired-remote session that owns this stream, when one does. */
+  sessionId?: string;
 }
 
 export interface Bus {
-  subscribe(res: ServerResponse, options: { privileged: boolean }): number;
+  subscribe(res: ServerResponse, options: { privileged: boolean; sessionId?: string }): number;
   unsubscribe(id: number): void;
+  /** Close every stream owned by a revoked paired-remote session. */
+  revokeSession(sessionId: string): number;
   /** Broadcast to everyone. Notes events are dropped for audience subscribers. */
   publish(event: StageEvent): void;
   subscribers(): number;
@@ -120,7 +124,7 @@ export function createBus(): Bus {
   let nextId = 1;
 
   const bus: Bus = {
-    subscribe(res, { privileged }) {
+    subscribe(res, { privileged, sessionId }) {
       const id = nextId++;
       res.writeHead(200, {
         'content-type': 'text/event-stream; charset=utf-8',
@@ -132,7 +136,7 @@ export function createBus(): Bus {
       // Comment frame opens the stream immediately so a client knows it is live
       // before the first real event arrives.
       res.write(': connected\n\n');
-      subs.set(id, { id, res, privileged });
+      subs.set(id, { id, res, privileged, ...(sessionId ? { sessionId } : {}) });
       res.on('close', () => bus.unsubscribe(id));
       return id;
     },
@@ -145,6 +149,15 @@ export function createBus(): Bus {
       } catch {
         // Already gone. Nothing to report.
       }
+    },
+    revokeSession(sessionId) {
+      let closed = 0;
+      for (const sub of [...subs.values()]) {
+        if (sub.sessionId !== sessionId) continue;
+        bus.unsubscribe(sub.id);
+        closed += 1;
+      }
+      return closed;
     },
     publish(event) {
       const data = frame(event);

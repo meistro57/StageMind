@@ -365,6 +365,55 @@ test('unpair revokes the session and clears the HttpOnly cookie', async () => {
   }
 });
 
+test("unpair closes the device's open event stream, not just its cookie", async () => {
+  const app = await start();
+  try {
+    const minted = await raw(app.port, LAN(app.port), '/api/remote/pair-code', {
+      method: 'POST', origin: `http://${LAN(app.port)}`, token: TOKEN,
+    });
+    const paired = await raw(app.port, LAN(app.port), '/api/remote/pair', {
+      method: 'POST', origin: `http://${LAN(app.port)}`, body: { code: JSON.parse(minted.body).code },
+    });
+    const cookie = cookieFrom(paired.headers);
+    assert.ok(cookie, 'pairing must set a cookie');
+
+    const controller = new AbortController();
+    const stream = await fetch(`http://${LAN_IP}:${app.port}/api/remote/events`, {
+      headers: { cookie },
+      signal: controller.signal,
+    });
+    assert.equal(stream.status, 200, 'a paired phone must be able to open its event stream');
+    const reader = stream.body!.getReader();
+    const first = await reader.read();
+    assert.ok(first.value && first.value.byteLength > 0, 'the stream must open with a frame');
+
+    const out = await raw(app.port, LAN(app.port), '/api/remote/unpair', {
+      method: 'POST', origin: `http://${LAN(app.port)}`, cookie,
+    });
+    assert.equal(out.status, 200);
+
+    const closed = await Promise.race([
+      reader.read().then((chunk) => chunk.done === true),
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 1500)),
+    ]);
+    assert.equal(closed, true, 'revocation must close the already-open event stream');
+    controller.abort();
+  } finally {
+    await app.close();
+  }
+});
+
+test('a loopback request without a paired cookie cannot open a privileged event stream', async () => {
+  const app = await start();
+  try {
+    const res = await fetch(`http://127.0.0.1:${app.port}/api/remote/events`);
+    assert.equal(res.status, 401, 'loopback is not a remote pairing; it must present the cookie');
+    await res.body?.cancel();
+  } finally {
+    await app.close();
+  }
+});
+
 test('unpair is idempotent and refuses a cross-site caller', async () => {
   const app = await start();
   try {

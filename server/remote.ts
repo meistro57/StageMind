@@ -125,6 +125,33 @@ function remoteDirector(
   return { ok: false };
 }
 
+/**
+ * Events are not commands. A loopback socket is trusted for a command because
+ * the operator is already logged into the machine; a remote EVENT stream is a
+ * paired-device capability and must carry the device's own cookie (or an
+ * explicit director bearer). This is what makes unpair able to close the stream:
+ * the subscription records the session id it was opened with.
+ */
+function remoteEventAuth(
+  req: IncomingMessage,
+  deps: RemoteDeps,
+): { ok: boolean; sessionId?: string } {
+  const { settings, pairing } = deps;
+  const token = readCookie(req.headers.cookie, pairing.SESSION_COOKIE);
+  const session = pairing.validate(token);
+  if (session) return { ok: true, sessionId: session.id };
+  if (
+    authorizeDirector({
+      token: settings.directorToken,
+      loopback: false,
+      authorization: req.headers.authorization,
+    }) === 'director'
+  ) {
+    return { ok: true };
+  }
+  return { ok: false };
+}
+
 export async function handleRemoteRoute(
   req: IncomingMessage,
   res: ServerResponse,
@@ -307,12 +334,12 @@ export async function handleRemoteRoute(
 
   if (path === '/api/remote/events') {
     if (req.method !== 'GET') return handle405(res);
-    const who = remoteDirector(req, deps);
+    const who = remoteEventAuth(req, deps);
     if (!who.ok) {
       json(res, 401, { error: 'Pairing required.' });
       return { handled: true };
     }
-    bus.subscribe(res, { privileged: true });
+    bus.subscribe(res, { privileged: true, ...(who.sessionId ? { sessionId: who.sessionId } : {}) });
     const now = stage.state();
     res.write(
       `event: state\ndata: ${JSON.stringify({ type: 'state', revision: now.revision, payload: audienceView(now) })}\n\n`,
@@ -467,7 +494,10 @@ export async function handleRemoteRoute(
     }
     const token = readCookie(req.headers.cookie, pairing.SESSION_COOKIE);
     const session = pairing.validate(token);
-    if (session) pairing.revoke(session.id);
+    if (session) {
+      pairing.revoke(session.id);
+      bus.revokeSession(session.id);
+    }
     // Clear the cookie with the SAME attributes pairing used to set it, so the
     // browser matches and drops it. A Max-Age=0 with mismatched Path/Secure is
     // a different cookie and would be silently ignored.
@@ -499,6 +529,7 @@ export async function handleRemoteRoute(
         json(res, 403, { error: 'Unexpected origin.' });
         return { handled: true };
       }
+      for (const session of pairing.list()) bus.revokeSession(session.id);
       json(res, 200, { revoked: pairing.revokeAll() });
       return { handled: true };
     }
