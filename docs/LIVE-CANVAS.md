@@ -103,12 +103,23 @@ Approved production cartridge visuals remain the durable path.
 
 ## AI tools
 
-- `read_live_canvas` — approved scope/revision/summary, pending revision exists,
-  retained intent. No pending draft contents.
+- `read_live_canvas` — approved scope/revision/summary, bounded spatial
+  inspection/findings, pending revision exists, retained intent. No pending draft
+  contents.
 - `canvas-patch` — typed patch through the same server reducer, pending by default
   or direct when authorized. Requires director AI opt-in, authoring and an
   authorizeable mode.
-- `read_show_state`, `read_show_outline`, `request_show_action` remain.
+- `read_show_state`, `read_show_outline`, `request_show_action` remain (the action
+  enum also supports validated `live-canvas-undo` and `live-canvas-clear`).
 
-The offline mock route is `POST /api/show/tools`; it is not evidence of live
-GPT-Live execution.
+All tools run through one shared registry/dispatcher with session-scoped grants,
+strict argument validation, bounded results, replay rejection, STOP/revocation
+enforcement and generation/scope fencing. The same registry drives the Canvas
+Studio offline simulator/text conversation and the mocked-verified GPT-Live
+Responses delegation path (`response.event` -> nested `function_call` dispatch
+-> all `response.item.create` `function_call_output` results at
+`response.completed` -> one `response.create`, with expired sessions dropping
+delayed events). The
+offline mock route remains `POST /api/show/tools`; mocked integration is not
+evidence of an actual live GPT-Live session, which still requires owner-gated
+provider verification. See [conversational canvas](CONVERSATIONAL-CANVAS.md).

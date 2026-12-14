@@ -74,6 +74,7 @@ function teardown() {
   player.srcObject = null;
   startButton.disabled = false;
   stopButton.disabled = true;
+  expireLiveToolState();
 }
 
 async function disconnect(reason, options = {}) {
@@ -100,6 +101,7 @@ async function disconnect(reason, options = {}) {
     player.srcObject = null;
     startButton.disabled = false;
     stopButton.disabled = true;
+    expireLiveToolState();
   } else {
     teardown();
     lastSessionId = null;
@@ -207,6 +209,12 @@ async function connect(reuseMic = false) {
     sessionId = created.id;
     lastSessionId = created.id;
     manualDisconnect = false;
+    resetLiveToolState();
+    if (typeof created?.toolGrant?.grantId === 'string' && created.toolGrant.grantId) {
+      sessionToolGrantId = created.toolGrant.grantId;
+      const grantedTools = Array.isArray(created.toolGrant.allowedTools) ? created.toolGrant.allowedTools.join(', ') : 'show tools';
+      log('sys', 'info', `Show tools granted for this session: ${grantedTools}.`);
+    }
     log('sys', 'info', `Session created (${created.id}).`);
     void notifyRolloverSession(created.id);
     startRolloverPolling();
@@ -336,6 +344,40 @@ let lastContinuityCheckpoint = '';
 let availableTools = [];
 /** True when the live presentation plan is part of the granted surface. */
 let planAvailable = false;
+/** Session-scoped show-tool capability grant returned by the server at session creation. */
+let sessionToolGrantId = null;
+const liveToolCallsSeen = new Set();
+const liveToolItemsSeen = new Set();
+const liveResponsesContinued = new Set();
+const liveResponseIdByDelegation = new Map();
+const liveToolBatches = new Map();
+let liveToolGeneration = 0;
+let liveToolSessionExpired = false;
+let lastLiveResponseId = null;
+let liveToolCallSequence = 0;
+
+function clearLiveToolCollections() {
+  sessionToolGrantId = null;
+  liveToolCallsSeen.clear();
+  liveToolItemsSeen.clear();
+  liveResponsesContinued.clear();
+  liveResponseIdByDelegation.clear();
+  liveToolBatches.clear();
+  lastLiveResponseId = null;
+  liveToolCallSequence = 0;
+}
+
+function resetLiveToolState() {
+  liveToolGeneration += 1;
+  liveToolSessionExpired = false;
+  clearLiveToolCollections();
+}
+
+function expireLiveToolState() {
+  liveToolGeneration += 1;
+  liveToolSessionExpired = true;
+  clearLiveToolCollections();
+}
 
 /** Read the gateway shape once at start. Absent route or guide mode = unavailable. */
 async function loadContextAvailability() {
@@ -700,6 +742,178 @@ function renderTurn(turn) {
   logEl.scrollTop = logEl.scrollHeight;
 }
 
+function liveResponseKey(envelope, inner, callIdFallback) {
+  const responseObject = inner?.response && typeof inner.response === 'object' ? inner.response : null;
+  if (typeof inner?.response_id === 'string' && inner.response_id) return inner.response_id;
+  if (responseObject && typeof responseObject.id === 'string' && responseObject.id) return responseObject.id;
+  const delegationId = typeof envelope?.delegation_id === 'string' && envelope.delegation_id ? envelope.delegation_id : '';
+  if (delegationId && liveResponseIdByDelegation.has(delegationId)) return liveResponseIdByDelegation.get(delegationId);
+  if (lastLiveResponseId) return lastLiveResponseId;
+  if (delegationId) return `delegation:${delegationId}`;
+  return `call:${callIdFallback ?? 'unknown'}`;
+}
+
+function liveToolBatch(responseKey) {
+  let batch = liveToolBatches.get(responseKey);
+  if (!batch) {
+    batch = { responseKey, calls: [], pending: 0, completed: false, flushed: false };
+    liveToolBatches.set(responseKey, batch);
+    if (liveToolBatches.size > 100) {
+      const oldest = liveToolBatches.keys().next().value;
+      if (typeof oldest === 'string') liveToolBatches.delete(oldest);
+    }
+  }
+  return batch;
+}
+
+function sendLiveFrame(payload, callId) {
+  if (channel && channel.readyState === 'open') channel.send(JSON.stringify(payload));
+  else log('err', 'error', `Cannot return tool result for ${callId}: data channel is not open.`);
+}
+
+function maybeFlushLiveBatch(batch) {
+  if (!batch || batch.flushed || !batch.completed || batch.pending > 0) return;
+  batch.flushed = true;
+  if (batch.calls.length === 0) {
+    liveToolBatches.delete(batch.responseKey);
+    return;
+  }
+  for (const entry of batch.calls) {
+    sendLiveFrame({
+      type: 'response.item.create',
+      event_id: `tool_result_${entry.callId}`,
+      item: {
+        type: 'function_call_output',
+        call_id: entry.callId,
+        output: entry.output,
+      },
+    }, entry.callId);
+  }
+  if (!liveResponsesContinued.has(batch.responseKey)) {
+    liveResponsesContinued.add(batch.responseKey);
+    liveToolCallSequence += 1;
+    const continuationCallId = batch.calls[0]?.callId ?? batch.responseKey;
+    sendLiveFrame({ type: 'response.create', event_id: `continue_${batch.responseKey}_${liveToolCallSequence}` }, continuationCallId);
+  }
+  liveToolBatches.delete(batch.responseKey);
+}
+
+function handleLiveResponseCreated(envelope, inner) {
+  if (liveToolSessionExpired) return;
+  const responseObject = inner?.response && typeof inner.response === 'object' ? inner.response : null;
+  const responseId = typeof inner?.response_id === 'string' && inner.response_id
+    ? inner.response_id
+    : responseObject && typeof responseObject.id === 'string' && responseObject.id
+      ? responseObject.id
+      : '';
+  if (!responseId) return;
+  lastLiveResponseId = responseId;
+  const delegationId = typeof envelope?.delegation_id === 'string' && envelope.delegation_id ? envelope.delegation_id : '';
+  if (delegationId) liveResponseIdByDelegation.set(delegationId, responseId);
+  liveToolBatch(responseId);
+}
+
+function ingestLiveFunctionCall(envelope, inner) {
+  if (liveToolSessionExpired) {
+    log('sys', 'info', 'Ignoring delayed Live function call from an expired session.');
+    return;
+  }
+  const item = inner && typeof inner === 'object' ? inner.item : null;
+  if (!item || typeof item !== 'object' || item.type !== 'function_call') return;
+  const callId = typeof item.call_id === 'string' ? item.call_id : '';
+  const name = typeof item.name === 'string' ? item.name : '';
+  if (!callId || !name) {
+    log('err', 'error', 'Live function call was missing call_id or name.');
+    return;
+  }
+  const itemId = typeof item.id === 'string' ? item.id : '';
+  if (liveToolCallsSeen.has(callId) || (itemId && liveToolItemsSeen.has(itemId))) {
+    log('sys', 'info', `Ignoring duplicate Live function call ${callId}.`);
+    return;
+  }
+  liveToolCallsSeen.add(callId);
+  if (itemId) liveToolItemsSeen.add(itemId);
+  if (liveToolCallsSeen.size > 300) {
+    const first = liveToolCallsSeen.values().next().value;
+    if (typeof first === 'string') liveToolCallsSeen.delete(first);
+  }
+  if (liveToolItemsSeen.size > 300) {
+    const first = liveToolItemsSeen.values().next().value;
+    if (typeof first === 'string') liveToolItemsSeen.delete(first);
+  }
+  const rawArguments = typeof item.arguments === 'string'
+    ? item.arguments
+    : JSON.stringify(item.arguments ?? {});
+  const responseKey = liveResponseKey(envelope, inner, callId);
+  const batch = liveToolBatch(responseKey);
+  const entry = { callId, name, output: '', done: false };
+  batch.calls.push(entry);
+  batch.pending += 1;
+  const generation = liveToolGeneration;
+  const grantId = sessionToolGrantId;
+  void (async () => {
+    let resultBody;
+    try {
+      const response = await fetch('/api/show/tools', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          tool: name,
+          arguments: rawArguments,
+          callId,
+          ...(grantId ? { grantId } : {}),
+        }),
+      });
+      resultBody = await response.json().catch(() => ({
+        ok: false,
+        tool: name,
+        callId,
+        status: 'error',
+        error: 'Tool dispatch returned an unreadable response.',
+        code: 'dispatch.unreadable',
+      }));
+    } catch (error) {
+      resultBody = {
+        ok: false,
+        tool: name,
+        callId,
+        status: 'error',
+        error: `Tool dispatch failed: ${error?.message ?? 'network error'}`,
+        code: 'dispatch.failed',
+      };
+    }
+    if (generation !== liveToolGeneration || liveToolSessionExpired) {
+      log('sys', 'info', `Ignoring delayed tool result for ${callId} from an expired session.`);
+      return;
+    }
+    entry.output = JSON.stringify(resultBody);
+    entry.done = true;
+    batch.pending -= 1;
+    log('sys', 'info', `Show tool ${name} (${callId}) ${resultBody?.ok === true ? 'accepted' : 'refused'}: ${resultBody?.refused ?? resultBody?.error ?? resultBody?.code ?? 'ok'}.`);
+    maybeFlushLiveBatch(batch);
+  })();
+}
+
+function handleLiveResponseCompleted(envelope, inner) {
+  if (liveToolSessionExpired) {
+    log('sys', 'info', 'Ignoring delayed response.completed from an expired session.');
+    return;
+  }
+  const responseKey = liveResponseKey(envelope, inner, 'completed');
+  const responseObject = inner?.response && typeof inner.response === 'object' ? inner.response : null;
+  const output = Array.isArray(responseObject?.output)
+    ? responseObject.output
+    : Array.isArray(inner?.output)
+      ? inner.output
+      : [];
+  for (const item of output.slice(0, 40)) {
+    ingestLiveFunctionCall(envelope, { response_id: responseKey, item });
+  }
+  const batch = liveToolBatch(responseKey);
+  batch.completed = true;
+  maybeFlushLiveBatch(batch);
+}
+
 function handleServerEvent(raw) {
   let event;
   try {
@@ -754,8 +968,22 @@ function handleServerEvent(raw) {
       break;
     case 'session.delegation.created':
       log('sys', 'info', `Delegation ${event.delegation?.id ?? '?'} created (target ${event.delegation?.target ?? '?'}).`);
+      if (event.delegation?.target === 'responses' || typeof event.delegation?.response_id === 'string') break;
       void answerDelegation(event.delegation);
       break;
+    case 'response.event': {
+      const inner = event.event && typeof event.event === 'object' ? event.event : null;
+      if (liveToolSessionExpired) {
+        log('sys', 'info', 'Ignoring delayed Live response event from an expired session.');
+        break;
+      }
+      log('sys', 'info', `Live response event ${inner?.type ?? '?'}.`);
+      if (!inner) break;
+      if (inner.type === 'response.created') handleLiveResponseCreated(event, inner);
+      else if (inner.type === 'response.output_item.done') ingestLiveFunctionCall(event, inner);
+      else if (inner.type === 'response.completed') handleLiveResponseCompleted(event, inner);
+      break;
+    }
     case 'session.closed':
       log('sys', 'info', 'session.closed from the server. Disconnecting.');
       void disconnect('Session closed from the server.', { keepMic: rolloverStatus?.armed === true });

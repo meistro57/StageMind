@@ -132,6 +132,22 @@ const LANES = {
     'tests/rehearsal.test.ts',
     'tests/rehearsal-http.test.ts',
   ],
+  // Mission 011 conversational canvas and shared AI tool architecture.
+  'ai': [
+    'server/ai-conversation.ts',
+    'server/ai-provider-types.ts',
+    'server/conversation-simulator.ts',
+    'server/drawing-inspection.ts',
+    'server/live-voice-tools.ts',
+    'server/ollama-provider.ts',
+    'server/remote-text-provider.ts',
+    'server/protocol.ts',
+    'tests/ai-conversation.test.ts',
+    'tests/ai-conversation-http.test.ts',
+    'tests/ai-tools.test.ts',
+    'tests/app-live-tools.test.ts',
+    'tests/live-voice-tools.test.ts',
+  ],
   'docs': ['docs/', 'README.md'],
   // The guard and its test are infrastructure, not a product lane. Claimed so
   // the check does not flag its own files as unclaimed (which it correctly did

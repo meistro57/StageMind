@@ -40,6 +40,7 @@ refuses requests whose socket address or `Host` header is not loopback.
   spatial overlays (bounding boxes, centres, IDs, rulers, collision highlights,
   overflow indicators and selected dimensions). See
   [spatial inspection](SPATIAL-INSPECTION.md).
+- **Conversational chat panel** - integrated, collapsible panel with conversation history, multiline input (Enter sends, Shift+Enter newline), Send, Stop generation, Clear conversation with confirmation, provider/model status and selector, offline simulator / local Ollama / remote text provider input modes, tool activity log, drawing revision references, pending-approval indicator and example commands. The offline simulator is clearly labelled scripted behaviour. Text interaction requires no microphone or camera. See [conversational canvas](CONVERSATIONAL-CANVAS.md).
 - **Right inspector** - current document and revision, multi-component sketch
   element hierarchy and IDs, selected element JSON properties, selected spatial
   geometry/local-transformed-viewport coordinates, parent hierarchy, artboard
@@ -54,6 +55,7 @@ refuses requests whose socket address or `Host` header is not loopback.
   Undo and machine-readable correction report export. No proposal is auto-
   published or used to mutate the approved source directly. See
   [spatial inspection](SPATIAL-INSPECTION.md).
+- **Conversational verification** - `scripts/conversation-browser-check.ts` exercises typed workflows, approval, modification, inspection findings, undo, STOP refusal, invalid arguments, duplicate calls, provider error recovery, cancellation races and rollover stale-call rejection under `.stagemind/mission-011/`.
 - **Bottom execution controls** - Run scenario, Step forward, Reset, Approve,
   Reject, Undo, Clear, Simulate rollover, STOP, Recover, Authoring/Direct toggles
   and scrollable event history.
@@ -156,6 +158,35 @@ node scripts/canvas-playground.ts --input my-scenario.json --out /tmp/playground
 
 The studio reuses the same engine and does not replace or alter the generated
 `.stagemind/canvas-playground/` output format.
+
+## Conversational providers and tools
+
+The chat panel runs through one shared show-tool registry and dispatcher
+(`server/show-tools.ts`) that enforces strict arguments, session-scoped grants,
+capability allowlists, bounded results, tool-call/token budgets, replay
+rejection, STOP/revocation enforcement and production/session-generation stale
+call fencing. All drawing changes still go through the existing validated
+`canvas-patch` preview/approval controller. The panel supports:
+
+1. **Offline Simulator** - deterministic, clearly labelled scripted commands for
+   development without credentials or network.
+2. **Local Ollama** - native `/api/chat` tool calling, `/api/tags` model
+   discovery, `/api/show` capability inspection, loopback-only host, local models
+   only (cloud-tagged models are blocked), no model downloads and no global
+   config changes.
+3. **Remote Text Provider** - optional server-side OpenAI Responses API adapter
+   with server-only credentials, explicit connection state and mock-tested
+   fixtures.
+
+Conversation continuity keeps references to selected and recently modified
+elements, last request/revision and pending vs approved state; ambiguous
+references ask for clarification. Conversation routes are loopback-only:
+`GET /api/studio/ai/providers`, `GET /api/studio/conversation`,
+`POST /api/studio/ai/provider`, `POST /api/studio/chat`,
+`POST /api/studio/chat/cancel`, `POST /api/studio/conversation/clear` and
+`POST /api/studio/selection`. See [conversational canvas](CONVERSATIONAL-CANVAS.md)
+for launch details, example commands, provider environment variables, measured
+local Ollama results and browser verification evidence.
 
 ## Browser verification
 

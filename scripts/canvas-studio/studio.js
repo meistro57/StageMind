@@ -92,6 +92,25 @@ const patchMessage = $('patch-message');
 const patchFindings = $('patch-findings');
 const authoringToggle = $('authoring-toggle');
 const directToggle = $('direct-toggle');
+const chatPanel = $('chat-panel');
+const chatProviderBadge = $('chat-provider-badge');
+const toggleChat = $('toggle-chat');
+const chatProviderStatus = $('chat-provider-status');
+const chatProviderSelect = $('chat-provider-select');
+const chatModelSelect = $('chat-model-select');
+const chatRefreshModels = $('chat-refresh-models');
+const chatConversation = $('chat-conversation');
+const chatPendingIndicator = $('chat-pending-indicator');
+const chatRevisionIndicator = $('chat-revision-indicator');
+const chatReferenceIndicator = $('chat-reference-indicator');
+const chatToolActivity = $('chat-tool-activity');
+const chatToolCount = $('chat-tool-count');
+const chatInput = $('chat-input');
+const chatSend = $('chat-send');
+const chatStop = $('chat-stop');
+const chatClear = $('chat-clear');
+const chatMessage = $('chat-message');
+const chatExamples = $('chat-examples');
 
 let state = null;
 let scenarios = [];
@@ -132,6 +151,22 @@ let correctionError = null;
 let correctionAcceptedPendingRevision = null;
 let correctionAcceptedBaselineRevision = null;
 let correctionBaselineDocument = null;
+let providerStatuses = [];
+let conversationState = null;
+let chatSending = false;
+let chatCollapsed = false;
+const chatModelSelections = {};
+const CHAT_EXAMPLE_COMMANDS = [
+  'Draw a rectangle.',
+  'Add a circle.',
+  'Draw the solar system.',
+  'Show the AI memory diagram.',
+  'Move the selected object.',
+  'Change its colour.',
+  'Undo the last change.',
+  'Inspect the drawing.',
+  'Clear the canvas.',
+];
 const overlayState = {
   bboxes: true,
   centers: false,
@@ -1918,8 +1953,313 @@ function applyState(next, messageText, tone = '') {
   renderInspector();
   renderHistory();
   renderPatchExamples();
+  if (state.conversation) conversationState = state.conversation;
+  renderChat();
   if (messageText !== undefined) setMessage(controlMessage, messageText, tone);
 }
+
+function selectedElementIdForChat() {
+  if (!selectedElementKey) return null;
+  const index = selectedElementKey.indexOf(':');
+  return index >= 0 ? selectedElementKey.slice(index + 1) : selectedElementKey;
+}
+
+function reportSelection() {
+  const elementId = selectedElementIdForChat();
+  void http('/api/studio/selection', {
+    method: 'POST',
+    body: { elementId, source: elementId ? selectedSource : null },
+  }).catch(() => undefined);
+}
+
+function activeProviderStatus() {
+  if (!conversationState) return providerStatuses[0] ?? null;
+  return providerStatuses.find((entry) => entry.id === conversationState.providerId)
+    ?? (conversationState.providerStatus && conversationState.providerStatus.id === conversationState.providerId
+      ? conversationState.providerStatus
+      : null);
+}
+
+function updateChatButtons() {
+  if (!chatSend || !chatStop || !chatClear) return;
+  chatSend.disabled = chatSending || chatInput.value.trim() === '';
+  chatStop.disabled = !chatSending;
+  chatClear.disabled = chatSending;
+}
+
+function addChatBadge(container, text, extraClass = '') {
+  const badge = document.createElement('span');
+  badge.className = `chat-tag${extraClass ? ` ${extraClass}` : ''}`;
+  badge.textContent = text;
+  container.appendChild(badge);
+}
+
+function renderChat() {
+  if (!chatConversation || !chatToolActivity) return;
+  const provider = activeProviderStatus();
+  const activeId = conversationState?.providerId ?? (chatProviderSelect ? chatProviderSelect.value : 'simulator');
+  if (chatProviderSelect && activeId) chatProviderSelect.value = activeId;
+  const activeLabel = provider?.label ?? conversationState?.providerLabel ?? activeId;
+  const simulated = provider ? provider.simulated === true : conversationState?.simulated === true;
+  const stateLabel = provider ? provider.state : conversationState?.generationState ?? 'unknown';
+  if (chatProviderBadge) {
+    chatProviderBadge.textContent = simulated ? 'SIMULATED' : String(stateLabel).toUpperCase();
+    chatProviderBadge.className = `badge${simulated ? '' : stateLabel === 'error' || stateLabel === 'unavailable' || stateLabel === 'not-configured' ? ' bad' : stateLabel === 'connected' || stateLabel === 'ready' ? ' ok' : ''}`;
+  }
+  if (chatProviderStatus) {
+    const statusMessage = provider?.message ?? 'Provider status not loaded yet.';
+    const toolsNote = provider && provider.toolsCapable === false && provider.kind !== 'simulated' ? ' Tools are not advertised by this model.' : '';
+    chatProviderStatus.textContent = `${activeLabel} · ${stateLabel} · model ${conversationState?.model ?? provider?.selectedModel ?? 'none'}. ${statusMessage}${toolsNote}`;
+  }
+  if (chatModelSelect) {
+    const currentModel = conversationState?.model ?? provider?.selectedModel ?? '';
+    const models = Array.isArray(provider?.models) ? provider.models : [];
+    const desiredKey = `${activeId}:${models.map((entry) => `${entry.id}:${entry.selectable === false ? '0' : '1'}`).join(',')}:${currentModel}`;
+    if (chatModelSelect.dataset.optionsKey !== desiredKey) {
+      chatModelSelect.textContent = '';
+      const entries = models.length > 0 ? models : (currentModel ? [{ id: currentModel, name: currentModel, selectable: true }] : []);
+      for (const entry of entries) {
+        const option = document.createElement('option');
+        option.value = entry.id;
+        const details = [];
+        if (Array.isArray(entry.capabilities) && entry.capabilities.length > 0) details.push(entry.capabilities.join('/'));
+        if (entry.parameterSize) details.push(entry.parameterSize);
+        if (entry.selectable === false) details.push('unavailable');
+        option.textContent = `${entry.name}${details.length > 0 ? ` · ${details.join(' · ')}` : ''}`;
+        option.disabled = entry.selectable === false && entry.id !== currentModel;
+        if (entry.reason) option.title = entry.reason;
+        chatModelSelect.appendChild(option);
+      }
+      chatModelSelect.dataset.optionsKey = desiredKey;
+    }
+    if (currentModel) chatModelSelect.value = currentModel;
+  }
+
+  chatConversation.textContent = '';
+  const messages = Array.isArray(conversationState?.messages) ? conversationState.messages : [];
+  if (messages.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'chat-empty';
+    empty.textContent = 'No conversation yet. Ask the assistant to draw, modify or inspect the live canvas. The offline simulator returns clearly labelled deterministic scripted responses. Pending patches always require director approval.';
+    chatConversation.appendChild(empty);
+  } else {
+    for (const message of messages) {
+      const item = document.createElement('div');
+      item.className = `chat-message ${message.role}${message.error ? ' error' : ''}${message.cancelled ? ' cancelled' : ''}${message.clarification ? ' clarification' : ''}`;
+      const head = document.createElement('div');
+      head.className = 'chat-message-head';
+      const who = document.createElement('span');
+      who.textContent = message.role === 'user' ? 'You' : 'Assistant';
+      head.appendChild(who);
+      if (message.simulated) addChatBadge(head, 'Simulated', 'simulated');
+      if (message.clarification) addChatBadge(head, 'Clarification', 'warn');
+      if (message.cancelled) addChatBadge(head, 'Stopped', 'warn');
+      if (message.error) addChatBadge(head, 'Error', 'warn');
+      const content = document.createElement('div');
+      content.className = 'chat-message-content';
+      content.textContent = message.content ?? '';
+      item.append(head, content);
+      const meta = document.createElement('div');
+      meta.className = 'chat-message-meta';
+      if (message.providerId) addChatBadge(meta, message.providerId === 'simulator' ? 'Offline Simulator' : message.providerId);
+      if (message.model) addChatBadge(meta, message.model);
+      if (message.reference?.targetId) addChatBadge(meta, `ref ${message.reference.targetId}`, 'warn');
+      if (meta.childElementCount > 0) item.appendChild(meta);
+      chatConversation.appendChild(item);
+    }
+    chatConversation.scrollTop = chatConversation.scrollHeight;
+  }
+
+  const pendingApproval = conversationState?.pendingApproval;
+  if (chatPendingIndicator) {
+    if (pendingApproval?.awaitingApproval) {
+      chatPendingIndicator.textContent = `Pending r${pendingApproval.pendingRevision} awaiting director approval`;
+      chatPendingIndicator.className = 'chat-pill pending';
+    } else {
+      chatPendingIndicator.textContent = 'No pending approval';
+      chatPendingIndicator.className = 'chat-pill';
+    }
+  }
+  const references = conversationState?.references;
+  if (chatRevisionIndicator) {
+    const snap = state?.snapshot;
+    const approved = pendingApproval?.approvedRevision ?? references?.lastDrawingRevision?.approvedRevision ?? snap?.approvedRevision ?? 0;
+    const pending = pendingApproval?.pendingRevision ?? snap?.pendingRevision;
+    const last = references?.lastDrawingRevision;
+    const requestText = last?.requestId ?? references?.lastRequestId;
+    chatRevisionIndicator.textContent = `Approved r${approved} · Pending ${pending === null || pending === undefined ? 'none' : `r${pending}`}${last ? ` · last ${last.state} r${last.revision ?? '?'}` : ''}${requestText ? ` · ${requestText}` : ''}`;
+  }
+  if (chatReferenceIndicator) {
+    const selectedId = selectedElementIdForChat() ?? references?.selectedElementId;
+    const resolved = references?.resolvedReference;
+    const recent = Array.isArray(references?.recentlyModified) ? references.recentlyModified : [];
+    let text = 'No reference';
+    if (selectedId) text = `Selected ${selectedElementIdForChat() ? `${selectedId} (${selectedSource})` : selectedId}`;
+    else if (resolved?.status === 'resolved' && resolved.targetId) text = `Reference ${resolved.targetId}`;
+    else if (recent.length > 0) text = `Recent ${recent[recent.length - 1].id}`;
+    chatReferenceIndicator.textContent = text;
+    chatReferenceIndicator.className = `chat-pill${resolved?.status === 'resolved' ? ' pending' : ''}`;
+  }
+
+  const activity = Array.isArray(conversationState?.toolActivity) ? conversationState.toolActivity : [];
+  if (chatToolCount) chatToolCount.textContent = String(activity.length);
+  chatToolActivity.textContent = '';
+  if (activity.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'findings-empty';
+    empty.textContent = 'No tool calls yet.';
+    chatToolActivity.appendChild(empty);
+  } else {
+    for (const entry of activity) {
+      const item = document.createElement('div');
+      item.className = `chat-tool-item${entry.ok ? '' : ' bad'}${entry.status === 'clarification' ? ' clarification' : ''}`;
+      const head = document.createElement('div');
+      head.className = 'chat-tool-head';
+      const name = document.createElement('span');
+      name.className = 'chat-tool-name';
+      name.textContent = entry.tool;
+      head.appendChild(name);
+      addChatBadge(head, entry.status, entry.ok ? '' : ' warn');
+      const summary = document.createElement('div');
+      summary.className = 'chat-tool-summary';
+      summary.textContent = `${entry.summary}${entry.code ? ` [${entry.code}]` : ''}`;
+      const args = document.createElement('div');
+      args.className = 'chat-tool-args';
+      args.textContent = `${entry.turnId}${entry.callId ? ` · ${entry.callId}` : ''}${entry.argumentsSummary ? ` · ${entry.argumentsSummary}` : ''}`;
+      item.append(head, summary, args);
+      const refs = document.createElement('div');
+      refs.className = 'chat-tool-refs';
+      if (entry.requestId) addChatBadge(refs, `request ${entry.requestId}`);
+      if (entry.baseRevision !== undefined) addChatBadge(refs, `base r${entry.baseRevision}`);
+      if (entry.approvedRevision !== undefined) addChatBadge(refs, `approved r${entry.approvedRevision}`);
+      if (entry.pendingRevision !== undefined && entry.pendingRevision !== null) addChatBadge(refs, `pending r${entry.pendingRevision}`, 'warn');
+      if (entry.approvalRequired) addChatBadge(refs, 'approval required', 'warn');
+      if (Array.isArray(entry.affectedIds) && entry.affectedIds.length > 0) addChatBadge(refs, `ids ${entry.affectedIds.join(', ')}`);
+      if (entry.scope) addChatBadge(refs, `gen ${entry.scope.sessionGeneration}`);
+      if (refs.childElementCount > 0) item.appendChild(refs);
+      chatToolActivity.appendChild(item);
+    }
+    chatToolActivity.scrollTop = chatToolActivity.scrollHeight;
+  }
+  updateChatButtons();
+}
+
+function renderChatExamples() {
+  if (!chatExamples) return;
+  chatExamples.textContent = '';
+  for (const command of CHAT_EXAMPLE_COMMANDS) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'chat-example-btn';
+    button.textContent = command;
+    button.addEventListener('click', () => {
+      chatInput.value = command;
+      updateChatButtons();
+      chatInput.focus();
+    });
+    chatExamples.appendChild(button);
+  }
+}
+
+async function loadProviderStatuses(refresh = false) {
+  try {
+    const { data, ok } = await http(`/api/studio/ai/providers${refresh ? '?refresh=1' : ''}`);
+    if (!ok) {
+      setMessage(chatMessage, responseMessage(data, 'Could not read AI provider status.'), 'error');
+      return;
+    }
+    providerStatuses = Array.isArray(data.providers) ? data.providers : [];
+    if (data.conversation) conversationState = data.conversation;
+    renderChat();
+  } catch (error) {
+    setMessage(chatMessage, error instanceof Error ? error.message : String(error), 'error');
+  }
+}
+
+async function selectChatProvider(providerId, model) {
+  try {
+    const { data, ok } = await http('/api/studio/ai/provider', {
+      method: 'POST',
+      body: { providerId, ...(model ? { model } : {}) },
+    });
+    if (data?.conversation) conversationState = data.conversation;
+    if (data?.state) applyState(data.state);
+    if (!ok || data?.ok === false) {
+      setMessage(chatMessage, responseMessage(data, 'Provider selection was refused.'), 'error');
+    } else {
+      chatModelSelections[providerId] = conversationState?.model ?? model ?? '';
+      setMessage(chatMessage, `Input mode: ${conversationState?.providerLabel ?? providerId} · ${conversationState?.model ?? model ?? ''}.`, 'ok');
+    }
+    await loadProviderStatuses();
+  } catch (error) {
+    setMessage(chatMessage, error instanceof Error ? error.message : String(error), 'error');
+  }
+}
+
+async function sendChatMessage() {
+  if (chatSending) return;
+  const message = chatInput.value.trim();
+  if (!message) return;
+  const elementId = selectedElementIdForChat();
+  const body = {
+    message,
+    ...(elementId ? { selectedElementId: elementId, selectedSource } : { selectedElementId: null }),
+  };
+  chatInput.value = '';
+  chatSending = true;
+  setMessage(chatMessage, 'Generating response...', '');
+  updateChatButtons();
+  try {
+    const { data, ok } = await http('/api/studio/chat', { method: 'POST', body });
+    if (data?.state) applyState(data.state);
+    if (data?.conversation) {
+      conversationState = data.conversation;
+      renderChat();
+    }
+    const accepted = ok && data?.ok !== false;
+    const tone = accepted ? 'ok' : data?.cancelled ? '' : 'error';
+    setMessage(chatMessage, data?.reply ?? data?.error ?? responseMessage(data, 'Chat request failed.'), tone);
+    if (data?.error && !data?.reply) setMessage(chatMessage, data.error, 'error');
+  } catch (error) {
+    setMessage(chatMessage, error instanceof Error ? error.message : String(error), 'error');
+  } finally {
+    chatSending = false;
+    renderChat();
+  }
+}
+
+async function stopChatGeneration() {
+  if (!chatSending) return;
+  setMessage(chatMessage, 'Stopping generation...', '');
+  try {
+    const { data } = await http('/api/studio/chat/cancel', { method: 'POST', body: {} });
+    if (data?.conversation) {
+      conversationState = data.conversation;
+      renderChat();
+    }
+    if (data?.state) applyState(data.state);
+  } catch (error) {
+    setMessage(chatMessage, error instanceof Error ? error.message : String(error), 'error');
+  }
+}
+
+async function clearChatConversation() {
+  if (chatSending) return;
+  const confirmed = typeof window.confirm === 'function'
+    ? window.confirm('Clear this conversation history? Pending and approved drawing state will not be changed.')
+    : false;
+  if (!confirmed) return;
+  try {
+    const { data, ok } = await http('/api/studio/conversation/clear', { method: 'POST', body: {} });
+    if (data?.conversation) conversationState = data.conversation;
+    if (data?.state) applyState(data.state);
+    renderChat();
+    setMessage(chatMessage, ok && data?.ok !== false ? 'Conversation cleared. Drawing state was not changed.' : responseMessage(data, 'Could not clear conversation.'), ok && data?.ok !== false ? 'ok' : 'error');
+  } catch (error) {
+    setMessage(chatMessage, error instanceof Error ? error.message : String(error), 'error');
+  }
+}
+
 
 async function loadBuiltInScenario(id) {
   try {
@@ -2083,6 +2423,7 @@ function bindEvents() {
     if (!state?.documents?.approved) return;
     selectedSource = 'approved';
     selectedElementKey = null;
+    reportSelection();
     lastSource = selectedSource;
     renderCanvas({ fit: false });
     renderInspector();
@@ -2092,6 +2433,7 @@ function bindEvents() {
     if (!state?.documents?.pending) return;
     selectedSource = 'pending';
     selectedElementKey = null;
+    reportSelection();
     lastSource = selectedSource;
     renderCanvas({ fit: false });
     renderInspector();
@@ -2191,6 +2533,7 @@ function bindEvents() {
     const componentId = componentEl ? componentEl.getAttribute('data-component-id') : null;
     if (!id || !componentId) return;
     selectedElementKey = elementKey(componentId, id);
+    reportSelection();
     renderInspector();
     highlightSelected();
     renderOverlay();
@@ -2230,6 +2573,42 @@ function bindEvents() {
   $('validate-patch').addEventListener('click', () => void validatePatch());
   $('apply-patch').addEventListener('click', () => void applyPatch());
   $('scroll-history').addEventListener('click', () => { eventHistory.scrollTop = eventHistory.scrollHeight; });
+  renderChatExamples();
+  if (toggleChat) {
+    toggleChat.addEventListener('click', () => {
+      chatCollapsed = !chatCollapsed;
+      chatPanel.classList.toggle('collapsed', chatCollapsed);
+      toggleChat.textContent = chatCollapsed ? 'Expand' : 'Collapse';
+      toggleChat.setAttribute('aria-expanded', String(!chatCollapsed));
+    });
+  }
+  if (chatInput) {
+    chatInput.addEventListener('input', () => updateChatButtons());
+    chatInput.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+        event.preventDefault();
+        void sendChatMessage();
+      }
+    });
+  }
+  if (chatSend) chatSend.addEventListener('click', () => void sendChatMessage());
+  if (chatStop) chatStop.addEventListener('click', () => void stopChatGeneration());
+  if (chatClear) chatClear.addEventListener('click', () => void clearChatConversation());
+  if (chatRefreshModels) chatRefreshModels.addEventListener('click', () => void loadProviderStatuses(true));
+  if (chatProviderSelect) {
+    chatProviderSelect.addEventListener('change', () => {
+      const nextProvider = chatProviderSelect.value;
+      const status = providerStatuses.find((entry) => entry.id === nextProvider);
+      const nextModel = chatModelSelections[nextProvider] ?? status?.selectedModel ?? undefined;
+      void selectChatProvider(nextProvider, nextModel);
+    });
+  }
+  if (chatModelSelect) {
+    chatModelSelect.addEventListener('change', () => {
+      const currentProvider = conversationState?.providerId ?? (chatProviderSelect ? chatProviderSelect.value : 'simulator');
+      void selectChatProvider(currentProvider, chatModelSelect.value);
+    });
+  }
   window.addEventListener('resize', () => { if (state) applyTransform(); });
 }
 
@@ -2242,6 +2621,7 @@ async function boot() {
     const stateResult = await http('/api/studio/state');
     if (!stateResult.ok) throw new Error(responseMessage(stateResult.data, 'Could not load studio state.'));
     applyState(stateResult.data);
+    await loadProviderStatuses();
   } catch (error) {
     setMessage(controlMessage, error instanceof Error ? error.message : String(error), 'error');
     setMessage(scenarioMessage, 'Canvas Studio could not reach its loopback coordinator.', 'error');

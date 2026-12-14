@@ -3,7 +3,7 @@ import { authorizeDirector, isLoopback } from './auth.ts';
 import type { Settings } from './config.ts';
 import type { ProductionRuntime } from './production-runtime.ts';
 import type { Stage } from './stage-http.ts';
-import { executeShowTool, type ShowToolResult } from './show-tools.ts';
+import { SHOW_TOOL_NAMES, createShowToolRegistry, type ShowToolDeps, type ShowToolRegistry, type ShowToolResult } from './show-tools.ts';
 import type { LiveCanvasController, LiveSafety } from './live-visual.ts';
 
 export interface ProductionRouteDeps {
@@ -13,6 +13,7 @@ export interface ProductionRouteDeps {
   showControl: { enabled(): boolean; set(value: boolean): boolean };
   liveCanvas?: LiveCanvasController;
   liveSafety?: () => LiveSafety;
+  toolRegistry?: ShowToolRegistry;
 }
 
 function json(res: ServerResponse, status: number, body: unknown): void {
@@ -42,7 +43,7 @@ async function readJson(req: IncomingMessage, limit: number): Promise<unknown> {
 export async function handleProductionRoute(
   req: IncomingMessage,
   res: ServerResponse,
-  { runtime, settings, stage, showControl, liveCanvas, liveSafety }: ProductionRouteDeps,
+  { runtime, settings, stage, showControl, liveCanvas, liveSafety, toolRegistry }: ProductionRouteDeps,
 ): Promise<{ handled: boolean }> {
   const url = new URL(req.url ?? '/', 'http://127.0.0.1');
   if (!url.pathname.startsWith('/api/production') && !url.pathname.startsWith('/api/show')) return { handled: false };
@@ -84,26 +85,56 @@ export async function handleProductionRoute(
   if (req.method === 'POST' && path === '/api/show/tools') {
     let payload: unknown = null;
     try {
-      payload = await readJson(req, 8192);
+      payload = await readJson(req, 64 * 1024);
     } catch {
       json(res, 400, { error: 'A JSON body is required.' });
       return { handled: true };
     }
-    const record = (payload ?? {}) as { tool?: unknown; arguments?: unknown };
+    const record = (payload ?? {}) as { tool?: unknown; arguments?: unknown; callId?: unknown; grantId?: unknown };
     if (typeof record.tool !== 'string') {
       json(res, 400, { error: 'tool is required.' });
       return { handled: true };
     }
     const raw = typeof record.arguments === 'string' ? record.arguments : JSON.stringify(record.arguments ?? {});
     const active = runtime.active();
-    const outcome: ShowToolResult = executeShowTool(record.tool, raw, {
+    const registry = toolRegistry ?? createShowToolRegistry();
+    const activeScope = liveCanvas?.scope();
+    const deps = {
       deck: stage.deck(),
       state: stage.state(),
       enabled: showControl.enabled(),
       visuals: active?.visuals ?? [],
       ...(liveCanvas ? { liveCanvas } : {}),
       ...(liveSafety ? { liveSafety: liveSafety() } : {}),
-      apply: (command) => stage.apply(command, { privileged: true }),
+      apply: (command: Parameters<ShowToolDeps['apply']>[0]) => stage.apply(command, { privileged: true }),
+    };
+    const callId = typeof record.callId === 'string' && record.callId ? record.callId : undefined;
+    let grantId = typeof record.grantId === 'string' && record.grantId ? record.grantId : null;
+    if (!grantId) {
+      const scope = activeScope ?? {
+        productionId: 'default',
+        productionRevision: 0,
+        activationEpoch: 0,
+        sessionGeneration: 0,
+      };
+      const grant = registry.issueGrant({
+        sessionGeneration: scope.sessionGeneration,
+        productionId: scope.productionId,
+        productionRevision: scope.productionRevision,
+        activationEpoch: scope.activationEpoch,
+        allowedTools: SHOW_TOOL_NAMES,
+        showControlEnabled: showControl.enabled(),
+      });
+      grantId = grant.id;
+    }
+    const outcome: ShowToolResult = registry.dispatch({
+      tool: record.tool,
+      arguments: raw,
+      ...(callId ? { callId } : {}),
+      grantId,
+      deps,
+      ...(liveSafety ? { safety: liveSafety() } : {}),
+      ...(activeScope ? { currentScope: activeScope } : {}),
     });
     json(res, outcome.ok ? 200 : 409, outcome);
     return { handled: true };

@@ -117,7 +117,11 @@ export function createReaper(deps: {
 export interface HttpDeps {
   settings: Settings;
   /** Creates a session; injected so tests can run without any API key. */
-  createSession: (sdp: string) => Promise<{ id: string; sdp: string }>;
+  createSession: (sdp: string) => Promise<{
+    id: string;
+    sdp: string;
+    toolGrant?: { grantId: string; allowedTools: string[] };
+  }>;
   hangupSession: (id: string) => Promise<void>;
   /** Optional: when present, every created session gets a server-side deadline. */
   reaper?: Reaper;

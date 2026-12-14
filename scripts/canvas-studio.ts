@@ -4,6 +4,19 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isLoopback } from '../server/auth.ts';
 import type { VisualDocument } from '../server/visual.ts';
+import type { AiProvider, ProviderStatus } from '../server/ai-provider-types.ts';
+import {
+  createAiConversation,
+  type AiConversation,
+  type ConversationChatResult,
+  type ConversationSnapshot,
+  type ConversationState,
+} from '../server/ai-conversation.ts';
+import {
+  createShowToolRegistry,
+  type ShowToolRegistry,
+  type ShowToolResult,
+} from '../server/show-tools.ts';
 import {
   actionLabel,
   builtInScenarios,
@@ -81,6 +94,7 @@ export interface StudioState {
     name: string;
     patch: { baseRevision: number; requestId: string; ops: unknown[] };
   }>;
+  conversation: ConversationState;
 }
 
 export interface StudioStepResult {
@@ -133,6 +147,12 @@ function firstSketchElementId(document: VisualDocument | null): string | null {
   return component.elements[0]?.id ?? null;
 }
 
+export interface CanvasStudioControllerOptions {
+  providers?: AiProvider[];
+  defaultProviderId?: string;
+  defaultModel?: string;
+}
+
 export class CanvasStudioController {
   private readonly builtIns: PlaygroundScenario[];
   private active: PlaygroundScenario;
@@ -141,12 +161,176 @@ export class CanvasStudioController {
   private history: StudioEvent[] = [];
   private findings: StudioFinding[] = [];
   private nextEventId = 1;
+  private readonly toolRegistry: ShowToolRegistry;
+  private readonly conversation: AiConversation;
 
-  constructor() {
+  constructor(options: CanvasStudioControllerOptions = {}) {
     this.builtIns = builtInScenarios();
     this.active = this.builtIns[0]!;
     this.session = new CanvasPlaygroundSession(this.active);
+    this.toolRegistry = createShowToolRegistry();
+    this.conversation = createAiConversation({
+      registry: this.toolRegistry,
+      ...(options.providers ? { providers: options.providers } : {}),
+      ...(options.defaultProviderId ? { defaultProviderId: options.defaultProviderId } : {}),
+      ...(options.defaultModel ? { defaultModel: options.defaultModel } : {}),
+      host: {
+        snapshot: () => this.conversationSnapshot(),
+        dispatchTool: (input) => this.dispatchConversationTool(input),
+      },
+    });
     this.recordLoadEvent('Loaded scenario');
+  }
+
+  private conversationSnapshot(): ConversationSnapshot {
+    const snap = this.session.snapshot();
+    const documents = this.session.currentDocuments();
+    const director = this.session.directorSummary();
+    return {
+      scope: snap.scope,
+      approvedRevision: snap.approvedRevision,
+      pendingRevision: snap.pendingRevision,
+      directMode: snap.directMode,
+      authoring: snap.authoring,
+      historyLength: typeof director.historyLength === 'number' ? director.historyLength : 0,
+      safety: { stopped: snap.stageStopped, muted: snap.stageMuted, mode: snap.stageMode },
+      approved: documents.approved,
+      pending: documents.pending,
+    };
+  }
+
+  private dispatchConversationTool(input: {
+    tool: string;
+    arguments: Record<string, unknown> | string;
+    callId: string;
+    grantId: string;
+    safety: { stopped: boolean; muted: boolean; mode: string };
+    currentScope: ConversationSnapshot['scope'];
+  }): ShowToolResult {
+    const rawArguments = input.arguments;
+    if (!isPlainObject(rawArguments)) {
+      const deps = this.session.toolDeps();
+      const before = this.session.snapshot();
+      const result = this.toolRegistry.dispatch({
+        tool: input.tool,
+        arguments: rawArguments,
+        callId: input.callId,
+        grantId: input.grantId,
+        deps,
+        safety: deps.liveSafety ?? input.safety,
+        currentScope: input.currentScope,
+      });
+      const after = this.session.snapshot();
+      const actual: ActualResult = {
+        ok: result.ok,
+        findings: [],
+        ...(result.refused ? { refused: result.refused } : {}),
+        ...(result.error ? { error: result.error } : {}),
+        ...(result.result !== undefined ? { result: result.result } : {}),
+      };
+      this.recordEvent(
+        'tool',
+        `tool ${input.tool}`,
+        actual,
+        before,
+        after,
+        result.ok,
+        result.ok ? 'Tool accepted.' : result.refused ?? result.error ?? 'Tool refused.',
+        result.result,
+      );
+      return result;
+    }
+    let captured: ShowToolResult | undefined;
+    const outcome = this.session.performTool(input.tool, rawArguments, (deps) => {
+      captured = this.toolRegistry.dispatch({
+        tool: input.tool,
+        arguments: rawArguments,
+        callId: input.callId,
+        grantId: input.grantId,
+        deps,
+        safety: deps.liveSafety ?? input.safety,
+        currentScope: input.currentScope,
+      });
+      return captured;
+    });
+    const result: ShowToolResult = captured ?? {
+      ok: false,
+      tool: input.tool,
+      callId: input.callId,
+      error: 'Tool dispatch produced no result.',
+      code: 'dispatch.failed',
+      status: 'error',
+    };
+    const summary = result.ok
+      ? 'Tool accepted.'
+      : result.refused ?? result.error ?? (formatFindings(outcome.actual.findings) || 'Tool refused.');
+    this.recordEvent(
+      'tool',
+      `tool ${input.tool}`,
+      { ...outcome.actual, ok: result.ok },
+      outcome.before,
+      outcome.after,
+      result.ok,
+      summary,
+      result.result,
+    );
+    return result;
+  }
+
+  async conversationProviders(options: { refresh?: boolean } = {}): Promise<ProviderStatus[]> {
+    return this.conversation.providers(options);
+  }
+
+  async selectConversationProvider(providerId: string, model?: string): Promise<{ ok: boolean; error?: string; conversation: ConversationState }> {
+    const result = await this.conversation.selectProvider(providerId, model);
+    return {
+      ok: result.ok,
+      ...(result.error ? { error: result.error } : {}),
+      conversation: this.conversation.state(),
+    };
+  }
+
+  async chat(body: {
+    message?: unknown;
+    selectedElementId?: unknown;
+    selectedSource?: unknown;
+    providerId?: unknown;
+    model?: unknown;
+    signal?: AbortSignal;
+  }): Promise<ConversationChatResult> {
+    const message = typeof body.message === 'string' ? body.message : '';
+    const selectedElementId = typeof body.selectedElementId === 'string' ? body.selectedElementId : null;
+    const selectedSource = body.selectedSource === 'approved' || body.selectedSource === 'pending' ? body.selectedSource : null;
+    return this.conversation.send({
+      message,
+      selectedElementId,
+      selectedSource,
+      ...(typeof body.providerId === 'string' && body.providerId ? { providerId: body.providerId } : {}),
+      ...(typeof body.model === 'string' && body.model ? { model: body.model } : {}),
+      ...(body.signal ? { signal: body.signal } : {}),
+    });
+  }
+
+  cancelConversation(): { cancelled: boolean; conversation: ConversationState } {
+    const result = this.conversation.cancel();
+    return { cancelled: result.cancelled, conversation: result.state };
+  }
+
+  clearConversation(): ConversationState {
+    return this.conversation.clear();
+  }
+
+  setConversationSelection(elementId: string | null, source?: 'approved' | 'pending' | null): ConversationState {
+    this.conversation.setSelection(elementId, source ?? null);
+    return this.conversation.state();
+  }
+
+  conversationState(): ConversationState {
+    return this.conversation.state();
+  }
+
+  revokeConversationGrants(reason = 'revoked'): number {
+    return this.conversation.revokeGrants(reason);
   }
 
   private scenarioSummary(scenario: PlaygroundScenario): StudioScenarioSummary {
@@ -203,6 +387,8 @@ export class CanvasStudioController {
   }
 
   private clearSession(scenario: PlaygroundScenario): void {
+    this.toolRegistry.revokeAll('scenario session replaced');
+    this.conversation.clear();
     this.active = scenario;
     this.session = new CanvasPlaygroundSession(scenario);
     this.executedSteps = [];
@@ -465,6 +651,7 @@ export class CanvasStudioController {
       findings: clone(this.findings),
       history: clone(this.history),
       patchExamples: this.patchExamples(snapshot, documents),
+      conversation: this.conversation.state(),
     };
   }
 }
@@ -628,7 +815,105 @@ export async function handleStudioRequest(
       json(res, 200, controller.state());
       return;
     }
+    if (url.pathname === '/api/studio/conversation') {
+      json(res, 200, { conversation: controller.conversationState() });
+      return;
+    }
+    if (url.pathname === '/api/studio/ai/providers') {
+      const refresh = url.searchParams.get('refresh') === '1' || url.searchParams.get('refresh') === 'true';
+      const providers = await controller.conversationProviders({ refresh });
+      json(res, 200, { providers, conversation: controller.conversationState() });
+      return;
+    }
     json(res, 404, { error: 'Not found.' });
+    return;
+  }
+
+  if (url.pathname === '/api/studio/ai/provider') {
+    const body = await readObjectBody(req, res);
+    if (!body) return;
+    if (typeof body.providerId !== 'string' || !body.providerId) {
+      json(res, 400, { ok: false, error: 'providerId is required.' });
+      return;
+    }
+    const result = await controller.selectConversationProvider(
+      body.providerId,
+      typeof body.model === 'string' && body.model ? body.model : undefined,
+    );
+    json(res, result.ok ? 200 : 409, {
+      ...result,
+      state: controller.state(),
+    });
+    return;
+  }
+
+  if (url.pathname === '/api/studio/chat') {
+    const body = await readObjectBody(req, res);
+    if (!body) return;
+    if (typeof body.message !== 'string' || !body.message.trim()) {
+      json(res, 400, { ok: false, error: 'message is required.' });
+      return;
+    }
+    if (body.message.length > 4000) {
+      json(res, 400, { ok: false, error: 'message exceeds 4000 characters.' });
+      return;
+    }
+    const aborter = new AbortController();
+    const onClose = () => {
+      if (!res.writableEnded) aborter.abort();
+    };
+    res.on('close', onClose);
+    try {
+      const result = await controller.chat({
+        message: body.message,
+        selectedElementId: body.selectedElementId,
+        selectedSource: body.selectedSource,
+        providerId: body.providerId,
+        model: body.model,
+        signal: aborter.signal,
+      });
+      const payload = {
+        ok: result.ok,
+        ...(result.busy ? { busy: true } : {}),
+        ...(result.cancelled ? { cancelled: true } : {}),
+        ...(result.clarification ? { clarification: true } : {}),
+        ...(result.error ? { error: result.error } : {}),
+        reply: result.reply,
+        providerId: result.providerId,
+        model: result.model,
+        simulated: result.simulated,
+        toolCalls: result.toolCalls,
+        usage: result.usage,
+        conversation: result.state,
+        state: controller.state(),
+      };
+      const status = result.busy ? 409 : result.ok || result.cancelled || result.clarification ? 200 : 502;
+      json(res, status, payload);
+    } finally {
+      res.off('close', onClose);
+    }
+    return;
+  }
+
+  if (url.pathname === '/api/studio/chat/cancel') {
+    const result = controller.cancelConversation();
+    json(res, 200, { ok: true, cancelled: result.cancelled, conversation: result.conversation, state: controller.state() });
+    return;
+  }
+
+  if (url.pathname === '/api/studio/conversation/clear') {
+    const conversation = controller.clearConversation();
+    json(res, 200, { ok: true, conversation, state: controller.state() });
+    return;
+  }
+
+  if (url.pathname === '/api/studio/selection') {
+    const body = await readObjectBody(req, res);
+    if (!body) return;
+    const elementId = typeof body.elementId === 'string' && body.elementId ? body.elementId : null;
+    const source = body.source === 'approved' || body.source === 'pending' ? body.source : null;
+    const conversation = controller.setConversationSelection(elementId, source);
+    json(res, 200, { ok: true, conversation });
     return;
   }
 

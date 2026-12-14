@@ -30,7 +30,12 @@ import { handleLiveCanvasRoute } from './live-canvas-http.ts';
 import { createRehearsalService } from './rehearsal.ts';
 import { handleRehearsalRoute } from './rehearsal-http.ts';
 import { handleProductionRoute } from './production-http.ts';
-import { createShowControl } from './show-tools.ts';
+import {
+  SHOW_TOOL_NAMES,
+  createShowControl,
+  createShowToolRegistry,
+  toResponsesToolDefinitions,
+} from './show-tools.ts';
 import { createProviderService } from './provider.ts';
 
 const settings = settingsFromEnv();
@@ -97,6 +102,8 @@ const defaultDeck = deck;
 const music = createMusicHolder(bus);
 const audio = createAudioHolder(bus);
 const showControl = createShowControl(false);
+const showToolRegistry = createShowToolRegistry();
+const sessionToolGrants = new Map<string, string>();
 // Short-lived, describe-only credentials for the audience page. See server/witness.ts.
 const witness = createWitnessIssuer();
 // Who the audience actually IS. A witness credential is a nonce; admission is the
@@ -261,6 +268,11 @@ async function hangupAndForget(id: string): Promise<void> {
   await gateway.hangup(id);
   activeSessionIds.delete(id);
   reaper?.disarm(id);
+  const grantId = sessionToolGrants.get(id);
+  if (grantId) {
+    showToolRegistry.revoke(grantId, 'session closed');
+    sessionToolGrants.delete(id);
+  }
 }
 
 reaper = settings.sessionReaper
@@ -310,19 +322,40 @@ const server = createServer(
     createSession: async (sdp) => {
       creatingSessions += 1;
       try {
+        const showToolsEnabled = showControl.enabled();
         const created = await gateway.create(sdp, {
           liveModel: settings.liveModel,
           voice: settings.voice,
           mode: settings.conversationMode,
           contextMode: context.enabled,
-          delegation: 'client',
+          delegation: showToolsEnabled ? 'responses' : 'client',
+          ...(showToolsEnabled
+            ? {
+                backendModel: settings.backendModel,
+                tools: toResponsesToolDefinitions(),
+              }
+            : {}),
           ...(settings.idleTimeoutSeconds === undefined ? {} : { idleTimeoutSeconds: settings.idleTimeoutSeconds }),
         });
         activeSessionIds.add(created.session.id);
         sessionGeneration += 1;
         liveCanvas.setSessionGeneration(sessionGeneration);
+        let toolGrant: { grantId: string; allowedTools: string[] } | undefined;
+        if (showToolsEnabled) {
+          const scope = liveCanvas.scope();
+          const grant = showToolRegistry.issueGrant({
+            sessionGeneration: scope.sessionGeneration,
+            productionId: scope.productionId,
+            productionRevision: scope.productionRevision,
+            activationEpoch: scope.activationEpoch,
+            allowedTools: SHOW_TOOL_NAMES,
+            showControlEnabled: true,
+          });
+          toolGrant = { grantId: grant.id, allowedTools: [...grant.allowedTools] };
+          sessionToolGrants.set(created.session.id, grant.id);
+        }
         rollover.sessionStarted({ sessionId: created.session.id });
-        return { id: created.session.id, sdp: created.transport.sdp };
+        return { id: created.session.id, sdp: created.transport.sdp, ...(toolGrant ? { toolGrant } : {}) };
       } finally {
         creatingSessions -= 1;
       }
@@ -342,7 +375,7 @@ const server = createServer(
       if (liveResult.handled) return liveResult;
       const cartridgeResult = await handleCartridgeRoute(req, res, { service: cartridgeService, settings });
       if (cartridgeResult.handled) return cartridgeResult;
-      const productionResult = await handleProductionRoute(req, res, { runtime: productionRuntime, settings, stage, showControl, liveCanvas, liveSafety });
+      const productionResult = await handleProductionRoute(req, res, { runtime: productionRuntime, settings, stage, showControl, liveCanvas, liveSafety, toolRegistry: showToolRegistry });
       if (productionResult.handled) return productionResult;
       const continuityResult = await handleContinuityRoute(req, res, {
         continuity,

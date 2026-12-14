@@ -524,7 +524,7 @@ To inspect and exercise the same scenarios interactively in a loopback-only brow
 npm run canvas:studio
 ```
 
-Open `http://127.0.0.1:3010/studio`. The studio never binds to LAN interfaces and does not expose production controls. See [canvas studio](docs/CANVAS-STUDIO.md).
+Open `http://127.0.0.1:3010/studio`. The studio never binds to LAN interfaces and does not expose production controls. It includes a collapsible conversational chat panel with an offline deterministic simulator, local Ollama tool calling (`gpt-oss:20b`, 8192-token context) and an optional server-side remote text provider; see [canvas studio](docs/CANVAS-STUDIO.md) and [conversational canvas](docs/CONVERSATIONAL-CANVAS.md).
 
 | Path | Purpose |
 | --- | --- |

@@ -1,0 +1,277 @@
+# Conversational Canvas Studio and shared AI tools
+
+Status: implemented and verified offline, in Chromium with mocked provider
+events, and with bounded local inference against the installed
+`gpt-oss:20b` model in Ollama. No paid provider call, cloud model, microphone
+or camera activation was used. A real GPT-Live provider session remains an
+owner-gated live check.
+
+## Launch
+
+```sh
+npm run canvas:studio
+```
+
+Open `http://127.0.0.1:3010/studio`. Optional loopback port:
+
+```sh
+npm run canvas:studio -- --port 3011
+```
+
+Canvas Studio remains loopback-only and refuses non-loopback clients, foreign
+Host headers and foreign Origin headers. The production server is unchanged.
+
+## One authoritative tool registry and dispatcher
+
+`server/show-tools.ts` is the single source for the closed show-tool surface:
+
+- `read_show_state`
+- `read_show_outline`
+- `read_live_canvas`
+- `canvas-patch`
+- `request_show_action`
+
+`SHOW_TOOL_DEFINITIONS` drives provider registration. `executeShowTool` performs
+strict argument validation and calls the existing stage/canvas controllers.
+`createShowToolRegistry` adds the shared dispatcher used by Canvas Studio,
+`POST /api/show/tools`, and the live-voice adapter:
+
+- **Session-scoped capability grants** capture production id/revision, activation
+  epoch, session generation, allowed tools, show-control enablement, expiry, a
+  call budget and revocation state.
+- **Strict validation** runs before dispatch: object-only JSON, exact keys,
+  bounded integers/strings/ops and closed action enums. Unknown tools are
+  refused before controller execution.
+- **Bounded results** are canonical (`ok`, `tool`, `callId`, `status`,
+  `result`/`refused`/`error`, `code`, `scope`, revision metadata) and truncated
+  to a byte budget. Pending draft contents are never returned by read tools.
+- **Fencing** rejects stale production/activation scope, stale session
+  generation, revoked/expired/unknown grants, capability-denied tools, STOP
+  mutations, duplicate call ids, patch request-id replays and exhausted call
+  budgets. Read-only tools stay available under STOP; every mutating tool is
+  refused.
+- **Director boundaries** are preserved: `canvas-patch` stays pending by default
+  and requires exact-revision approval. Approval is not an AI tool. Direct mode
+  remains an explicit director setting. `request_show_action` additionally
+  supports `live-canvas-undo` and `live-canvas-clear`, both through the existing
+  controller and STOP guard, and neither approves pending content.
+
+Three independent input adapters reuse the same registry and controllers:
+
+1. **Offline deterministic simulator** (`server/conversation-simulator.ts`)
+2. **Text conversation** (`server/ai-conversation.ts`) with local Ollama and
+   remote text providers
+3. **Live voice provider** (`server/live-voice-tools.ts` plus the shipped
+   `client/app.js` event path)
+
+## Canvas Studio chat panel
+
+The existing dark Canvas Studio workspace has an integrated, collapsible chat
+panel beside the canvas and inspector. It provides conversation history,
+multiline input (Enter sends, Shift+Enter adds a newline), Send, Stop
+generation, Clear conversation with confirmation, provider/model status and
+selection, tool activity with revision references and pending-approval
+indicators, and example-command buttons. Text interaction requests no
+microphone or camera permission.
+
+### Input modes
+
+| Mode | Behaviour |
+| --- | --- |
+| Offline Simulator | Deterministic, clearly labelled scripted responses. Not a real AI model. No credentials or network. |
+| Local Ollama | Native local Ollama `/api/chat` tool calling. Discovers installed models with `/api/tags` and inspects selected model capabilities with `/api/show`. |
+| Remote Text Provider | Optional server-side OpenAI Responses API adapter. Credentials stay on the server; no request is sent until a user sends a message. |
+
+### Offline simulator commands
+
+- `Draw a rectangle.`
+- `Add a circle.`
+- `Draw the solar system.`
+- `Show the AI memory diagram.`
+- `Move the selected object.`
+- `Change its colour.`
+- `Undo the last change.`
+- `Inspect the drawing.`
+- `Clear the canvas.`
+
+The simulator also understands labelled circles, directional moves, resizing
+and references such as `Move that circle to the left`, `Make it larger` and
+`Change the previous label to "Updated"`. Every simulated reply is marked
+`Simulated` in the UI and prefixed with `Simulated assistant:` in text. The
+simulator uses the same validated `canvas-patch` / `request_show_action`
+dispatcher as real providers.
+
+## Conversation continuity
+
+The conversation manager maintains bounded history and explicit references to:
+
+- the currently selected element and its approved/pending source,
+- recently modified/created element ids, with nested group children tracked,
+- the last request id and drawing revision (`approved` vs `pending`),
+- the last resolved reference.
+
+Reference resolution prefers an explicit element id or selected element, then a
+matching recently modified element, then a unique matching element. Ambiguous or
+missing references request clarification and do not dispatch a mutation. A
+resolved reference modification is guarded so a model patch cannot silently
+modify unrelated element ids. Pending previews remain separate from approved
+drawing state and are never auto-approved.
+
+## Provider configuration
+
+### Local Ollama
+
+Environment:
+
+- `OLLAMA_HOST` — loopback HTTP URL, default `http://127.0.0.1:11434`.
+  Non-loopback URLs are refused.
+- `OLLAMA_MODEL` — default `gpt-oss:20b`.
+- `OLLAMA_NUM_CTX` — context token budget, default `8192`.
+- `OLLAMA_THINK` — optional `low`, `medium`, `high`, `true` or `false`.
+
+The adapter uses `POST /api/chat` with `stream: false`, native nested function
+tool definitions and `options.num_ctx` / `options.num_predict`. Tool results are
+returned as `role: "tool"` messages. Model discovery uses `GET /api/tags`;
+selected-model capability/context inspection uses `POST /api/show`; running
+GPU/VRAM/context metadata can be reported from `GET /api/ps`.
+
+Cloud/remote-tagged models (for example `:cloud` / `remote_host`) are never
+selectable or callable. The adapter never downloads models, pulls models,
+terminates processes or modifies global Ollama configuration. Only local
+installed tools-capable models are recommended; non-tools models show a warning.
+
+### Remote text provider
+
+Environment:
+
+- `TEXT_PROVIDER_API_KEY` (fallback `OPENAI_API_KEY`) — read server-side only.
+- `TEXT_PROVIDER_MODEL` (fallback `OPENAI_BACKEND_MODEL`, default
+  `gpt-5.4-mini`).
+
+The adapter uses the verified OpenAI Responses endpoint `/v1/responses` with
+`store: false`, server-side bearer authorization, flat Responses function tools,
+and `function_call` / `function_call_output` conversation items correlated by
+`call_id`. Provider status is explicit (`not-configured`, `ready`, `connected`,
+`error`) and errors are sanitized so keys never reach the browser or evidence.
+Development verification uses injected mock fetch fixtures only.
+
+## Live voice provider integration
+
+Verified against the current GPT-Live delegation documentation: tool calling
+for delegated work belongs to **Responses delegation**. The server session
+configuration keeps client delegation as the default and, when AI show control
+is enabled, uses `delegation: {type: "responses"}` with `backendModel` and the
+show tools derived from `SHOW_TOOL_DEFINITIONS` (`toResponsesToolDefinitions()`,
+non-strict provider registration because StageMind enforces strict validation).
+Session creation issues a session-scoped grant and returns its id to the
+browser as an opaque capability.
+
+The verified result-return path is:
+
+1. Live emits `response.event` containing nested `response.created`,
+   `response.output_item.done` (`item.type === "function_call"` with `call_id`,
+   `name`, `arguments`) and `response.completed` events. Response delegation sets
+   `parallel_tool_calls: true`, so one response may carry several function calls.
+2. `server/live-voice-tools.ts` (or the browser relay in `client/app.js`) sends
+   each call through the shared registry with the session grant and collects its
+   result per response id.
+3. When `response.completed` arrives, every required result is returned as
+   `response.item.create` with a `function_call_output` item matched by
+   `call_id`; exactly one `response.create` then continues the delegated
+   response. Forwarded `response.completed` snapshots normally carry an empty
+   `response.output` array; calls come from the individual
+   `response.output_item.done` events (an output array containing calls is
+   handled defensively without duplicates). A completed response with no calls
+   sends nothing.
+4. Duplicate call/item/completed events are ignored; malformed, unknown, STOP,
+   revoked and stale calls return structured refusals as tool outputs without
+   mutating. Closing/expiring a session drops delayed events and in-flight
+   results and blocks later mutation.
+
+The server adapter and shipped client relay are covered by offline mocked-event
+tests only. No microphone, live voice session or paid call was opened. Actual
+GPT-Live execution still requires an owner-gated live session.
+
+## Studio HTTP routes
+
+Existing loopback/host/origin protections apply. All mutation routes are POST
+with a matching same-origin `Origin`.
+
+- `GET /api/studio/ai/providers[?refresh=1]` — provider statuses, models,
+  capabilities and current conversation.
+- `GET /api/studio/conversation` — conversation history, tool activity,
+  references, pending-approval indicator and budgets.
+- `POST /api/studio/ai/provider` `{providerId, model?}` — select an available
+  provider/model; selection is explicit and history is preserved.
+- `POST /api/studio/chat` `{message, selectedElementId?, selectedSource?, providerId?, model?}`
+  — run one bounded conversational tool loop.
+- `POST /api/studio/chat/cancel` — abort in-flight generation; late provider
+  results are discarded and stale tool calls cannot mutate.
+- `POST /api/studio/conversation/clear` — clear history/tool log/references with
+  UI confirmation; drawing/pending/approved state is unchanged.
+- `POST /api/studio/selection` — update the conversation's selected element.
+
+## Budgets and safety
+
+Defaults: `contextTokens = 8192`, `maxOutputTokens = 1024`, `maxToolCallsPerTurn
+= 6`, `maxToolLoops = 5`, `maxTurnTokens = 16384`, bounded tool result/argument
+sizes, bounded history length, bounded provider timeouts and cancellation. The
+provider sees only bounded approved-drawing context and read-only spatial
+inspection results; pending draft document contents are not exposed through
+`read_live_canvas`. Models cannot execute code, use shell/filesystem tools,
+approve revisions, clear STOP or reach credentials.
+
+## Local Ollama verification evidence
+
+Bounded inference against local `gpt-oss:20b` using the installed Ollama
+service is reproducible with:
+
+```sh
+node scripts/ollama-live-check.ts
+```
+
+It writes `.stagemind/mission-011/ollama-live-evidence.json` and distinguishes
+actual local-model tool calls from manual director actions and a manually
+constructed malformed-argument fixture. Measured on this workstation (RTX 5000
+Ada, 32 GB VRAM, warm model):
+
+- Actual-model phases: 7/7 met (read canvas, propose rectangle, add labelled
+  circle, modify previous object, explain drawing, request undo, malformed
+  arguments rejected).
+- First response latency: ~0.73 s (provider call ~0.54 s); warm load time
+  observed ~2 ms. An earlier cold load during the smoke check was 12.376 s.
+- Tokens/sec: ~105.7 tok/s average in the final run (earlier run ~113 tok/s;
+  eval samples ~102-120).
+- Tool-call success rate: 6/7 overall (the one rejection is the intentional
+  malformed-argument request); all 6 valid model tool calls succeeded and the
+  malformed call was rejected with `arguments.invalid`.
+- Context: 8192 tokens; `/api/ps` running context length 8192.
+- GPU allocation: 12,861,015,326 / 12,861,015,326 bytes in VRAM (100%), 0% CPU
+  offloading; RTX 5000 Ada ~26.9-28.0 GiB used of 32.0 GiB total during
+  inference.
+- Manual malformed fixture (not a model call) rejected with
+  `arguments.invalid`.
+
+## Verification
+
+```sh
+npm run check
+PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/conversation-browser-check.ts
+```
+
+Browser evidence and 11 screenshots live under
+`.stagemind/mission-011/`. They cover the complete typed workflow with pending
+preview and approval, modification, spatial inspection finding, undo restore,
+STOP mutation block, invalid arguments, duplicate tool call replay, provider
+failure recovery, cancellation race and rollover stale-call rejection, with zero
+microphone/camera requests, zero page errors and zero external requests.
+
+## Limitations
+
+- Canvas Studio is a loopback development workspace, not the LAN production UI.
+- The remote text provider is implemented and mock-tested, not paid-live tested.
+- Local model tool-call quality depends on the selected model; `gpt-oss:20b` is
+  the verified primary local model on this workstation.
+- Live voice provider integration is verified offline with mocked events; a real
+  GPT-Live session remains an owner-gated verification step.
+- Live canvas and conversation state are in memory and do not survive restart.

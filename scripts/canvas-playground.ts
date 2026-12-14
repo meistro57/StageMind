@@ -1512,6 +1512,24 @@ export class CanvasPlaygroundSession {
     return { kind: step.kind, action: actionLabel(step), actual, before, after };
   }
 
+  toolDeps(): ShowToolDeps {
+    return this.showDeps();
+  }
+
+  /**
+   * Execute a tool call through an injected dispatcher (the shared registry)
+   * while keeping the replay action log consistent with scenario execution.
+   */
+  performTool(tool: string, args: Record<string, unknown>, executor: (deps: ShowToolDeps) => unknown): ActionOutcome {
+    const step: ToolStep = { kind: 'tool', tool, arguments: cloneJson(args) };
+    this.actionLog.push(cloneJson(step));
+    const before = this.snapshot();
+    const raw = executor(this.showDeps());
+    const actual = normalizeActual(raw);
+    const after = this.snapshot();
+    return { kind: 'tool', action: actionLabel(step), actual, before, after };
+  }
+
   executeScenarioStep(step: ScenarioStep, stepNumber: number): StepResult {
     const outcome = this.perform(step);
     const reasons = evaluateExpectation(step.expect, outcome.actual, outcome.after);

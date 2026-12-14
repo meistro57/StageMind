@@ -92,6 +92,61 @@
       </div>
     </section>
 
+    <aside class="panel chat-panel" id="chat-panel" aria-label="Conversational canvas assistant">
+      <div class="chat-header">
+        <div class="chat-title-row">
+          <h2>Canvas chat</h2>
+          <span id="chat-provider-badge" class="badge">SIMULATED</span>
+          <button id="toggle-chat" class="btn ghost small" type="button" aria-expanded="true" aria-controls="chat-body">Collapse</button>
+        </div>
+        <div id="chat-provider-status" class="chat-status" role="status">Loading provider status...</div>
+        <div class="chat-controls">
+          <label class="chat-field">Input mode
+            <select id="chat-provider-select" class="chat-select" aria-label="Input mode provider">
+              <option value="simulator">Offline Simulator</option>
+              <option value="ollama">Local Ollama</option>
+              <option value="remote">Remote Text Provider</option>
+            </select>
+          </label>
+          <label class="chat-field">Model
+            <select id="chat-model-select" class="chat-select" aria-label="Provider model"></select>
+          </label>
+          <button id="chat-refresh-models" class="btn ghost small" type="button">Refresh models</button>
+        </div>
+      </div>
+      <div id="chat-body" class="chat-body">
+        <div id="chat-conversation" class="chat-conversation" aria-live="polite" aria-label="Conversation history"></div>
+        <div class="chat-meta-row">
+          <span id="chat-pending-indicator" class="chat-pill">No pending approval</span>
+          <span id="chat-revision-indicator" class="chat-pill">Approved r0</span>
+          <span id="chat-reference-indicator" class="chat-pill">No reference</span>
+        </div>
+        <div class="chat-tool-activity-wrap">
+          <div class="chat-section-head">
+            <h3>Tool activity</h3>
+            <span id="chat-tool-count" class="badge">0</span>
+          </div>
+          <div id="chat-tool-activity" class="chat-tool-activity" aria-live="polite"></div>
+        </div>
+        <div class="chat-composer">
+          <textarea id="chat-input" class="chat-input" rows="2" placeholder="Type a drawing request. Enter sends; Shift+Enter adds a newline." aria-label="Chat message"></textarea>
+          <div class="chat-actions">
+            <button id="chat-send" class="btn primary small" type="button">Send</button>
+            <button id="chat-stop" class="btn danger small" type="button" disabled>Stop generation</button>
+            <button id="chat-clear" class="btn ghost small" type="button">Clear conversation</button>
+          </div>
+          <div id="chat-message" class="message" role="status"></div>
+          <div class="chat-examples-block">
+            <div class="chat-section-head">
+              <h3>Example commands</h3>
+              <span class="badge">Simulator scripts</span>
+            </div>
+            <div id="chat-examples" class="chat-examples"></div>
+          </div>
+        </div>
+      </div>
+    </aside>
+
     <aside class="panel right-panel">
       <div class="panel-head">
         <h2>Inspector</h2>

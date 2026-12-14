@@ -1,11 +1,15 @@
+import { randomBytes } from 'node:crypto';
 import { canvasStepsFor } from './canvas.ts';
+import { inspectDrawing } from './drawing-inspection.ts';
 import type { Deck, StageState } from './stage.ts';
 import type { Command } from './stage.ts';
 import type { VisualDocument } from './visual.ts';
-import type { CanvasPatch, LiveCanvasController, LiveSafety } from './live-visual.ts';
+import type { CanvasPatch, LiveCanvasController, LiveSafety, LiveScope, PatchResult } from './live-visual.ts';
 
 export const SHOW_TOOL_NAMES = ['read_show_state', 'read_show_outline', 'read_live_canvas', 'request_show_action', 'canvas-patch'] as const;
 export type ShowToolName = (typeof SHOW_TOOL_NAMES)[number];
+
+export const READ_ONLY_SHOW_TOOLS: readonly ShowToolName[] = ['read_show_state', 'read_show_outline', 'read_live_canvas'];
 
 export const SHOW_ACTION_NAMES = [
   'next',
@@ -15,8 +19,17 @@ export const SHOW_ACTION_NAMES = [
   'canvas-set',
   'canvas-reveal',
   'canvas-clear',
+  'live-canvas-undo',
+  'live-canvas-clear',
 ] as const;
 export type ShowActionName = (typeof SHOW_ACTION_NAMES)[number];
+
+export const MAX_TOOL_RESULT_BYTES = 8192;
+export const MAX_TOOL_ARGUMENT_BYTES = 16 * 1024;
+export const MAX_TOOL_CALL_ID_LENGTH = 128;
+export const DEFAULT_MAX_CALLS_PER_GRANT = 64;
+const MAX_REPLAY_KEYS = 500;
+const MAX_TOOL_STRING_CHARS = 1200;
 
 export const SHOW_TOOL_DEFINITIONS = [
   {
@@ -37,7 +50,7 @@ export const SHOW_TOOL_DEFINITIONS = [
     type: 'function' as const,
     name: 'read_live_canvas',
     strict: true,
-    description: 'Read the approved live canvas scope, revision and a component summary. No pending draft contents or private notes.',
+    description: 'Read the approved live canvas scope, revision, bounded drawing inspection and component summary. No pending draft contents or private notes.',
     parameters: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
@@ -48,9 +61,24 @@ export const SHOW_TOOL_DEFINITIONS = [
     parameters: {
       type: 'object',
       properties: {
-        baseRevision: { type: 'number' },
-        requestId: { type: 'string' },
-        ops: { type: 'array', items: { type: 'object' } },
+        baseRevision: { type: 'number', description: 'Current canvas revision (pendingRevision if a pending draft exists, otherwise approvedRevision).' },
+        requestId: { type: 'string', description: 'Unique bounded request id matching [A-Za-z0-9_.:-]{1,100}.' },
+        ops: {
+          type: 'array',
+          description: '1-20 validated operations.',
+          items: {
+            type: 'object',
+            properties: {
+              op: { type: 'string', enum: ['add', 'update', 'remove', 'reorder'] },
+              element: { type: 'object', description: 'For add: a complete bounded sketch element with id, kind and geometry fields.' },
+              index: { type: 'number' },
+              id: { type: 'string', description: 'Existing element id for update/remove/reorder.' },
+              patch: { type: 'object', description: 'For update: allowed property changes (fill, stroke, color, x, y, w, h, text, size, transform, etc.).' },
+              toIndex: { type: 'number' },
+            },
+            required: ['op'],
+          },
+        },
       },
       required: ['baseRevision', 'requestId', 'ops'],
       additionalProperties: false,
@@ -60,14 +88,14 @@ export const SHOW_TOOL_DEFINITIONS = [
     type: 'function' as const,
     name: 'request_show_action',
     strict: true,
-    description: 'Request one allowlisted show action. Human control and STOP always outrank this.',
+    description: 'Request one allowlisted show action. Human control and STOP always outrank this. live-canvas-undo restores a previously approved revision and live-canvas-clear clears the live canvas. Supply only action, plus sceneId for goto-scene, mode for mode (slides|discuss|demo|eli|break), or documentId for canvas-set; omit all other fields.',
     parameters: {
       type: 'object',
       properties: {
         action: { type: 'string', enum: [...SHOW_ACTION_NAMES] },
-        sceneId: { type: 'string' },
-        mode: { type: 'string', enum: ['slides', 'discuss', 'demo', 'eli', 'break'] },
-        documentId: { type: 'string' },
+        sceneId: { type: 'string', description: 'Only for action goto-scene; omit otherwise.' },
+        mode: { type: 'string', enum: ['slides', 'discuss', 'demo', 'eli', 'break'], description: 'Only for action mode; omit otherwise.' },
+        documentId: { type: 'string', description: 'Only for action canvas-set; omit otherwise.' },
       },
       required: ['action'],
       additionalProperties: false,
@@ -83,6 +111,8 @@ export interface ShowToolDeps {
   liveCanvas?: LiveCanvasController;
   liveSafety?: LiveSafety;
   apply(command: Command): { ok: boolean; status: number; body: unknown };
+  /** Overrides the controller's current scope for fenced dispatch (grant-owned). */
+  scopeOverride?: LiveScope;
 }
 
 export interface ShowToolResult {
@@ -90,9 +120,21 @@ export interface ShowToolResult {
   result?: unknown;
   error?: string;
   refused?: string;
+  code?: string;
+  tool?: string;
+  callId?: string;
+  status?: 'ok' | 'refused' | 'error';
+  scope?: LiveScope;
+  approvedRevision?: number;
+  pendingRevision?: number | null;
+  direct?: boolean;
+  approvalRequired?: boolean;
+  truncated?: boolean;
 }
 
 function recordOf(raw: string): { ok: true; value: Record<string, unknown> } | { ok: false; error: string } {
+  if (typeof raw !== 'string') return { ok: false, error: 'Arguments must be a JSON object.' };
+  if (Buffer.byteLength(raw, 'utf8') > MAX_TOOL_ARGUMENT_BYTES) return { ok: false, error: 'Arguments exceed the size limit.' };
   try {
     const parsed = JSON.parse(raw || '{}') as unknown;
     if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed))
@@ -103,21 +145,89 @@ function recordOf(raw: string): { ok: true; value: Record<string, unknown> } | {
   }
 }
 
-function parseAction(raw: string): { ok: true; action: Record<string, unknown> } | { ok: false; error: string } {
-  const parsed = recordOf(raw);
-  if (!parsed.ok) return parsed;
-  const action = parsed.value;
-  const allowed = new Set<string>(SHOW_ACTION_NAMES);
-  if (typeof action.action !== 'string' || !allowed.has(action.action))
+const REQUEST_ID_PATTERN = /^[A-Za-z0-9_.:-]{1,100}$/;
+const SHOW_MODES = ['slides', 'discuss', 'demo', 'eli', 'break'] as const;
+
+export function validateShowToolArguments(name: string, argumentsValue: unknown): { ok: true; value: Record<string, unknown> } | { ok: false; error: string } {
+  if (!(SHOW_TOOL_NAMES as readonly string[]).includes(name)) return { ok: false, error: 'Unknown show tool.' };
+  let value: unknown = argumentsValue;
+  if (typeof value === 'string') {
+    const parsed = recordOf(value);
+    if (!parsed.ok) return parsed;
+    value = parsed.value;
+  }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return { ok: false, error: 'Arguments must be an object.' };
+  const record = value as Record<string, unknown>;
+  if (name === 'read_show_state' || name === 'read_show_outline' || name === 'read_live_canvas') {
+    if (Object.keys(record).length > 0) return { ok: false, error: `${name} takes no arguments.` };
+    return { ok: true, value: record };
+  }
+  if (name === 'canvas-patch') {
+    const extras = Object.keys(record).filter((key) => !['baseRevision', 'requestId', 'ops'].includes(key));
+    if (extras.length > 0) return { ok: false, error: 'Only baseRevision, requestId and ops may be supplied.' };
+    if (!Number.isInteger(record.baseRevision) || (record.baseRevision as number) < 0)
+      return { ok: false, error: 'baseRevision must be a non-negative integer.' };
+    if (typeof record.requestId !== 'string' || !REQUEST_ID_PATTERN.test(record.requestId))
+      return { ok: false, error: 'requestId must match the bounded request id pattern.' };
+    if (!Array.isArray(record.ops) || record.ops.length === 0 || record.ops.length > 20)
+      return { ok: false, error: 'ops must be an array with 1-20 operations.' };
+    for (const op of record.ops) {
+      if (!op || typeof op !== 'object' || Array.isArray(op)) return { ok: false, error: 'Every patch op must be an object.' };
+    }
+    return { ok: true, value: record };
+  }
+  const action = record.action;
+  if (typeof action !== 'string' || !(SHOW_ACTION_NAMES as readonly string[]).includes(action))
     return { ok: false, error: 'Unknown show action.' };
-  const extras = Object.keys(action).filter((key) => !['action', 'sceneId', 'mode', 'documentId'].includes(key));
+  const extras = Object.keys(record).filter((key) => !['action', 'sceneId', 'mode', 'documentId'].includes(key));
   if (extras.length > 0) return { ok: false, error: 'Only action, sceneId, mode and documentId may be supplied.' };
-  return { ok: true, action };
+  if (record.sceneId !== undefined && (typeof record.sceneId !== 'string' || !record.sceneId || record.sceneId.length > 128))
+    return { ok: false, error: 'sceneId must be a non-empty bounded string.' };
+  if (record.documentId !== undefined && (typeof record.documentId !== 'string' || !record.documentId || record.documentId.length > 128))
+    return { ok: false, error: 'documentId must be a non-empty bounded string.' };
+  if (record.mode !== undefined && (typeof record.mode !== 'string' || !(SHOW_MODES as readonly string[]).includes(record.mode)))
+    return { ok: false, error: 'That mode is not available to AI control.' };
+  if (action === 'goto-scene' && typeof record.sceneId !== 'string') return { ok: false, error: 'sceneId is required.' };
+  if (action === 'canvas-set' && typeof record.documentId !== 'string') return { ok: false, error: 'documentId is required.' };
+  if (action === 'mode' && typeof record.mode !== 'string') return { ok: false, error: 'mode is required.' };
+  return { ok: true, value: record };
+}
+
+function parseAction(raw: string): { ok: true; action: Record<string, unknown> } | { ok: false; error: string } {
+  const validated = validateShowToolArguments('request_show_action', raw);
+  if (!validated.ok) return validated;
+  return { ok: true, action: validated.value };
+}
+
+function collectElementIds(element: unknown, ids: string[], depth = 0): void {
+  if (!element || typeof element !== 'object' || depth > 4) return;
+  const record = element as Record<string, unknown>;
+  if (Array.isArray(record.children)) {
+    for (const child of record.children.slice(0, 40)) collectElementIds(child, ids, depth + 1);
+  }
+  if (typeof record.id === 'string' && record.id) ids.push(record.id);
+}
+
+function affectedIdsFromOps(ops: unknown): string[] {
+  if (!Array.isArray(ops)) return [];
+  const ids: string[] = [];
+  for (const op of ops.slice(0, 20)) {
+    if (!op || typeof op !== 'object') continue;
+    const record = op as Record<string, unknown>;
+    if (record.op === 'add' && record.element) {
+      collectElementIds(record.element, ids);
+    } else if (typeof record.id === 'string' && record.id) {
+      ids.push(record.id);
+    }
+  }
+  return [...new Set(ids)].slice(0, 40);
 }
 
 export function executeShowTool(name: string, rawArguments: string, deps: ShowToolDeps): ShowToolResult {
-  if (!(SHOW_TOOL_NAMES as readonly string[]).includes(name)) return { ok: false, error: 'Unknown show tool.' };
-  if (!deps.enabled) return { ok: false, refused: 'AI show control is disabled by the director.' };
+  if (!(SHOW_TOOL_NAMES as readonly string[]).includes(name)) return { ok: false, error: 'Unknown show tool.', code: 'tool.unknown' };
+  if (!deps.enabled) return { ok: false, refused: 'AI show control is disabled by the director.', code: 'control.disabled' };
+  const validated = validateShowToolArguments(name, rawArguments);
+  if (!validated.ok) return { ok: false, error: validated.error, code: 'arguments.invalid' };
   if (name === 'read_show_state') {
     return {
       ok: true,
@@ -137,7 +247,7 @@ export function executeShowTool(name: string, rawArguments: string, deps: ShowTo
   if (name === 'read_show_outline') {
     return {
       ok: true,
-      result: deps.deck.slides.map((slide, index) => ({
+      result: deps.deck.slides.slice(0, 100).map((slide, index) => ({
         index,
         sceneId: slide.sceneId ?? null,
         title: slide.title,
@@ -145,8 +255,9 @@ export function executeShowTool(name: string, rawArguments: string, deps: ShowTo
     };
   }
   if (name === 'read_live_canvas') {
-    if (!deps.liveCanvas) return { ok: false, error: 'Live canvas is not wired.' };
+    if (!deps.liveCanvas) return { ok: false, error: 'Live canvas is not wired.', code: 'canvas.unwired' };
     const state = deps.liveCanvas.directorState();
+    const approvedDocument = state.approved;
     return {
       ok: true,
       result: {
@@ -156,36 +267,43 @@ export function executeShowTool(name: string, rawArguments: string, deps: ShowTo
         hasPending: state.pending !== null,
         summary: deps.liveCanvas.briefing()?.summary ?? 'no approved live canvas',
         intent: state.intent,
+        inspection: inspectDrawing(approvedDocument),
       },
     };
   }
   if (name === 'canvas-patch') {
-    if (!deps.liveCanvas || !deps.liveSafety) return { ok: false, error: 'Live canvas is not wired.' };
-    const parsed = recordOf(rawArguments);
-    if (!parsed.ok) return { ok: false, error: parsed.error };
-    const record = parsed.value;
-    if (!Number.isInteger(record.baseRevision) || typeof record.requestId !== 'string' || !Array.isArray(record.ops))
-      return { ok: false, error: 'baseRevision, requestId and ops are required.' };
-    const scope = deps.liveCanvas.scope();
+    if (!deps.liveCanvas || !deps.liveSafety) return { ok: false, error: 'Live canvas is not wired.', code: 'canvas.unwired' };
+    const record = validated.value;
+    const scope = deps.scopeOverride ?? deps.liveCanvas.scope();
     const patch: CanvasPatch = {
       productionId: scope.productionId,
       productionRevision: scope.productionRevision,
       activationEpoch: scope.activationEpoch,
       sessionGeneration: scope.sessionGeneration,
       baseRevision: Number(record.baseRevision),
-      requestId: record.requestId,
+      requestId: record.requestId as string,
       ops: record.ops as CanvasPatch['ops'],
     };
     const result = deps.liveCanvas.applyPatch(patch, deps.liveSafety);
+    const affectedIds = affectedIdsFromOps(record.ops);
     return {
       ok: result.ok,
-      result,
-      ...(result.ok ? {} : { refused: result.findings?.[0]?.message ?? result.findings?.[0]?.code ?? 'patch refused' }),
+      result: {
+        ...result,
+        affectedIds,
+        approvalRequired: result.ok && !result.direct,
+      },
+      ...(result.ok
+        ? {}
+        : {
+            refused: result.findings?.[0]?.message ?? result.findings?.[0]?.code ?? 'patch refused',
+            code: result.findings?.[0]?.code ?? 'patch.refused',
+          }),
     };
   }
-  if (deps.state.stopped) return { ok: false, refused: 'emergency stop is latched' };
+  if (deps.state.stopped) return { ok: false, refused: 'emergency stop is latched', code: 'safety.stop' };
   const parsed = parseAction(rawArguments);
-  if (!parsed.ok) return { ok: false, error: parsed.error };
+  if (!parsed.ok) return { ok: false, error: parsed.error, code: 'arguments.invalid' };
   const action = parsed.action;
   const kind = action.action as ShowActionName;
   let command: Command;
@@ -197,19 +315,14 @@ export function executeShowTool(name: string, rawArguments: string, deps: ShowTo
       command = { type: 'previous' };
       break;
     case 'goto-scene':
-      if (typeof action.sceneId !== 'string' || !action.sceneId) return { ok: false, error: 'sceneId is required.' };
-      command = { type: 'goto-scene', sceneId: action.sceneId };
+      command = { type: 'goto-scene', sceneId: action.sceneId as string };
       break;
     case 'mode':
-      if (typeof action.mode !== 'string' || !['slides', 'discuss', 'demo', 'eli', 'break'].includes(action.mode))
-        return { ok: false, error: 'That mode is not available to AI control.' };
       command = { type: 'mode', mode: action.mode as 'slides' | 'discuss' | 'demo' | 'eli' | 'break' };
       break;
     case 'canvas-set': {
-      if (typeof action.documentId !== 'string' || !action.documentId)
-        return { ok: false, error: 'documentId is required.' };
       const visual = deps.visuals.find((entry) => entry.id === action.documentId);
-      if (!visual) return { ok: false, error: 'That visual is not in the active production.' };
+      if (!visual) return { ok: false, error: 'That visual is not in the active production.', code: 'canvas.visual_missing' };
       command = {
         type: 'canvas',
         command: { type: 'set-document', documentId: visual.id, steps: canvasStepsFor(visual) },
@@ -222,14 +335,37 @@ export function executeShowTool(name: string, rawArguments: string, deps: ShowTo
     case 'canvas-clear':
       command = { type: 'canvas', command: { type: 'clear-canvas' } };
       break;
+    case 'live-canvas-undo': {
+      if (!deps.liveCanvas || !deps.liveSafety) return { ok: false, error: 'Live canvas is not wired.', code: 'canvas.unwired' };
+      const result = deps.liveCanvas.undo(deps.liveSafety);
+      return {
+        ok: result.ok,
+        result: {
+          ...result,
+          affectedIds: [],
+          approvalRequired: false,
+        },
+        ...(result.ok
+          ? {}
+          : {
+              refused: result.findings?.[0]?.message ?? result.findings?.[0]?.code ?? 'undo refused',
+              code: result.findings?.[0]?.code ?? 'undo.refused',
+            }),
+      };
+    }
+    case 'live-canvas-clear': {
+      if (!deps.liveCanvas) return { ok: false, error: 'Live canvas is not wired.', code: 'canvas.unwired' };
+      const result = deps.liveCanvas.clear();
+      return { ok: true, result: { ...result, approvalRequired: false } };
+    }
     default:
-      return { ok: false, error: 'Unknown show action.' };
+      return { ok: false, error: 'Unknown show action.', code: 'action.unknown' };
   }
   const applied = deps.apply(command);
   return {
     ok: applied.ok,
     result: applied.body,
-    ...(applied.ok ? {} : { refused: (applied.body as { refused?: string })?.refused ?? `HTTP ${applied.status}` }),
+    ...(applied.ok ? {} : { refused: (applied.body as { refused?: string })?.refused ?? `HTTP ${applied.status}`, code: 'action.refused' }),
   };
 }
 
@@ -242,4 +378,290 @@ export function createShowControl(initial = false) {
       return enabled;
     },
   };
+}
+
+export interface ShowToolGrant {
+  id: string;
+  sessionGeneration: number;
+  productionId: string;
+  productionRevision: number;
+  activationEpoch: number;
+  allowedTools: ShowToolName[];
+  showControlEnabled: boolean;
+  issuedAt: number;
+  expiresAt: number | null;
+  maxCalls: number;
+  callCount: number;
+  revoked: boolean;
+  revokedReason: string | null;
+}
+
+export interface GrantIssueInput {
+  sessionGeneration: number;
+  productionId?: string;
+  productionRevision?: number;
+  activationEpoch?: number;
+  allowedTools?: readonly string[];
+  showControlEnabled?: boolean;
+  maxCalls?: number;
+  ttlMs?: number;
+}
+
+export interface ShowToolDispatchInput {
+  tool: string;
+  arguments: string | Record<string, unknown>;
+  callId?: string;
+  grantId: string;
+  deps: ShowToolDeps;
+  safety?: LiveSafety;
+  currentScope?: LiveScope;
+}
+
+export interface ShowToolRegistryOptions {
+  now?: () => number;
+  maxCallsPerGrant?: number;
+}
+
+export interface ShowToolRegistry {
+  issueGrant(input: GrantIssueInput): ShowToolGrant;
+  getGrant(grantId: string): ShowToolGrant | undefined;
+  revoke(grantId: string, reason?: string): boolean;
+  revokeAll(reason?: string): number;
+  dispatch(input: ShowToolDispatchInput): ShowToolResult;
+  isCallSeen(grantId: string, callId: string): boolean;
+}
+
+function boundedText(value: string, max: number): string {
+  return value.length > max ? `${value.slice(0, max - 1)}…` : value;
+}
+
+function boundValue(value: unknown, depth = 0): unknown {
+  if (typeof value === 'string') return boundedText(value, MAX_TOOL_STRING_CHARS);
+  if (typeof value === 'number' || typeof value === 'boolean' || value === null || value === undefined) return value;
+  if (depth >= 8) return '[depth limited]';
+  if (Array.isArray(value)) return value.slice(0, 30).map((entry) => boundValue(entry, depth + 1));
+  if (typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(value as Record<string, unknown>).slice(0, 40)) {
+      if (key === 'pending' || key === 'approved') continue;
+      out[key] = boundValue(entry, depth + 1);
+    }
+    return out;
+  }
+  return '[unserialisable]';
+}
+
+export function boundToolResult(value: unknown, maxBytes = MAX_TOOL_RESULT_BYTES): { value: unknown; truncated: boolean } {
+  const rawSerialized = JSON.stringify(value);
+  const rawTruncated = typeof rawSerialized === 'string' && Buffer.byteLength(rawSerialized, 'utf8') > maxBytes;
+  const bounded = boundValue(value);
+  let serialized = JSON.stringify(bounded);
+  if (serialized === undefined) return { value: null, truncated: rawTruncated };
+  if (Buffer.byteLength(serialized, 'utf8') <= maxBytes) return { value: bounded, truncated: rawTruncated };
+  const previewLimit = Math.max(64, maxBytes - 160);
+  let preview = serialized.slice(0, previewLimit);
+  let fallback = JSON.stringify({ truncated: true, preview });
+  while (Buffer.byteLength(fallback, 'utf8') > maxBytes && preview.length > 32) {
+    preview = preview.slice(0, Math.max(32, Math.floor(preview.length * 0.8)));
+    fallback = JSON.stringify({ truncated: true, preview });
+  }
+  return { value: { truncated: true, preview }, truncated: true };
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function revisionMetadata(result: ShowToolResult): Pick<ShowToolResult, 'approvedRevision' | 'pendingRevision' | 'direct' | 'approvalRequired'> {
+  const shape = isPlainRecord(result.result) ? result.result : {};
+  const patch = isPlainRecord(shape.result) ? shape.result : shape;
+  const approvedRevision = Number.isInteger(patch.approvedRevision) ? (patch.approvedRevision as number) : undefined;
+  const pendingRevision = patch.pendingRevision === null || Number.isInteger(patch.pendingRevision)
+    ? (patch.pendingRevision as number | null)
+    : undefined;
+  const direct = typeof patch.direct === 'boolean' ? patch.direct : undefined;
+  const approvalRequired = typeof patch.approvalRequired === 'boolean' ? patch.approvalRequired : undefined;
+  return {
+    ...(approvedRevision === undefined ? {} : { approvedRevision }),
+    ...(pendingRevision === undefined ? {} : { pendingRevision }),
+    ...(direct === undefined ? {} : { direct }),
+    ...(approvalRequired === undefined ? {} : { approvalRequired }),
+  };
+}
+
+export function createShowToolRegistry(options: ShowToolRegistryOptions = {}): ShowToolRegistry {
+  const now = options.now ?? Date.now;
+  const defaultMaxCalls = options.maxCallsPerGrant ?? DEFAULT_MAX_CALLS_PER_GRANT;
+  const grants = new Map<string, ShowToolGrant>();
+  const seenCalls = new Map<string, true>();
+  let sequence = 0;
+
+  const registry: ShowToolRegistry = {
+    issueGrant(input) {
+      if (!Number.isInteger(input.sessionGeneration) || input.sessionGeneration < 0)
+        throw new Error('sessionGeneration must be a non-negative integer.');
+      const allowedRaw = input.allowedTools ?? SHOW_TOOL_NAMES;
+      if (!Array.isArray(allowedRaw) || allowedRaw.some((name) => !(SHOW_TOOL_NAMES as readonly string[]).includes(name)))
+        throw new Error('Grant contains an unknown tool name.');
+      const allowedTools = [...new Set(allowedRaw)] as ShowToolName[];
+      const at = now();
+      sequence += 1;
+      const grant: ShowToolGrant = {
+        id: `grant-${sequence}-${randomBytes(4).toString('hex')}`,
+        sessionGeneration: input.sessionGeneration,
+        productionId: input.productionId ?? 'default',
+        productionRevision: input.productionRevision ?? 0,
+        activationEpoch: input.activationEpoch ?? 0,
+        allowedTools,
+        showControlEnabled: input.showControlEnabled !== false,
+        issuedAt: at,
+        expiresAt: typeof input.ttlMs === 'number' && input.ttlMs > 0 ? at + input.ttlMs : null,
+        maxCalls: Number.isInteger(input.maxCalls) && (input.maxCalls as number) > 0 ? (input.maxCalls as number) : defaultMaxCalls,
+        callCount: 0,
+        revoked: false,
+        revokedReason: null,
+      };
+      grants.set(grant.id, grant);
+      if (grants.size > 200) {
+        const oldest = grants.keys().next().value as string | undefined;
+        if (oldest) grants.delete(oldest);
+      }
+      return { ...grant, allowedTools: [...grant.allowedTools] };
+    },
+    getGrant(grantId) {
+      const grant = grants.get(grantId);
+      return grant ? { ...grant, allowedTools: [...grant.allowedTools] } : undefined;
+    },
+    revoke(grantId, reason = 'revoked') {
+      const grant = grants.get(grantId);
+      if (!grant || grant.revoked) return false;
+      grant.revoked = true;
+      grant.revokedReason = reason;
+      return true;
+    },
+    revokeAll(reason = 'revoked') {
+      let count = 0;
+      for (const grant of grants.values()) {
+        if (!grant.revoked) {
+          grant.revoked = true;
+          grant.revokedReason = reason;
+          count += 1;
+        }
+      }
+      return count;
+    },
+    isCallSeen(grantId, callId) {
+      return seenCalls.has(`${grantId}:${callId}`);
+    },
+    dispatch(input) {
+      const grant = grants.get(input.grantId);
+      const callId = input.callId ?? `call-${sequence + 1}-${Math.floor(now())}`;
+      const finish = (result: ShowToolResult): ShowToolResult => {
+        const base: ShowToolResult = {
+          ...result,
+          tool: input.tool,
+          callId,
+          ...(grant
+            ? {
+                scope: {
+                  productionId: grant.productionId,
+                  productionRevision: grant.productionRevision,
+                  activationEpoch: grant.activationEpoch,
+                  sessionGeneration: grant.sessionGeneration,
+                },
+              }
+            : {}),
+        };
+        const meta = revisionMetadata(base);
+        const bounded = base.result === undefined ? { value: undefined, truncated: false } : boundToolResult(base.result);
+        return {
+          ...base,
+          ...meta,
+          ...(bounded.value === undefined ? {} : { result: bounded.value }),
+          ...(bounded.truncated ? { truncated: true } : {}),
+          error: base.error ? boundedText(base.error, 500) : undefined,
+          refused: base.refused ? boundedText(base.refused, 500) : undefined,
+          status: base.ok ? 'ok' : base.refused ? 'refused' : 'error',
+        };
+      };
+      if (!grant) return finish({ ok: false, refused: 'Unknown or expired tool capability grant.', code: 'grant.unknown' });
+      if (grant.revoked) return finish({ ok: false, refused: `Tool capability grant was revoked${grant.revokedReason ? `: ${grant.revokedReason}` : '.'}`, code: 'grant.revoked' });
+      if (grant.expiresAt !== null && now() > grant.expiresAt) return finish({ ok: false, refused: 'Tool capability grant has expired.', code: 'grant.expired' });
+      if (typeof callId !== 'string' || !/^[A-Za-z0-9_.:-]{1,128}$/.test(callId))
+        return finish({ ok: false, error: 'callId is invalid.', code: 'call.invalid' });
+      const replayKey = `${grant.id}:${callId}`;
+      if (seenCalls.has(replayKey)) return finish({ ok: false, refused: 'Duplicate or replayed tool call.', code: 'tool.replay' });
+      if (seenCalls.size >= MAX_REPLAY_KEYS) {
+        const oldest = seenCalls.keys().next().value as string | undefined;
+        if (oldest) seenCalls.delete(oldest);
+      }
+      seenCalls.set(replayKey, true);
+      if (!(SHOW_TOOL_NAMES as readonly string[]).includes(input.tool))
+        return finish({ ok: false, error: 'Unknown show tool.', code: 'tool.unknown' });
+      if (!grant.showControlEnabled || !input.deps.enabled)
+        return finish({ ok: false, refused: 'AI show control is disabled by the director.', code: 'control.disabled' });
+      if (!grant.allowedTools.includes(input.tool as ShowToolName))
+        return finish({ ok: false, refused: `The tool "${input.tool}" is not granted to this session.`, code: 'capability.denied' });
+      const currentScope = input.currentScope ?? input.deps.liveCanvas?.scope();
+      if (currentScope) {
+        if (
+          currentScope.productionId !== grant.productionId ||
+          currentScope.productionRevision !== grant.productionRevision ||
+          currentScope.activationEpoch !== grant.activationEpoch
+        ) {
+          return finish({ ok: false, refused: 'The production or activation scope has changed; the tool call is stale.', code: 'scope.stale' });
+        }
+        if (currentScope.sessionGeneration !== grant.sessionGeneration)
+          return finish({ ok: false, refused: 'This tool call belongs to an older session generation.', code: 'generation.stale' });
+      }
+      const safety = input.safety ?? input.deps.liveSafety;
+      const readOnly = (READ_ONLY_SHOW_TOOLS as readonly string[]).includes(input.tool);
+      if (safety?.stopped && !readOnly)
+        return finish({ ok: false, refused: 'STOP is latched; no mutating tool call is allowed.', code: 'safety.stop' });
+      if (grant.callCount >= grant.maxCalls)
+        return finish({ ok: false, refused: 'The session tool-call budget is exhausted.', code: 'tool.budget' });
+      const validated = validateShowToolArguments(input.tool, input.arguments);
+      if (!validated.ok) return finish({ ok: false, error: validated.error, code: 'arguments.invalid' });
+      grant.callCount += 1;
+      const scopeOverride: LiveScope = {
+        productionId: grant.productionId,
+        productionRevision: grant.productionRevision,
+        activationEpoch: grant.activationEpoch,
+        sessionGeneration: grant.sessionGeneration,
+      };
+      const result = executeShowTool(input.tool, JSON.stringify(validated.value), {
+        ...input.deps,
+        scopeOverride,
+      });
+      return finish({ ...result, tool: input.tool });
+    },
+  };
+  return registry;
+}
+
+export function toOllamaToolDefinitions(definitions = SHOW_TOOL_DEFINITIONS) {
+  return definitions.map((definition) => ({
+    type: 'function' as const,
+    function: {
+      name: definition.name,
+      description: definition.description,
+      parameters: definition.parameters,
+    },
+  }));
+}
+
+/**
+ * Responses/Live function-tool registration derived from the same authoritative
+ * definitions. Responses strict mode rejects schemas with arbitrary nested
+ * object payloads (such as canvas-patch ops), so provider registration is
+ * explicit non-strict while StageMind enforces strict validation server-side.
+ */
+export function toResponsesToolDefinitions(definitions = SHOW_TOOL_DEFINITIONS) {
+  return definitions.map((definition) => ({
+    type: definition.type,
+    name: definition.name,
+    description: definition.description,
+    parameters: definition.parameters,
+    strict: false,
+  }));
 }
