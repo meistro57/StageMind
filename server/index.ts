@@ -245,12 +245,12 @@ const isDirector = (req: import('node:http').IncomingMessage) =>
 let reaper: ReturnType<typeof createReaper> | undefined;
 
 async function hangupAndForget(id: string): Promise<void> {
-  try {
-    await gateway.hangup(id);
-  } finally {
-    activeSessionIds.delete(id);
-    reaper?.disarm(id);
-  }
+  // Hang up FIRST, forget and disarm SECOND. A failed hangup must leave the
+  // session active in our belief and the reaper armed, otherwise a 502 from the
+  // close route would quietly trade an unbilled session for a billing leak.
+  await gateway.hangup(id);
+  activeSessionIds.delete(id);
+  reaper?.disarm(id);
 }
 
 reaper = settings.sessionReaper
