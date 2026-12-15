@@ -48,18 +48,42 @@ preview/import/export. Install never activates the show.
 
 Open **Conversation** for the production typed GPT-Live canvas:
 
-- Persistent composer at the bottom of the chat; unsent text, connection state,
-  session generation and output owner survive workspace switches.
+- Persistent composer at the bottom of the chat; unsent text, chat history,
+  connection state, session generation and output owner survive resizing,
+  expanding and workspace switches.
+- **Allow AI show actions** is directly in this workspace (typed, allowlisted;
+  STOP still wins) and controls drawing tool calls.
 - Visible Connect/Disconnect/End session/Interrupt controls and explicit speech
   output owner (Off / Director browser / Audience stage).
 - Adjacent live canvas pending preview, exact-revision approval, reject, undo,
   clear and export, plus visual memory, continuity and continuous-voice controls.
 - Approval never starts playback. Pending edits stay director-only until approved.
 
-The separate experimental microphone voice bench is linked at
-`/` and is **not** integrated live microphone support in this workspace.
+### Canvas workspace
+
+- The entire drawing auto-scales to fit the available canvas in both dimensions
+  while preserving its aspect ratio. Fit mode never requires horizontal or
+  vertical scrolling.
+- Drag the vertical divider between the conversation and canvas panels to
+  resize them; the divider is also a focusable separator with arrow-key, Home
+  and End adjustments. Both panels and the composer stay usable.
+- **Expand canvas** enlarges the canvas workspace while keeping the conversation
+  composer, history and draft on screen. **Fit** resets to whole-drawing fit,
+  **Zoom In** / **Zoom Out** scale for inspection, and **Restore** returns to the
+  fitted conversation layout. Escape also restores.
+- Visual-memory thumbnails scale into their card boxes while preserving aspect
+  ratio. The existing renderer produces the SVG; canonical drawing coordinates
+  and the audience projection are unchanged.
+- Pending and approved drawings remain separate: only exact approval publishes.
 
 ![Director Conversation workspace](assets/director-ux/04-conversation.png)
+
+![Large drawing fitted in the canvas workspace](assets/director-ux/07-canvas-fit.png)
+
+![Expanded canvas workspace with composer and history visible](assets/director-ux/08-canvas-expanded.png)
+
+The separate experimental microphone voice bench is linked at
+`/` and is **not** integrated live microphone support in this workspace.
 
 ## 4. Show
 
@@ -99,8 +123,10 @@ controls remain on screen without horizontal scrolling.
 
 The shipped Chromium audit covers all six workspaces, unique ids, persistent
 STOP/mute/blackout in every workspace, draft persistence, keyboard/deep links,
-no automatic provider/audio calls, narrow layouts and the existing setup,
-production, conversation, rehearsal, cutoff and private-content flows:
+no automatic provider/audio calls, narrow layouts, canvas auto-fit/zoom/divider/
+expanded workspace with dense and tall drawings, scaled visual-memory
+thumbnails, and the existing setup, production, conversation, rehearsal, cutoff
+and private-content flows:
 
 ```sh
 PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/director-browser-check.ts

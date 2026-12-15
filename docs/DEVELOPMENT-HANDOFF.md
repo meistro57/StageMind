@@ -45,6 +45,13 @@ Do not begin Mission 016 from this closeout.
   preserved conversation drafts/session state, and responsive 1366/1024/760px
   layouts without horizontal scroll. Covered by offline tests plus real
   Chromium interactions; see `docs/DIRECTOR-QUICKSTART.md`.
+- Director canvas workspace follow-up (issue #42 owner feedback): the existing
+  visual renderer now auto-fits dense and portrait drawings to the available
+  preview while preserving aspect ratio (canonical coordinates and audience
+  projection unchanged), with a draggable/keyboard conversation-canvas divider,
+  expanded canvas workspace (`Fit`, `Zoom In`, `Zoom Out`, `Restore`),
+  preserved composer/history/draft/session state, scaled visual-memory
+  thumbnails and Conversation-local `Allow AI show actions`.
 
 ## Current application version
 

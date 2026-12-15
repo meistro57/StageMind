@@ -41,7 +41,31 @@
       .nav-item:hover { color:var(--ink); border-color:var(--line); }
       .nav-item[aria-current="page"] { color:var(--ink); background:#1d2434; border-color:var(--accent); font-weight:600; }
       .workspace-layout { display:grid; grid-template-columns:minmax(0, 1.25fr) minmax(16rem, .9fr); gap:1rem; align-items:start; }
-      .conversation-layout { display:grid; grid-template-columns:minmax(0, 1.1fr) minmax(18rem, .9fr); gap:1rem; align-items:start; }
+      .conversation-layout { display:grid; grid-template-columns:minmax(18rem, var(--conv-left, 48%)) .65rem minmax(20rem, 1fr); gap:0; align-items:start; min-width:0; }
+      .conversation-layout > * { min-width:0; }
+      .conversation-divider { align-self:stretch; cursor:col-resize; touch-action:none; position:relative; border:0; background:transparent; padding:0; min-height:120px; }
+      .conversation-divider::before { content:''; position:absolute; top:0; bottom:0; left:50%; width:2px; transform:translateX(-50%); background:var(--line); border-radius:2px; }
+      .conversation-divider:hover::before, .conversation-divider[data-dragging="true"]::before, .conversation-divider:focus-visible::before { background:var(--accent); width:4px; }
+      .conversation-canvas-column { min-width:0; }
+      .canvas-head { display:flex; align-items:center; justify-content:space-between; gap:.5rem; flex-wrap:wrap; margin-bottom:.5rem; }
+      .canvas-head h2 { margin:0; }
+      .canvas-toolbar { display:flex; flex-wrap:wrap; gap:.4rem; align-items:center; margin:.5rem 0; }
+      .canvas-toolbar button { padding:.3rem .65rem; font-size:.8rem; }
+      #live-canvas-zoom-label { margin:0 0 0 .15rem; }
+      .canvas-viewport { height:clamp(260px, 38vh, 460px); overflow:auto; background:#0b0d12; border:1px solid var(--line); border-radius:.4rem; position:relative; }
+      .canvas-preview { width:100%; height:100%; padding:8px; display:flex; flex-direction:column; align-items:center; justify-content:center; font-size:.82rem; color:var(--dim); overflow-wrap:anywhere; }
+      .canvas-preview svg { display:block; flex:none; max-width:none; max-height:none; }
+      .canvas-caption { margin-top:.25rem; text-align:center; width:100%; }
+      .memory-thumb { height:120px; background:#0b0d12; border:1px solid var(--line); border-radius:.35rem; margin-top:.35rem; padding:4px; display:flex; align-items:center; justify-content:center; overflow:hidden; }
+      .memory-thumb svg { width:100%; height:100%; display:block; }
+      .conversation-layout.canvas-expanded { grid-template-columns:minmax(18rem, 22rem) minmax(0, 1fr); }
+      .conversation-layout.canvas-expanded .conversation-divider { display:none; }
+      .conversation-layout.canvas-expanded .canvas-viewport { height:min(62vh, 620px); min-height:360px; }
+      .conversation-messages { height:260px; max-height:45vh; overflow:auto; background:#0b0d12; border:1px solid var(--line); border-radius:.4rem; padding:.5rem; }
+      .conversation-layout.canvas-expanded #live-conversation-panel { display:flex; flex-direction:column; max-height:calc(100vh - 13rem); min-height:360px; overflow:hidden; }
+      .conversation-layout.canvas-expanded #live-conversation-panel > * { flex-shrink:0; }
+      .conversation-layout.canvas-expanded #live-conv-messages { flex:1 1 auto; height:auto; max-height:none; min-height:60px; }
+      .conversation-layout.canvas-expanded .composer { position:static; }
       .two-col { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:1rem; align-items:start; }
       .panel { background:var(--panel); border:1px solid var(--line); border-radius:.5rem; padding:.9rem; min-width:0; }
       .panel h3 { font-size:.75rem; text-transform:uppercase; letter-spacing:.12em; color:var(--dim); margin:.8rem 0 .5rem; }
@@ -104,7 +128,8 @@
       .bench-link a { font-weight:600; }
       body[data-stopped="true"] #stopped-banner { display:block; }
       @media (max-width: 1040px) {
-        .workspace-layout, .conversation-layout, .two-col { grid-template-columns:1fr; }
+        .workspace-layout, .conversation-layout, .conversation-layout.canvas-expanded, .two-col { grid-template-columns:1fr; row-gap:1rem; }
+        .conversation-divider { display:none; }
       }
       @media (max-width: 860px) {
         .shell { grid-template-columns:1fr; }
@@ -282,7 +307,7 @@
             <a href="/" target="_blank" rel="noopener noreferrer">the local voice bench</a>
             and is not integrated live microphone support in this console.
           </p>
-          <div class="conversation-layout">
+          <div id="conversation-layout" class="conversation-layout">
             <div class="panel" id="live-conversation-panel">
               <h2>Conversational canvas (typed GPT-Live)</h2>
               <details class="help">
@@ -295,6 +320,10 @@
                 </p>
               </details>
               <div id="live-conv-status" class="update-status" aria-live="polite">Disconnected.</div>
+              <div class="row" style="margin-top:.5rem;align-items:flex-start">
+                <label class="pair-hint" style="margin:0"><input id="ai-control" type="checkbox"> Allow AI show actions (typed, allowlisted; STOP still wins)</label>
+              </div>
+              <div id="ai-control-status" class="pair-ttl"></div>
               <div class="row" style="margin-top:.5rem">
                 <button id="live-conv-connect" type="button" class="primary">Connect GPT-Live</button>
                 <button id="live-conv-disconnect" type="button" disabled>Disconnect</button>
@@ -310,7 +339,7 @@
                 </select>
                 <label class="pair-hint"><input id="live-conv-speak" type="checkbox"> Reply with audio</label>
               </div>
-              <div id="live-conv-messages" class="audience-list" style="height:260px;max-height:45vh;overflow:auto;background:#0b0d12;border:1px solid var(--line);border-radius:.4rem;padding:.5rem" aria-live="polite"></div>
+              <div id="live-conv-messages" class="audience-list conversation-messages" aria-live="polite"></div>
               <div class="composer">
                 <div class="row">
                   <textarea id="live-conv-input" rows="2" placeholder="Type a drawing request, inspection or correction."></textarea>
@@ -329,9 +358,14 @@
               </details>
             </div>
 
-            <div class="stack">
+            <div id="conversation-divider" class="conversation-divider" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Resize conversation and canvas panels" aria-valuemin="25" aria-valuemax="70" aria-valuenow="48" title="Drag to resize conversation and canvas panels"></div>
+
+            <div id="conversation-canvas-column" class="stack conversation-canvas-column">
               <div class="panel" id="live-canvas-panel">
-                <h2>Live canvas</h2>
+                <div class="canvas-head">
+                  <h2>Live canvas</h2>
+                  <button id="live-canvas-expand" type="button" aria-pressed="false" title="Expand or exit the canvas workspace">Expand canvas</button>
+                </div>
                 <details class="help">
                   <summary>Pending versus approved drawing</summary>
                   <p>
@@ -348,7 +382,16 @@
                   <label class="pair-hint"><input id="live-draft-inspection" type="checkbox"> Authorize working-draft inspection</label>
                 </div>
                 <div id="live-canvas-summary" class="pair-ttl"></div>
-                <div id="live-canvas-preview" class="audience-list" style="max-height:280px;overflow:auto;background:#0b0d12;border:1px solid var(--line);border-radius:.4rem;padding:.5rem"></div>
+                <div class="canvas-toolbar" role="toolbar" aria-label="Canvas view controls">
+                  <button id="live-canvas-fit" type="button">Fit</button>
+                  <button id="live-canvas-zoom-in" type="button">Zoom In</button>
+                  <button id="live-canvas-zoom-out" type="button">Zoom Out</button>
+                  <button id="live-canvas-restore" type="button" title="Restore conversation layout and fit the drawing">Restore</button>
+                  <span id="live-canvas-zoom-label" class="pair-ttl" aria-live="polite">Fit</span>
+                </div>
+                <div id="live-canvas-viewport" class="canvas-viewport">
+                  <div id="live-canvas-preview" class="canvas-preview"></div>
+                </div>
                 <div class="row" style="margin-top:.5rem">
                   <button id="live-approve" type="button" class="primary" disabled>Approve pending revision</button>
                   <button id="live-reject" type="button" disabled>Reject</button>
@@ -476,11 +519,8 @@
               </div>
               <div id="production-status" class="update-status" aria-live="polite" style="margin-top:.5rem">No production selected.</div>
               <div id="production-findings" class="audience-list" aria-live="polite"></div>
-              <label class="pair-hint" style="display:block;margin-top:.6rem">
-                <input id="ai-control" type="checkbox">
-                Allow AI show actions (typed, allowlisted; STOP still wins)
-              </label>
-              <div id="ai-control-status" class="pair-ttl"></div>
+              <p class="pair-ttl" style="margin-top:.6rem">AI show actions are enabled from the Conversation workspace.</p>
+              <button type="button" class="check-action" data-go-workspace="conversation" data-go-target="live-conversation-panel">Open Conversation</button>
             </div>
 
             <div class="panel" id="cartridge-panel">

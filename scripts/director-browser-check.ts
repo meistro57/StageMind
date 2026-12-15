@@ -35,8 +35,8 @@ import {
 const results: Array<{ name: string; status: 'passed' | 'failed'; screenshot?: string; detail: string }> = [];
 const { browser } = await launchChromium();
 
-async function runScenario(name: string, fn: (ctx: { app: Awaited<ReturnType<typeof startDirectorFixture>>; page: any; context: any; events: any }) => Promise<{ screenshot?: string; detail?: string }>) {
-  const app = await startDirectorFixture({ withProduction: true });
+async function runScenario(name: string, fn: (ctx: { app: Awaited<ReturnType<typeof startDirectorFixture>>; page: any; context: any; events: any }) => Promise<{ screenshot?: string; detail?: string }>, options: Parameters<typeof startDirectorFixture>[0] = {}) {
+  const app = await startDirectorFixture({ withProduction: true, ...options });
   const context = await browser.newContext({ viewport: { width: 1440, height: 1100 }, acceptDownloads: true });
   const page = await context.newPage();
   const events: { pageErrors: string[]; consoleErrors: string[]; console: string[]; failedRequests: string[] } = {
@@ -791,6 +791,388 @@ await runScenario('phase-c-live-canvas-pending-approved', async ({ app, page, ev
   const shot = await screenshot(page, 'director-live-canvas.png');
   return { screenshot: shot, detail: 'pending director-only (public 404, audience absent) -> approve exact revision -> public + audience svg; STOP blocks patch/undo and keeps clear' };
 });
+
+// --- Director canvas workspace: fit, zoom, divider, expanded, memory --------
+
+async function seedLargeLiveCanvas(base: string, batches = 4) {
+  for (let batch = 0; batch < batches; batch += 1) {
+    const ops: unknown[] = [];
+    for (let i = 0; i < 20; i += 1) {
+      const n = batch * 20 + i;
+      const col = n % 10;
+      const row = Math.floor(n / 10);
+      if (n % 3 === 0) {
+        ops.push({ op: 'add', element: { id: `large-box-${n}`, kind: 'rect', x: 40 + col * 120, y: 16 + row * 36, w: 92, h: 24, fill: 'accent' } });
+      } else if (n % 3 === 1) {
+        ops.push({ op: 'add', element: { id: `large-line-${n}`, kind: 'line', x1: 40 + col * 120, y1: 20 + row * 36 + 12, x2: 132 + col * 120, y2: 36 + row * 36 + 4, stroke: 'ink', strokeWidth: 2 } });
+      } else {
+        ops.push({ op: 'add', element: { id: `large-text-${n}`, kind: 'text', x: 50 + col * 120, y: 38 + row * 36, text: `Large item ${n}`, size: 12 } });
+      }
+    }
+    const result = await postJson(base, '/api/live-canvas/patch', {
+      baseRevision: batch,
+      requestId: `large-batch-${batch}`,
+      ops,
+    });
+    assert.equal(result.status, 200, `large drawing patch ${batch}: ${JSON.stringify(result.body)}`);
+  }
+}
+
+await runScenario('director-canvas-fit-divider-expanded-large', async ({ app, page, events }) => {
+  await postJson(app.base, '/api/stage/command', { type: 'mode', mode: 'discuss' });
+  await postJson(app.base, '/api/live-canvas/authoring', { enabled: true });
+  await seedLargeLiveCanvas(app.base, 4);
+
+  const conversationState = {
+    showControlEnabled: true,
+    audioOutput: 'off',
+    speech: {},
+    live: {
+      status: 'disconnected',
+      model: 'gpt-live-1.1',
+      backendModel: 'gpt-live-1.1',
+      generation: 'g1',
+      sessionId: 'sess-ui-fixture',
+      messages: [
+        { role: 'user', content: 'Mocked history: draw the large diagram' },
+        { role: 'assistant', content: 'Mocked history: pending draft ready' },
+      ],
+      toolActivity: [],
+      usage: {},
+      metrics: {},
+    },
+  };
+  await page.route('**/api/live-canvas/conversation/state', (route: any) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ conversation: conversationState }) }),
+  );
+
+  const requests: string[] = [];
+  page.on('request', (request: any) => {
+    const url = new URL(request.url());
+    if (url.origin === app.base) requests.push(`${request.method()} ${url.pathname}`);
+  });
+
+  const canvasMetrics = () => page.evaluate(() => {
+    const viewport = document.querySelector('#live-canvas-viewport') as HTMLElement | null;
+    const svg = document.querySelector('#live-canvas-preview svg') as SVGSVGElement | null;
+    if (!viewport || !svg) return null;
+    const viewportRect = viewport.getBoundingClientRect();
+    const svgRect = svg.getBoundingClientRect();
+    const input = document.querySelector('#live-conv-input') as HTMLTextAreaElement | null;
+    const inputRect = input?.getBoundingClientRect();
+    const viewBox = (svg.getAttribute('viewBox') ?? '').trim().split(/[\s,]+/).map(Number);
+    return {
+      viewport: {
+        clientWidth: viewport.clientWidth,
+        clientHeight: viewport.clientHeight,
+        scrollWidth: viewport.scrollWidth,
+        scrollHeight: viewport.scrollHeight,
+        left: viewportRect.left,
+        top: viewportRect.top,
+        right: viewportRect.right,
+        bottom: viewportRect.bottom,
+      },
+      svg: {
+        width: svgRect.width,
+        height: svgRect.height,
+        left: svgRect.left,
+        top: svgRect.top,
+        right: svgRect.right,
+        bottom: svgRect.bottom,
+        naturalWidth: viewBox[2] ?? 0,
+        naturalHeight: viewBox[3] ?? 0,
+        preserveAspectRatio: svg.getAttribute('preserveAspectRatio'),
+        elementCount: svg.querySelectorAll('[data-sketch-id]').length,
+      },
+      caption: document.querySelector('#live-canvas-preview .canvas-caption')?.textContent ?? '',
+      zoomLabel: document.querySelector('#live-canvas-zoom-label')?.textContent ?? '',
+      inputValue: input?.value ?? '',
+      inputRect: inputRect ? { top: inputRect.top, bottom: inputRect.bottom, left: inputRect.left, right: inputRect.right, width: inputRect.width, height: inputRect.height } : null,
+      messages: document.querySelector('#live-conv-messages')?.textContent ?? '',
+      status: document.querySelector('#live-conv-status')?.textContent ?? '',
+      expanded: document.querySelector('#conversation-layout')?.classList.contains('canvas-expanded') === true,
+      pageScrollWidth: document.documentElement.scrollWidth,
+      innerWidth: window.innerWidth,
+      innerHeight: window.innerHeight,
+    };
+  });
+
+  function assertFit(metrics: any, context: string, options: { allowScrolling?: boolean } = {}) {
+    assert.ok(metrics, `${context}: canvas metrics missing`);
+    const ratio = metrics.svg.width / metrics.svg.height;
+    const naturalRatio = metrics.svg.naturalWidth / metrics.svg.naturalHeight;
+    assert.ok(Math.abs(ratio - naturalRatio) < 0.02, `${context}: aspect ratio drifted (${ratio} vs ${naturalRatio})`);
+    assert.ok(metrics.svg.left >= metrics.viewport.left - 1, `${context}: drawing clipped on the left`);
+    assert.ok(metrics.svg.right <= metrics.viewport.right + 1, `${context}: drawing clipped on the right`);
+    assert.ok(metrics.svg.top >= metrics.viewport.top - 1, `${context}: drawing clipped on top`);
+    assert.ok(metrics.svg.bottom <= metrics.viewport.bottom + 1, `${context}: drawing clipped on the bottom`);
+    if (!options.allowScrolling) {
+      assert.ok(
+        metrics.viewport.scrollWidth <= metrics.viewport.clientWidth + 1,
+        `${context}: fit mode must not scroll horizontally (${metrics.viewport.scrollWidth} > ${metrics.viewport.clientWidth})`,
+      );
+      assert.ok(
+        metrics.viewport.scrollHeight <= metrics.viewport.clientHeight + 1,
+        `${context}: fit mode must not scroll vertically (${metrics.viewport.scrollHeight} > ${metrics.viewport.clientHeight})`,
+      );
+    }
+  }
+
+  await openDirector(page, app, '#conversation');
+  await waitForText(page, '#link', /linked/);
+  await waitForText(page, '#live-canvas-preview', /Pending r4 — not published/, 6000);
+  await page.waitForSelector('#live-canvas-preview svg', { timeout: 6000 });
+  await waitForText(page, '#live-conv-messages', /Mocked history: draw the large diagram/);
+  await page.waitForTimeout(200);
+
+  // Pending drawing is still isolated from the public stage/API.
+  const pendingPublic = await api(app.base, '/api/stage/visual/live-sketch');
+  assert.equal(pendingPublic.status, 404, 'pending large drawing must not be publicly fetchable');
+
+  // Large drawing fits automatically, preserves aspect ratio and needs no scrolling.
+  const fit = await canvasMetrics();
+  assert.ok(fit, 'canvas metrics must be available');
+  assert.ok(fit.svg.elementCount >= 80, `expected a large dense drawing, saw ${fit.svg.elementCount} elements`);
+  assert.equal(fit.zoomLabel, 'Fit');
+  assert.equal(fit.caption, 'Pending r4 — not published');
+  assertFit(fit, 'initial fit');
+
+  // Allow AI show actions is directly in Conversation and controls the server flag.
+  assert.equal(await page.isVisible('#ai-control'), true);
+  assert.equal(
+    await page.evaluate(() => document.querySelector('#ai-control')?.closest('section[data-workspace]')?.getAttribute('data-workspace')),
+    'conversation',
+  );
+  await page.check('#ai-control');
+  await waitForText(page, '#ai-control-status', /enabled/i);
+  const aiState = await api(app.base, '/api/show/ai');
+  assert.equal(aiState.body.enabled, true, 'Conversation AI control must enable show actions');
+
+  // Approve the exact revision; public drawing now appears and pending disappears.
+  await page.click('#live-approve');
+  await waitForText(page, '#live-canvas-status', /Approved r4/, 6000);
+  await waitForText(page, '#live-canvas-preview', /Approved r4/, 6000);
+  const approvedPublic = await api(app.base, '/api/stage/visual/live-sketch');
+  assert.equal(approvedPublic.status, 200, 'approved large drawing must be public');
+  assert.match(approvedPublic.text, /large-box-\d+|large-text-\d+/);
+
+  // Save approved drawing to visual memory and verify scaled thumbnail.
+  await waitForText(page, '#live-memory-status', /Enabled/i, 6000);
+  await page.fill('#live-memory-title', 'Large dense diagram');
+  await page.click('#live-memory-save');
+  await waitForText(page, '#live-memory-message', /Saved/i, 6000);
+  await page.waitForSelector('.memory-thumb svg', { timeout: 6000 });
+  const thumbs = await page.evaluate(() =>
+    [...document.querySelectorAll('.memory-thumb')].map((thumb) => {
+      const svg = thumb.querySelector('svg');
+      const thumbRect = thumb.getBoundingClientRect();
+      const svgRect = svg?.getBoundingClientRect();
+      return {
+        thumbWidth: thumb.clientWidth,
+        thumbHeight: thumb.clientHeight,
+        scrollWidth: thumb.scrollWidth,
+        scrollHeight: thumb.scrollHeight,
+        svgWidth: svgRect?.width ?? 0,
+        svgHeight: svgRect?.height ?? 0,
+        svgPreserve: svg?.getAttribute('preserveAspectRatio') ?? '',
+        thumbRight: thumbRect.right,
+        svgRight: svgRect?.right ?? 0,
+      };
+    }),
+  );
+  assert.ok(thumbs.length >= 1, 'visual memory should render a thumbnail');
+  for (const thumb of thumbs) {
+    assert.ok(thumb.svgWidth > 0 && thumb.svgHeight > 0, 'thumbnail svg must render');
+    assert.ok(thumb.svgWidth <= thumb.thumbWidth + 1 && thumb.svgHeight <= thumb.thumbHeight + 1, 'thumbnail svg must fit its box');
+    assert.ok(thumb.scrollWidth <= thumb.thumbWidth + 1 && thumb.scrollHeight <= thumb.thumbHeight + 1, 'thumbnail must not overflow');
+    assert.equal(thumb.svgPreserve, 'xMidYMid meet', 'thumbnail must preserve aspect ratio');
+  }
+
+  // Zoom In / Zoom Out / Fit controls keep the drawing scaled predictably.
+  const atFit = await canvasMetrics();
+  await page.click('#live-canvas-zoom-in');
+  await page.waitForTimeout(80);
+  const zoom125 = await canvasMetrics();
+  assert.equal(zoom125.zoomLabel, '125%');
+  assert.ok(zoom125.svg.width > atFit.svg.width * 1.2 && zoom125.svg.height > atFit.svg.height * 1.2, 'Zoom In must enlarge the drawing');
+  assert.equal(await page.isDisabled('#live-canvas-fit'), false);
+  await page.click('#live-canvas-zoom-in');
+  await page.waitForTimeout(80);
+  const zoom156 = await canvasMetrics();
+  assert.equal(zoom156.zoomLabel, '156%');
+  await page.click('#live-canvas-zoom-out');
+  await page.waitForTimeout(80);
+  const zoomBack = await canvasMetrics();
+  assert.equal(zoomBack.zoomLabel, '125%');
+  assert.ok(zoomBack.svg.width < zoom156.svg.width, 'Zoom Out must shrink the drawing');
+  await page.click('#live-canvas-fit');
+  await page.waitForTimeout(100);
+  const refit = await canvasMetrics();
+  assert.equal(refit.zoomLabel, 'Fit');
+  assertFit(refit, 'fit after zoom controls');
+
+  // Expanded canvas workspace: larger canvas, chat history/draft/input preserved.
+  await page.fill('#live-conv-input', 'draft survives resize and expand');
+  await page.click('#live-canvas-expand');
+  await page.waitForFunction(() => document.querySelector('#conversation-layout')?.classList.contains('canvas-expanded'));
+  await page.waitForTimeout(220);
+  const expanded = await canvasMetrics();
+  assert.equal(expanded.expanded, true);
+  assert.ok(expanded.viewport.clientHeight > refit.viewport.clientHeight + 100, 'expanded canvas must be taller');
+  assert.equal(expanded.zoomLabel, 'Fit · expanded');
+  assert.equal(expanded.inputValue, 'draft survives resize and expand');
+  assert.match(expanded.messages, /Mocked history: pending draft ready/);
+  assert.ok(expanded.inputRect && expanded.inputRect.width > 0 && expanded.inputRect.height > 0, 'composer input must remain visible');
+  assert.ok(expanded.inputRect.top >= 0 && expanded.inputRect.bottom <= expanded.innerHeight + 1, `composer input must stay on screen while expanded (${expanded.inputRect.top}-${expanded.inputRect.bottom} vs ${expanded.innerHeight})`);
+  assertFit(expanded, 'expanded fit');
+  for (const selector of ['#stop', '#mute', '#mode-blackout', '#prev', '#next']) {
+    assert.equal(await page.isVisible(selector), true, `${selector} must stay visible in expanded canvas workspace`);
+  }
+  await page.click('#stop');
+  await page.waitForFunction(() => document.body.dataset.stopped === 'true');
+  await page.click('#clear');
+  await page.waitForFunction(() => document.body.dataset.stopped === 'false');
+  assert.equal((await canvasMetrics()).inputValue, 'draft survives resize and expand');
+
+  await page.click('#live-canvas-zoom-in');
+  await page.waitForTimeout(80);
+  assert.equal((await canvasMetrics()).zoomLabel, '125% · expanded');
+  await page.click('#live-canvas-restore');
+  await page.waitForFunction(() => !document.querySelector('#conversation-layout')?.classList.contains('canvas-expanded'));
+  await page.waitForTimeout(150);
+  const restored = await canvasMetrics();
+  assert.equal(restored.expanded, false);
+  assert.equal(restored.zoomLabel, 'Fit');
+  assert.equal(restored.inputValue, 'draft survives resize and expand');
+  assert.match(restored.messages, /Mocked history: draw the large diagram/);
+  assertFit(restored, 'restored fit');
+
+  // Draggable divider resizes the conversation and canvas columns in place.
+  const dividerBox = await page.locator('#conversation-divider').boundingBox();
+  const leftBefore = await page.locator('#live-conversation-panel').boundingBox();
+  const canvasBefore = await page.locator('#live-canvas-panel').boundingBox();
+  assert.ok(dividerBox && leftBefore && canvasBefore, 'divider and panels must be laid out');
+  await page.mouse.move(dividerBox.x + dividerBox.width / 2, dividerBox.y + 120);
+  await page.mouse.down();
+  await page.mouse.move(dividerBox.x + dividerBox.width / 2 + 130, dividerBox.y + 120, { steps: 6 });
+  await page.mouse.up();
+  await page.waitForTimeout(150);
+  const leftAfter = await page.locator('#live-conversation-panel').boundingBox();
+  const canvasAfter = await page.locator('#live-canvas-panel').boundingBox();
+  const splitValue = await page.getAttribute('#conversation-divider', 'aria-valuenow');
+  assert.ok(leftAfter && canvasAfter);
+  assert.ok(leftAfter.width > leftBefore.width + 80, `drag must widen conversation panel (${leftBefore.width} -> ${leftAfter.width})`);
+  assert.ok(canvasAfter.width < canvasBefore.width - 80, `drag must narrow canvas panel (${canvasBefore.width} -> ${canvasAfter.width})`);
+  assert.ok(Number(splitValue) > 48, 'divider aria-valuenow must track the split');
+  const afterDrag = await canvasMetrics();
+  assert.equal(afterDrag.inputValue, 'draft survives resize and expand');
+  assertFit(afterDrag, 'fit after divider resize');
+  assert.ok(afterDrag.pageScrollWidth <= afterDrag.innerWidth + 1, 'divider resize must not cause page horizontal overflow');
+  await page.focus('#conversation-divider');
+  const beforeKey = Number(await page.getAttribute('#conversation-divider', 'aria-valuenow'));
+  await page.keyboard.press('ArrowLeft');
+  await page.waitForTimeout(80);
+  assert.ok(Number(await page.getAttribute('#conversation-divider', 'aria-valuenow')) < beforeKey, 'keyboard divider adjustment must work');
+
+  // Workspace transitions preserve chat history, draft, session/generation state.
+  await goWorkspace(page, 'show');
+  await goWorkspace(page, 'setup');
+  await goWorkspace(page, 'conversation');
+  await page.waitForTimeout(120);
+  const afterTransition = await canvasMetrics();
+  assert.equal(afterTransition.inputValue, 'draft survives resize and expand');
+  assert.match(afterTransition.messages, /Mocked history: draw the large diagram/);
+  assert.match(afterTransition.status, /generation g1/);
+  assert.match(afterTransition.status, /session sess-ui-fixture/);
+  assertFit(afterTransition, 'workspace transition fit');
+
+  // Multiple viewport sizes: fit stays scroll-free and composer/STOP stay reachable.
+  for (const viewport of [{ width: 1366, height: 768 }, { width: 1024, height: 768 }, { width: 760, height: 720 }]) {
+    await page.setViewportSize(viewport);
+    await goWorkspace(page, 'conversation');
+    await page.waitForTimeout(180);
+    const normal = await canvasMetrics();
+    assert.ok(normal, `metrics missing at ${viewport.width}x${viewport.height}`);
+    assert.ok(normal.pageScrollWidth <= normal.innerWidth + 1, `page must not overflow at ${viewport.width}px`);
+    assertFit(normal, `${viewport.width}x${viewport.height} normal fit`);
+    await page.locator('#live-conv-input').scrollIntoViewIfNeeded();
+    assert.equal(await page.isVisible('#live-conv-input'), true, `composer must remain visible at ${viewport.width}px`);
+    assert.equal(await page.isVisible('#stop'), true, `STOP must remain visible at ${viewport.width}px`);
+
+    await page.click('#live-canvas-expand');
+    await page.waitForFunction(() => document.querySelector('#conversation-layout')?.classList.contains('canvas-expanded'));
+    await page.waitForTimeout(200);
+    const expandedAtSize = await canvasMetrics();
+    assert.ok(expandedAtSize, `expanded metrics missing at ${viewport.width}x${viewport.height}`);
+    assert.ok(expandedAtSize.pageScrollWidth <= expandedAtSize.innerWidth + 1, `expanded page must not overflow at ${viewport.width}px`);
+    assertFit(expandedAtSize, `${viewport.width}x${viewport.height} expanded fit`);
+    await page.locator('#live-conv-input').scrollIntoViewIfNeeded();
+    assert.equal(await page.isVisible('#live-conv-input'), true, `expanded composer must remain visible at ${viewport.width}px`);
+    assert.equal(await page.isVisible('#stop'), true, `expanded STOP must remain visible at ${viewport.width}px`);
+    assert.equal((await canvasMetrics()).inputValue, 'draft survives resize and expand');
+    await page.click('#live-canvas-restore');
+    await page.waitForFunction(() => !document.querySelector('#conversation-layout')?.classList.contains('canvas-expanded'));
+    await page.waitForTimeout(120);
+  }
+
+  const forbidden = requests.filter((entry) =>
+    /^POST \/api\/(sessions|provider\/(test|apply)|live-canvas\/conversation\/(connect|message)|stage\/(narration\/control|music\/control))/.test(entry),
+  );
+  assert.deepEqual(forbidden, [], `canvas resizing/expansion must not call provider or audio endpoints: ${forbidden.join(', ')}`);
+
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await goWorkspace(page, 'conversation');
+  if (!(await page.isDisabled('#live-canvas-fit'))) await page.click('#live-canvas-fit');
+  await page.waitForTimeout(150);
+  const shot = await screenshot(page, 'director-canvas-large-fit.png');
+  await page.click('#live-canvas-expand');
+  await page.waitForFunction(() => document.querySelector('#conversation-layout')?.classList.contains('canvas-expanded'));
+  await page.waitForTimeout(200);
+  await screenshot(page, 'director-canvas-expanded.png');
+  await page.click('#live-canvas-restore');
+  await page.waitForFunction(() => !document.querySelector('#conversation-layout')?.classList.contains('canvas-expanded'));
+  await page.waitForTimeout(120);
+
+  // Height-constrained tall drawing still fits wholly inside the canvas.
+  await postJson(app.base, '/api/stage/command', { type: 'mode', mode: 'discuss' });
+  const tallDocument = {
+    version: 1,
+    id: 'live-sketch',
+    width: 520,
+    components: [
+      {
+        kind: 'sketch',
+        id: 'live',
+        title: 'Tall drawing fit check',
+        illustrative: true,
+        source: 'Chromium fit fixture',
+        width: 520,
+        height: 1400,
+        elements: [
+          { id: 'tall-frame', kind: 'rect', x: 20, y: 20, w: 480, h: 1360, fill: 'paper', stroke: 'accent', strokeWidth: 4 },
+          { id: 'tall-top', kind: 'text', x: 60, y: 80, text: 'Top of tall drawing', size: 28, color: 'ink' },
+          { id: 'tall-bottom', kind: 'text', x: 60, y: 1340, text: 'Bottom of tall drawing', size: 28, color: 'ink' },
+        ],
+      },
+    ],
+  };
+  const proposed = app.liveCanvas.proposeDocument(tallDocument, { stopped: false, muted: false, mode: 'discuss' });
+  assert.equal(proposed.ok, true, `tall drawing proposal: ${JSON.stringify(proposed)}`);
+  await waitForText(page, '#live-canvas-preview', /Pending r5 — not published/, 6000);
+  await page.waitForTimeout(220);
+  const tallFit = await canvasMetrics();
+  assert.ok(tallFit, 'tall drawing metrics missing');
+  assertFit(tallFit, 'tall drawing fit');
+  assert.ok(tallFit.svg.height > tallFit.svg.width, 'tall drawing must remain portrait');
+  assert.ok(tallFit.svg.height >= tallFit.viewport.clientHeight * 0.6, 'tall drawing should use the available height');
+  const tallPublic = await api(app.base, '/api/stage/visual/live-sketch');
+  assert.equal(tallPublic.status, 200, 'previous approved drawing remains public');
+  assert.doesNotMatch(tallPublic.text, /Tall drawing fit check|tall-frame|Bottom of tall drawing/, 'pending tall drawing must stay director-only');
+  await screenshot(page, 'director-canvas-tall-fit.png');
+
+  assert.deepEqual(events.pageErrors, [], `canvas workspace page errors: ${events.pageErrors.join('; ')}`);
+  return { screenshot: shot, detail: 'large 80-element drawing and tall drawing fit both axes without scrolling; zoom in/out/fit; draggable and keyboard divider; expanded workspace keeps composer/history/session and persistent safety controls; memory thumbnails scale; AI control in Conversation; pending/approved isolation; 1366/1024/760 viewports' };
+}, { visualMemory: { enabled: true } });
 
 // --- Director task-based workspaces, persistence, deep links, narrow view --
 

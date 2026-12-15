@@ -250,7 +250,7 @@ export async function startDirectorFixture(options: DirectorFixtureOptions = {})
   const showToolRegistry = createShowToolRegistry();
   const visualMemory = createVisualMemoryServiceFromEnv({
     enabled: options.visualMemory?.enabled === true,
-    ...(options.visualMemory?.dir ? { dir: options.visualMemory.dir } : {}),
+    dir: options.visualMemory?.dir ?? join(root, 'visual-memory'),
   });
   const productionConversation = createProductionConversation({
     apiKey: options.gptLive?.apiKey ?? (() => settings.apiKey),

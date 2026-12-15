@@ -24,10 +24,16 @@ PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/director-browser-ch
 ```
 
 Confirm all scenarios pass, evidence is written under `.stagemind/mission-010/`,
-and no paid provider call was made. Repeat the quickstart on the physical laptop:
+and no paid provider call was made. The audit includes an 80-element dense
+drawing and a portrait drawing at 1366×768, 1024×768 and 760×720: whole-drawing
+auto-fit without scrolling, Zoom In/Out/Fit/Restore, draggable and keyboard
+divider resize, expanded workspace with composer/history/draft/session preserved,
+scaled visual-memory thumbnails, Conversation `Allow AI show actions`, and
+pending-versus-approved isolation. Repeat the quickstart on the physical laptop:
 Show is the default landing workspace, navigation never reloads, STOP/mute/
-blackout stay visible in every workspace, and unsent conversation text survives
-workspace switches. See [Director quickstart](DIRECTOR-QUICKSTART.md).
+blackout stay visible in every workspace, the canvas fits without scrolling,
+and unsent conversation text survives resizing, expanding and workspace
+switches. See [Director quickstart](DIRECTOR-QUICKSTART.md).
 
 ## Physical laptop + TV/projector
 

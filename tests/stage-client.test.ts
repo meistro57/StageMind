@@ -1395,9 +1395,65 @@ test('director hydrates persistent strip content from live state', async () => {
   assert.equal(byId.get('provider-summary')!.textContent, 'Provider unchecked');
 });
 
+test('director conversation workspace exposes scalable canvas controls, divider and AI control', () => {
+  const html = readFileSync(resolve('client/director.html'), 'utf8');
+  const js = readFileSync(resolve('client/director.js'), 'utf8');
+  for (const id of [
+    'conversation-layout',
+    'conversation-divider',
+    'conversation-canvas-column',
+    'live-canvas-viewport',
+    'live-canvas-preview',
+    'live-canvas-fit',
+    'live-canvas-zoom-in',
+    'live-canvas-zoom-out',
+    'live-canvas-restore',
+    'live-canvas-expand',
+    'live-canvas-zoom-label',
+  ]) {
+    assert.match(html, new RegExp(`id="${id}"`), `missing canvas workspace control #${id}`);
+  }
+  assert.match(html, /id="conversation-divider"[^>]*role="separator"[^>]*tabindex="0"[^>]*aria-orientation="vertical"/);
+  const conversationStart = html.indexOf('data-workspace="conversation"');
+  const productionStart = html.indexOf('data-workspace="productions"');
+  assert.ok(conversationStart > 0 && productionStart > conversationStart);
+  const conversationSection = html.slice(conversationStart, productionStart);
+  assert.match(conversationSection, /id="ai-control"/, 'Allow AI show actions must be directly in Conversation');
+  assert.match(conversationSection, /id="ai-control-status"/);
+  assert.doesNotMatch(html.slice(productionStart), /id="ai-control"/, 'AI control must not be duplicated in Productions');
+  assert.match(html, /\.memory-thumb\s*\{[^}]*height:/);
+  assert.match(html, /\.memory-thumb svg\s*\{[^}]*width:100%;[^}]*height:100%/);
+  assert.match(js, /function sizeLiveCanvas/);
+  assert.match(js, /preserveAspectRatio', 'xMidYMid meet'/);
+  assert.match(js, /function setCanvasZoom/);
+  assert.match(js, /function restoreCanvasWorkspace/);
+  assert.match(js, /function applyConversationSplit/);
+  assert.match(js, /pointerdown/);
+  assert.match(js, /aria-valuenow/);
+  assert.match(js, /thumb\.className = 'memory-thumb'/);
+  assert.match(js, /const liveDocument = state\.pending \?\? state\.approved;/, 'pending-versus-approved selection stays authoritative');
+  assert.match(js, /renderVisual\(visualDocument, \{ reducedMotion: true \}\)/, 'canvas workspace must keep using the existing renderer');
+});
+
 test('director boots with optional panel nodes missing and keeps STOP operational', async () => {
   const { byId, commands } = bootDirector({
-    omitIds: ['pair', 'provider-status', 'rehearsal-status', 'live-canvas-status', 'update-status', 'audio-status'],
+    omitIds: [
+      'pair',
+      'provider-status',
+      'rehearsal-status',
+      'live-canvas-status',
+      'update-status',
+      'audio-status',
+      'conversation-layout',
+      'conversation-divider',
+      'live-canvas-viewport',
+      'live-canvas-fit',
+      'live-canvas-zoom-in',
+      'live-canvas-zoom-out',
+      'live-canvas-restore',
+      'live-canvas-expand',
+      'live-canvas-zoom-label',
+    ],
   });
   await new Promise((resolve) => setTimeout(resolve, 25));
   assert.equal(byId.get('preview')!.textContent, 'Opening', 'core hydration still renders');

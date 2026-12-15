@@ -1942,6 +1942,13 @@ const lcAuthoringEl = document.getElementById('live-authoring');
 const lcDirectEl = document.getElementById('live-direct');
 const lcSummaryEl = document.getElementById('live-canvas-summary');
 const lcPreviewEl = document.getElementById('live-canvas-preview');
+const lcViewportEl = document.getElementById('live-canvas-viewport');
+const lcFitBtn = document.getElementById('live-canvas-fit');
+const lcZoomInBtn = document.getElementById('live-canvas-zoom-in');
+const lcZoomOutBtn = document.getElementById('live-canvas-zoom-out');
+const lcRestoreBtn = document.getElementById('live-canvas-restore');
+const lcExpandBtn = document.getElementById('live-canvas-expand');
+const lcZoomLabelEl = document.getElementById('live-canvas-zoom-label');
 const lcApproveBtn = document.getElementById('live-approve');
 const lcRejectBtn = document.getElementById('live-reject');
 const lcClearBtn = document.getElementById('live-clear');
@@ -1952,6 +1959,13 @@ const lcFindingsEl = document.getElementById('live-canvas-findings');
 const lcDraftInspectionEl = document.getElementById('live-draft-inspection');
 const lcPendingUndoBtn = document.getElementById('live-pending-undo');
 let liveCanvasState = null;
+let liveCanvasDocument = null;
+let liveCanvasRenderedSignature = '';
+let canvasZoom = 1;
+let canvasExpanded = false;
+let canvasViewportObserver = null;
+const CANVAS_MIN_ZOOM = 0.5;
+const CANVAS_MAX_ZOOM = 4;
 
 function liveCanvasSay(text, error = false) {
   if (!lcStatusEl) return;
@@ -1970,20 +1984,145 @@ function liveCanvasFindings(findings) {
   }
 }
 
-function liveCanvasDraw(visualDocument, label) {
-  if (!lcPreviewEl) return;
-  if (!visualDocument) {
-    lcPreviewEl.textContent = 'No live canvas document.';
+function updateCanvasViewControls() {
+  const hasDocument = Boolean(liveCanvasDocument);
+  if (lcFitBtn) lcFitBtn.disabled = !hasDocument || Math.abs(canvasZoom - 1) < 0.001;
+  if (lcZoomInBtn) lcZoomInBtn.disabled = !hasDocument || canvasZoom >= CANVAS_MAX_ZOOM - 0.001;
+  if (lcZoomOutBtn) lcZoomOutBtn.disabled = !hasDocument || canvasZoom <= CANVAS_MIN_ZOOM + 0.001;
+  if (lcRestoreBtn) lcRestoreBtn.disabled = !hasDocument && !canvasExpanded;
+  if (lcExpandBtn) {
+    lcExpandBtn.disabled = !hasDocument && !canvasExpanded;
+    lcExpandBtn.textContent = canvasExpanded ? 'Exit expanded' : 'Expand canvas';
+    lcExpandBtn.setAttribute('aria-pressed', String(canvasExpanded));
+  }
+  if (lcZoomLabelEl) {
+    const zoomText = Math.abs(canvasZoom - 1) < 0.001 ? 'Fit' : `${Math.round(canvasZoom * 100)}%`;
+    lcZoomLabelEl.textContent = canvasExpanded ? `${zoomText} · expanded` : zoomText;
+  }
+}
+
+function sizeLiveCanvas(options = {}) {
+  if (!lcPreviewEl || !lcViewportEl) {
+    updateCanvasViewControls();
     return;
   }
+  const svg = typeof lcPreviewEl.querySelector === 'function' ? lcPreviewEl.querySelector('svg') : null;
+  if (!svg) {
+    updateCanvasViewControls();
+    return;
+  }
+  const viewBox = String(svg.getAttribute('viewBox') ?? '').trim().split(/[\s,]+/).map(Number);
+  const viewBoxWidth = viewBox.length === 4 && viewBox[2] > 0 ? viewBox[2] : 0;
+  const viewBoxHeight = viewBox.length === 4 && viewBox[3] > 0 ? viewBox[3] : 0;
+  const attrWidth = Number(svg.getAttribute('width'));
+  const attrHeight = Number(svg.getAttribute('height'));
+  const naturalWidth = viewBoxWidth || (Number.isFinite(attrWidth) && attrWidth > 0 ? attrWidth : 1280);
+  const naturalHeight = viewBoxHeight || (Number.isFinite(attrHeight) && attrHeight > 0 ? attrHeight : 720);
+  const viewportWidth = lcViewportEl.clientWidth;
+  const viewportHeight = lcViewportEl.clientHeight;
+  if (!(viewportWidth > 0) || !(viewportHeight > 0)) {
+    updateCanvasViewControls();
+    return;
+  }
+  const caption = typeof lcPreviewEl.querySelector === 'function' ? lcPreviewEl.querySelector('.canvas-caption') : null;
+  const captionHeight = Math.max(18, caption?.offsetHeight ?? 0) + 6;
+  const padding = 16;
+  const availableWidth = Math.max(80, viewportWidth - padding);
+  const availableHeight = Math.max(80, viewportHeight - padding - captionHeight);
+  const fitScale = Math.min(availableWidth / naturalWidth, availableHeight / naturalHeight);
+  const displayWidth = Math.max(1, Math.floor(naturalWidth * fitScale * canvasZoom));
+  const displayHeight = Math.max(1, Math.floor(naturalHeight * fitScale * canvasZoom));
+  svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+  if (svg.style) {
+    svg.style.width = `${displayWidth}px`;
+    svg.style.height = `${displayHeight}px`;
+    svg.style.maxWidth = 'none';
+    svg.style.maxHeight = 'none';
+    svg.style.display = 'block';
+  }
+  if (lcPreviewEl.style) {
+    if (canvasZoom > 1) {
+      lcPreviewEl.style.width = `${Math.max(availableWidth + padding, displayWidth + padding)}px`;
+      lcPreviewEl.style.height = `${Math.max(availableHeight + padding + captionHeight, displayHeight + padding + captionHeight)}px`;
+      lcPreviewEl.style.justifyContent = 'flex-start';
+    } else {
+      lcPreviewEl.style.width = '100%';
+      lcPreviewEl.style.height = '100%';
+      lcPreviewEl.style.justifyContent = 'center';
+    }
+  }
+  if (options.resetScroll) {
+    lcViewportEl.scrollTop = 0;
+    lcViewportEl.scrollLeft = 0;
+  }
+  updateCanvasViewControls();
+}
+
+function setCanvasZoom(nextZoom, options = {}) {
+  const clamped = Math.min(CANVAS_MAX_ZOOM, Math.max(CANVAS_MIN_ZOOM, nextZoom));
+  canvasZoom = Math.round(clamped * 100) / 100;
+  sizeLiveCanvas({ resetScroll: options.resetScroll !== false });
+}
+
+function setCanvasExpanded(expanded) {
+  canvasExpanded = Boolean(expanded);
+  const layout = document.getElementById('conversation-layout');
+  if (layout && layout.classList) layout.classList.toggle('canvas-expanded', canvasExpanded);
+  if (canvasExpanded) {
+    canvasZoom = 1;
+  }
+  updateCanvasViewControls();
+  sizeLiveCanvas({ resetScroll: true });
+}
+
+function restoreCanvasWorkspace() {
+  if (canvasExpanded) setCanvasExpanded(false);
+  setCanvasZoom(1, { resetScroll: true });
+  applyConversationSplit();
+}
+
+function liveCanvasDraw(visualDocument, label) {
+  liveCanvasDocument = visualDocument || null;
+  if (!lcPreviewEl) {
+    updateCanvasViewControls();
+    return;
+  }
+  if (!visualDocument) {
+    liveCanvasRenderedSignature = '';
+    lcPreviewEl.textContent = 'No live canvas document.';
+    if (lcPreviewEl.style) {
+      lcPreviewEl.style.width = '100%';
+      lcPreviewEl.style.height = '100%';
+    }
+    updateCanvasViewControls();
+    return;
+  }
+  let signature = '';
   try {
+    signature = `${JSON.stringify(visualDocument)}|${label}`;
+  } catch {
+    signature = '';
+  }
+  if (signature && signature === liveCanvasRenderedSignature) {
+    sizeLiveCanvas();
+    return;
+  }
+  liveCanvasRenderedSignature = signature;
+  try {
+    lcPreviewEl.textContent = '';
     lcPreviewEl.innerHTML = renderVisual(visualDocument, { reducedMotion: true });
     const caption = document.createElement('div');
-    caption.className = 'pair-ttl';
+    caption.className = 'pair-ttl canvas-caption';
     caption.textContent = label;
     lcPreviewEl.appendChild(caption);
+    const svg = typeof lcPreviewEl.querySelector === 'function' ? lcPreviewEl.querySelector('svg') : null;
+    if (svg) svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+    sizeLiveCanvas({ resetScroll: false });
   } catch {
+    liveCanvasRenderedSignature = '';
+    liveCanvasDocument = null;
     lcPreviewEl.textContent = 'The live canvas document could not be rendered locally.';
+    updateCanvasViewControls();
   }
 }
 
@@ -2070,6 +2209,22 @@ lcPendingUndoBtn?.addEventListener('click', () => void liveCanvasCommand('/api/l
 lcDraftInspectionEl?.addEventListener('change', () => void liveCanvasCommand('/api/live-canvas/working-draft-inspection', { enabled: lcDraftInspectionEl.checked }));
 lcAuthoringEl?.addEventListener('change', () => void liveCanvasCommand('/api/live-canvas/authoring', { enabled: lcAuthoringEl.checked }));
 lcDirectEl?.addEventListener('change', () => void liveCanvasCommand('/api/live-canvas/direct', { enabled: lcDirectEl.checked }));
+lcFitBtn?.addEventListener('click', () => setCanvasZoom(1));
+lcZoomInBtn?.addEventListener('click', () => setCanvasZoom(canvasZoom * 1.25, { resetScroll: false }));
+lcZoomOutBtn?.addEventListener('click', () => setCanvasZoom(canvasZoom / 1.25, { resetScroll: false }));
+lcRestoreBtn?.addEventListener('click', restoreCanvasWorkspace);
+lcExpandBtn?.addEventListener('click', () => setCanvasExpanded(!canvasExpanded));
+window.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && canvasExpanded) {
+    event.preventDefault?.();
+    restoreCanvasWorkspace();
+  }
+});
+window.addEventListener('resize', () => sizeLiveCanvas());
+if (typeof ResizeObserver !== 'undefined' && lcViewportEl) {
+  canvasViewportObserver = new ResizeObserver(() => sizeLiveCanvas());
+  canvasViewportObserver.observe(lcViewportEl);
+}
 document.getElementById('live-save-intent')?.addEventListener('click', () => {
   void liveCanvasCommand('/api/live-canvas/intent', { intent: lcIntentEl?.value ?? '' }).then((data) => {
     if (data) liveCanvasSay('Retained intent saved as a summary. No drawing was persisted.');
@@ -2095,6 +2250,7 @@ lcExportBtn?.addEventListener('click', () => {
 
 void loadLiveCanvas();
 setInterval(() => void loadLiveCanvas(), 2500);
+updateCanvasViewControls();
 });
 
 
@@ -2792,9 +2948,11 @@ function renderProductionMemory() {
     card.appendChild(meta);
     if (drawing.latest?.document) {
       const thumb = document.createElement('div');
-      thumb.style.cssText = 'max-height:110px;overflow:hidden;margin-top:.3rem';
+      thumb.className = 'memory-thumb';
       try {
         thumb.innerHTML = renderVisual(drawing.latest.document, { reducedMotion: true });
+        const thumbSvg = typeof thumb.querySelector === 'function' ? thumb.querySelector('svg') : null;
+        if (thumbSvg) thumbSvg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
       } catch {
         thumb.textContent = 'Thumbnail unavailable.';
       }
@@ -2986,6 +3144,10 @@ function setWorkspace(name, options = {}) {
       // A restricted environment may not allow hash updates.
     }
   }
+  if (next === 'conversation') {
+    applyConversationSplit();
+    sizeLiveCanvas();
+  }
 }
 
 function resolveWorkspaceHash() {
@@ -3064,6 +3226,98 @@ function updateFirstRunChecklist() {
   const allDone = providerDone && productionDone && audioDone && conversationDone;
   if (firstRunEl) firstRunEl.hidden = firstRunDismissed || allDone;
 }
+
+// --- draggable conversation/canvas divider --------------------------------
+
+const convLayoutEl = document.getElementById('conversation-layout');
+const convDividerEl = document.getElementById('conversation-divider');
+let conversationSplitPercent = 48;
+let dividerDragging = false;
+
+function applyConversationSplit() {
+  if (!convLayoutEl || !convDividerEl) return;
+  if (convLayoutEl.classList?.contains?.('canvas-expanded')) {
+    convDividerEl.setAttribute('aria-valuenow', String(Math.round(conversationSplitPercent)));
+    return;
+  }
+  const width = typeof convLayoutEl.getBoundingClientRect === 'function' ? convLayoutEl.getBoundingClientRect().width : 0;
+  let clamped = conversationSplitPercent;
+  if (width > 0) {
+    const dividerWidth = 11;
+    const minLeft = Math.min(300, Math.max(240, width * 0.26));
+    const minRight = Math.min(360, Math.max(260, width * 0.3));
+    const minPercent = (minLeft / width) * 100;
+    const maxPercent = Math.max(minPercent, ((width - minRight - dividerWidth) / width) * 100);
+    clamped = Math.min(maxPercent, Math.max(minPercent, conversationSplitPercent));
+    conversationSplitPercent = clamped;
+  }
+  if (typeof convLayoutEl.style?.setProperty === 'function') {
+    convLayoutEl.style.setProperty('--conv-left', `${clamped.toFixed(2)}%`);
+  }
+  convDividerEl.setAttribute('aria-valuenow', String(Math.round(clamped)));
+}
+
+function moveConversationDivider(clientX) {
+  if (!convLayoutEl || typeof convLayoutEl.getBoundingClientRect !== 'function') return;
+  const rect = convLayoutEl.getBoundingClientRect();
+  if (!(rect.width > 0)) return;
+  conversationSplitPercent = ((clientX - rect.left) / rect.width) * 100;
+  applyConversationSplit();
+}
+
+function setupConversationResize() {
+  applyConversationSplit();
+  convDividerEl?.addEventListener('pointerdown', (event) => {
+    if (event.button !== undefined && event.button !== 0) return;
+    dividerDragging = true;
+    convDividerEl.dataset.dragging = 'true';
+    try {
+      convDividerEl.setPointerCapture?.(event.pointerId);
+    } catch {
+      // Pointer capture is optional; window listeners still follow the drag.
+    }
+    event.preventDefault?.();
+  });
+  window.addEventListener('pointermove', (event) => {
+    if (!dividerDragging) return;
+    event.preventDefault?.();
+    moveConversationDivider(event.clientX);
+  });
+  const endDividerDrag = (event) => {
+    if (!dividerDragging) return;
+    dividerDragging = false;
+    delete convDividerEl.dataset.dragging;
+    try {
+      convDividerEl.releasePointerCapture?.(event.pointerId);
+    } catch {
+      // Capture may already be released.
+    }
+  };
+  window.addEventListener('pointerup', endDividerDrag);
+  window.addEventListener('pointercancel', endDividerDrag);
+  convDividerEl?.addEventListener('dblclick', () => {
+    conversationSplitPercent = 48;
+    applyConversationSplit();
+  });
+  convDividerEl?.addEventListener('keydown', (event) => {
+    let next = null;
+    if (event.key === 'ArrowLeft') next = conversationSplitPercent - 3;
+    else if (event.key === 'ArrowRight') next = conversationSplitPercent + 3;
+    else if (event.key === 'Home') next = 28;
+    else if (event.key === 'End') next = 68;
+    else return;
+    event.preventDefault();
+    conversationSplitPercent = next;
+    applyConversationSplit();
+    sizeLiveCanvas();
+  });
+  window.addEventListener('resize', () => {
+    applyConversationSplit();
+    sizeLiveCanvas();
+  });
+}
+
+initializePanel('conversation-resize', setupConversationResize);
 
 initializePanel('workspaces', () => {
   for (const button of workspaceLinks()) {

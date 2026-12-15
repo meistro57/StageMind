@@ -41,6 +41,12 @@ function wait(ms: number) {
   return new Promise((resolveWait) => setTimeout(resolveWait, ms));
 }
 
+async function showDirectorWorkspace(page: any, workspace: string) {
+  const active = await page.getAttribute(`[data-workspace-link="${workspace}"]`, 'aria-current');
+  if (active !== 'page') await page.click(`[data-workspace-link="${workspace}"]`);
+  await page.waitForSelector(`[data-workspace="${workspace}"]:not([hidden])`, { timeout: 5000 });
+}
+
 async function main(): Promise<void> {
   if (!(process.env.OPENAI_API_KEY ?? '').trim()) {
     throw new Error('Run with OPENAI_API_KEY configured, for example: node --env-file=/home/mark/.env scripts/mission-014-rehearsal-check.ts');
@@ -329,6 +335,7 @@ async function main(): Promise<void> {
     await waitForText(directorPage, '#production-select', /alpha/i, 10_000);
 
     // Activate the isolated production cartridge through the real Director UI.
+    await showDirectorWorkspace(directorPage, 'productions');
     const productionOptions = await directorPage.$$eval('#production-select option', (nodes: any[]) => nodes.map((node: any) => node.value));
     assert.ok(productionOptions.includes('alpha'), 'fixture production alpha must be listed');
     await directorPage.selectOption('#production-select', 'alpha');
@@ -340,6 +347,7 @@ async function main(): Promise<void> {
     await recordStep('normal-presentation-slide', 'production alpha active on normal Opening slide', {}, true);
 
     // Pair the remote through the Director-generated one-time code.
+    await showDirectorWorkspace(directorPage, 'setup');
     await directorPage.click('#pair');
     await waitForText(directorPage, '#pair-code', /[A-Z0-9]/, 10_000);
     const pairCode = (await directorPage.textContent('#pair-code') ?? '').trim();
@@ -375,8 +383,10 @@ async function main(): Promise<void> {
     }, true);
 
     // Enter Explore mode and enable explicit Director authorizations.
+    await showDirectorWorkspace(directorPage, 'show');
     await directorPage.click('#mode-explore');
     await waitForState(stagePage, () => document.body.dataset.mode === 'explore', 'explore mode on stage');
+    await showDirectorWorkspace(directorPage, 'conversation');
     await directorPage.check('#ai-control');
     await waitForText(directorPage, '#ai-control-status', /enabled/i);
     await directorPage.check('#live-authoring');
@@ -533,8 +543,10 @@ async function main(): Promise<void> {
     // Return to the original presentation slide: clear live canvas and switch to Slides.
     await directorPage.click('#live-clear');
     await waitForText(directorPage, '#live-canvas-summary', /No approved live canvas/i);
+    await showDirectorWorkspace(directorPage, 'show');
     await directorPage.click('#mode-slides');
     await waitForState(stagePage, () => document.body.dataset.mode === 'slides' && document.querySelector('#canvas')?.hidden === true, 'returned to opening slide');
+    await showDirectorWorkspace(directorPage, 'conversation');
     const stageOnSlide = await stageDom();
     assert.match(stageOnSlide.title, /Opening/);
     assert.equal(stageOnSlide.canvasHidden, true);
@@ -565,8 +577,10 @@ async function main(): Promise<void> {
 
     // Session rollover: create a pending draft, terminate, reconnect, verify
     // approved continuity and pending draft policy over the real browsers.
+    await showDirectorWorkspace(directorPage, 'show');
     await directorPage.click('#mode-explore');
     await waitForState(stagePage, () => document.body.dataset.mode === 'explore', 'explore mode for rollover pending draft');
+    await showDirectorWorkspace(directorPage, 'conversation');
     await waitForText(directorPage, '#live-canvas-status', /authoring on/i);
     await directorPage.selectOption('#live-conv-audio-owner', 'off');
     await waitForText(directorPage, '#live-conv-status', /output owner off/i);

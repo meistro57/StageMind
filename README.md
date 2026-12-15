@@ -162,8 +162,12 @@ production/scene, connection status, Previous/Next, Blackout, Mute, Emergency
 stop and Clear stop. Workspace navigation uses safe URL hashes (for example
 `/director#setup`), keyboard-accessible focus, preserves unsent chat text and
 session state in place, and never reloads the page or triggers provider/audio
-commands. The experimental microphone voice bench at `/` remains separate and is
-linked, not integrated live microphone support. See the
+commands. In **Conversation**, **Allow AI show actions** is directly available;
+the live canvas auto-fits large/tall drawings without scrolling, has a
+draggable conversation/canvas divider, an expanded workspace with Fit / Zoom In /
+Zoom Out / Restore, and scaled visual-memory thumbnails, while pending and
+approved drawings stay isolated. The experimental microphone voice bench at `/`
+remains separate and is linked, not integrated live microphone support. See the
 [Director quickstart](docs/DIRECTOR-QUICKSTART.md) for screenshots and the
 step-by-step setup → production → conversation → show → rehearsal flow.
 
@@ -544,7 +548,7 @@ npm test
 npm run check
 ```
 
-Tests run offline, without a billable provider session. Some audio-pack tests require local fixtures; a clean clone may report a named skip rather than a failure. The suite records 733 passing tests offline (5 named skips: one audio-pack fixture and four opt-in live-bridge tests), with no provider session and no network call.
+Tests run offline, without a billable provider session. Some audio-pack tests require local fixtures; a clean clone may report a named skip rather than a failure. The suite records 734 passing tests offline (5 named skips: one audio-pack fixture and four opt-in live-bridge tests), with no provider session and no network call.
 
 To exercise the live-canvas pipeline offline without GPT-Live, a microphone or a running server:
 
@@ -603,6 +607,7 @@ Stop the server before updating, then start it again using your usual launch com
 - [x] Production visual memory save/restore-into-pending and local-first portability verification
 - [x] Multi-browser production rehearsal with synchronized Director/stage evidence
 - [x] Director task-based workspaces, persistent show controls and first-run navigation
+- [x] Director canvas auto-fit, draggable divider, expanded canvas workspace and scaled visual-memory thumbnails
 - [ ] Verified live microphone voice session and real-provider A-to-B continuity
 - [ ] Physical laptop/projector/speaker/phone rehearsal of the conversational canvas
 - [ ] Physical laptop/phone continuity drill with the real provider (owner approval required)

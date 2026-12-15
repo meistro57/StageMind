@@ -429,13 +429,19 @@ The real `director.html` / `director.js` now includes:
   session is microphone-free and uses the existing server-side GPT-Live
   WebSocket manager with the production tool registry and stage/canvas
   controller.
+- **Allow AI show actions** is in the Conversation workspace next to the typed
+  session controls (typed, allowlisted tool calls; STOP still wins).
 - **Live canvas** additions: `Authorize working-draft inspection` toggle,
   `Undo pending` button (pending revision history), exact-revision approval,
-  reject, clear, undo approved, export and retained intent.
+  reject, clear, undo approved, export and retained intent. The canvas
+  auto-scales the whole drawing to fit while preserving aspect ratio, a
+  draggable/keyboard separator resizes the conversation and canvas panels, and
+  the expanded canvas workspace provides `Fit`, `Zoom In`, `Zoom Out` and
+  `Restore` while keeping the composer, chat history, draft and session state.
 - **Visual memory** panel: local opt-in approved-drawing search/list with SVG
-  thumbnails, Save approved drawing / Save as new, and Restore into pending
-  preview. Restore never overwrites approved content; exact Director approval
-  is still required before publication.
+  thumbnails scaled to their card boxes, Save approved drawing / Save as new,
+  and Restore into pending preview. Restore never overwrites approved content;
+  exact Director approval is still required before publication.
 
 Director-gated production routes (same loopback/director-token and Origin checks
 as `/api/live-canvas/*`; absent from Canvas Studio's dev-only `/api/studio/*`):
