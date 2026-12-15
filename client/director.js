@@ -15,6 +15,13 @@ const previewBodyEl = document.getElementById('preview-body');
 const notesEl = document.getElementById('notes');
 const counterEl = document.getElementById('counter');
 const linkEl = document.getElementById('link');
+const stripProductionEl = document.getElementById('strip-production');
+const stripSceneEl = document.getElementById('strip-scene');
+const stripModeEl = document.getElementById('strip-mode');
+const providerSummaryEl = document.getElementById('provider-summary');
+const workspaceNavEl = document.getElementById('workspace-nav');
+const firstRunEl = document.getElementById('first-run');
+const firstRunHideBtn = document.getElementById('first-run-hide');
 
 const nextBtn = document.getElementById('next');
 const prevBtn = document.getElementById('prev');
@@ -126,6 +133,11 @@ function render(state) {
   if (previewEl) previewEl.textContent = state.title || '(untitled slide)';
   if (previewBodyEl) previewBodyEl.textContent = state.body || '';
   if (counterEl) counterEl.textContent = `${state.slide + 1} / ${state.total}`;
+  if (stripSceneEl) {
+    const title = state.title || '(untitled scene)';
+    stripSceneEl.textContent = `${state.slide + 1}/${state.total} · ${title}`;
+  }
+  if (stripModeEl) stripModeEl.textContent = state.stopped ? 'EMERGENCY STOP' : String(state.mode ?? 'slides');
   if (body) body.dataset.stopped = String(Boolean(state.stopped));
 
   for (const [mode, button] of Object.entries(modeButtons)) {
@@ -249,6 +261,8 @@ function syncProviderButtons() {
 
 function renderProviderStatus(status) {
   providerState = status;
+  syncProviderSummary();
+  updateFirstRunChecklist();
   if (!providerStatusEl || !providerDetailsEl) return;
   providerStatusEl.textContent = status.configured
     ? `Configured (${status.source}). Configured is not the same as valid.`
@@ -1466,6 +1480,7 @@ function audioSay(text, error = false) {
 
 function renderAudio(audio) {
   lastAudioState = audio;
+  updateFirstRunChecklist();
   if (!audAudioStatusEl) return;
   if (!audio || typeof audio.phase !== 'string') {
     audioSay('No audience audio report yet. Open the stage page and prepare it once before the show.', true);
@@ -1533,6 +1548,7 @@ const prodStatusEl = document.getElementById('production-status');
 const prodFindingsEl = document.getElementById('production-findings');
 let activeProduction = null;
 let productionList = [];
+let productionsLoaded = false;
 
 function productionSay(text, error = false) {
   if (!prodStatusEl) return;
@@ -1555,15 +1571,20 @@ function renderFindings(findings) {
 
 function renderActiveProduction(active) {
   activeProduction = active;
+  if (stripProductionEl) {
+    stripProductionEl.textContent = active ? `${active.title} (${active.id}) rev ${active.revision}` : 'Default deck';
+  }
   if (!active) {
     productionSay('No production active. The default deck and fixed remote layout are in use.');
     if (prodDeactivateBtn) prodDeactivateBtn.disabled = true;
+    updateFirstRunChecklist();
     return;
   }
   productionSay(
     `Active: ${active.title} (${active.id}) · revision ${active.revision} · ${active.sceneCount} scenes · ${active.visualCount} visuals · ${active.remoteButtonCount} remote cues`,
   );
   if (prodDeactivateBtn) prodDeactivateBtn.disabled = false;
+  updateFirstRunChecklist();
 }
 
 async function loadProductions() {
@@ -1575,6 +1596,8 @@ async function loadProductions() {
     }
     const body = await response.json();
     productionList = Array.isArray(body.productions) ? body.productions : [];
+    productionsLoaded = true;
+    updateFirstRunChecklist();
     if (!prodSelect) return;
     prodSelect.textContent = '';
     if (productionList.length === 0) {
@@ -2533,6 +2556,8 @@ function conversationSay(text, error = false) {
 function renderProductionConversation(state) {
   if (!state) return;
   productionConversation = state;
+  syncProviderSummary();
+  updateFirstRunChecklist();
   const live = state.live ?? {};
   const status = live.status ?? 'disconnected';
   if (convStatusEl) {
@@ -2863,4 +2888,246 @@ initializePanel('live-memory', () => {
   memRefreshBtn?.addEventListener('click', () => void loadProductionMemory());
   memSearchEl?.addEventListener('input', () => void loadProductionMemory(memSearchEl.value));
   void loadProductionMemory();
+});
+
+// --- workspaces, persistent shell and first-run checklist -----------------
+//
+// Navigation only toggles hidden sections in this already-loaded document.
+// It never reloads the page, restarts a stream/session, clears a draft or
+// sends a show/provider/audio command. The persistent strip lives outside the
+// workspace sections so STOP, mute, blackout, navigation and the live link
+// cannot be hidden by a workspace or a failed panel.
+
+const WORKSPACES = ['show', 'conversation', 'productions', 'rehearsal', 'setup', 'diagnostics'];
+let activeWorkspace = 'show';
+let firstRunDismissed = false;
+try {
+  if (typeof localStorage !== 'undefined') {
+    firstRunDismissed = localStorage.getItem('stagemind.director.firstRunHidden') === '1';
+  }
+} catch {
+  firstRunDismissed = false;
+}
+
+function workspaceSections() {
+  if (typeof document.querySelectorAll !== 'function') return [];
+  return Array.from(document.querySelectorAll('section[data-workspace]'));
+}
+
+function workspaceLinks() {
+  if (typeof document.querySelectorAll !== 'function') return [];
+  return Array.from(document.querySelectorAll('[data-workspace-link]'));
+}
+
+function focusTargetElement(targetId) {
+  if (!targetId) return;
+  const target = document.getElementById(targetId);
+  if (!target) return;
+  try {
+    if (typeof target.scrollIntoView === 'function') target.scrollIntoView({ block: 'start' });
+  } catch {
+    // Scrolling is best effort; focus below still identifies the panel.
+  }
+  if (typeof target.focus === 'function') {
+    try {
+      if (typeof target.hasAttribute === 'function' && !target.hasAttribute('tabindex')) {
+        target.setAttribute('tabindex', '-1');
+      }
+      target.focus({ preventScroll: true });
+    } catch {
+      try {
+        target.focus();
+      } catch {
+        // Focus is best effort for non-focusable panel hosts.
+      }
+    }
+  }
+}
+
+function setWorkspace(name, options = {}) {
+  const next = WORKSPACES.includes(name) ? name : 'show';
+  activeWorkspace = next;
+  for (const section of workspaceSections()) {
+    const match = section.dataset?.workspace === next;
+    section.hidden = !match;
+    if (typeof section.setAttribute === 'function') section.setAttribute('aria-hidden', String(!match));
+  }
+  for (const button of workspaceLinks()) {
+    const match = button.dataset?.workspaceLink === next;
+    if (match) {
+      if (typeof button.setAttribute === 'function') button.setAttribute('aria-current', 'page');
+    } else if (typeof button.removeAttribute === 'function') {
+      button.removeAttribute('aria-current');
+    }
+  }
+  if (body) body.dataset.activeWorkspace = next;
+  if (options.focusHeading) {
+    const section = workspaceSections().find((entry) => entry.dataset?.workspace === next);
+    const heading = section?.querySelector?.('.workspace-title');
+    if (heading && typeof heading.focus === 'function') {
+      try {
+        heading.focus();
+      } catch {
+        // Heading focus is a convenience, not a requirement.
+      }
+    }
+  }
+  if (options.hash !== false) {
+    const wanted = `#${next}`;
+    try {
+      if (location && location.hash !== wanted) {
+        if (typeof history !== 'undefined' && typeof history.pushState === 'function') {
+          history.pushState(null, '', wanted);
+        } else {
+          location.hash = wanted;
+        }
+      }
+    } catch {
+      // A restricted environment may not allow hash updates.
+    }
+  }
+}
+
+function resolveWorkspaceHash() {
+  const raw = (() => {
+    try {
+      return decodeURIComponent(String(location?.hash ?? '').replace(/^#/, ''));
+    } catch {
+      return String(location?.hash ?? '').replace(/^#/, '');
+    }
+  })();
+  if (!raw) return null;
+  if (WORKSPACES.includes(raw)) return { workspace: raw, target: null };
+  const target = document.getElementById(raw);
+  if (target && typeof target.closest === 'function') {
+    const section = target.closest('[data-workspace]');
+    const workspace = section?.dataset?.workspace;
+    if (workspace && WORKSPACES.includes(workspace)) return { workspace, target: raw };
+  }
+  return null;
+}
+
+function syncProviderSummary() {
+  if (!providerSummaryEl) return;
+  let state = 'unknown';
+  let text = 'Provider unchecked';
+  const liveStatus = productionConversation?.live?.status;
+  if (liveStatus === 'connected') {
+    state = 'live';
+    text = 'Live connected';
+  } else if (liveStatus === 'connecting') {
+    state = 'live';
+    text = 'Live connecting';
+  } else if (!providerState) {
+    state = 'unknown';
+    text = 'Provider unchecked';
+  } else if (!providerState.configured) {
+    state = 'missing';
+    text = 'Provider not configured';
+  } else {
+    const probe = providerState.lastProbe;
+    if (probe && (probe.metadataAuthenticated === true || probe.credentialAccepted === true)) {
+      state = 'verified';
+      text = 'Metadata verified';
+    } else if (probe) {
+      state = 'failed';
+      text = 'Metadata check failed';
+    } else {
+      state = 'unknown';
+      text = 'Provider unchecked';
+    }
+  }
+  providerSummaryEl.dataset.state = state;
+  providerSummaryEl.textContent = text;
+  providerSummaryEl.title = `${text}. Open provider settings.`;
+}
+
+function setFirstRunItem(name, done) {
+  if (typeof document.querySelector !== 'function') return;
+  const item = document.querySelector(`[data-first-run-item="${name}"]`);
+  if (!item) return;
+  item.dataset.done = String(Boolean(done));
+  const badge = item.querySelector?.('.check-state');
+  if (badge) badge.textContent = done ? 'Done' : 'To do';
+}
+
+function updateFirstRunChecklist() {
+  const providerDone = Boolean(providerState?.configured);
+  const productionDone = Boolean(activeProduction) || productionsLoaded;
+  const audioPhase = lastAudioState?.phase;
+  const audioDone = audioPhase === 'armed' || audioPhase === 'playing' || audioPhase === 'idle';
+  const conversationDone = productionConversation?.live?.status === 'connected';
+  setFirstRunItem('provider', providerDone);
+  setFirstRunItem('production', productionDone);
+  setFirstRunItem('audio', audioDone);
+  setFirstRunItem('conversation', conversationDone);
+  const allDone = providerDone && productionDone && audioDone && conversationDone;
+  if (firstRunEl) firstRunEl.hidden = firstRunDismissed || allDone;
+}
+
+initializePanel('workspaces', () => {
+  for (const button of workspaceLinks()) {
+    button.addEventListener('click', () => {
+      const name = button.dataset?.workspaceLink ?? 'show';
+      setWorkspace(name, { hash: true });
+    });
+  }
+  workspaceNavEl?.addEventListener('keydown', (event) => {
+    const buttons = workspaceLinks();
+    if (buttons.length === 0) return;
+    const currentIndex = buttons.indexOf(document.activeElement);
+    if (currentIndex < 0) return;
+    let nextIndex = null;
+    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') nextIndex = (currentIndex + 1) % buttons.length;
+    else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') nextIndex = (currentIndex - 1 + buttons.length) % buttons.length;
+    else if (event.key === 'Home') nextIndex = 0;
+    else if (event.key === 'End') nextIndex = buttons.length - 1;
+    else return;
+    event.preventDefault();
+    const target = buttons[nextIndex];
+    if (!target) return;
+    if (typeof target.focus === 'function') target.focus();
+    setWorkspace(target.dataset?.workspaceLink ?? 'show', { hash: true });
+  });
+  if (typeof document.querySelectorAll === 'function') {
+    for (const shortcut of document.querySelectorAll('[data-go-workspace]')) {
+      shortcut.addEventListener('click', (event) => {
+        event?.preventDefault?.();
+        const workspace = shortcut.dataset?.goWorkspace;
+        if (!WORKSPACES.includes(workspace)) return;
+        setWorkspace(workspace, { hash: true, focusHeading: workspace === 'show' });
+        if (shortcut.dataset?.goTarget) focusTargetElement(shortcut.dataset.goTarget);
+      });
+    }
+  }
+  firstRunHideBtn?.addEventListener('click', () => {
+    firstRunDismissed = true;
+    try {
+      if (typeof localStorage !== 'undefined') localStorage.setItem('stagemind.director.firstRunHidden', '1');
+    } catch {
+      // Dismissal still applies to this page view.
+    }
+    updateFirstRunChecklist();
+  });
+  window.addEventListener('hashchange', () => {
+    const resolved = resolveWorkspaceHash();
+    if (!resolved) return;
+    setWorkspace(resolved.workspace, { hash: false });
+    if (resolved.target) focusTargetElement(resolved.target);
+  });
+  window.addEventListener('popstate', () => {
+    const resolved = resolveWorkspaceHash();
+    if (!resolved) return;
+    setWorkspace(resolved.workspace, { hash: false });
+    if (resolved.target) focusTargetElement(resolved.target);
+  });
+  const initial = resolveWorkspaceHash();
+  if (initial) {
+    setWorkspace(initial.workspace, { hash: false });
+    if (initial.target) focusTargetElement(initial.target);
+  } else {
+    setWorkspace('show', { hash: true });
+  }
+  syncProviderSummary();
+  updateFirstRunChecklist();
 });

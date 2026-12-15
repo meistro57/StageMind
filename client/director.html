@@ -7,22 +7,52 @@
     <title>StageMind — director</title>
     <link rel="icon" href="/logo.png" type="image/png" />
     <style>
-      :root { color-scheme: dark; --ink:#f4f4f6; --dim:#9aa0ab; --bg:#0e1016; --panel:#171a22; --line:#2a2f3a; --accent:#5b8cff; --danger:#e5484d; --ok:#2f9e44; }
+      :root { color-scheme: dark; --ink:#f4f4f6; --dim:#9aa0ab; --bg:#0e1016; --panel:#171a22; --line:#2a2f3a; --accent:#5b8cff; --danger:#e5484d; --ok:#2f9e44; --warn:#e8b03a; }
       * { box-sizing: border-box; }
+      [hidden] { display:none !important; }
+      html, body { max-width:100%; }
       body { margin:0; background:var(--bg); color:var(--ink); font:14px/1.45 ui-sans-serif, system-ui, sans-serif; min-height:100vh; }
-      header { display:flex; align-items:center; gap:.75rem; padding:.75rem 1rem; border-bottom:1px solid var(--line); }
-      header h1 { font-size:.95rem; margin:0; font-weight:600; letter-spacing:.02em; }
-      #link { margin-left:auto; font-size:.75rem; text-transform:uppercase; letter-spacing:.12em; color:var(--dim); }
+      a { color:#9db7ff; }
+      :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+      header.topbar { display:flex; align-items:center; gap:.75rem; padding:.55rem 1rem; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+      header.topbar h1 { font-size:.95rem; margin:0; font-weight:600; letter-spacing:.02em; }
+      .provider-summary { font:inherit; font-size:.75rem; padding:.2rem .55rem; border-radius:999px; border:1px solid var(--line); background:#11141c; color:var(--dim); cursor:pointer; }
+      .provider-summary[data-state="verified"] { color:#99e6ad; border-color:var(--ok); }
+      .provider-summary[data-state="live"] { color:#99e6ad; border-color:var(--ok); background:#12261a; }
+      .provider-summary[data-state="missing"] { color:#ffd8a8; border-color:var(--warn); }
+      .provider-summary[data-state="failed"] { color:#ff9a9d; border-color:var(--danger); }
+      #app-version { font-variant-numeric:tabular-nums; font-size:.72rem; letter-spacing:.08em; color:var(--dim); border:1px solid var(--line); border-radius:.3rem; padding:.15rem .45rem; }
+      #issues-link { font-size:.72rem; letter-spacing:.06em; color:var(--dim); text-decoration:none; border:1px solid var(--line); border-radius:.3rem; padding:.15rem .5rem; }
+      #issues-link:hover, #issues-link:focus-visible { color:var(--ink); border-color:var(--accent); }
+      .persistent-strip { position:sticky; top:0; z-index:40; display:flex; flex-wrap:wrap; align-items:center; gap:.5rem .9rem; padding:.5rem 1rem; background:#121621; border-bottom:1px solid var(--line); box-shadow:0 2px 10px rgba(0,0,0,.25); }
+      .strip-context { display:flex; flex-wrap:wrap; gap:.35rem .8rem; align-items:center; font-size:.78rem; color:var(--dim); min-width:0; flex:1 1 18rem; }
+      .strip-context strong { color:var(--ink); font-weight:600; }
+      #strip-production, #strip-scene { overflow-wrap:anywhere; }
+      #strip-mode { color:#c6cbd6; }
+      #link { font-size:.72rem; text-transform:uppercase; letter-spacing:.12em; color:var(--dim); }
       #link[data-live="true"] { color:var(--ok); }
-      main { display:grid; grid-template-columns: 1fr 22rem; gap:1rem; padding:1rem; align-items:start; }
-      .panel { background:var(--panel); border:1px solid var(--line); border-radius:.5rem; padding:.9rem; }
-      .row { display:flex; gap:.5rem; flex-wrap:wrap; align-items:center; }
+      .strip-controls { display:flex; flex-wrap:wrap; gap:.4rem; align-items:center; justify-content:flex-end; }
+      main.workspaces { min-width:0; padding:1rem; max-width:100%; }
+      .workspace { min-width:0; }
+      .workspace-title { font-size:1rem; letter-spacing:.02em; margin:0 0 .75rem; font-weight:600; }
+      .shell { display:grid; grid-template-columns:11.5rem minmax(0, 1fr); align-items:start; min-width:0; }
+      .workspace-nav { position:sticky; top:3.4rem; display:flex; flex-direction:column; gap:.25rem; padding:.75rem .6rem; border-right:1px solid var(--line); min-width:0; }
+      .nav-item { text-align:left; width:100%; border:1px solid transparent; background:transparent; color:var(--dim); padding:.5rem .65rem; border-radius:.4rem; }
+      .nav-item:hover { color:var(--ink); border-color:var(--line); }
+      .nav-item[aria-current="page"] { color:var(--ink); background:#1d2434; border-color:var(--accent); font-weight:600; }
+      .workspace-layout { display:grid; grid-template-columns:minmax(0, 1.25fr) minmax(16rem, .9fr); gap:1rem; align-items:start; }
+      .conversation-layout { display:grid; grid-template-columns:minmax(0, 1.1fr) minmax(18rem, .9fr); gap:1rem; align-items:start; }
+      .two-col { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:1rem; align-items:start; }
+      .panel { background:var(--panel); border:1px solid var(--line); border-radius:.5rem; padding:.9rem; min-width:0; }
+      .panel h3 { font-size:.75rem; text-transform:uppercase; letter-spacing:.12em; color:var(--dim); margin:.8rem 0 .5rem; }
+      .row { display:flex; gap:.5rem; flex-wrap:wrap; align-items:center; min-width:0; }
       button { font:inherit; padding:.45rem .9rem; border-radius:.4rem; border:1px solid var(--line); background:#1e222c; color:var(--ink); cursor:pointer; }
       button:hover:not(:disabled) { border-color:var(--accent); }
       button:disabled { opacity:.4; cursor:not-allowed; }
       button.primary { background:var(--accent); border-color:var(--accent); color:#08101f; font-weight:600; }
       button.danger { background:transparent; border-color:var(--danger); color:#ff9a9d; }
       button.danger[data-armed="true"] { background:var(--danger); border-color:var(--danger); color:#fff; font-weight:700; }
+      #stop { font-weight:700; }
       button[aria-pressed="true"] { border-color:var(--accent); background:#22305a; }
       h2 { font-size:.72rem; text-transform:uppercase; letter-spacing:.14em; color:var(--dim); margin:0 0 .6rem; font-weight:600; }
       .stack > * + * { margin-top:1rem; }
@@ -31,514 +61,680 @@
       #notes { color:#ffd8a8; white-space:pre-line; font-size:.92rem; }
       #notes:empty::before { content:'No notes for this slide.'; color:var(--dim); font-style:italic; }
       kbd { font:inherit; font-size:.78rem; padding:.1rem .35rem; border:1px solid var(--line); border-radius:.25rem; background:#0b0d12; }
-      #status { font-size:.8rem; color:var(--dim); min-height:1.2em; }
+      #status { font-size:.8rem; color:var(--dim); min-height:1.2em; overflow-wrap:anywhere; }
       #status[data-error="true"] { color:#ff9a9d; }
-      #app-version { font-variant-numeric:tabular-nums; font-size:.72rem; letter-spacing:.08em; color:var(--dim); border:1px solid var(--line); border-radius:.3rem; padding:.15rem .45rem; }
-      #issues-link { font-size:.72rem; letter-spacing:.06em; color:var(--dim); text-decoration:none; border:1px solid var(--line); border-radius:.3rem; padding:.15rem .5rem; }
-      #issues-link:hover, #issues-link:focus-visible { color:var(--ink); border-color:var(--accent); }
-      #stopped-banner { display:none; background:var(--danger); color:#fff; padding:.5rem .9rem; border-radius:.4rem; font-weight:600; }
+      #stopped-banner { display:none; background:var(--danger); color:#fff; padding:.5rem 1rem; font-weight:700; }
       .pair-hint { margin:0 0 .6rem; font-size:.8rem; color:var(--dim); }
+      details.help { margin:0 0 .6rem; font-size:.8rem; color:var(--dim); }
+      details.help summary { cursor:pointer; color:#b9c0cf; }
+      details.help p { margin:.4rem 0 0; }
       .pair-code { margin-top:.6rem; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:1.6rem; letter-spacing:.32em; font-weight:700; color:var(--ink); text-align:center; padding:.55rem .5rem; border:1px solid var(--accent); border-radius:.4rem; background:#0b0d12; word-break:break-all; }
-      .update-status { padding:.5rem .6rem; border:1px solid var(--line); border-radius:.4rem; background:#0b0d12; font-size:.92rem; }
+      .update-status { padding:.5rem .6rem; border:1px solid var(--line); border-radius:.4rem; background:#0b0d12; font-size:.92rem; overflow-wrap:anywhere; }
       .update-status .upd-phase { color:var(--dim); display:block; font-size:.8rem; text-transform:uppercase; letter-spacing:.08em; }
       .update-status.is-final { border-color:var(--ok); }
       .update-status.is-bad { border-color:var(--danger); }
       .update-actions { display:flex; gap:.5rem; margin-top:.6rem; flex-wrap:wrap; }
       .update-install:not(:disabled) { border-color:var(--accent); }
       .update-note { margin-top:.55rem; font-size:.85rem; color:var(--dim); line-height:1.5; }
-      .update-note.is-warn { color:#e8b03a; }
-      .pair-ttl { margin-top:.4rem; font-size:.78rem; color:var(--dim); font-variant-numeric:tabular-nums; }
+      .update-note.is-warn { color:var(--warn); }
+      .pair-ttl { margin-top:.4rem; font-size:.78rem; color:var(--dim); font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
       #provider-details { white-space: pre-line; line-height:1.5; }
       #provider-diag[data-error="true"] { color:#ff9a9d; }
-      .audience-list { margin-top:.6rem; font-size:.82rem; }
+      .audience-list { margin-top:.6rem; font-size:.82rem; overflow-wrap:anywhere; }
       .audience-row { display:flex; gap:.5rem; align-items:center; justify-content:space-between; padding:.35rem 0; border-top:1px solid var(--line); }
       .audience-row:first-child { border-top:0; }
       .audience-row .who { color:var(--ink); }
       .audience-row .when { color:var(--dim); font-size:.75rem; font-variant-numeric:tabular-nums; }
       .audience-empty { color:var(--dim); font-style:italic; }
-      /* The director is a two-column console on a laptop and a single column on
-         a phone. Without this the aside overflowed the viewport on mobile. */
-      @media (max-width:720px) {
-        main { grid-template-columns:1fr !important; }
-        aside { padding:.6rem; gap:.6rem; }
-        header { flex-wrap:wrap; gap:.5rem; }
-        #link { margin-left:0; }
-        .pair-code { font-size:1.3rem; letter-spacing:.22em; }
-      }
+      input, select, textarea { font:inherit; color:var(--ink); background:#0b0d12; border:1px solid var(--line); border-radius:.35rem; padding:.35rem .45rem; max-width:100%; }
+      input[type="checkbox"], input[type="radio"] { padding:0; }
+      .music-volume { display:flex; align-items:center; gap:.5rem; margin-top:.5rem; font-size:.8rem; color:var(--dim); }
+      .music-volume input { flex:1; }
+      .first-run { border-color:var(--accent); }
+      .first-run-head { justify-content:space-between; margin-bottom:.4rem; }
+      .checklist-list { list-style:none; margin:0; padding:0; display:grid; gap:.35rem; }
+      .checklist-list li { display:flex; flex-wrap:wrap; align-items:center; gap:.45rem; font-size:.85rem; }
+      .check-state { font-size:.7rem; text-transform:uppercase; letter-spacing:.08em; border:1px solid var(--line); border-radius:.25rem; padding:.05rem .35rem; color:var(--dim); }
+      .checklist-list li[data-done="true"] .check-state { color:#99e6ad; border-color:var(--ok); }
+      .checklist-list li[data-done="true"] .check-label { color:var(--dim); }
+      .check-action { margin-left:auto; padding:.25rem .55rem; font-size:.78rem; }
+      .composer { position:sticky; bottom:0; background:var(--panel); padding-top:.5rem; border-top:1px solid var(--line); margin-top:.5rem; }
+      .composer textarea { width:100%; min-width:0; resize:vertical; }
+      .bench-link { margin:0 0 .75rem; font-size:.85rem; color:var(--dim); }
+      .bench-link a { font-weight:600; }
       body[data-stopped="true"] #stopped-banner { display:block; }
+      @media (max-width: 1040px) {
+        .workspace-layout, .conversation-layout, .two-col { grid-template-columns:1fr; }
+      }
+      @media (max-width: 860px) {
+        .shell { grid-template-columns:1fr; }
+        .workspace-nav { position:static; flex-direction:row; flex-wrap:wrap; border-right:0; border-bottom:1px solid var(--line); padding:.5rem; }
+        .nav-item { width:auto; flex:1 1 auto; text-align:center; }
+        .persistent-strip { position:static; }
+        main.workspaces { padding:.75rem; }
+        .strip-controls { justify-content:flex-start; }
+      }
+      @media (max-width:720px) {
+        header.topbar { gap:.4rem; }
+        .pair-code { font-size:1.3rem; letter-spacing:.22em; }
+        #preview { font-size:1.3rem; }
+      }
     </style>
   </head>
   <body data-stopped="false">
-    <header>
+    <header class="topbar">
       <h1>StageMind · director</h1>
-      <!-- operator-chrome --><span id="link" data-live="false">connecting</span>
+      <button id="provider-summary" type="button" class="provider-summary" data-state="unknown" data-go-workspace="setup" data-go-target="provider" title="Open provider settings">Provider unchecked</button>
+      <!-- operator-chrome -->
     </header>
     <div id="director-alert" role="alert" hidden style="background:#5a1a1d;color:#fff;padding:.6rem 1rem;border-bottom:1px solid #e5484d;font-weight:600"></div>
-    <main>
-      <div class="stack">
-        <div class="panel">
-          <div id="stopped-banner">EMERGENCY STOP ENGAGED — the room sees blackout and hears nothing.</div>
-          <h2>Now showing</h2>
-          <div id="preview"></div>
-          <div id="preview-body"></div>
-        </div>
-
-        <div class="panel">
-          <h2>Show</h2>
-          <div class="row">
-            <button id="welcome" type="button">Welcome</button>
-            <button id="start-show" type="button" class="primary">Present</button>
-            <button id="continue" type="button">Continue</button>
-          </div>
-          <p class="pair-hint" style="margin:.6rem 0 0">
-            Welcome returns to the opening slide without unmuting. Present
-            returns to the deck and unmutes. Continue resumes the deck without
-            changing mute or STOP.
-          </p>
-        </div>
-
-        <div class="panel" id="provider">
-          <h2>Provider / API settings</h2>
-          <p class="pair-hint">
-            Configured is not the same as valid. Testing reads model metadata only:
-            it never opens a microphone, creates a live session or sends an SDP.
-            Secret submission is accepted only in this laptop's loopback document;
-            LAN and paired remotes are refused. A replacement is session-only and
-            never written to <code>.env</code> or browser storage.
-          </p>
-          <div id="provider-status" class="update-status" aria-live="polite">Loading provider status…</div>
-          <div id="provider-details" class="pair-ttl" aria-live="polite"></div>
-          <div class="row" style="margin-top:.6rem">
-            <button id="provider-test-current" type="button">Test current key</button>
-          </div>
-          <label class="pair-hint" for="provider-key" style="display:block;margin-top:.7rem">
-            Replacement key (never prefilled or persisted)
-          </label>
-          <input id="provider-key" type="password" autocomplete="new-password" spellcheck="false"
-                 autocapitalize="off" style="width:100%" placeholder="Paste replacement key">
-          <div class="row" style="margin-top:.4rem">
-            <button id="provider-reveal" type="button" aria-pressed="false">Reveal</button>
-            <button id="provider-test-candidate" type="button" disabled>Test replacement key</button>
-            <button id="provider-apply" type="button" class="primary" disabled>Apply replacement</button>
-          </div>
-          <div id="provider-diag" class="audience-list" aria-live="polite"></div>
-        </div>
-
-        <div class="panel" id="production-panel">
-          <h2>Production</h2>
-          <p class="pair-hint">
-            Select a validated production cartridge. Activation replaces the
-            deck, scene ids, visual and remote layout. STOP must be cleared
-            first, and private notes or briefings never reach the audience or
-            the remote payload.
-          </p>
-          <label class="pair-hint" for="production-select">Available productions</label>
-          <select id="production-select" style="width:100%;margin:.3rem 0"></select>
-          <div class="row">
-            <button id="production-preflight" type="button">Preflight</button>
-            <button id="production-activate" type="button" class="primary">Activate</button>
-            <button id="production-deactivate" type="button">Default layout</button>
-          </div>
-          <div id="production-status" class="update-status" aria-live="polite">No production selected.</div>
-          <div id="production-findings" class="audience-list" aria-live="polite"></div>
-          <label class="pair-hint" style="margin-top:.6rem">
-            <input id="ai-control" type="checkbox">
-            Allow AI show actions (typed, allowlisted; STOP still wins)
-          </label>
-          <div id="ai-control-status" class="pair-ttl"></div>
-        </div>
-        <div class="panel" id="live-canvas-panel">
-          <h2>Live canvas</h2>
-          <p class="pair-hint">
-            AI-authored sketches are illustrative, not measured data. Preview is
-            the default: pending edits stay director-only until you approve that
-            exact revision. STOP, blackout and Private hide the canvas; STOP
-            blocks patching, approval and undo. The remote can only request Clear.
-          </p>
-          <div id="live-canvas-status" class="update-status" aria-live="polite">No live canvas.</div>
-          <div class="row">
-            <label class="pair-hint"><input id="live-authoring" type="checkbox"> Allow authoring in Discuss/Explore/Eli</label>
-            <label class="pair-hint"><input id="live-direct" type="checkbox"> Direct mode (commit without approval)</label>
-            <label class="pair-hint"><input id="live-draft-inspection" type="checkbox"> Authorize working-draft inspection</label>
-          </div>
-          <div id="live-canvas-summary" class="pair-ttl"></div>
-          <div id="live-canvas-preview" class="audience-list" style="max-height:280px;overflow:auto;background:#0b0d12;border:1px solid var(--line);border-radius:.4rem;padding:.5rem"></div>
-          <div class="row" style="margin-top:.5rem">
-            <button id="live-approve" type="button" class="primary" disabled>Approve pending revision</button>
-            <button id="live-reject" type="button" disabled>Reject</button>
-            <button id="live-pending-undo" type="button" disabled>Undo pending</button>
-            <button id="live-clear" type="button">Clear canvas</button>
-            <button id="live-undo" type="button">Undo approved</button>
-            <button id="live-export" type="button">Export approved visual</button>
-          </div>
-          <label class="pair-hint" for="live-intent">Retained unfinished intent (optional, summary only)</label>
-          <input id="live-intent" type="text" maxlength="500" placeholder="e.g. connect the arrow to the second box">
-          <button id="live-save-intent" type="button">Save intent</button>
-          <div id="live-canvas-findings" class="audience-list" aria-live="polite"></div>
-        </div>
-        <div class="panel" id="live-conversation-panel">
-          <h2>Conversational canvas (typed GPT-Live)</h2>
-          <p class="pair-hint">
-            Microphone-free typed GPT-Live session using the active production's single
-            live canvas. Pending edits stay director-only until exact approval. Speech
-            output has one explicit owner (Director browser or audience stage) and is
-            always cut by STOP, mute, blackout and Private. Approval never starts playback.
-          </p>
-          <div id="live-conv-status" class="update-status" aria-live="polite">Disconnected.</div>
-          <div class="row">
-            <button id="live-conv-connect" type="button" class="primary">Connect GPT-Live</button>
-            <button id="live-conv-disconnect" type="button" disabled>Disconnect</button>
-            <button id="live-conv-terminate" type="button" disabled>End session</button>
-            <button id="live-conv-interrupt" type="button" disabled>Interrupt speech</button>
-          </div>
-          <div class="row">
-            <label class="pair-hint" for="live-conv-audio-owner">Speech output owner</label>
-            <select id="live-conv-audio-owner">
-              <option value="off">Off (no playback)</option>
-              <option value="director">Director browser</option>
-              <option value="stage">Audience stage</option>
-            </select>
-            <label class="pair-hint"><input id="live-conv-speak" type="checkbox"> Reply with audio</label>
-          </div>
-          <div id="live-conv-messages" class="audience-list" style="max-height:220px;overflow:auto;background:#0b0d12;border:1px solid var(--line);border-radius:.4rem;padding:.5rem" aria-live="polite"></div>
-          <div class="row" style="margin-top:.5rem">
-            <textarea id="live-conv-input" rows="2" style="flex:1;min-width:180px" placeholder="Type a drawing request, inspection or correction."></textarea>
-          </div>
-          <div class="row">
-            <button id="live-conv-send" type="button" class="primary" disabled>Send typed request</button>
-            <button id="live-conv-refresh" type="button">Refresh status</button>
-          </div>
-          <div class="pair-ttl" style="margin-top:.4rem">Tool activity</div>
-          <div id="live-conv-tools" class="audience-list" style="max-height:180px;overflow:auto"></div>
-          <div id="live-conv-usage" class="pair-ttl"></div>
-          <div id="live-conv-message" class="update-status" aria-live="polite"></div>
-        </div>
-        <div class="panel" id="live-memory-panel">
-          <h2>Visual memory</h2>
-          <p class="pair-hint">
-            Opt-in local approved-drawing history for this active production. Restore
-            creates a pending preview only; approval is still required before the
-            audience sees it. No remote service is required.
-          </p>
-          <div id="live-memory-status" class="update-status" aria-live="polite">Visual memory status loading...</div>
-          <div class="row">
-            <input id="live-memory-title" type="text" maxlength="120" placeholder="Optional title">
-            <input id="live-memory-tags" type="text" maxlength="240" placeholder="tags, comma separated">
-          </div>
-          <div class="row" style="margin-top:.4rem">
-            <button id="live-memory-save" type="button" class="primary">Save approved drawing</button>
-            <button id="live-memory-save-new" type="button">Save as new</button>
-          </div>
-          <div class="row" style="margin-top:.4rem">
-            <input id="live-memory-search" type="search" maxlength="120" placeholder="Search drawings, tags, labels...">
-            <button id="live-memory-refresh" type="button">Refresh memory</button>
-          </div>
-          <div id="live-memory-list" class="audience-list" style="max-height:260px;overflow:auto;margin-top:.4rem"></div>
-          <div id="live-memory-message" class="update-status" aria-live="polite"></div>
-        </div>
-        <div class="panel" id="cartridge-panel">
-          <h2>Cartridge import/export</h2>
-          <p class="pair-hint">
-            A <code>.stagemind</code> cartridge is a portable ZIP of one
-            production. Preview first; install never activates the show. Runtime
-            checkpoints, transcripts, notes, logs, credentials and caches are not
-            exported. Imported private briefing/director notes stay director-only.
-          </p>
-          <input id="cartridge-file" type="file" accept=".stagemind,application/zip">
-          <div class="row" style="margin-top:.5rem">
-            <button id="cartridge-preview" type="button">Preview cartridge</button>
-            <button id="cartridge-install" type="button" class="primary" disabled>Install</button>
-            <button id="cartridge-cancel" type="button" disabled>Cancel preview</button>
-          </div>
-          <div id="cartridge-status" class="update-status" aria-live="polite">No cartridge selected.</div>
-          <div id="cartridge-preview-summary" class="pair-ttl"></div>
-          <div id="cartridge-findings" class="audience-list" aria-live="polite"></div>
-          <label class="pair-hint" for="cartridge-conflict">On an existing production</label>
-          <select id="cartridge-conflict" disabled>
-            <option value="reject">Reject the import</option>
-            <option value="new-id">Install as a new ID</option>
-            <option value="replace">Replace the inactive production</option>
-          </select>
-          <label class="pair-hint" for="cartridge-new-id">New production ID (for “install as new”)</label>
-          <input id="cartridge-new-id" type="text" placeholder="showcase-copy" disabled>
-          <label class="pair-hint">
-            <input id="cartridge-confirm-replace" type="checkbox">
-            I confirm replacing the inactive production after backup.
-          </label>
-          <div class="panel" style="margin-top:.8rem;background:#0b0d12">
-            <h2>Export</h2>
-            <label class="pair-hint" for="cartridge-export-select">Production</label>
-            <select id="cartridge-export-select" style="width:100%"></select>
-            <label class="pair-hint">
-              <input id="cartridge-include-private" type="checkbox">
-              Include authored briefing, director notes and scene notes (private package content)
-            </label>
-            <button id="cartridge-export" type="button">Download cartridge</button>
-            <div id="cartridge-export-status" class="pair-ttl"></div>
-          </div>
-        </div>
-        <div class="panel" id="rehearsal-panel">
-          <h2>Rehearsal studio</h2>
-          <p class="pair-hint">
-            Rehearsal notes, corrections and approved visuals are stored on this
-            machine, keyed by production and revision, so they survive a provider
-            renewal or server restart. Only <strong>accepted</strong> items are
-            reassembled. Reassemble builds a new revision in staging, validates
-            it, and installs it with a backup; it never activates the show, moves
-            a slide or clears STOP. Scene notes and briefing you add here are
-            private director material.
-          </p>
-          <div class="row">
-            <label class="pair-hint" for="rehearsal-select">Production</label>
-            <select id="rehearsal-select" style="flex:1"></select>
-            <button id="rehearsal-start" type="button">Start rehearsal</button>
-          </div>
-          <div id="rehearsal-status" class="update-status" aria-live="polite">No rehearsal open.</div>
-
-          <div class="panel" style="margin-top:.8rem;background:#0b0d12">
-            <h3>Notes</h3>
-            <label class="pair-hint" for="rehearsal-note-scene">Scene</label>
-            <select id="rehearsal-note-scene" style="width:100%"></select>
-            <input id="rehearsal-note-text" type="text" maxlength="500" placeholder="What to fix at rehearsal" style="width:100%">
-            <button id="rehearsal-add-note" type="button" disabled>Add note</button>
-            <div id="rehearsal-notes" class="audience-list" style="max-height:220px;overflow:auto"></div>
-          </div>
-
-          <div class="panel" style="margin-top:.6rem;background:#0b0d12">
-            <h3>Corrections</h3>
-            <label class="pair-hint" for="rehearsal-correction-kind">Kind</label>
-            <select id="rehearsal-correction-kind">
-              <option value="scene-title">Scene title</option>
-              <option value="scene-body">Scene body</option>
-              <option value="scene-notes">Scene notes (private)</option>
-              <option value="narration-script">Narration script</option>
-              <option value="briefing">Briefing (private)</option>
-              <option value="cue">Cue (JSON action)</option>
-              <option value="layout">Remote layout (JSON buttons)</option>
-            </select>
-            <label class="pair-hint" for="rehearsal-correction-scene">Scene (when applicable)</label>
-            <select id="rehearsal-correction-scene" style="width:100%"></select>
-            <textarea id="rehearsal-correction-value" rows="2" style="width:100%" placeholder="New value"></textarea>
-            <button id="rehearsal-add-correction" type="button" disabled>Add correction</button>
-            <div class="row" style="margin-top:.4rem">
-              <label class="pair-hint" for="rehearsal-audio-file">Narration audio replacement (local file)</label>
-              <input id="rehearsal-audio-file" type="file" accept="audio/*">
-              <button id="rehearsal-upload-audio" type="button" disabled>Upload audio</button>
-            </div>
-            <div class="row" style="margin-top:.4rem">
-              <button id="rehearsal-capture-visual" type="button" disabled>Capture approved live canvas</button>
-            </div>
-            <div id="rehearsal-corrections" class="audience-list" style="max-height:240px;overflow:auto"></div>
-            <div id="rehearsal-visuals" class="pair-ttl"></div>
-          </div>
-
-          <div class="panel" style="margin-top:.6rem;background:#0b0d12">
-            <h3>Reassemble</h3>
-            <label class="pair-hint" for="rehearsal-new-id">New production id (required when the source is active)</label>
-            <input id="rehearsal-new-id" type="text" placeholder="alpha-rehearsed" style="width:100%">
-            <label class="pair-hint">
-              <input id="rehearsal-confirm-replace" type="checkbox">
-              I confirm replacing the inactive source production after a backup.
-            </label>
-            <div class="row">
-              <button id="rehearsal-preview" type="button" disabled>Preview diff</button>
-              <button id="rehearsal-reassemble" type="button" class="primary" disabled>Reassemble new revision</button>
-              <button id="rehearsal-reset" type="button">Discard draft</button>
-            </div>
-            <div id="rehearsal-preview-summary" class="pair-ttl"></div>
-            <div id="rehearsal-narration" class="audience-list"></div>
-            <div id="rehearsal-findings" class="audience-list" aria-live="polite"></div>
-          </div>
-        </div>
-        <div class="panel">
-          <h2>Slide</h2>
-          <div class="row">
-            <button id="prev" type="button">◀ Previous</button>
-            <button id="next" type="button">Next ▶</button>
-            <span id="counter" style="color:var(--dim)"></span>
-          </div>
-        </div>
-
-        <div class="panel">
-          <h2>Mode</h2>
-          <div class="row" role="group" aria-label="Stage mode">
-            <button id="mode-slides" type="button" aria-pressed="true">Slides</button>
-            <button id="mode-blank" type="button" aria-pressed="false">Blank</button>
-            <button id="mode-blackout" type="button" aria-pressed="false">Blackout</button>
-            <button id="mode-discuss" type="button" aria-pressed="false">Discuss</button>
-            <button id="mode-explore" type="button" aria-pressed="false">Explore</button>
-            <button id="mode-break" type="button" aria-pressed="false">Break</button>
-            <button id="pause" type="button" aria-pressed="false">Pause</button>
-            <button id="demo" type="button" aria-pressed="false">Demo</button>
-            <button id="eli" type="button" aria-pressed="false">Eli takeover</button>
-          </div>
-          <div class="row" style="margin-top:.6rem">
-            <button id="mute" type="button" aria-pressed="false">Mute voice</button>
-          </div>
-        </div>
-
-        <div class="panel">
-          <h2>Stop</h2>
-          <div class="row">
-            <button id="stop" class="danger" data-armed="false" type="button">Emergency stop</button>
-            <button id="clear" type="button" disabled>Clear stop</button>
-          </div>
-          <p style="color:var(--dim);font-size:.8rem;margin:.6rem 0 0">
-            One click latches. Nothing moves until a human clears it, and clearing returns to a visible slide — not to where you were.
-          </p>
-        </div>
-
-        <div class="panel" style="color:var(--dim);font-size:.8rem">
-          <h2>Keys</h2>
-          <kbd>→</kbd> next · <kbd>←</kbd> previous · <kbd>B</kbd> blank · <kbd>K</kbd> blackout · <kbd>M</kbd> mute · <kbd>S</kbd> stop
-        </div>
+    <div id="show-control-strip" class="persistent-strip" role="region" aria-label="Show controls">
+      <div class="strip-context">
+        <span>Production: <strong id="strip-production">Default deck</strong></span>
+        <span>Scene: <strong id="strip-scene">—</strong></span>
+        <span>Mode: <strong id="strip-mode">slides</strong></span>
+        <span id="link" data-live="false">connecting</span>
       </div>
+      <div class="strip-controls" role="group" aria-label="Persistent show controls">
+        <button id="prev" type="button">◀ Previous</button>
+        <button id="next" type="button">Next ▶</button>
+        <button id="mode-blackout" type="button" aria-pressed="false">Blackout</button>
+        <button id="mute" type="button" aria-pressed="false">Mute voice</button>
+        <button id="stop" class="danger" data-armed="false" type="button">Emergency stop</button>
+        <button id="clear" type="button" disabled>Clear stop</button>
+      </div>
+    </div>
+    <div id="stopped-banner">EMERGENCY STOP ENGAGED — the room sees blackout and hears nothing.</div>
+    <div class="shell">
+      <nav id="workspace-nav" class="workspace-nav" aria-label="Director workspaces">
+        <button type="button" class="nav-item" data-workspace-link="show" aria-current="page">Show</button>
+        <button type="button" class="nav-item" data-workspace-link="conversation">Conversation</button>
+        <button type="button" class="nav-item" data-workspace-link="productions">Productions</button>
+        <button type="button" class="nav-item" data-workspace-link="rehearsal">Rehearsal Studio</button>
+        <button type="button" class="nav-item" data-workspace-link="setup">Setup</button>
+        <button type="button" class="nav-item" data-workspace-link="diagnostics">Diagnostics</button>
+      </nav>
+      <main id="director-main" class="workspaces">
+        <section class="workspace" data-workspace="show" aria-labelledby="workspace-show-title">
+          <h2 id="workspace-show-title" class="workspace-title" tabindex="-1">Show</h2>
+          <div id="first-run" class="panel first-run" hidden>
+            <div class="row first-run-head">
+              <strong>First-run checklist</strong>
+              <button id="first-run-hide" type="button" title="Hide this checklist">Hide</button>
+            </div>
+            <ul class="checklist-list">
+              <li data-first-run-item="provider" data-done="false">
+                <span class="check-state">To do</span>
+                <span class="check-label">Configure/test API key <span class="pair-ttl">(optional for offline)</span></span>
+                <button type="button" class="check-action" data-go-workspace="setup" data-go-target="provider">Open Setup</button>
+              </li>
+              <li data-first-run-item="production" data-done="false">
+                <span class="check-state">To do</span>
+                <span class="check-label">Load or use the default production</span>
+                <button type="button" class="check-action" data-go-workspace="productions" data-go-target="production-panel">Open Productions</button>
+              </li>
+              <li data-first-run-item="audio" data-done="false">
+                <span class="check-state">To do</span>
+                <span class="check-label">Prepare audience audio</span>
+                <button type="button" class="check-action" data-go-workspace="setup" data-go-target="audio-panel">Open Audio</button>
+              </li>
+              <li data-first-run-item="conversation" data-done="false">
+                <span class="check-state">To do</span>
+                <span class="check-label">Connect conversation only deliberately</span>
+                <button type="button" class="check-action" data-go-workspace="conversation" data-go-target="live-conversation-panel">Open Conversation</button>
+              </li>
+            </ul>
+          </div>
+          <div class="workspace-layout">
+            <div class="stack">
+              <div class="panel">
+                <h2>Now showing</h2>
+                <div id="preview"></div>
+                <div id="preview-body"></div>
+                <div class="pair-ttl">Slide <span id="counter" style="color:var(--dim)"></span></div>
+              </div>
 
-      <aside class="stack">
-        <div class="panel">
-          <h2>Speaker notes</h2>
-          <div id="notes" aria-live="polite"></div>
-        </div>
-        <div class="panel" id="narration-panel">
-          <h2>Narration</h2>
-          <p class="pair-hint" id="narration-hint">
-            Scripted slide narration, played on the audience laptop. Not the
-            live voice conversation, and it never advances a slide.
-          </p>
-          <div class="row">
-            <button id="narration-enable" type="button" aria-pressed="false">Enable narration</button>
-            <button id="narration-play" type="button" disabled>Play</button>
-            <button id="narration-pause" type="button" disabled>Pause</button>
-            <button id="narration-stop" type="button" disabled>Stop audio</button>
+              <div class="panel">
+                <h2>Show</h2>
+                <div class="row">
+                  <button id="welcome" type="button">Welcome</button>
+                  <button id="start-show" type="button" class="primary">Present</button>
+                  <button id="continue" type="button">Continue</button>
+                </div>
+                <details class="help" style="margin:.6rem 0 0">
+                  <summary>Show button meanings</summary>
+                  <p>
+                    Welcome returns to the opening slide without unmuting. Present
+                    returns to the deck and unmutes. Continue resumes the deck without
+                    changing mute or STOP.
+                  </p>
+                </details>
+                <p class="pair-ttl" style="margin-top:.6rem">
+                  Audience preview: <a href="/stage" target="_blank" rel="noopener noreferrer">open the audience stage</a>
+                </p>
+              </div>
+
+              <div class="panel">
+                <h2>Show modes</h2>
+                <div class="row" role="group" aria-label="Stage mode">
+                  <button id="mode-slides" type="button" aria-pressed="true">Slides</button>
+                  <button id="mode-blank" type="button" aria-pressed="false">Blank</button>
+                  <button id="mode-discuss" type="button" aria-pressed="false">Discuss</button>
+                  <button id="mode-explore" type="button" aria-pressed="false">Explore</button>
+                  <button id="mode-break" type="button" aria-pressed="false">Break</button>
+                  <button id="pause" type="button" aria-pressed="false">Pause</button>
+                  <button id="demo" type="button" aria-pressed="false">Demo</button>
+                  <button id="eli" type="button" aria-pressed="false">Eli takeover</button>
+                </div>
+                <p class="pair-ttl">Blackout, mute and emergency STOP stay in the persistent show strip.</p>
+              </div>
+
+              <div class="panel" id="narration-panel">
+                <h2>Narration</h2>
+                <p class="pair-hint" id="narration-hint">
+                  Scripted slide narration, played on the audience laptop. Not the
+                  live voice conversation, and it never advances a slide.
+                </p>
+                <div class="row">
+                  <button id="narration-enable" type="button" aria-pressed="false">Enable narration</button>
+                  <button id="narration-play" type="button" disabled>Play</button>
+                  <button id="narration-pause" type="button" disabled>Pause</button>
+                  <button id="narration-stop" type="button" disabled>Stop audio</button>
+                </div>
+                <div id="narration-status" class="pair-ttl"></div>
+              </div>
+
+              <div class="panel" id="music-panel">
+                <h2>Ambient score</h2>
+                <p class="pair-hint" id="music-hint">
+                  A looping bed under the whole show, played on the audience laptop.
+                  Ducks automatically while narration is speaking and recovers after.
+                </p>
+                <div class="row">
+                  <button id="music-play" type="button" disabled>Start music</button>
+                  <button id="music-stop" type="button" disabled>Stop music</button>
+                </div>
+                <label class="music-volume" for="music-volume">
+                  <span>Volume</span>
+                  <input id="music-volume" type="range" min="0" max="100" step="1" value="30" disabled>
+                </label>
+                <div id="music-status" class="pair-ttl"></div>
+              </div>
+            </div>
+            <aside class="stack">
+              <div class="panel">
+                <h2>Speaker notes</h2>
+                <div id="notes" aria-live="polite"></div>
+              </div>
+              <div class="panel" style="color:var(--dim);font-size:.8rem">
+                <h2>Keys</h2>
+                <kbd>→</kbd> next · <kbd>←</kbd> previous · <kbd>B</kbd> blank · <kbd>K</kbd> blackout · <kbd>M</kbd> mute · <kbd>S</kbd> stop
+              </div>
+            </aside>
           </div>
-          <div id="narration-status" class="pair-ttl"></div>
-        </div>
-        <div class="panel" id="music-panel">
-          <h2>Ambient score</h2>
-          <p class="pair-hint" id="music-hint">
-            A looping bed under the whole show, played on the audience laptop.
-            Ducks automatically while narration is speaking and recovers after.
+        </section>
+
+        <section class="workspace" data-workspace="conversation" aria-labelledby="workspace-conversation-title" hidden>
+          <h2 id="workspace-conversation-title" class="workspace-title" tabindex="-1">Conversation</h2>
+          <p class="bench-link">
+            Production canvas conversation uses the typed, microphone-free GPT-Live session below.
+            The separate experimental microphone bench is still at
+            <a href="/" target="_blank" rel="noopener noreferrer">the local voice bench</a>
+            and is not integrated live microphone support in this console.
           </p>
-          <div class="row">
-            <button id="music-play" type="button" disabled>Start music</button>
-            <button id="music-stop" type="button" disabled>Stop music</button>
+          <div class="conversation-layout">
+            <div class="panel" id="live-conversation-panel">
+              <h2>Conversational canvas (typed GPT-Live)</h2>
+              <details class="help">
+                <summary>Session and safety behavior</summary>
+                <p>
+                  Microphone-free typed GPT-Live session using the active production's single
+                  live canvas. Pending edits stay director-only until exact approval. Speech
+                  output has one explicit owner (Director browser or audience stage) and is
+                  always cut by STOP, mute, blackout and Private. Approval never starts playback.
+                </p>
+              </details>
+              <div id="live-conv-status" class="update-status" aria-live="polite">Disconnected.</div>
+              <div class="row" style="margin-top:.5rem">
+                <button id="live-conv-connect" type="button" class="primary">Connect GPT-Live</button>
+                <button id="live-conv-disconnect" type="button" disabled>Disconnect</button>
+                <button id="live-conv-terminate" type="button" disabled>End session</button>
+                <button id="live-conv-interrupt" type="button" disabled>Interrupt speech</button>
+              </div>
+              <div class="row" style="margin-top:.5rem">
+                <label class="pair-hint" for="live-conv-audio-owner">Speech output owner</label>
+                <select id="live-conv-audio-owner">
+                  <option value="off">Off (no playback)</option>
+                  <option value="director">Director browser</option>
+                  <option value="stage">Audience stage</option>
+                </select>
+                <label class="pair-hint"><input id="live-conv-speak" type="checkbox"> Reply with audio</label>
+              </div>
+              <div id="live-conv-messages" class="audience-list" style="height:260px;max-height:45vh;overflow:auto;background:#0b0d12;border:1px solid var(--line);border-radius:.4rem;padding:.5rem" aria-live="polite"></div>
+              <div class="composer">
+                <div class="row">
+                  <textarea id="live-conv-input" rows="2" placeholder="Type a drawing request, inspection or correction."></textarea>
+                </div>
+                <div class="row" style="margin-top:.4rem">
+                  <button id="live-conv-send" type="button" class="primary" disabled>Send typed request</button>
+                  <button id="live-conv-refresh" type="button">Refresh status</button>
+                </div>
+              </div>
+              <div id="live-conv-message" class="update-status" aria-live="polite" style="margin-top:.5rem"></div>
+              <details class="help" style="margin-top:.5rem">
+                <summary>Tool activity and usage details</summary>
+                <div class="pair-ttl">Tool activity</div>
+                <div id="live-conv-tools" class="audience-list" style="max-height:180px;overflow:auto"></div>
+                <div id="live-conv-usage" class="pair-ttl"></div>
+              </details>
+            </div>
+
+            <div class="stack">
+              <div class="panel" id="live-canvas-panel">
+                <h2>Live canvas</h2>
+                <details class="help">
+                  <summary>Pending versus approved drawing</summary>
+                  <p>
+                    AI-authored sketches are illustrative, not measured data. Preview is
+                    the default: pending edits stay director-only until you approve that
+                    exact revision. STOP, blackout and Private hide the canvas; STOP
+                    blocks patching, approval and undo. The remote can only request Clear.
+                  </p>
+                </details>
+                <div id="live-canvas-status" class="update-status" aria-live="polite">No live canvas.</div>
+                <div class="row" style="margin-top:.5rem">
+                  <label class="pair-hint"><input id="live-authoring" type="checkbox"> Allow authoring in Discuss/Explore/Eli</label>
+                  <label class="pair-hint"><input id="live-direct" type="checkbox"> Direct mode (commit without approval)</label>
+                  <label class="pair-hint"><input id="live-draft-inspection" type="checkbox"> Authorize working-draft inspection</label>
+                </div>
+                <div id="live-canvas-summary" class="pair-ttl"></div>
+                <div id="live-canvas-preview" class="audience-list" style="max-height:280px;overflow:auto;background:#0b0d12;border:1px solid var(--line);border-radius:.4rem;padding:.5rem"></div>
+                <div class="row" style="margin-top:.5rem">
+                  <button id="live-approve" type="button" class="primary" disabled>Approve pending revision</button>
+                  <button id="live-reject" type="button" disabled>Reject</button>
+                  <button id="live-pending-undo" type="button" disabled>Undo pending</button>
+                  <button id="live-clear" type="button">Clear canvas</button>
+                  <button id="live-undo" type="button">Undo approved</button>
+                  <button id="live-export" type="button">Export approved visual</button>
+                </div>
+                <label class="pair-hint" for="live-intent" style="display:block;margin-top:.6rem">Retained unfinished intent (optional, summary only)</label>
+                <div class="row">
+                  <input id="live-intent" type="text" maxlength="500" placeholder="e.g. connect the arrow to the second box">
+                  <button id="live-save-intent" type="button">Save intent</button>
+                </div>
+                <div id="live-canvas-findings" class="audience-list" aria-live="polite"></div>
+              </div>
+
+              <div class="panel" id="live-memory-panel">
+                <h2>Visual memory</h2>
+                <details class="help">
+                  <summary>Local approved-drawing history</summary>
+                  <p>
+                    Opt-in local approved-drawing history for this active production. Restore
+                    creates a pending preview only; approval is still required before the
+                    audience sees it. No remote service is required.
+                  </p>
+                </details>
+                <div id="live-memory-status" class="update-status" aria-live="polite">Visual memory status loading...</div>
+                <div class="row" style="margin-top:.5rem">
+                  <input id="live-memory-title" type="text" maxlength="120" placeholder="Optional title">
+                  <input id="live-memory-tags" type="text" maxlength="240" placeholder="tags, comma separated">
+                </div>
+                <div class="row" style="margin-top:.4rem">
+                  <button id="live-memory-save" type="button" class="primary">Save approved drawing</button>
+                  <button id="live-memory-save-new" type="button">Save as new</button>
+                </div>
+                <div class="row" style="margin-top:.4rem">
+                  <input id="live-memory-search" type="search" maxlength="120" placeholder="Search drawings, tags, labels...">
+                  <button id="live-memory-refresh" type="button">Refresh memory</button>
+                </div>
+                <div id="live-memory-list" class="audience-list" style="max-height:260px;overflow:auto;margin-top:.4rem"></div>
+                <div id="live-memory-message" class="update-status" aria-live="polite"></div>
+              </div>
+
+              <div class="two-col">
+                <div class="panel" id="continuity-panel">
+                  <h2>Continuity</h2>
+                  <details class="help">
+                    <summary>Provider-independent working state</summary>
+                    <p>
+                      Provider-independent working state for this production. Retention is
+                      off by default. A resumed session receives one bounded briefing; the
+                      provider conversation identity does not persist. Resuming never
+                      advances slides, clears STOP or changes the show.
+                    </p>
+                  </details>
+                  <div id="continuity-status" class="update-status" aria-live="polite">Unavailable.</div>
+                  <div class="row" style="margin-top:.5rem">
+                    <button id="continuity-retention" type="button" aria-pressed="false">Retention off</button>
+                    <button id="continuity-resume" type="button" disabled>Resume</button>
+                    <button id="continuity-clear" type="button" disabled>Clear checkpoint</button>
+                  </div>
+                  <div id="continuity-questions" class="audience-list" aria-live="polite"></div>
+                  <label class="pair-hint" for="continuity-notes">Production-scoped meeting notes</label>
+                  <textarea id="continuity-notes" rows="4" style="width:100%"></textarea>
+                  <label class="pair-hint">
+                    <input id="continuity-consent" type="checkbox">
+                    I consent to retaining these identifiable notes on this machine.
+                  </label>
+                  <div class="row">
+                    <button id="continuity-save-notes" type="button">Save notes</button>
+                    <button id="continuity-draft" type="button">Make follow-up draft</button>
+                  </div>
+                  <div id="continuity-followup" class="update-note" hidden></div>
+                </div>
+                <div class="panel" id="rollover-panel">
+                  <h2>Continuous voice</h2>
+                  <details class="help">
+                    <summary>Automatic rollover policy</summary>
+                    <p>
+                      Off by default. Arming permits automatic provider session rollover
+                      before the server deadline, reusing the open microphone and the
+                      existing continuity briefing. It never moves slides, clears STOP or
+                      changes the show. Disarming or any STOP/mute/mode change returns to
+                      explicit Resume + Connect.
+                    </p>
+                  </details>
+                  <div id="rollover-status" class="update-status" aria-live="polite">Off.</div>
+                  <label class="pair-hint">
+                    <input id="rollover-consent" type="checkbox">
+                    I consent to automatic reconnects, microphone use, API costs and a
+                    bounded session count.
+                  </label>
+                  <label class="pair-hint" for="rollover-max">Maximum provider sessions</label>
+                  <input id="rollover-max" type="number" min="1" max="99" value="12" style="width:6rem">
+                  <div class="row" style="margin-top:.5rem">
+                    <button id="rollover-arm" type="button">Arm continuous voice</button>
+                    <button id="rollover-disarm" type="button" disabled>Disarm</button>
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
-          <label class="music-volume" for="music-volume">
-            <span>Volume</span>
-            <input id="music-volume" type="range" min="0" max="100" step="1" value="30" disabled>
-          </label>
-          <div id="music-status" class="pair-ttl"></div>
-        </div>
-        <div class="panel" id="audio-panel">
-          <h2>Audience audio</h2>
-          <p class="pair-hint">
-            Browser audio can only be armed by a gesture in the audience document
-            itself. A click here or on the phone cannot grant playback to the
-            stage. Before the show, click once on the audience screen; the status
-            below reports what that document actually observed.
-          </p>
-          <div id="audio-status" class="update-status" aria-live="polite">Unknown.</div>
-        </div>
-        <div class="panel">
-          <h2>Pair a phone</h2>
-          <p class="pair-hint" id="pair-hint">
-            Issues a one-time code for a handheld remote. The code expires and
-            stops working once used.
-          </p>
-          <button id="pair" type="button">Pair a phone</button>
-          <div id="pair-code" class="pair-code" hidden aria-live="polite"></div>
-          <div id="pair-ttl" class="pair-ttl"></div>
-        </div>
-        <div class="panel" id="audience-panel">
-          <h2>Audience seat</h2>
-          <p class="pair-hint">
-            A screen can load anywhere on the LAN, but only an <em>admitted</em>
-            browser may report what the room is hearing. Admit the laptop that is
-            plugged into the PA — it gets an HttpOnly cookie and no token leaves
-            this console.
-          </p>
-          <div class="row">
-            <button id="audience-admit" type="button" class="primary" disabled>
-              Admit this browser
-            </button>
-            <button id="audience-refresh" type="button">Refresh list</button>
+        </section>
+
+        <section class="workspace" data-workspace="productions" aria-labelledby="workspace-productions-title" hidden>
+          <h2 id="workspace-productions-title" class="workspace-title" tabindex="-1">Productions</h2>
+          <div class="two-col">
+            <div class="panel" id="production-panel">
+              <h2>Production</h2>
+              <details class="help">
+                <summary>Production activation</summary>
+                <p>
+                  Select a validated production cartridge. Activation replaces the
+                  deck, scene ids, visual and remote layout. STOP must be cleared
+                  first, and private notes or briefings never reach the audience or
+                  the remote payload.
+                </p>
+              </details>
+              <label class="pair-hint" for="production-select">Available productions</label>
+              <select id="production-select" style="width:100%;margin:.3rem 0"></select>
+              <div class="row">
+                <button id="production-preflight" type="button">Preflight</button>
+                <button id="production-activate" type="button" class="primary">Activate</button>
+                <button id="production-deactivate" type="button">Default layout</button>
+              </div>
+              <div id="production-status" class="update-status" aria-live="polite" style="margin-top:.5rem">No production selected.</div>
+              <div id="production-findings" class="audience-list" aria-live="polite"></div>
+              <label class="pair-hint" style="display:block;margin-top:.6rem">
+                <input id="ai-control" type="checkbox">
+                Allow AI show actions (typed, allowlisted; STOP still wins)
+              </label>
+              <div id="ai-control-status" class="pair-ttl"></div>
+            </div>
+
+            <div class="panel" id="cartridge-panel">
+              <h2>Cartridge import/export</h2>
+              <details class="help">
+                <summary>Portable cartridge behavior</summary>
+                <p>
+                  A <code>.stagemind</code> cartridge is a portable ZIP of one
+                  production. Preview first; install never activates the show. Runtime
+                  checkpoints, transcripts, notes, logs, credentials and caches are not
+                  exported. Imported private briefing/director notes stay director-only.
+                </p>
+              </details>
+              <input id="cartridge-file" type="file" accept=".stagemind,application/zip">
+              <div class="row" style="margin-top:.5rem">
+                <button id="cartridge-preview" type="button">Preview cartridge</button>
+                <button id="cartridge-install" type="button" class="primary" disabled>Install</button>
+                <button id="cartridge-cancel" type="button" disabled>Cancel preview</button>
+              </div>
+              <div id="cartridge-status" class="update-status" aria-live="polite" style="margin-top:.5rem">No cartridge selected.</div>
+              <div id="cartridge-preview-summary" class="pair-ttl"></div>
+              <div id="cartridge-findings" class="audience-list" aria-live="polite"></div>
+              <label class="pair-hint" for="cartridge-conflict">On an existing production</label>
+              <select id="cartridge-conflict" disabled>
+                <option value="reject">Reject the import</option>
+                <option value="new-id">Install as a new ID</option>
+                <option value="replace">Replace the inactive production</option>
+              </select>
+              <label class="pair-hint" for="cartridge-new-id">New production ID (for “install as new”)</label>
+              <input id="cartridge-new-id" type="text" placeholder="showcase-copy" disabled>
+              <label class="pair-hint">
+                <input id="cartridge-confirm-replace" type="checkbox">
+                I confirm replacing the inactive production after backup.
+              </label>
+              <div class="panel" style="margin-top:.8rem;background:#0b0d12">
+                <h3>Export</h3>
+                <label class="pair-hint" for="cartridge-export-select">Production</label>
+                <select id="cartridge-export-select" style="width:100%"></select>
+                <label class="pair-hint">
+                  <input id="cartridge-include-private" type="checkbox">
+                  Include authored briefing, director notes and scene notes (private package content)
+                </label>
+                <button id="cartridge-export" type="button">Download cartridge</button>
+                <div id="cartridge-export-status" class="pair-ttl"></div>
+              </div>
+            </div>
           </div>
-          <div id="audience-list" class="audience-list" aria-live="polite"></div>
-          <div id="audience-note" class="update-note" hidden></div>
-        </div>
-        <div class="panel" id="continuity-panel">
-          <h2>Continuity</h2>
-          <p class="pair-hint">
-            Provider-independent working state for this production. Retention is
-            off by default. A resumed session receives one bounded briefing; the
-            provider conversation identity does not persist. Resuming never
-            advances slides, clears STOP or changes the show.
-          </p>
-          <div id="continuity-status" class="update-status" aria-live="polite">Unavailable.</div>
-          <div class="row">
-            <button id="continuity-retention" type="button" aria-pressed="false">Retention off</button>
-            <button id="continuity-resume" type="button" disabled>Resume</button>
-            <button id="continuity-clear" type="button" disabled>Clear checkpoint</button>
+        </section>
+
+        <section class="workspace" data-workspace="rehearsal" aria-labelledby="workspace-rehearsal-title" hidden>
+          <h2 id="workspace-rehearsal-title" class="workspace-title" tabindex="-1">Rehearsal Studio</h2>
+          <div class="panel" id="rehearsal-panel">
+            <h2>Rehearsal studio</h2>
+            <details class="help">
+              <summary>Rehearsal drafts and Reassemble</summary>
+              <p>
+                Rehearsal notes, corrections and approved visuals are stored on this
+                machine, keyed by production and revision, so they survive a provider
+                renewal or server restart. Only <strong>accepted</strong> items are
+                reassembled. Reassemble builds a new revision in staging, validates
+                it, and installs it with a backup; it never activates the show, moves
+                a slide or clears STOP. Scene notes and briefing you add here are
+                private director material.
+              </p>
+            </details>
+            <div class="row">
+              <label class="pair-hint" for="rehearsal-select">Production</label>
+              <select id="rehearsal-select" style="flex:1"></select>
+              <button id="rehearsal-start" type="button">Start rehearsal</button>
+            </div>
+            <div id="rehearsal-status" class="update-status" aria-live="polite" style="margin-top:.5rem">No rehearsal open.</div>
+
+            <div class="two-col" style="margin-top:.8rem">
+              <div class="panel" style="background:#0b0d12">
+                <h3>Notes</h3>
+                <label class="pair-hint" for="rehearsal-note-scene">Scene</label>
+                <select id="rehearsal-note-scene" style="width:100%"></select>
+                <input id="rehearsal-note-text" type="text" maxlength="500" placeholder="What to fix at rehearsal" style="width:100%">
+                <button id="rehearsal-add-note" type="button" disabled>Add note</button>
+                <div id="rehearsal-notes" class="audience-list" style="max-height:220px;overflow:auto"></div>
+              </div>
+
+              <div class="panel" style="background:#0b0d12">
+                <h3>Corrections</h3>
+                <label class="pair-hint" for="rehearsal-correction-kind">Kind</label>
+                <select id="rehearsal-correction-kind">
+                  <option value="scene-title">Scene title</option>
+                  <option value="scene-body">Scene body</option>
+                  <option value="scene-notes">Scene notes (private)</option>
+                  <option value="narration-script">Narration script</option>
+                  <option value="briefing">Briefing (private)</option>
+                  <option value="cue">Cue (JSON action)</option>
+                  <option value="layout">Remote layout (JSON buttons)</option>
+                </select>
+                <label class="pair-hint" for="rehearsal-correction-scene">Scene (when applicable)</label>
+                <select id="rehearsal-correction-scene" style="width:100%"></select>
+                <textarea id="rehearsal-correction-value" rows="2" style="width:100%" placeholder="New value"></textarea>
+                <button id="rehearsal-add-correction" type="button" disabled>Add correction</button>
+                <div class="row" style="margin-top:.4rem">
+                  <label class="pair-hint" for="rehearsal-audio-file">Narration audio replacement (local file)</label>
+                  <input id="rehearsal-audio-file" type="file" accept="audio/*">
+                  <button id="rehearsal-upload-audio" type="button" disabled>Upload audio</button>
+                </div>
+                <div class="row" style="margin-top:.4rem">
+                  <button id="rehearsal-capture-visual" type="button" disabled>Capture approved live canvas</button>
+                </div>
+                <div id="rehearsal-corrections" class="audience-list" style="max-height:240px;overflow:auto"></div>
+                <div id="rehearsal-visuals" class="pair-ttl"></div>
+              </div>
+            </div>
+
+            <div class="panel" style="margin-top:.6rem;background:#0b0d12">
+              <h3>Reassemble</h3>
+              <label class="pair-hint" for="rehearsal-new-id">New production id (required when the source is active)</label>
+              <input id="rehearsal-new-id" type="text" placeholder="alpha-rehearsed" style="width:100%">
+              <label class="pair-hint">
+                <input id="rehearsal-confirm-replace" type="checkbox">
+                I confirm replacing the inactive source production after a backup.
+              </label>
+              <div class="row">
+                <button id="rehearsal-preview" type="button" disabled>Preview diff</button>
+                <button id="rehearsal-reassemble" type="button" class="primary" disabled>Reassemble new revision</button>
+                <button id="rehearsal-reset" type="button">Discard draft</button>
+              </div>
+              <div id="rehearsal-preview-summary" class="pair-ttl"></div>
+              <div id="rehearsal-narration" class="audience-list"></div>
+              <div id="rehearsal-findings" class="audience-list" aria-live="polite"></div>
+            </div>
           </div>
-          <div id="continuity-questions" class="audience-list" aria-live="polite"></div>
-          <label class="pair-hint" for="continuity-notes">Production-scoped meeting notes</label>
-          <textarea id="continuity-notes" rows="4" style="width:100%"></textarea>
-          <label class="pair-hint">
-            <input id="continuity-consent" type="checkbox">
-            I consent to retaining these identifiable notes on this machine.
-          </label>
-          <div class="row">
-            <button id="continuity-save-notes" type="button">Save notes</button>
-            <button id="continuity-draft" type="button">Make follow-up draft</button>
+        </section>
+
+        <section class="workspace" data-workspace="setup" aria-labelledby="workspace-setup-title" hidden>
+          <h2 id="workspace-setup-title" class="workspace-title" tabindex="-1">Setup</h2>
+          <div class="two-col">
+            <div class="panel" id="provider">
+              <h2>Provider / API settings</h2>
+              <details class="help">
+                <summary>Provider key handling</summary>
+                <p>
+                  Configured is not the same as valid. Testing reads model metadata only:
+                  it never opens a microphone, creates a live session or sends an SDP.
+                  Secret submission is accepted only in this laptop's loopback document;
+                  LAN and paired remotes are refused. A replacement is session-only and
+                  never written to <code>.env</code> or browser storage.
+                </p>
+              </details>
+              <div id="provider-status" class="update-status" aria-live="polite">Loading provider status…</div>
+              <details class="help" style="margin-top:.5rem">
+                <summary>Provider diagnostics</summary>
+                <div id="provider-details" class="pair-ttl" aria-live="polite"></div>
+              </details>
+              <div class="row" style="margin-top:.6rem">
+                <button id="provider-test-current" type="button">Test current key</button>
+              </div>
+              <label class="pair-hint" for="provider-key" style="display:block;margin-top:.7rem">
+                Replacement key (never prefilled or persisted)
+              </label>
+              <input id="provider-key" type="password" autocomplete="new-password" spellcheck="false"
+                     autocapitalize="off" style="width:100%" placeholder="Paste replacement key">
+              <div class="row" style="margin-top:.4rem">
+                <button id="provider-reveal" type="button" aria-pressed="false">Reveal</button>
+                <button id="provider-test-candidate" type="button" disabled>Test replacement key</button>
+                <button id="provider-apply" type="button" class="primary" disabled>Apply replacement</button>
+              </div>
+              <div id="provider-diag" class="audience-list" aria-live="polite"></div>
+            </div>
+
+            <div class="stack">
+              <div class="panel" id="audio-panel">
+                <h2>Audience audio</h2>
+                <details class="help">
+                  <summary>Where audio preparation happens</summary>
+                  <p>
+                    Browser audio can only be armed by a gesture in the audience document
+                    itself. A click here or on the phone cannot grant playback to the
+                    stage. Before the show, click once on the audience screen; the status
+                    below reports what that document actually observed.
+                  </p>
+                </details>
+                <div id="audio-status" class="update-status" aria-live="polite">Unknown.</div>
+              </div>
+
+              <div class="panel" id="audience-panel">
+                <h2>Audience seat</h2>
+                <details class="help">
+                  <summary>Admitting the audience browser</summary>
+                  <p>
+                    A screen can load anywhere on the LAN, but only an <em>admitted</em>
+                    browser may report what the room is hearing. Admit the laptop that is
+                    plugged into the PA — it gets an HttpOnly cookie and no token leaves
+                    this console.
+                  </p>
+                </details>
+                <div class="row">
+                  <button id="audience-admit" type="button" class="primary" disabled>
+                    Admit this browser
+                  </button>
+                  <button id="audience-refresh" type="button">Refresh list</button>
+                </div>
+                <div id="audience-list" class="audience-list" aria-live="polite"></div>
+                <div id="audience-note" class="update-note" hidden></div>
+              </div>
+
+              <div class="panel" id="pairing-panel">
+                <h2>Pair a phone</h2>
+                <p class="pair-hint" id="pair-hint">
+                  Issues a one-time code for a handheld remote. The code expires and
+                  stops working once used.
+                </p>
+                <button id="pair" type="button">Pair a phone</button>
+                <div id="pair-code" class="pair-code" hidden aria-live="polite"></div>
+                <div id="pair-ttl" class="pair-ttl"></div>
+              </div>
+            </div>
           </div>
-          <div id="continuity-followup" class="update-note" hidden></div>
-        </div>
-        <div class="panel" id="rollover-panel">
-          <h2>Continuous voice</h2>
-          <p class="pair-hint">
-            Off by default. Arming permits automatic provider session rollover
-            before the server deadline, reusing the open microphone and the
-            existing continuity briefing. It never moves slides, clears STOP or
-            changes the show. Disarming or any STOP/mute/mode change returns to
-            explicit Resume + Connect.
-          </p>
-          <div id="rollover-status" class="update-status" aria-live="polite">Off.</div>
-          <label class="pair-hint">
-            <input id="rollover-consent" type="checkbox">
-            I consent to automatic reconnects, microphone use, API costs and a
-            bounded session count.
-          </label>
-          <label class="pair-hint" for="rollover-max">Maximum provider sessions</label>
-          <input id="rollover-max" type="number" min="1" max="99" value="12" style="width:6rem">
-          <div class="row">
-            <button id="rollover-arm" type="button">Arm continuous voice</button>
-            <button id="rollover-disarm" type="button" disabled>Disarm</button>
+        </section>
+
+        <section class="workspace" data-workspace="diagnostics" aria-labelledby="workspace-diagnostics-title" hidden>
+          <h2 id="workspace-diagnostics-title" class="workspace-title" tabindex="-1">Diagnostics</h2>
+          <div class="two-col">
+            <div class="panel">
+              <h2>Connection and director status</h2>
+              <p class="pair-hint">
+                The persistent strip above reports the live stream indicator, current
+                production, scene and show mode. This line reports the latest command
+                result and stream recovery message.
+              </p>
+              <div id="status"></div>
+            </div>
+            <div class="panel">
+              <h2>Updates</h2>
+              <details class="help">
+                <summary>Update behavior</summary>
+                <p>
+                  Checks the trusted StageMind repository. Installing is a separate,
+                  deliberate step: it restarts the server, so every paired phone must
+                  pair again afterwards.
+                </p>
+              </details>
+              <div id="update-status" class="update-status" aria-live="polite">
+                Checking…
+              </div>
+              <div class="update-actions">
+                <button id="update-refresh" type="button">Check for updates</button>
+                <button id="update-install" type="button" class="update-install" disabled>
+                  Install &amp; restart
+                </button>
+              </div>
+              <div id="update-note" class="update-note" hidden></div>
+            </div>
           </div>
-        </div>
-        <div class="panel">
-          <h2>Director status</h2>
-          <div id="status"></div>
-        </div>
-        <div class="panel">
-          <h2>Updates</h2>
-          <p class="pair-hint">
-            Checks the trusted StageMind repository. Installing is a separate,
-            deliberate step: it restarts the server, so every paired phone must
-            pair again afterwards.
-          </p>
-          <div id="update-status" class="update-status" aria-live="polite">
-            Checking…
-          </div>
-          <div class="update-actions">
-            <button id="update-refresh" type="button">Check for updates</button>
-            <button id="update-install" type="button" class="update-install" disabled>
-              Install &amp; restart
-            </button>
-          </div>
-          <div id="update-note" class="update-note" hidden></div>
-        </div>
-      </aside>
-    </main>
+        </section>
+      </main>
+    </div>
     <script type="module" src="/director.js"></script>
   </body>
 </html>

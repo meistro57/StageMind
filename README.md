@@ -73,10 +73,12 @@ To project, move the stage window to your second display and press **F11**. No A
 For the production typed GPT-Live canvas: copy `.env.example` to `.env`, set
 `OPENAI_API_KEY` server-side, restart `npm run stage`, open the Director
 console, enable **Allow AI show actions** and **Authoring**, then use the
-**Conversational canvas (typed GPT-Live)** panel. Speech output has an explicit
-owner (Off / Director browser / Audience stage). No Ollama, Qdrant, HiveMind or
-GPU is required for production operation; Canvas Studio remains a separate
-loopback development workspace. See [conversational canvas](docs/CONVERSATIONAL-CANVAS.md).
+**Conversation** workspace and its **Conversational canvas (typed GPT-Live)**
+panel. Speech output has an explicit owner (Off / Director browser / Audience
+stage). No Ollama, Qdrant, HiveMind or GPU is required for production operation;
+Canvas Studio remains a separate loopback development workspace. See
+[conversational canvas](docs/CONVERSATIONAL-CANVAS.md) and the
+[Director quickstart](docs/DIRECTOR-QUICKSTART.md).
 
 ### 3. Use your phone
 
@@ -88,7 +90,7 @@ hostname -I
 ```
 
 - Keep the director open at `http://127.0.0.1:3000/director` on the laptop.
-- Select **Pair a phone**.
+- Open the **Setup** workspace and select **Pair a phone**.
 - On the phone, open `http://YOUR-LAPTOP-IP:3000/remote` and enter the pairing code.
 - Use the remote to navigate the deck and control the supported show modes.
 
@@ -145,6 +147,25 @@ scripts/ad-hoc-hotspot.sh down wlp0s20f3
 6. Use **STOP** whenever you need to cut audio and black out the stage immediately.
 
 The director controls music and narration; the phone remote does not yet expose separate music controls. Discuss, Explore, Private, Eli takeover, Demo, Pause and Break are not wired to stage actions in this release.
+
+### Director workspaces
+
+The Director console is one shell with six compact navigation workspaces:
+**Show** (default landing with current slide, modes, notes, narration, music and
+the first-run checklist), **Conversation** (typed GPT-Live chat, pending/approved
+canvas and continuity/rollover), **Productions** (activation and cartridges),
+**Rehearsal Studio**, **Setup** (provider key test/replacement, audience audio,
+admission and phone pairing) and **Diagnostics** (status and updates).
+
+A persistent show-control strip stays visible in every workspace with current
+production/scene, connection status, Previous/Next, Blackout, Mute, Emergency
+stop and Clear stop. Workspace navigation uses safe URL hashes (for example
+`/director#setup`), keyboard-accessible focus, preserves unsent chat text and
+session state in place, and never reloads the page or triggers provider/audio
+commands. The experimental microphone voice bench at `/` remains separate and is
+linked, not integrated live microphone support. See the
+[Director quickstart](docs/DIRECTOR-QUICKSTART.md) for screenshots and the
+step-by-step setup → production → conversation → show → rehearsal flow.
 
 ## Audio packs
 
@@ -219,7 +240,7 @@ See the [live conversation verification note](docs/LIVE-VOICE-VERIFICATION.md) f
 
 ### Provider key preflight and replacement
 
-The director console has a **Provider / API settings** panel near the top. It
+The director console has a **Provider / API settings** panel in the **Setup** workspace. It
 reports whether a key is configured, where the effective credential came from,
 the last metadata check time, latency, credential authentication and model
 visibility separately from **live readiness**. Configured is not the same as
@@ -396,7 +417,7 @@ that document's autoplay permission, then the prompt disappears. A director
 click in another window or on the phone cannot grant audio to the stage, and the
 console says so rather than pretending the room is ready.
 
-The director's **Audience audio** panel reports locked/armed/playing/blocked as
+The director's **Audience audio** panel in the **Setup** workspace reports locked/armed/playing/blocked as
 observed by the audience document. If audio is blocked, the panel names the
 action that actually helps: click on the audience screen or use the kiosk
 launcher. No fake ready state, autoplay bypass or relaxed safety is used.
@@ -523,7 +544,7 @@ npm test
 npm run check
 ```
 
-Tests run offline, without a billable provider session. Some audio-pack tests require local fixtures; a clean clone may report a named skip rather than a failure. The suite records 729 passing tests offline (5 named skips: one audio-pack fixture and four opt-in live-bridge tests), with no provider session and no network call.
+Tests run offline, without a billable provider session. Some audio-pack tests require local fixtures; a clean clone may report a named skip rather than a failure. The suite records 733 passing tests offline (5 named skips: one audio-pack fixture and four opt-in live-bridge tests), with no provider session and no network call.
 
 To exercise the live-canvas pipeline offline without GPT-Live, a microphone or a running server:
 
@@ -581,6 +602,7 @@ Stop the server before updating, then start it again using your usual launch com
 - [x] Explicit speech output ownership routed to Director browser or audience stage
 - [x] Production visual memory save/restore-into-pending and local-first portability verification
 - [x] Multi-browser production rehearsal with synchronized Director/stage evidence
+- [x] Director task-based workspaces, persistent show controls and first-run navigation
 - [ ] Verified live microphone voice session and real-provider A-to-B continuity
 - [ ] Physical laptop/projector/speaker/phone rehearsal of the conversational canvas
 - [ ] Physical laptop/phone continuity drill with the real provider (owner approval required)
@@ -619,6 +641,7 @@ These are planned capabilities, not shipped features. Existing live-voice and ph
 ## Documentation and support
 
 - [Engineering reference and historical release notes](docs/engineering-reference-v0.1.4.md)
+- [Director quickstart](docs/DIRECTOR-QUICKSTART.md)
 - [Production format v1](docs/PRODUCTION-FORMAT.md)
 - [Live AI-authored canvas](docs/LIVE-CANVAS.md)
 - [Offline canvas playground](docs/CANVAS-PLAYGROUND.md)

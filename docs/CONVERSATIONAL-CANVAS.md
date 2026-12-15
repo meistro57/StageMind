@@ -421,7 +421,8 @@ the production server.
 
 The real `director.html` / `director.js` now includes:
 
-- **Conversational canvas (typed GPT-Live)** panel: Connect / Disconnect /
+- **Conversation** workspace, **Conversational canvas (typed GPT-Live)** panel:
+  Connect / Disconnect /
   End session / Interrupt speech, typed request input, explicit speech output
   owner (`off`, `Director browser`, or `Audience stage`), optional Reply with
   audio, message transcript, tool activity, usage and estimated cost. The

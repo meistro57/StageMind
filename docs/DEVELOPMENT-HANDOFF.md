@@ -38,6 +38,13 @@ Do not begin Mission 016 from this closeout.
   offline plus real-browser persistent-composer regression coverage.
 - Mission 015 closeout: version 0.8.0, full offline regression, all offline
   browser checks, portability check and this tracked handoff.
+- Director UX follow-up (issue #42): task-based Show / Conversation / Productions
+  / Rehearsal Studio / Setup / Diagnostics workspaces, persistent strip with
+  STOP/mute/blackout/navigation in every workspace, compact provider-state
+  header, first-run checklist shortcuts, hash deep links, keyboard navigation,
+  preserved conversation drafts/session state, and responsive 1366/1024/760px
+  layouts without horizontal scroll. Covered by offline tests plus real
+  Chromium interactions; see `docs/DIRECTOR-QUICKSTART.md`.
 
 ## Current application version
 

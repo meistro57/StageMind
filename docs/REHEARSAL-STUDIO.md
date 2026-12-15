@@ -106,7 +106,7 @@ value is refused so two operators cannot silently overwrite each other.
 
 ## Director UI
 
-The director console's **Rehearsal studio** panel can start a draft, add notes
+The director console's **Rehearsal Studio** workspace can start a draft, add notes
 and corrections, accept/reject/delete items, upload narration audio, capture the
 approved live canvas, preview the accepted-only diff, reassemble with a new ID
 and confirmation, and discard a draft. It labels private-content fields and shows

@@ -1255,6 +1255,12 @@ function bootDirector(options: { omitIds?: string[]; failUrls?: Record<string, n
         }),
       };
     }
+    if (url === '/api/production/list') {
+      return { ok: true, status: 200, json: async () => ({ productions: [] }) };
+    }
+    if (url === '/api/production/active') {
+      return { ok: true, status: 200, json: async () => ({ active: null }) };
+    }
     return { ok: false, status: 404, json: async () => ({}) };
   };
 
@@ -1335,6 +1341,58 @@ test('every DOM id referenced by director.js exists in director.html', () => {
   const jsIds = new Set([...js.matchAll(/getElementById\(['"]([^'"]+)['"]\)/g)].map((match) => match[1]!));
   const missing = [...jsIds].filter((id) => !htmlIds.has(id));
   assert.deepEqual(missing, [], `director.js references missing DOM ids: ${missing.join(', ')}`);
+});
+
+test('director ships task-based workspaces with unique ids and a persistent safety strip', () => {
+  const html = readFileSync(resolve('client/director.html'), 'utf8');
+  const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map((match) => match[1]!);
+  const duplicates = ids.filter((id, index) => ids.indexOf(id) !== index);
+  assert.deepEqual(duplicates, [], 'director.html must not duplicate element ids');
+
+  const nav = [...html.matchAll(/data-workspace-link="([^"]+)"/g)].map((match) => match[1]!);
+  assert.deepEqual(nav, ['show', 'conversation', 'productions', 'rehearsal', 'setup', 'diagnostics']);
+  const sections = [...html.matchAll(/data-workspace="([^"]+)"/g)].map((match) => match[1]!);
+  for (const workspace of nav) {
+    assert.ok(sections.includes(workspace), `missing workspace section for ${workspace}`);
+  }
+
+  const stripAt = html.indexOf('id="show-control-strip"');
+  const mainAt = html.indexOf('id="director-main"');
+  assert.ok(stripAt > 0 && mainAt > stripAt, 'the persistent strip must sit outside the workspace main');
+  const strip = html.slice(stripAt, mainAt);
+  for (const id of ['link', 'strip-production', 'strip-scene', 'strip-mode', 'prev', 'next', 'mode-blackout', 'mute', 'stop', 'clear']) {
+    assert.match(strip, new RegExp(`id="${id}"`), `persistent strip must keep #${id}`);
+  }
+  assert.match(html, /id="provider-summary"/, 'compact provider state must be in the header');
+  assert.match(html, /id="first-run"[^>]*hidden/, 'first-run checklist starts hidden until state loads');
+  for (const item of ['provider', 'production', 'audio', 'conversation']) {
+    assert.match(html, new RegExp(`data-first-run-item="${item}"`));
+  }
+  assert.match(html, /href="\/"[\s\S]*?local voice bench/i, 'experimental mic bench must be linked, not claimed as integrated');
+});
+
+test('director workspace shell updates in place with hash deep links and provider summary states', () => {
+  const js = readFileSync(resolve('client/director.js'), 'utf8');
+  assert.match(js, /data-workspace-link/);
+  assert.match(js, /hashchange/);
+  assert.match(js, /resolveWorkspaceHash/);
+  assert.match(js, /setWorkspace/);
+  assert.match(js, /Provider not configured/);
+  assert.match(js, /Provider unchecked/);
+  assert.match(js, /Metadata verified/);
+  assert.match(js, /Live connected/);
+  assert.doesNotMatch(js, /location\.reload\s*\(/, 'workspace navigation must not reload the page');
+  assert.doesNotMatch(js, /location\.assign\s*\(/, 'workspace navigation must not restart the document');
+});
+
+test('director hydrates persistent strip content from live state', async () => {
+  const { byId } = bootDirector();
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.equal(byId.get('strip-scene')!.textContent, '1/8 · Opening');
+  assert.equal(byId.get('strip-mode')!.textContent, 'slides');
+  assert.equal(byId.get('strip-production')!.textContent, 'Default deck');
+  assert.equal((byId.get('provider-summary')!.dataset as Record<string, unknown>).state, 'unknown');
+  assert.equal(byId.get('provider-summary')!.textContent, 'Provider unchecked');
 });
 
 test('director boots with optional panel nodes missing and keeps STOP operational', async () => {

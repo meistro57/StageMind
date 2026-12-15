@@ -12,7 +12,22 @@ STAGEMIND_TEST_LAN_IP=<your-lan-ip> npm run check
 Confirm typecheck is clean and the suite reports the expected pass/skip counts.
 The tests cover the reducer, remote revocation, continuity/rollover policy,
 production preflight/runtime, dynamic layout, visual validation/rendering,
-audio reporting and the kiosk argument guard.
+audio reporting, Director workspace navigation and the kiosk argument guard.
+
+The real-browser Director audit covers all six task-based workspaces, persistent
+show controls, draft/session persistence, deep links, narrow viewports and the
+setup/production/conversation/rehearsal flows using mocked or offline services
+only:
+
+```sh
+PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/director-browser-check.ts
+```
+
+Confirm all scenarios pass, evidence is written under `.stagemind/mission-010/`,
+and no paid provider call was made. Repeat the quickstart on the physical laptop:
+Show is the default landing workspace, navigation never reloads, STOP/mute/
+blackout stay visible in every workspace, and unsent conversation text survives
+workspace switches. See [Director quickstart](DIRECTOR-QUICKSTART.md).
 
 ## Physical laptop + TV/projector
 
@@ -22,7 +37,8 @@ audio reporting and the kiosk argument guard.
 3. Open `/director` and `/stage` on the laptop and move the stage window to the
    TV/projector.
 4. In the audience document, click once on the pre-show audio prompt. Confirm the
-   director's **Audience audio** panel changes from locked to armed/playing.
+   director's **Setup** workspace **Audience audio** panel changes from locked to
+   armed/playing.
 5. Optional kiosk: `scripts/stage-kiosk.sh --window-position 1920,0`. Exit with
    Alt+F4. Normal browser mode must still work.
 6. In the director, preflight and activate `showcase`. Confirm the stage scene,
@@ -38,7 +54,7 @@ audio reporting and the kiosk argument guard.
 
 ## Provider credential preflight (before live voice)
 
-1. Open the director **Provider / API settings** panel on the laptop. Confirm it
+1. Open the **Setup** workspace **Provider / API settings** panel on the laptop. Confirm it
    reports configured or not configured, the effective credential source and
    "live readiness: unverified"; this panel must not contact the provider on load.
 2. Press **Test current key**. Confirm a metadata-only result appears with time,

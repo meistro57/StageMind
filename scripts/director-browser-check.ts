@@ -66,9 +66,15 @@ async function runScenario(name: string, fn: (ctx: { app: Awaited<ReturnType<typ
   }
 }
 
-async function openDirector(page: any, app: { base: string }) {
-  await page.goto(`${app.base}/director`, { waitUntil: 'domcontentloaded' });
-  await page.waitForSelector('#status', { timeout: 5000 });
+async function openDirector(page: any, app: { base: string }, hash = '') {
+  await page.goto(`${app.base}/director${hash}`, { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('#stop', { timeout: 5000 });
+}
+
+async function goWorkspace(page: any, workspace: string) {
+  const active = await page.getAttribute(`[data-workspace-link="${workspace}"]`, 'aria-current');
+  if (active !== 'page') await page.click(`[data-workspace-link="${workspace}"]`);
+  await page.waitForSelector(`[data-workspace="${workspace}"]:not([hidden])`, { timeout: 3000 });
 }
 
 async function rawHtmlReplacement(page: any, transform: (html: string) => string) {
@@ -236,6 +242,7 @@ await runScenario('phase-a-c-continuity-retention-resume', async ({ app, page, e
   await openDirector(page, app);
   await waitForText(page, '#link', /linked/);
   await waitForText(page, '#continuity-status', /Retention off/);
+  await goWorkspace(page, 'conversation');
   assert.equal(await page.getAttribute('#continuity-retention', 'aria-pressed'), 'false');
   assert.equal(await page.isDisabled('#continuity-resume'), true);
   assert.equal(await page.isDisabled('#continuity-clear'), true);
@@ -327,6 +334,7 @@ await runScenario('phase-a-c-continuity-retention-resume', async ({ app, page, e
 await runScenario('phase-c-rehearsal-studio-reassemble', async ({ app, page, events }) => {
   await openDirector(page, app);
   await waitForText(page, '#link', /linked/);
+  await goWorkspace(page, 'rehearsal');
   await page.waitForFunction(() => {
     const select = document.querySelector('#rehearsal-select');
     return Boolean(select && [...(select as HTMLSelectElement).options].some((o) => o.value === 'alpha'));
@@ -420,6 +428,7 @@ await runScenario('phase-c-rehearsal-studio-reassemble', async ({ app, page, eve
 await runScenario('phase-c-cartridge-import-export', async ({ app, page, events }) => {
   await openDirector(page, app);
   await waitForText(page, '#link', /linked/);
+  await goWorkspace(page, 'productions');
   await page.waitForFunction(() => {
     const select = document.querySelector('#cartridge-export-select');
     return Boolean(select && [...(select as HTMLSelectElement).options].some((o) => o.value === 'alpha'));
@@ -624,7 +633,9 @@ await runScenario('phase-c-provider-settings-mocked', async ({ app, page, events
   });
 
   await openDirector(page, app);
+  await goWorkspace(page, 'setup');
   await waitForText(page, '#provider-status', /Configured \(environment\)/);
+  await waitForText(page, '#provider-summary', /Provider unchecked/);
   await waitForText(page, '#provider-details', /Live readiness: unverified/);
   assert.match(await page.textContent('#provider-details'), /Configured: yes \(not proof of validity\)/);
   assert.equal(await page.inputValue('#provider-key'), '');
@@ -648,6 +659,7 @@ await runScenario('phase-c-provider-settings-mocked', async ({ app, page, events
   // Current key test: no candidate secret in the body.
   await page.click('#provider-test-current');
   await waitForText(page, '#provider-diag', /Metadata authenticated/);
+  await waitForText(page, '#provider-summary', /Metadata verified/);
   const currentTest = providerRequests.find((entry) => entry.path === '/api/provider/test');
   assert.deepEqual(currentTest?.body, {});
 
@@ -719,6 +731,7 @@ await runScenario('phase-c-live-canvas-pending-approved', async ({ app, page, ev
   assert.equal(authoring.status, 200, JSON.stringify(authoring.body));
   await openDirector(page, app);
   await waitForText(page, '#link', /linked/);
+  await goWorkspace(page, 'conversation');
   await waitForText(page, '#live-canvas-status', /Approved r0 · pending none/);
   assert.equal(await page.isDisabled('#live-approve'), true);
   assert.equal(await page.isDisabled('#live-reject'), true);
@@ -777,6 +790,127 @@ await runScenario('phase-c-live-canvas-pending-approved', async ({ app, page, ev
   assert.deepEqual(events.pageErrors, [], `live canvas flow page errors: ${events.pageErrors.join('; ')}`);
   const shot = await screenshot(page, 'director-live-canvas.png');
   return { screenshot: shot, detail: 'pending director-only (public 404, audience absent) -> approve exact revision -> public + audience svg; STOP blocks patch/undo and keeps clear' };
+});
+
+// --- Director task-based workspaces, persistence, deep links, narrow view --
+
+await runScenario('director-workspaces-persistence-narrow', async ({ app, page, context, events }) => {
+  const requests: string[] = [];
+  let documentLoads = 0;
+  page.on('request', (request: any) => {
+    const url = new URL(request.url());
+    if (url.origin === app.base) requests.push(`${request.method()} ${url.pathname}`);
+  });
+  page.on('load', () => { documentLoads += 1; });
+  await page.addInitScript(() => { (window as any).__navigationMarker = 'kept'; });
+  await openDirector(page, app);
+  await waitForText(page, '#link', /linked/);
+  await waitForText(page, '#preview', /Opening/);
+
+  const duplicateIds = await page.evaluate(() => {
+    const ids = [...document.querySelectorAll('[id]')].map((el) => el.id);
+    return ids.filter((id, index) => ids.indexOf(id) !== index);
+  });
+  assert.deepEqual(duplicateIds, [], 'Director document must not ship duplicate ids');
+
+  assert.equal(await page.isVisible('[data-workspace="show"]'), true);
+  assert.equal(await page.getAttribute('[data-workspace-link="show"]', 'aria-current'), 'page');
+  assert.match(page.url(), /#show$/);
+  for (const workspace of ['conversation', 'productions', 'rehearsal', 'setup', 'diagnostics']) {
+    assert.equal(await page.isVisible(`[data-workspace="${workspace}"]`), false, `${workspace} must start hidden`);
+  }
+  assert.equal(await page.isVisible('#first-run'), true, 'first-run checklist should be visible until completed or hidden');
+
+  // Checklist shortcuts open the relevant workspace and focus the target panel.
+  await page.click('#first-run [data-go-workspace="setup"][data-go-target="audio-panel"]');
+  await page.waitForSelector('[data-workspace="setup"]:not([hidden])', { timeout: 3000 });
+  assert.equal(await page.getAttribute('[data-workspace-link="setup"]', 'aria-current'), 'page');
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'audio-panel');
+  await page.click('#provider-summary');
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'provider');
+
+  // Every workspace keeps the persistent strip safety controls visible and live.
+  for (const workspace of ['show', 'conversation', 'productions', 'rehearsal', 'setup', 'diagnostics']) {
+    await goWorkspace(page, workspace);
+    for (const selector of ['#stop', '#clear', '#mute', '#mode-blackout', '#prev', '#next', '#link']) {
+      assert.equal(await page.isVisible(selector), true, `${selector} must stay visible in ${workspace}`);
+    }
+    await page.click('#stop');
+    await page.waitForFunction(() => document.body.dataset.stopped === 'true');
+    assert.equal(app.stage.state().stopped, true, `STOP from ${workspace} must latch`);
+    await page.click('#clear');
+    await page.waitForFunction(() => document.body.dataset.stopped === 'false');
+    assert.equal(app.stage.state().stopped, false, `clear from ${workspace} must clear`);
+  }
+
+  // Unsent conversation text and page/session state survive workspace switches.
+  await goWorkspace(page, 'conversation');
+  await page.fill('#live-conv-input', 'unsent draft across navigation');
+  await goWorkspace(page, 'show');
+  await goWorkspace(page, 'setup');
+  await goWorkspace(page, 'conversation');
+  assert.equal(await page.inputValue('#live-conv-input'), 'unsent draft across navigation');
+  assert.equal(await page.evaluate(() => (window as any).__navigationMarker), 'kept');
+  assert.equal(documentLoads, 1, 'workspace navigation must not reload the document');
+
+  // Keyboard navigation with arrow keys switches workspace without losing focus.
+  await goWorkspace(page, 'show');
+  await page.focus('[data-workspace-link="show"]');
+  await page.keyboard.press('ArrowRight');
+  await page.waitForSelector('[data-workspace="conversation"]:not([hidden])', { timeout: 3000 });
+  assert.equal(await page.getAttribute('[data-workspace-link="conversation"]', 'aria-current'), 'page');
+
+  // No navigation action may open a provider session, send a message or start/show audio.
+  const forbidden = requests.filter((entry) =>
+    /^POST \/api\/(sessions|provider\/(test|apply)|live-canvas\/conversation\/(connect|message)|stage\/(narration\/control|music\/control))/.test(entry),
+  );
+  assert.deepEqual(forbidden, [], `navigation must not trigger provider or audio commands: ${forbidden.join(', ')}`);
+
+  // Deep links (workspace and panel ids) open the right workspace.
+  const deep = await context.newPage();
+  await deep.goto(`${app.base}/director#provider`, { waitUntil: 'domcontentloaded' });
+  await deep.waitForSelector('[data-workspace="setup"]:not([hidden])', { timeout: 5000 });
+  assert.equal(await deep.getAttribute('[data-workspace-link="setup"]', 'aria-current'), 'page');
+  await deep.evaluate(() => { location.hash = '#conversation'; });
+  await deep.waitForSelector('[data-workspace="conversation"]:not([hidden])', { timeout: 3000 });
+  assert.equal(await deep.getAttribute('[data-workspace-link="conversation"]', 'aria-current'), 'page');
+  await deep.close();
+
+  // Laptop and narrow viewport layout checks: no horizontal scroll and STOP on screen.
+  for (const viewport of [{ width: 1366, height: 768 }, { width: 1024, height: 768 }, { width: 760, height: 720 }]) {
+    await page.setViewportSize(viewport);
+    for (const workspace of ['show', 'conversation', 'productions', 'rehearsal', 'setup', 'diagnostics']) {
+      await goWorkspace(page, workspace);
+      await page.waitForTimeout(40);
+      const layout = await page.evaluate(() => {
+        const stop = document.querySelector('#stop')?.getBoundingClientRect();
+        const nav = document.querySelector('#workspace-nav')?.getBoundingClientRect();
+        return {
+          scrollWidth: document.documentElement.scrollWidth,
+          innerWidth: window.innerWidth,
+          stopLeft: stop?.left ?? -1,
+          stopRight: stop?.right ?? -1,
+          stopWidth: stop?.width ?? 0,
+          navRight: nav?.right ?? 0,
+        };
+      });
+      assert.ok(
+        layout.scrollWidth <= layout.innerWidth + 1,
+        `${workspace} must not overflow horizontally at ${viewport.width}px (${layout.scrollWidth} > ${layout.innerWidth})`,
+      );
+      assert.ok(layout.stopWidth > 0 && layout.stopLeft >= 0 && layout.stopRight <= layout.innerWidth + 1, `STOP must stay on screen at ${viewport.width}px`);
+    }
+  }
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await goWorkspace(page, 'show');
+  const showShot = await screenshot(page, 'director-workspaces-show.png');
+  await goWorkspace(page, 'conversation');
+  await screenshot(page, 'director-workspaces-conversation.png');
+  await page.setViewportSize({ width: 760, height: 720 });
+  await goWorkspace(page, 'show');
+  await screenshot(page, 'director-workspaces-narrow.png');
+  assert.deepEqual(events.pageErrors, [], `workspace flow page errors: ${events.pageErrors.join('; ')}`);
+  return { screenshot: showShot, detail: 'six workspaces, unique ids, strip safety controls live everywhere, draft/session preserved, keyboard and hash deep links, no automatic provider/audio calls, narrow layouts without horizontal scrolling' };
 });
 
 await browser.close();
