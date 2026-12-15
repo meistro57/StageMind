@@ -25,7 +25,7 @@ import { createAudioHolder } from './audio-state.ts';
 import { createProductionRuntime, defaultProductionsDir } from './production-runtime.ts';
 import { createCartridgeService } from './cartridge.ts';
 import { handleCartridgeRoute } from './cartridge-http.ts';
-import { createLiveCanvas, LIVE_VISUAL_ID } from './live-visual.ts';
+import { createLiveCanvas, LIVE_VISUAL_ID, liveSketchPublishPayload } from './live-visual.ts';
 import { handleLiveCanvasRoute } from './live-canvas-http.ts';
 import { createProductionConversation } from './production-conversation.ts';
 import { createProductionCanvasMemory } from './production-canvas-memory.ts';
@@ -147,7 +147,7 @@ const liveCanvas = createLiveCanvas({
     activationEpoch: 0,
     sessionGeneration: 0,
   },
-  onPublish: (document, revision) => {
+  onPublish: (document, revision, _scope, info) => {
     if (document) {
       if (stage.state().canvas?.documentId !== LIVE_VISUAL_ID) {
         stage.apply(
@@ -158,7 +158,13 @@ const liveCanvas = createLiveCanvas({
     } else if (stage.state().canvas?.documentId === LIVE_VISUAL_ID) {
       stage.apply({ type: 'canvas', command: { type: 'clear-canvas' } }, { privileged: true });
     }
-    bus.publish({ type: 'visual-update', payload: { documentId: LIVE_VISUAL_ID, revision } });
+    bus.publish({
+      type: 'visual-update',
+      payload: liveSketchPublishPayload(document, revision, info, stage.state().revision),
+    });
+  },
+  onLiveSketch: (event) => {
+    bus.publish({ type: 'live-sketch', payload: event });
   },
 });
 liveCanvasNotifier = liveCanvas;
@@ -267,6 +273,9 @@ const productionConversation = createProductionConversation({
     sessionGeneration += 1;
     liveCanvas.syncSafety(liveSafety());
     liveCanvas.setSessionGeneration(sessionGeneration);
+  },
+  onGrantRevoked: (reason) => {
+    liveCanvas.invalidateLiveSketch(reason);
   },
 });
 productionConversationRef = productionConversation;

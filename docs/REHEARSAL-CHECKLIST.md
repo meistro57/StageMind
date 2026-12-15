@@ -140,6 +140,41 @@ tests. Then, without a paid provider:
    private notes/transcripts/credentials and is not automatically installed into
    a cartridge.
 
+### Live Sketch progressive audience check
+
+Offline first: `npm run check` and
+`PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/live-sketch-browser-check.ts`
+cover intermediate audience frames, pause/resume, speed, finish instantly, exit,
+STOP cancellation, clear-without-replay, reduced motion, large-patch fallback,
+pending isolation, projector fit and Director draft/session persistence.
+
+1. Open Director **Conversation** and `/stage` on the projector in Discuss or
+   Explore. Enable authoring and Direct mode. Confirm **Preview mode** is shown
+   and Start live sketch is disabled until Direct mode is on.
+2. Click **Start live sketch**. Request or submit two small successive Direct
+   patches (for example a rectangle + label, then a line + circle + label).
+   Confirm the audience sees the outlines and fills draw progressively, labels
+   appear after their shapes, and unchanged artwork does not replay.
+3. Use **Pause** mid-stroke: confirm the audience frame holds without blanking.
+   **Resume**, change drawing speed, and confirm pacing changes. Use **Finish
+   instantly** on another patch and confirm the audience settles to the full
+   canonical drawing immediately. Use **Exit live sketch** and confirm Direct
+   mode remains usable without animation.
+4. Submit a large single patch and confirm a bounded batched reveal (no long
+   backlog). Enable OS/browser reduced motion and confirm the canonical final
+   frame appears instantly without intermediate strokes.
+5. Start a slow multi-shape patch and press **STOP** mid-draw. Confirm animation
+   cancels and the canvas hides immediately. Clear STOP and confirm the stage
+   shows the canonical approved drawing without replaying strokes and starts no
+   audio or narration.
+6. During a reveal, change mode or switch production. Confirm pending animation
+   is cancelled/resynced and old-scope events do not draw. Export/download a
+   cartridge and confirm no animation queue, runtime snapshot or private context
+   is included.
+7. Run an A→B→C typed provider renewal with an unfinished drawing and saved
+   intent. Confirm B/C inspect the current approved state, extend only unfinished
+   elements with new ids, and late A tool calls cannot mutate or animate.
+
 Physical projector drawing/latency and live GPT-Live tool execution remain
 Mark's separate verification. Do not claim them from mocks.
 

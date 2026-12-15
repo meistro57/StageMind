@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { createLiveCanvas, LIVE_VISUAL_ID, type LiveSafety } from '../server/live-visual.ts';
+import { createLiveCanvas, LIVE_VISUAL_ID, liveSketchPublishPayload, type LiveSafety } from '../server/live-visual.ts';
 import { createShowControl, createShowToolRegistry, SHOW_TOOL_NAMES, type ShowToolDeps } from '../server/show-tools.ts';
 import { createProductionConversation } from '../server/production-conversation.ts';
 import { createProductionCanvasMemory } from '../server/production-canvas-memory.ts';
@@ -123,13 +123,15 @@ function setup(options: { owner?: 'off' | 'director' | 'stage'; speakQuietMs?: n
   let state: StageState = initialStage(deck);
   const bus = createBus();
   const subs = subscriptions(bus);
-  const publications: Array<{ revision: number; hasDocument: boolean }> = [];
+  const publications: Array<{ revision: number; hasDocument: boolean; info?: unknown; payload?: unknown }> = [];
+  const sketchEvents: Array<Record<string, unknown>> = [];
   const safety: LiveSafety = { stopped: false, muted: false, mode: 'explore' };
   const liveSafety = () => ({ ...safety });
   const liveCanvas = createLiveCanvas({
     initialScope: { productionId: 'rehearsal-m014', productionRevision: 1, activationEpoch: 1, sessionGeneration: 1 },
-    onPublish: (document, revision) => {
-      publications.push({ revision, hasDocument: Boolean(document) });
+    onPublish: (document, revision, _scope, info) => {
+      const payload = liveSketchPublishPayload(document, revision, info, state.revision);
+      publications.push({ revision, hasDocument: Boolean(document), ...(info ? { info } : {}), payload });
       if (document) {
         if (state.canvas?.documentId !== LIVE_VISUAL_ID) {
           const next = transition(state, deck, { type: 'canvas', command: { type: 'set-document', documentId: LIVE_VISUAL_ID, steps: 1 } });
@@ -139,7 +141,11 @@ function setup(options: { owner?: 'off' | 'director' | 'stage'; speakQuietMs?: n
         const next = transition(state, deck, { type: 'canvas', command: { type: 'clear-canvas' } });
         if (next.changed) state = next.state;
       }
-      bus.publish({ type: 'visual-update', payload: { documentId: LIVE_VISUAL_ID, revision } });
+      bus.publish({ type: 'visual-update', payload });
+    },
+    onLiveSketch: (event) => {
+      sketchEvents.push(event as unknown as Record<string, unknown>);
+      bus.publish({ type: 'live-sketch', payload: event });
     },
   });
   liveCanvas.syncSafety(safety);
@@ -175,6 +181,9 @@ function setup(options: { owner?: 'off' | 'director' | 'stage'; speakQuietMs?: n
       liveCanvas.syncSafety(liveSafety());
       liveCanvas.setSessionGeneration(generation);
     },
+    onGrantRevoked: (reason) => {
+      liveCanvas.invalidateLiveSketch(reason);
+    },
     gptLive: {
       createSocket: (url, init) => {
         const socket = new FakeSocket(url, init);
@@ -201,14 +210,15 @@ function setup(options: { owner?: 'off' | 'director' | 'stage'; speakQuietMs?: n
     sockets,
     conversation,
     publications,
+    sketchEvents,
     state: () => state,
   };
 }
 
-async function connect(ctx: ReturnType<typeof setup>) {
+async function connect(ctx: ReturnType<typeof setup>, index = 0) {
   const promise = ctx.conversation.connect();
-  await waitFor(() => ctx.sockets.length === 1, 'socket');
-  const socket = ctx.sockets[0]!;
+  await waitFor(() => ctx.sockets.length > index, 'socket');
+  const socket = ctx.sockets[index]!;
   socket.open();
   await waitFor(() => socket.sent.some((payload) => payload.type === 'session.start'), 'session.start');
   socket.sessionStarted();
@@ -477,4 +487,251 @@ test('production conversation routes are director-gated, reject foreign origins,
   const studioResult = await handleProductionConversationRoute(mockRequest('/api/studio/state'), studio.res, deps);
   assert.equal(studioResult.handled, false);
   assert.equal(studio.result.status, 0);
+});
+
+test('mocked multi-turn GPT-Live tool calls add incremental direct patches with Live Sketch publish metadata', async () => {
+  const ctx = setup();
+  ctx.liveCanvas.setDirectMode(true);
+  assert.equal(ctx.liveCanvas.liveSketchCommand('enable').ok, true);
+  assert.equal(ctx.sketchEvents.at(-1)?.action, 'enable');
+  const socket = await connect(ctx);
+  assert.equal(ctx.conversation.state().live.generation, 2);
+
+  const firstPromise = ctx.conversation.message({ message: 'Draw the outline first.' });
+  await waitFor(() => socket.sent.some((payload) => payload.type === 'response.create'), 'first turn response.create');
+  socket.message(responseCreated('live_turn_1'));
+  socket.message(functionCall('live_turn_1', 'call_left', 'canvas-patch', {
+    baseRevision: 0,
+    requestId: 'live-sketch-turn-1',
+    ops: [{ op: 'add', element: { id: 'left-box', kind: 'rect', x: 30, y: 50, w: 160, h: 90, fill: 'accent' } }],
+  }));
+  socket.message(responseCompleted('live_turn_1'));
+  await waitFor(() => functionOutputs(socket).some((entry) => entry.callId === 'call_left'), 'first patch output');
+  socket.message(responseCreated('live_turn_1_reply'));
+  socket.message(textDone('live_turn_1_reply', 'Drew the first half.'));
+  socket.message(responseCompleted('live_turn_1_reply'));
+  const first = await firstPromise;
+  assert.equal(first.ok, true);
+  assert.equal(ctx.liveCanvas.directorState().approvedRevision, 1);
+  assert.equal(ctx.liveCanvas.directorState().pendingRevision, null);
+  assert.deepEqual(ctx.liveCanvas.publicState().document, ctx.liveCanvas.exportVisual());
+  const firstPublish = ctx.publications.at(-1)!;
+  assert.equal(firstPublish.revision, 1);
+  const firstPayload = firstPublish.payload as Record<string, unknown>;
+  assert.equal(firstPayload.reason, 'patch');
+  assert.equal(firstPayload.operationId, 'live-sketch-turn-1');
+  assert.equal((firstPayload.liveSketch as Record<string, unknown>).enabled, true);
+  assert.ok(firstPayload.document, 'Live Sketch commit event carries the approved public snapshot');
+  assert.equal((firstPayload.scope as Record<string, unknown>).productionKey !== undefined, true);
+  assert.doesNotMatch(JSON.stringify(firstPayload), /rehearsal-m014/, 'public event omits the production id');
+
+  const secondPromise = ctx.conversation.message({ message: 'Now connect the next box.' });
+  await waitFor(() => socket.sent.filter((payload) => payload.type === 'response.create').length > 2, 'second turn response.create');
+  socket.message(responseCreated('live_turn_2'));
+  socket.message(functionCall('live_turn_2', 'call_right', 'canvas-patch', {
+    baseRevision: 1,
+    requestId: 'live-sketch-turn-2',
+    ops: [
+      { op: 'add', element: { id: 'link-line', kind: 'line', x1: 190, y1: 95, x2: 330, y2: 95, stroke: 'ink', strokeWidth: 3 } },
+      { op: 'add', element: { id: 'right-box', kind: 'rect', x: 330, y: 50, w: 160, h: 90, fill: 'ok' } },
+      { op: 'add', element: { id: 'right-label', kind: 'text', x: 410, y: 165, text: 'Next step', size: 18, align: 'middle' } },
+    ],
+  }));
+  socket.message(responseCompleted('live_turn_2'));
+  await waitFor(() => functionOutputs(socket).some((entry) => entry.callId === 'call_right'), 'second patch output');
+  socket.message(responseCreated('live_turn_2_reply'));
+  socket.message(textDone('live_turn_2_reply', 'Connected the next step.'));
+  socket.message(responseCompleted('live_turn_2_reply'));
+  const second = await secondPromise;
+  assert.equal(second.ok, true);
+  assert.equal(ctx.liveCanvas.directorState().approvedRevision, 2);
+  const elements = ctx.liveCanvas.publicState().document?.components[0] as any;
+  assert.deepEqual(elements.elements.map((element: any) => element.id), ['left-box', 'link-line', 'right-box', 'right-label']);
+  const secondPayload = ctx.publications.at(-1)!.payload as Record<string, unknown>;
+  assert.equal(secondPayload.operationId, 'live-sketch-turn-2');
+  assert.equal(secondPayload.revision, 2);
+  assert.equal(ctx.subs.stage.filter((event) => event.type === 'live-speech').length, 0, 'direct drawing never starts speech by itself');
+  const stageUpdates = ctx.subs.stage.filter((event) => event.type === 'live-sketch');
+  assert.ok(stageUpdates.length >= 1, 'audience receives bounded live-sketch control metadata');
+  assert.equal(stageUpdates.at(-1)!.payload.documentId, 'live-sketch');
+  assert.doesNotMatch(JSON.stringify(stageUpdates), /left-box|right-box|Next step/, 'control events contain no pending drawing data');
+});
+
+async function driveToolTurn(
+  socket: FakeSocket,
+  createCountBefore: number,
+  tag: string,
+  calls: Array<{ callId: string; name: string; args: Record<string, unknown> }>,
+  replyText: string,
+) {
+  const createCount = () => socket.sent.filter((payload) => payload.type === 'response.create').length;
+  await waitFor(() => createCount() > createCountBefore, `${tag} initial response.create`);
+  let pending = createCount();
+  for (const call of calls) {
+    const responseId = `resp_${tag}_${call.callId}`;
+    socket.message(responseCreated(responseId));
+    socket.message(functionCall(responseId, call.callId, call.name, call.args));
+    socket.message(responseCompleted(responseId));
+    await waitFor(() => functionOutputs(socket).some((entry) => entry.callId === call.callId), `${tag} output ${call.callId}`);
+    await waitFor(() => createCount() > pending, `${tag} continuation response.create`);
+    pending = createCount();
+  }
+  const replyId = `resp_${tag}_reply`;
+  socket.message(responseCreated(replyId));
+  socket.message(textDone(replyId, replyText));
+  socket.message(responseCompleted(replyId));
+}
+
+test('fake-provider A→B→C renewal continues an unfinished Live Sketch without replaying prior strokes', async () => {
+  const ctx = setup();
+  ctx.liveCanvas.setDirectMode(true);
+  assert.equal(ctx.liveCanvas.liveSketchCommand('enable').ok, true);
+  const createCount = (socket: FakeSocket) => socket.sent.filter((payload) => payload.type === 'response.create').length;
+
+  const socketA = await connect(ctx, 0);
+  const aBefore = createCount(socketA);
+  const aPromise = ctx.conversation.message({ message: 'Draw the left half of the diagram.' });
+  await driveToolTurn(socketA, aBefore, 'A', [{
+    callId: 'call_a_half',
+    name: 'canvas-patch',
+    args: {
+      baseRevision: 0,
+      requestId: 'a-half',
+      ops: [
+        { op: 'add', element: { id: 'left-box', kind: 'rect', x: 40, y: 60, w: 170, h: 100, fill: 'accent' } },
+        { op: 'add', element: { id: 'left-label', kind: 'text', x: 125, y: 190, text: 'Left half', size: 18, align: 'middle' } },
+      ],
+    },
+  }], 'Drew the left half.');
+  const aResult = await aPromise;
+  assert.equal(aResult.ok, true);
+  assert.equal(ctx.liveCanvas.directorState().approvedRevision, 1);
+  const halfDoc = ctx.liveCanvas.publicState().document!;
+  assert.deepEqual((halfDoc.components[0] as any).elements.map((element: any) => element.id), ['left-box', 'left-label']);
+  ctx.liveCanvas.setIntent('Finish the right box and connect it');
+
+  const disconnectA = await ctx.conversation.disconnect();
+  assert.equal(disconnectA.ok, true);
+  const aSentBeforeLate = socketA.sent.length;
+  socketA.message(functionCall('resp_a_late', 'call_a_late', 'canvas-patch', {
+    baseRevision: 1,
+    requestId: 'a-late',
+    ops: [{ op: 'add', element: { id: 'stale-a', kind: 'rect', x: 700, y: 60, w: 80, h: 60, fill: 'danger' } }],
+  }));
+  await settle(25);
+  assert.equal(socketA.sent.length, aSentBeforeLate, 'late A request after disconnect emits no tool output');
+  assert.equal(ctx.liveCanvas.directorState().approvedRevision, 1, 'late A request cannot mutate the canvas');
+  assert.equal((ctx.liveCanvas.publicState().document?.components[0] as any).elements.some((element: any) => element.id === 'stale-a'), false);
+
+  const socketB = await connect(ctx, 1);
+  const startB = socketB.sent.find((payload) => payload.type === 'session.start') as any;
+  const instructionsB = String(startB.session.delegation.responses.instructions);
+  assert.match(instructionsB, /Session-start approved live canvas briefing: revision 1\./);
+  assert.match(instructionsB, /1 rect/);
+  assert.match(instructionsB, /Left half/);
+  assert.match(instructionsB, /Retained unfinished intent: Finish the right box and connect it/);
+  assert.match(instructionsB, /never replay completed strokes/);
+
+  const bBefore = createCount(socketB);
+  const bPromise = ctx.conversation.message({ message: 'Continue with the right half.' });
+  await driveToolTurn(socketB, bBefore, 'B', [
+    { callId: 'call_b_read', name: 'read_live_canvas', args: {} },
+    {
+      callId: 'call_b_patch',
+      name: 'canvas-patch',
+      args: {
+        baseRevision: 1,
+        requestId: 'b-continue',
+        ops: [
+          { op: 'add', element: { id: 'link-line', kind: 'line', x1: 210, y1: 110, x2: 360, y2: 110, stroke: 'ink', strokeWidth: 3 } },
+          { op: 'add', element: { id: 'right-box', kind: 'rect', x: 360, y: 60, w: 170, h: 100, fill: 'ok' } },
+        ],
+      },
+    },
+  ], 'Extended the right half.');
+  const bResult = await bPromise;
+  assert.equal(bResult.ok, true);
+  const outputsB = functionOutputs(socketB);
+  const readB = outputsB.find((entry) => entry.callId === 'call_b_read')!;
+  assert.equal(readB.ok, true);
+  assert.equal(readB.result.source, 'approved');
+  assert.equal(readB.result.revision, 1);
+  assert.deepEqual(readB.result.inspection.elements.map((element: any) => element.id).sort(), ['left-box', 'left-label']);
+  assert.match(String(readB.result.intent ?? ''), /Finish the right box/);
+  const patchB = outputsB.find((entry) => entry.callId === 'call_b_patch')!;
+  assert.equal(patchB.ok, true);
+  assert.equal(patchB.result.direct, true);
+  assert.equal(ctx.liveCanvas.directorState().approvedRevision, 2);
+  const afterB = ctx.liveCanvas.publicState().document!;
+  assert.deepEqual((afterB.components[0] as any).elements.map((element: any) => element.id), ['left-box', 'left-label', 'link-line', 'right-box']);
+  assert.deepEqual((afterB.components[0] as any).elements[0], (halfDoc.components[0] as any).elements[0], 'prior stroked element is preserved without replay or mutation');
+
+  await ctx.conversation.disconnect();
+  const bSentBeforeLate = socketB.sent.length;
+  socketB.message(functionCall('resp_b_late', 'call_b_late', 'canvas-patch', {
+    baseRevision: 2,
+    requestId: 'b-late',
+    ops: [{ op: 'add', element: { id: 'stale-b', kind: 'rect', x: 720, y: 180, w: 60, h: 40, fill: 'danger' } }],
+  }));
+  await settle(25);
+  assert.equal(socketB.sent.length, bSentBeforeLate, 'late B request after disconnect is ignored');
+
+  const socketC = await connect(ctx, 2);
+  const startC = socketC.sent.find((payload) => payload.type === 'session.start') as any;
+  const instructionsC = String(startC.session.delegation.responses.instructions);
+  assert.match(instructionsC, /Session-start approved live canvas briefing: revision 2\./);
+  assert.match(instructionsC, /left-box|Left half/);
+  assert.match(instructionsC, /Retained unfinished intent: Finish the right box and connect it/);
+  const cBefore = createCount(socketC);
+  const cPromise = ctx.conversation.message({ message: 'Finish and label the connection.' });
+  await driveToolTurn(socketC, cBefore, 'C', [
+    { callId: 'call_c_read', name: 'read_live_canvas', args: { revision: 2 } },
+    {
+      callId: 'call_c_patch',
+      name: 'canvas-patch',
+      args: {
+        baseRevision: 2,
+        requestId: 'c-finish',
+        ops: [{ op: 'add', element: { id: 'connection-label', kind: 'text', x: 285, y: 145, text: 'Feedback', size: 16, align: 'middle' } }],
+      },
+    },
+  ], 'Added the final label.');
+  const cResult = await cPromise;
+  assert.equal(cResult.ok, true);
+  assert.equal(ctx.liveCanvas.directorState().approvedRevision, 3);
+  const afterC = ctx.liveCanvas.publicState().document!;
+  const finalElements = (afterC.components[0] as any).elements as any[];
+  assert.deepEqual(finalElements.map((element) => element.id), ['left-box', 'left-label', 'link-line', 'right-box', 'connection-label']);
+  assert.equal(new Set(finalElements.map((element) => element.id)).size, 5, 'continuation never replays prior element ids');
+  assert.deepEqual(finalElements[0], (halfDoc.components[0] as any).elements[0]);
+  const publicationsAfter = ctx.publications.slice(-3).map((entry) => entry.revision);
+  assert.deepEqual(publicationsAfter, [1, 2, 3]);
+});
+
+test('disconnecting a session invalidates in-flight Live Sketch animation without clearing approved state', async () => {
+  const ctx = setup();
+  ctx.liveCanvas.setDirectMode(true);
+  assert.equal(ctx.liveCanvas.liveSketchCommand('enable').ok, true);
+  const socket = await connect(ctx);
+  const before = socket.sent.filter((payload) => payload.type === 'response.create').length;
+  const promise = ctx.conversation.message({ message: 'Draw a box.' });
+  await driveToolTurn(socket, before, 'disconnect', [{
+    callId: 'call_disconnect_draw',
+    name: 'canvas-patch',
+    args: { baseRevision: 0, requestId: 'disconnect-draw', ops: [RECT_OP] },
+  }], 'Drew a box.');
+  const result = await promise;
+  assert.equal(result.ok, true);
+  assert.equal(ctx.liveCanvas.directorState().approvedRevision, 1);
+  const eventsBefore = ctx.sketchEvents.length;
+  const disconnect = await ctx.conversation.disconnect();
+  assert.equal(disconnect.ok, true);
+  assert.ok(ctx.sketchEvents.length > eventsBefore, 'disconnect must emit a Live Sketch invalidation frame');
+  const last = ctx.sketchEvents.at(-1)!;
+  assert.equal(last.action, 'resync');
+  assert.equal(last.reason, 'grant-revoked');
+  assert.equal(ctx.liveCanvas.directorState().approvedRevision, 1, 'approved canvas survives invalidation');
+  const stageEvent = ctx.subs.stage.filter((event) => event.type === 'live-sketch').at(-1);
+  assert.ok(stageEvent, 'stage receives the bounded invalidation control frame');
+  assert.equal((stageEvent as any).payload.reason, 'grant-revoked');
 });

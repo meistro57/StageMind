@@ -1,7 +1,9 @@
 # Live AI-authored canvas
 
-Status: implemented and offline-tested on `main`. Live GPT-Live tool execution,
-projector timing and hardware remain unverified until Mark runs the checklist.
+Status: Preview/Direct and Live Sketch are implemented and covered by offline
+and Chromium audience-stage tests on `main`. Live GPT-Live provider execution,
+physical projector timing and hardware remain unverified until Mark runs the
+checklist.
 
 ## What it is
 
@@ -69,13 +71,82 @@ paths return named findings and bounded resync metadata.
 - The paired remote may request **Clear live canvas** only. It cannot author,
   approve or read pending content.
 
+## Live Sketch mode
+
+Live Sketch is an explicit opt-in presentation behaviour inside authorized
+Direct authoring in Discuss/Explore/Eli takeover. Preview remains the default.
+The approved document remains the single canonical source of truth; Live Sketch
+only animates already-committed public revisions/operations after the server
+validates and commits them. Two things remain distinct on stage: deterministic
+progressive rendering of an already-completed validated patch, and genuine
+successive model-authored patches that arrive as separate committed revisions
+and queue in order. No raw SVG/HTML/JS, partial tool JSON or unvalidated token
+stream ever reaches the audience.
+
+- When enabled, a Direct patch publish event carries the approved public
+  snapshot plus bounded metadata (approved revision, stable operation/request id,
+  opaque production key, production revision, activation epoch, session
+  generation, stage revision and paused/speed state). Pending drafts are never
+  carried.
+- The audience stage builds a deterministic reveal plan from the previous
+  committed document to the next one. Only changed element ids are animated;
+  unchanged artwork stays static. New rect/circle/ellipse outlines draw as
+  progressive polylines, lines and path arrows extend progressively, polylines
+  reveal along their segments, then fills and labels appear. The last frame is
+  the exact canonical next document rendered by the existing renderer, so the
+  settled projection matches Direct mode byte-for-byte.
+- The reveal queue is bounded (four queued committed revisions, bounded frames
+  per plan). Overflow, revision gaps, duplicate/replayed operations, stale
+  scopes/generations/revisions and reconnect state resync to the current
+  canonical approved document instead of replaying historical animation. A
+  reconnect renders canonical state only.
+- Large single patches use a deterministic bounded fallback plan that reveals
+  changed elements in increasing batches. Frame pacing is visible and bounded;
+  the Director speed selector sets 0.5×, 1×, 2× or 4× (server clamps finite
+  speeds to 0.5–4). `prefers-reduced-motion: reduce` renders the final canonical
+  frame instantly without intermediate strokes.
+- Director controls: **Start live sketch**, **Pause**, **Resume**, speed select,
+  **Finish instantly** and **Exit live sketch**, with status text and the normal
+  persistent STOP/mute/blackout/navigation safety strip. Enabling requires
+  authoring, Direct mode, an authoring mode and no latched STOP.
+- STOP, blackout/Private, Clear, leaving authoring mode, disabling Direct or
+  authoring, production changes and a new session generation immediately cancel
+  or settle in-flight reveals to canonical approved state. Clearing STOP never
+  auto-restarts the reveal or audio. Mode switches between authorized modes
+  resync pending animation. A late old-generation/or old-scope patch is refused
+  server-side and ignored client-side.
+- Live Sketch is silent by default and has no audio dependency. When speech is
+  separately enabled, drawing commits pace independently from speech playback;
+  no precise word-level synchronization is claimed. The server prompt encourages
+  small validated patches per turn (outline, label, connector, next concept)
+  when Direct/Live Sketch drawing is authorized.
+- Generation rollover (A→B→C within one production epoch) settles any authorized
+  animation to canonical state and preserves the approved canvas/revision. The
+  new session's session-start briefing and `read_live_canvas` expose the current
+  approved revision, summary and retained unfinished intent so it can extend the
+  drawing with new ids without reconstructing or replaying old strokes.
+- The animation queue and runtime/private context are in-memory runtime state and
+  never enter a production cartridge. A server restart does not restore them.
+
+Public SSE frames used by Live Sketch:
+
+- `visual-update` keeps `{documentId, revision}` for normal flow; while Live
+  Sketch is enabled it may additionally carry the approved public `document`
+  snapshot, `liveSketch` `{enabled, paused, speed}`, opaque `scope`,
+  `operationId`, `reason` (`patch`/`approve`/`undo`/`clear`) and `stageRevision`.
+- `live-sketch` carries bounded control metadata only: `action`, `enabled`,
+  `paused`, `speed`, `available`, `unavailableReason`, approved `revision`,
+  optional `reason` and opaque `scope`. It never carries pending content or
+  drawing payloads.
+
 ## Director controls
 
 The director panel shows approved/pending revisions, Direct/Authoring state,
 last findings, retained intent, a local preview of the pending/approved document,
-Approve, Reject, Clear, Undo, Export and Save intent. Export writes the approved
-visual as JSON for a later Reassemble/cartridge save; it is an integration hook,
-not an automatic publication or cartridge modification.
+Approve, Reject, Clear, Undo, Export, Save intent and the Live Sketch controls
+(Start, Pause, Resume, bounded speed, Finish instantly, Exit). Export writes the
+approved visual as JSON for a later Reassemble/cartridge save; it is an
+integration hook, not an automatic publication or cartridge modification.
 
 The Rehearsal studio uses the same approved document: **Capture approved live
 canvas** stores it in the rehearsal draft and creates a `visual` correction the
@@ -93,9 +164,15 @@ unfinished intent when the director saved it, and a reference to
 `read_live_canvas`. Full drawings and transcripts are not injected.
 
 Generation/request fencing survives rollover: a delayed patch from an old
-generation is refused. A new session generation drops stale pending drafts while
-preserving the approved canvas and revision. Production switch/deactivation invalidates pending, live
-state, generation requests and approvals.
+generation is refused and cannot animate on the audience stage. A new session
+generation drops stale pending drafts while preserving the approved canvas and
+revision; any in-flight live-sketch reveal is explicitly resynced to canonical
+state. The GPT-Live session-start backend briefing includes the current approved
+revision, bounded summary and retained unfinished intent. The next generation
+can inspect approved state and submit a new incremental patch extending the
+unfinished drawing; it never reconstructs or replays prior strokes. Production
+switch/deactivation invalidates pending, live state, generation requests and
+approvals.
 
 Runtime canvas state is **in-memory only**. A server restart does not restore the
 live canvas; the director must recover honestly rather than assume restoration.

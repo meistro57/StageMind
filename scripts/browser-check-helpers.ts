@@ -22,7 +22,7 @@ import { createCartridgeService } from '../server/cartridge.ts';
 import { handleCartridgeRoute } from '../server/cartridge-http.ts';
 import { handleProductionRoute } from '../server/production-http.ts';
 import { createShowControl, createShowToolRegistry } from '../server/show-tools.ts';
-import { createLiveCanvas, LIVE_VISUAL_ID } from '../server/live-visual.ts';
+import { createLiveCanvas, LIVE_VISUAL_ID, liveSketchPublishPayload } from '../server/live-visual.ts';
 import { handleLiveCanvasRoute } from '../server/live-canvas-http.ts';
 import { createProductionConversation } from '../server/production-conversation.ts';
 import { createProductionCanvasMemory } from '../server/production-canvas-memory.ts';
@@ -227,7 +227,7 @@ export async function startDirectorFixture(options: DirectorFixtureOptions = {})
   let liveCanvasNotifier: ReturnType<typeof createLiveCanvas> | undefined;
   const liveCanvas = createLiveCanvas({
     initialScope: { productionId: 'alpha', productionRevision: 1, activationEpoch: 1, sessionGeneration: 1 },
-    onPublish: (document, revision) => {
+    onPublish: (document, revision, _scope, info) => {
       if (document) {
         if (stage.state().canvas?.documentId !== LIVE_VISUAL_ID) {
           stage.apply({ type: 'canvas', command: { type: 'set-document', documentId: LIVE_VISUAL_ID, steps: 1 } }, { privileged: true });
@@ -235,7 +235,13 @@ export async function startDirectorFixture(options: DirectorFixtureOptions = {})
       } else if (stage.state().canvas?.documentId === LIVE_VISUAL_ID) {
         stage.apply({ type: 'canvas', command: { type: 'clear-canvas' } }, { privileged: true });
       }
-      bus.publish({ type: 'visual-update', payload: { documentId: LIVE_VISUAL_ID, revision } });
+      bus.publish({
+        type: 'visual-update',
+        payload: liveSketchPublishPayload(document, revision, info, stage.state().revision),
+      });
+    },
+    onLiveSketch: (event) => {
+      bus.publish({ type: 'live-sketch', payload: event });
     },
   });
   liveCanvasNotifier = liveCanvas;
@@ -280,6 +286,9 @@ export async function startDirectorFixture(options: DirectorFixtureOptions = {})
       fixtureSessionGeneration += 1;
       liveCanvas.syncSafety(liveSafety());
       liveCanvas.setSessionGeneration(fixtureSessionGeneration);
+    },
+    onGrantRevoked: (reason) => {
+      liveCanvas.invalidateLiveSketch(reason);
     },
     ...(options.gptLive ? { gptLive: options.gptLive as any } : {}),
   });

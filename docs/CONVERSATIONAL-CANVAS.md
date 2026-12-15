@@ -320,6 +320,28 @@ STOP mutation block, invalid arguments, duplicate tool call replay, provider
 failure recovery, cancellation race and rollover stale-call rejection, with zero
 microphone/camera requests, zero page errors and zero external requests.
 
+## Live Sketch progressive drawing (issue #43)
+
+Production Director Conversation adds explicit opt-in **Live sketch mode** inside
+authorized Direct authoring (Discuss/Explore/Eli takeover). Preview remains the
+default. The provider continues to submit typed validated `canvas-patch` calls;
+the server commits them through the same controller and publishes approved
+revision metadata. The audience `/stage` animates only committed changes with a
+bounded reveal queue and canonical final frames. See
+[LIVE-CANVAS.md](LIVE-CANVAS.md) for the reveal plan, SSE metadata, fencing,
+fallback and STOP/safety rules.
+
+When Direct/Live Sketch is authorized, the shared backend prompt and Canvas
+Studio system prompt encourage several small meaningful patches across a turn
+(outline, label, connector, next concept) instead of one giant patch, stable
+unique ids, previous revision from tool results, and `read_live_canvas` before
+continuing existing work. Each GPT-Live session-start backend briefing includes
+the current approved revision, bounded component summary and retained unfinished
+intent when available; A→B→C renewal tests confirm new generations extend an
+unfinished drawing without replaying existing elements. Speech output ownership
+and audio are unchanged and optional: Live Sketch progression has no audio
+dependency, and precise word-level synchronization is not claimed.
+
 ## Limitations
 
 - Canvas Studio is a loopback development workspace, not the LAN production UI.

@@ -15,6 +15,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import vm from 'node:vm';
+import { buildSketchRevealPlan, createLiveSketchEngine, normaliseLiveSketchSpeed } from '../client/live-sketch.js';
 
 type Listener = (event: { data?: string; detail?: unknown }) => void;
 
@@ -221,10 +222,12 @@ function bootStage(options: { fetch?: (url: string) => Promise<{ ok: boolean; st
     .replace(/^export\s+/gm, '');
   const visual = readFileSync(resolve('client/visual.js'), 'utf8')
     .replace(/^export\s+/gm, '');
+  const liveSketch = readFileSync(resolve('client/live-sketch.js'), 'utf8')
+    .replace(/^export\s+/gm, '');
   const stage = readFileSync(resolve('client/stage.js'), 'utf8')
     .replace(/^\s*import\s+[^;]+;\s*$/gm, '');
   // Expose narration for assertions; otherwise it is module-private.
-  const code = rules + '\n' + liveSpeech + '\n' + visual + '\n' + stage + '\n;globalThis.__narration = narration; globalThis.__narrationCtl = { play: playSlide, cancel: cancelClip }; globalThis.__music = { state: music, start: startMusic, stop: stopMusic }; globalThis.__applyMusicGain = applyMusicGain; globalThis.__setSlide = (n) => { narration.playingSlide = n; }; globalThis.__forceGain = () => musicGain({ volume: music.volume, ducking: shouldDuck(narration.playingSlide >= 0 && !AUDIO.paused), duckDepth: DUCK_DEPTH }); globalThis.musicGain = musicGain; globalThis.shouldDuck = shouldDuck;';
+  const code = rules + '\n' + liveSpeech + '\n' + visual + '\n' + liveSketch + '\n' + stage + '\n;globalThis.__narration = narration; globalThis.__narrationCtl = { play: playSlide, cancel: cancelClip }; globalThis.__music = { state: music, start: startMusic, stop: stopMusic }; globalThis.__applyMusicGain = applyMusicGain; globalThis.__setSlide = (n) => { narration.playingSlide = n; }; globalThis.__forceGain = () => musicGain({ volume: music.volume, ducking: shouldDuck(narration.playingSlide >= 0 && !AUDIO.paused), duckDepth: DUCK_DEPTH }); globalThis.musicGain = musicGain; globalThis.shouldDuck = shouldDuck;';
   try {
     vm.runInContext(code, ctx);
   } catch (err) {
@@ -1029,6 +1032,296 @@ test('visual-update invalidation and cache writes cannot resurrect a stale drawi
   assert.equal(fetched.length, fetchesBeforeCacheHit, 'the newest visual should be cached');
   assert.match(canvas.innerHTML, /Visual D/);
   assert.doesNotMatch(canvas.innerHTML, /Visual A|Visual B|Visual C/, 'no stale drawing may return from cache');
+});
+
+test('the audience client subscribes to live-sketch and Director ships its controls', () => {
+  const { sources } = bootStage();
+  assert.ok(sources[0]!.types.includes('live-sketch'), 'stage must listen for live-sketch control frames');
+  const html = readFileSync(resolve('client/director.html'), 'utf8');
+  for (const id of [
+    'live-sketch-controls',
+    'live-sketch-start',
+    'live-sketch-pause',
+    'live-sketch-resume',
+    'live-sketch-finish',
+    'live-sketch-exit',
+    'live-sketch-speed',
+    'live-sketch-status',
+  ]) {
+    assert.match(html, new RegExp(`id="${id}"`), `Director must ship #${id}`);
+  }
+});
+
+// --- Live Sketch pure reveal plan and bounded engine ------------------------
+
+const sketchDoc = (elements: any[], width = 1280, height = 400): any => ({
+  version: 1,
+  id: 'live-sketch',
+  width,
+  components: [
+    {
+      kind: 'sketch',
+      id: 'live',
+      title: 'Live canvas',
+      illustrative: true,
+      source: 'test fixture',
+      width,
+      height,
+      elements,
+    },
+  ],
+});
+
+const liveScope = (overrides: Record<string, unknown> = {}) => ({
+  productionKey: 'prod-key-a',
+  productionRevision: 1,
+  activationEpoch: 1,
+  sessionGeneration: 1,
+  ...overrides,
+});
+
+function commitPayload(scope: any, revision: number, document: any, overrides: Record<string, unknown> = {}) {
+  return {
+    documentId: 'live-sketch',
+    revision,
+    document,
+    liveSketch: { enabled: true, paused: false, speed: 1 },
+    scope,
+    operationId: `op-${revision}`,
+    reason: 'patch',
+    stageRevision: revision,
+    ...overrides,
+  };
+}
+
+function enabledEngine(options: Record<string, unknown> = {}) {
+  const scope = liveScope();
+  const engine = createLiveSketchEngine(options);
+  const control = engine.controlEvent({
+    documentId: 'live-sketch',
+    action: 'enable',
+    enabled: true,
+    paused: false,
+    speed: 1,
+    available: true,
+    unavailableReason: null,
+    revision: 0,
+    scope,
+  });
+  assert.equal(control.action, 'enable');
+  engine.setBaseline(null, 0, { scope, liveSketch: { enabled: true, paused: false, speed: 1 } });
+  return { engine, scope };
+}
+
+test('Live Sketch reveal plan is deterministic, changed-only and ends at the exact canonical document', () => {
+  const unchanged = { id: 'existing-box', kind: 'rect', x: 10, y: 10, w: 80, h: 40, fill: 'ok' };
+  const previous = sketchDoc([unchanged]);
+  const rect = { id: 'new-box', kind: 'rect', x: 180, y: 40, w: 160, h: 90, fill: 'accent', stroke: 'ink' };
+  const label = { id: 'new-label', kind: 'text', x: 260, y: 170, text: 'New concept', size: 20, align: 'middle' };
+  const next = sketchDoc([unchanged, rect, label]);
+  const plan = buildSketchRevealPlan(previous, next);
+  const again = buildSketchRevealPlan(previous, next);
+  assert.equal(plan.mode, 'progressive');
+  assert.deepEqual(plan.changedIds, ['new-box', 'new-label']);
+  assert.equal(JSON.stringify(plan), JSON.stringify(again), 'identical inputs must produce an identical plan');
+  assert.ok(plan.frames.length >= 5 && plan.frames.length <= 36, `expected bounded frames, saw ${plan.frames.length}`);
+
+  const phases = plan.frames.map((frame: any) => frame.phase);
+  assert.ok(phases.includes('outline'));
+  assert.ok(phases.includes('fill'));
+  assert.ok(phases.includes('label'));
+  assert.ok(phases.lastIndexOf('outline') < phases.indexOf('fill'), 'outline strokes precede fills');
+  assert.ok(phases.lastIndexOf('fill') < phases.indexOf('label'), 'fills precede labels');
+
+  for (const frame of plan.frames) {
+    const elements = frame.document.components[0].elements as any[];
+    assert.ok(elements.some((element) => element.id === 'existing-box'), 'unchanged artwork stays present in every frame');
+  }
+  const firstFrame = plan.frames[0].document.components[0].elements as any[];
+  const outlineElement = firstFrame.find((element) => element.id === 'new-box');
+  assert.equal(outlineElement.kind, 'polyline', 'a new rectangle begins as an animated outline stroke');
+  assert.ok(outlineElement.points.length >= 2);
+  assert.ok(!firstFrame.some((element) => element.id === 'new-label'), 'labels are not shown before their beat');
+  const finalFrame = plan.frames[plan.frames.length - 1];
+  assert.equal(finalFrame.phase, 'final');
+  assert.deepEqual(finalFrame.document, next, 'final frame is the exact canonical visual document');
+
+  const updated = sketchDoc([{ ...unchanged, fill: 'danger' }]);
+  const updatePlan = buildSketchRevealPlan(previous, updated);
+  assert.deepEqual(updatePlan.changedIds, ['existing-box'], 'fill updates touch only the changed element');
+  assert.equal(updatePlan.frames.length, 1, 'a pure fill update settles in one changed-only frame');
+  assert.equal(updatePlan.frames[0].phase, 'final');
+  assert.deepEqual(updatePlan.frames.at(-1).document, updated);
+});
+
+test('Live Sketch reveals line and path strokes progressively before the final primitive', () => {
+  const line = { id: 'arrow-shaft', kind: 'line', x1: 40, y1: 40, x2: 240, y2: 40, stroke: 'accent', strokeWidth: 3 };
+  const arrow = { id: 'arrow-head', kind: 'path', d: 'M 240 40 L 220 30 L 220 50 Z', fill: 'accent', stroke: 'accent' };
+  const plan = buildSketchRevealPlan(null, sketchDoc([line, arrow]));
+  const lineFrames = plan.frames
+    .map((frame: any) => frame.document.components[0].elements.find((element: any) => element.id === 'arrow-shaft'))
+    .filter((element: any) => element);
+  assert.ok(lineFrames.some((element: any) => element.kind === 'line' && element.x2 < 240), 'line endpoint advances progressively');
+  const pathFrames = plan.frames
+    .map((frame: any) => frame.document.components[0].elements.find((element: any) => element.id === 'arrow-head'))
+    .filter((element: any) => element);
+  assert.ok(pathFrames.some((element: any) => element.kind === 'path' && element.fill === 'none' && element.d && element.d !== arrow.d), 'path outline starts as a partial stroke');
+  assert.ok(plan.frames.some((frame: any) => frame.phase === 'fill'));
+  assert.deepEqual(plan.frames.at(-1).document, sketchDoc([line, arrow]));
+});
+
+test('Live Sketch uses a bounded deterministic fallback plan for a large single patch', () => {
+  const elements = Array.from({ length: 20 }, (_, index) => ({
+    id: `bulk-${index}`,
+    kind: 'rect',
+    x: 20 + (index % 10) * 120,
+    y: 20 + Math.floor(index / 10) * 120,
+    w: 80,
+    h: 60,
+    fill: 'accent',
+  }));
+  const next = sketchDoc(elements);
+  const plan = buildSketchRevealPlan(null, next);
+  assert.equal(plan.mode, 'fallback');
+  assert.ok(plan.frames.length <= 8, `fallback must stay bounded, saw ${plan.frames.length}`);
+  assert.equal(plan.fallback, true);
+  assert.equal(new Set(plan.changedIds).size, 20);
+  assert.deepEqual(plan.frames.at(-1).document, next);
+  const counts = plan.frames.map((frame: any) => frame.document.components[0].elements.length);
+  assert.ok(counts[0] < counts[counts.length - 2], 'fallback reveals artwork in increasing batches');
+  const tight = buildSketchRevealPlan(null, next, { maxFrames: 3 });
+  assert.ok(tight.frames.length <= 3, 'fallback honours the frame bound');
+  assert.deepEqual(tight.frames.at(-1).document, next);
+});
+
+test('Live Sketch engine bounds the reveal queue and coalesces overflow to canonical state', () => {
+  const { engine, scope } = enabledEngine({ maxQueue: 2, maxPlanFrames: 16, fallbackThreshold: 6 });
+  const doc = (id: string) => sketchDoc([{ id, kind: 'rect', x: 20, y: 20, w: 80, h: 60, fill: 'accent' }]);
+  assert.equal(engine.acceptVisualUpdate(commitPayload(scope, 1, doc('one'))).action, 'enqueue');
+  const normalFrame = engine.currentFrame();
+  engine.setSpeed(2);
+  const fastFrame = engine.currentFrame();
+  assert.ok(normalFrame && fastFrame);
+  assert.ok(fastFrame.delayMs < normalFrame.delayMs, 'faster speed reduces the bounded frame delay');
+  engine.setSpeed(1);
+  assert.equal(engine.acceptVisualUpdate(commitPayload(scope, 2, doc('two'))).action, 'enqueue');
+  assert.equal(engine.snapshot().queueLength, 2);
+  const overflow = engine.acceptVisualUpdate(commitPayload(scope, 3, doc('three')));
+  assert.equal(overflow.action, 'instant');
+  assert.equal(overflow.instantReason, 'queue-limit');
+  assert.equal(engine.snapshot().queueLength, 0, 'queue overflow must not accumulate backlog');
+  assert.deepEqual(engine.canonicalDocument(), doc('three'));
+  assert.equal(normaliseLiveSketchSpeed(99), 4);
+  assert.equal(normaliseLiveSketchSpeed(0.01), 0.5);
+  assert.equal(normaliseLiveSketchSpeed(Number.NaN), 1);
+});
+
+test('Live Sketch engine handles duplicates, out-of-order updates, gaps, reconnect resync and reduced motion', () => {
+  const { engine, scope } = enabledEngine();
+  const doc = (id: string) => sketchDoc([{ id, kind: 'rect', x: 20, y: 20, w: 80, h: 60, fill: 'accent' }]);
+  const first = commitPayload(scope, 1, doc('one'));
+  assert.equal(engine.acceptVisualUpdate(first).action, 'enqueue');
+  assert.equal(engine.acceptVisualUpdate(first).action, 'ignore');
+  assert.equal(engine.acceptVisualUpdate(commitPayload(scope, 0, doc('old'))).action, 'ignore', 'older revisions are ignored');
+  const gap = engine.acceptVisualUpdate(commitPayload(scope, 3, doc('three')));
+  assert.equal(gap.action, 'resync');
+  assert.equal(gap.reason, 'revision-gap');
+  assert.equal(engine.snapshot().queueLength, 0);
+  assert.equal(engine.snapshot().canonical.revision, 3);
+  assert.deepEqual(engine.canonicalDocument(), doc('three'));
+
+  const instant = engine.acceptVisualUpdate(commitPayload(scope, 4, doc('four')), { reducedMotion: true });
+  assert.equal(instant.action, 'instant');
+  assert.equal(instant.instantReason, 'reduced-motion');
+  assert.equal(engine.snapshot().queueLength, 0);
+  assert.deepEqual(engine.canonicalDocument(), doc('four'));
+
+  const stretched = commitPayload(scope, 5, doc('five'), { stageRevision: 1 });
+  assert.equal(engine.acceptVisualUpdate(stretched).action, 'ignore', 'stale stage revision is fenced');
+
+  // Reconnect/baseline resync renders canonical state and never replays historical frames.
+  engine.setBaseline(doc('reconnect'), 9, { scope, liveSketch: { enabled: true, paused: false, speed: 1 } });
+  assert.equal(engine.snapshot().canonical.revision, 9);
+  assert.equal(engine.snapshot().queueLength, 0);
+  const afterReconnect = engine.acceptVisualUpdate(commitPayload(scope, 10, doc('ten')));
+  assert.equal(afterReconnect.action, 'enqueue', 'the next committed revision after reconnect can animate');
+});
+
+test('Live Sketch engine cancels on STOP, blackout, mode change, clear, production change and generation rollover', () => {
+  const doc = (id: string) => sketchDoc([{ id, kind: 'rect', x: 20, y: 20, w: 80, h: 60, fill: 'accent' }]);
+  const { engine, scope } = enabledEngine();
+  engine.observeStage({ stopped: false, mode: 'discuss', documentId: 'live-sketch', stageRevision: 1 });
+  assert.equal(engine.acceptVisualUpdate(commitPayload(scope, 1, doc('a'))).action, 'enqueue');
+  const stopped = engine.observeStage({ stopped: true, mode: 'blackout', documentId: 'live-sketch', stageRevision: 2 });
+  assert.equal(stopped.cancel, true);
+  assert.equal(stopped.reason, 'safety-stopped');
+  assert.equal(engine.snapshot().queueLength, 0);
+  assert.deepEqual(stopped.document, doc('a'), 'cancellation settles to the canonical committed state');
+  const afterStop = engine.observeStage({ stopped: false, mode: 'slides', documentId: 'live-sketch', stageRevision: 3 });
+  assert.equal(afterStop.cancel, false);
+  assert.equal(engine.snapshot().queueLength, 0, 'clearing STOP never restarts the reveal animation');
+
+  const second = enabledEngine();
+  second.engine.observeStage({ stopped: false, mode: 'discuss', documentId: 'live-sketch', stageRevision: 1 });
+  assert.equal(second.engine.acceptVisualUpdate(commitPayload(second.scope, 1, doc('b'))).action, 'enqueue');
+  const modeChange = second.engine.observeStage({ stopped: false, mode: 'explore', documentId: 'live-sketch', stageRevision: 2 });
+  assert.equal(modeChange.cancel, true);
+  assert.equal(modeChange.reason, 'mode-changed');
+  assert.equal(second.engine.snapshot().queueLength, 0);
+
+  const third = enabledEngine();
+  assert.equal(third.engine.acceptVisualUpdate(commitPayload(third.scope, 1, doc('c'))).action, 'enqueue');
+  const cleared = third.engine.acceptVisualUpdate({
+    ...commitPayload(third.scope, 2, null),
+    reason: 'clear',
+    operationId: 'clear-2',
+  });
+  assert.equal(cleared.action, 'instant');
+  assert.equal(cleared.document, null);
+  assert.equal(third.engine.snapshot().queueLength, 0);
+  assert.equal(third.engine.canonicalDocument(), null);
+
+  const fourth = enabledEngine();
+  assert.equal(fourth.engine.acceptVisualUpdate(commitPayload(fourth.scope, 1, doc('d'))).action, 'enqueue');
+  const newScope = liveScope({ productionKey: 'prod-key-b', activationEpoch: 2 });
+  const production = fourth.engine.controlEvent({
+    documentId: 'live-sketch',
+    action: 'resync',
+    enabled: true,
+    paused: false,
+    speed: 1,
+    available: true,
+    unavailableReason: null,
+    revision: 0,
+    scope: newScope,
+    reason: 'production-changed',
+  });
+  assert.equal(production.action, 'resync');
+  assert.equal(production.clear, true);
+  assert.equal(fourth.engine.snapshot().queueLength, 0);
+  assert.equal(fourth.engine.acceptVisualUpdate(commitPayload(fourth.scope, 2, doc('old-prod'))).action, 'ignore', 'old-production events are stale');
+
+  const fifth = enabledEngine();
+  assert.equal(fifth.engine.acceptVisualUpdate(commitPayload(fifth.scope, 1, doc('e'))).action, 'enqueue');
+  const gen2 = liveScope({ sessionGeneration: 2 });
+  const rollover = fifth.engine.controlEvent({
+    documentId: 'live-sketch',
+    action: 'resync',
+    enabled: true,
+    paused: false,
+    speed: 1,
+    available: true,
+    unavailableReason: null,
+    revision: 1,
+    scope: gen2,
+    reason: 'generation-changed',
+  });
+  assert.equal(rollover.action, 'resync');
+  assert.equal(rollover.hasDocument, true, 'generation rollover settles to the approved document');
+  assert.equal(fifth.engine.snapshot().queueLength, 0);
+  assert.equal(fifth.engine.acceptVisualUpdate(commitPayload(fifth.scope, 2, doc('late-A'))).action, 'ignore', 'late old-generation work cannot animate');
+  const continued = fifth.engine.acceptVisualUpdate(commitPayload(gen2, 2, doc('continued')));
+  assert.equal(continued.action, 'enqueue', 'the new generation can extend the approved drawing');
 });
 
 // --- director console boot ---------------------------------------------------

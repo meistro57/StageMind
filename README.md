@@ -487,11 +487,20 @@ validated against the whole document and committed atomically or rolled back wit
 named findings.
 
 Preview is the default: pending edits stay director-only. The director approves
-the exact revision or explicitly opts into Direct mode. STOP blocks patching,
-approval and undo; blackout/private hide the projection; the remote can only
-request Clear. Approved canvas and revision survive voice disconnect and A→B→C
-rollover, and new sessions get a bounded revision/summary/intent briefing. A
-server restart does not restore the live canvas.
+the exact revision or explicitly opts into Direct mode. Within Direct authoring,
+the director can opt into **Live Sketch mode** so committed patches draw
+progressively on the audience `/stage` (outline strokes, then fills and labels;
+successive model patches queue in a bounded reveal queue). Director controls
+start, pause/resume, bounded 0.5×–4× speed, finish instantly and exit; STOP,
+blackout/Private, clear, mode/production changes and rollover cancel or settle
+in-flight animation. Large single patches use a deterministic bounded fallback
+plan, and `prefers-reduced-motion` renders the canonical final frame instantly.
+STOP blocks patching, approval and undo; blackout/private hide the projection;
+the remote can only request Clear. Approved canvas and revision survive voice
+disconnect and A→B→C rollover, and new sessions get a bounded
+revision/summary/intent briefing so they can continue unfinished work without
+replaying prior strokes. A server restart does not restore the live canvas or
+its animation queue.
 
 Production Director includes a microphone-free typed GPT-Live conversational
 panel, explicit Director-authorized working-draft inspection, pending revision

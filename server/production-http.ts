@@ -79,7 +79,9 @@ export async function handleProductionRoute(
       json(res, 400, { error: 'enabled must be a boolean.' });
       return { handled: true };
     }
-    json(res, 200, { enabled: showControl.set(enabled) });
+    const updated = showControl.set(enabled);
+    if (!updated) liveCanvas?.invalidateLiveSketch('ai-control-off');
+    json(res, 200, { enabled: updated });
     return { handled: true };
   }
   if (req.method === 'POST' && path === '/api/show/tools') {

@@ -1949,6 +1949,13 @@ const lcZoomOutBtn = document.getElementById('live-canvas-zoom-out');
 const lcRestoreBtn = document.getElementById('live-canvas-restore');
 const lcExpandBtn = document.getElementById('live-canvas-expand');
 const lcZoomLabelEl = document.getElementById('live-canvas-zoom-label');
+const liveSketchStartBtn = document.getElementById('live-sketch-start');
+const liveSketchPauseBtn = document.getElementById('live-sketch-pause');
+const liveSketchResumeBtn = document.getElementById('live-sketch-resume');
+const liveSketchFinishBtn = document.getElementById('live-sketch-finish');
+const liveSketchExitBtn = document.getElementById('live-sketch-exit');
+const liveSketchSpeedEl = document.getElementById('live-sketch-speed');
+const liveSketchStatusEl = document.getElementById('live-sketch-status');
 const lcApproveBtn = document.getElementById('live-approve');
 const lcRejectBtn = document.getElementById('live-reject');
 const lcClearBtn = document.getElementById('live-clear');
@@ -2126,12 +2133,79 @@ function liveCanvasDraw(visualDocument, label) {
   }
 }
 
+function renderLiveSketchControls(liveSketch) {
+  const sketch = liveSketch && typeof liveSketch === 'object' ? liveSketch : {};
+  const enabled = sketch.enabled === true;
+  const paused = sketch.paused === true;
+  const available = sketch.available === true;
+  const speed = typeof sketch.speed === 'number' ? sketch.speed : 1;
+  if (liveSketchStartBtn) liveSketchStartBtn.disabled = enabled || !available;
+  if (liveSketchPauseBtn) liveSketchPauseBtn.disabled = !enabled || paused;
+  if (liveSketchResumeBtn) liveSketchResumeBtn.disabled = !enabled || !paused;
+  if (liveSketchFinishBtn) liveSketchFinishBtn.disabled = !enabled;
+  if (liveSketchExitBtn) liveSketchExitBtn.disabled = !enabled;
+  if (liveSketchSpeedEl) {
+    const value = String(speed);
+    if (![...liveSketchSpeedEl.options ?? []].some((option) => String(option.value) === value)) {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = `${value}×`;
+      liveSketchSpeedEl.appendChild(option);
+    }
+    liveSketchSpeedEl.value = value;
+  }
+  if (liveSketchStatusEl) {
+    let text = 'Preview mode (default).';
+    if (enabled) {
+      text = paused
+        ? `Live sketch paused · ${speed}× · approved r${sketch.revision ?? '?'}`
+        : `Live sketch active · ${speed}× · approved r${sketch.revision ?? '?'}`;
+    } else if (!available) {
+      const reason = sketch.unavailableReason;
+      if (reason === 'stopped') text = 'Live sketch unavailable while STOP is latched.';
+      else if (reason === 'mode') text = 'Live sketch is available only in Discuss, Explore or Eli takeover.';
+      else if (reason === 'authoring-off') text = 'Enable Allow authoring before starting live sketch.';
+      else if (reason === 'direct-mode-off') text = 'Enable Direct mode before starting live sketch. Preview remains the default.';
+      else text = 'Live sketch unavailable.';
+    }
+    liveSketchStatusEl.textContent = text;
+    liveSketchStatusEl.dataset.error = String(!enabled && !available && sketch.unavailableReason === 'stopped');
+  }
+}
+
+async function liveSketchControlCommand(action, extra = {}) {
+  try {
+    const response = await fetch('/api/live-canvas/live-sketch', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action, ...extra }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (data.state) renderLiveCanvas(data.state);
+    if (!response.ok || data.ok === false) {
+      if (liveSketchStatusEl) {
+        liveSketchStatusEl.textContent = data.error ?? `Live sketch ${action} refused (HTTP ${response.status}).`;
+        liveSketchStatusEl.dataset.error = 'true';
+      }
+      return null;
+    }
+    return data;
+  } catch {
+    if (liveSketchStatusEl) {
+      liveSketchStatusEl.textContent = 'Could not reach the live sketch service.';
+      liveSketchStatusEl.dataset.error = 'true';
+    }
+    return null;
+  }
+}
+
 function renderLiveCanvas(state) {
   liveCanvasState = state;
   if (!state) {
     liveCanvasSay('Live canvas unavailable.', true);
     return;
   }
+  renderLiveSketchControls(state.liveSketch);
   const safety = state.safety ?? {};
   liveCanvasSay(
     `Approved r${state.approvedRevision} · pending ${state.pendingRevision ?? 'none'} · ` +
@@ -2209,6 +2283,12 @@ lcPendingUndoBtn?.addEventListener('click', () => void liveCanvasCommand('/api/l
 lcDraftInspectionEl?.addEventListener('change', () => void liveCanvasCommand('/api/live-canvas/working-draft-inspection', { enabled: lcDraftInspectionEl.checked }));
 lcAuthoringEl?.addEventListener('change', () => void liveCanvasCommand('/api/live-canvas/authoring', { enabled: lcAuthoringEl.checked }));
 lcDirectEl?.addEventListener('change', () => void liveCanvasCommand('/api/live-canvas/direct', { enabled: lcDirectEl.checked }));
+liveSketchStartBtn?.addEventListener('click', () => void liveSketchControlCommand('enable'));
+liveSketchPauseBtn?.addEventListener('click', () => void liveSketchControlCommand('pause'));
+liveSketchResumeBtn?.addEventListener('click', () => void liveSketchControlCommand('resume'));
+liveSketchFinishBtn?.addEventListener('click', () => void liveSketchControlCommand('finish'));
+liveSketchExitBtn?.addEventListener('click', () => void liveSketchControlCommand('disable'));
+liveSketchSpeedEl?.addEventListener('change', () => void liveSketchControlCommand('speed', { speed: Number(liveSketchSpeedEl.value) }));
 lcFitBtn?.addEventListener('click', () => setCanvasZoom(1));
 lcZoomInBtn?.addEventListener('click', () => setCanvasZoom(canvasZoom * 1.25, { resetScroll: false }));
 lcZoomOutBtn?.addEventListener('click', () => setCanvasZoom(canvasZoom / 1.25, { resetScroll: false }));

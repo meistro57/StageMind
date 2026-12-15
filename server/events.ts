@@ -82,7 +82,44 @@ export type StageEvent =
   | { type: 'music-state'; payload: { phase: 'playing' | 'idle' | 'blocked'; reason?: string; volume?: number } }
   | { type: 'audio-state'; payload: { phase: 'unknown' | 'locked' | 'armed' | 'playing' | 'idle' | 'blocked'; reason?: string; at?: number } }
   | { type: 'production'; payload: { active: boolean; id?: string; revision?: number; title?: string } }
-  | { type: 'visual-update'; payload: { documentId: string; revision: number } }
+  | {
+      type: 'visual-update';
+      payload: {
+        documentId: string;
+        revision: number;
+        document?: import('./visual.ts').VisualDocument | null;
+        liveSketch?: { enabled: boolean; paused: boolean; speed: number };
+        scope?: {
+          productionKey: string;
+          productionRevision: number;
+          activationEpoch: number;
+          sessionGeneration: number;
+        };
+        operationId?: string;
+        reason?: 'patch' | 'approve' | 'undo' | 'clear';
+        stageRevision?: number;
+      };
+    }
+  | {
+      type: 'live-sketch';
+      payload: {
+        documentId: string;
+        action: 'enable' | 'pause' | 'resume' | 'speed' | 'finish' | 'disable' | 'resync';
+        enabled: boolean;
+        paused: boolean;
+        speed: number;
+        available: boolean;
+        unavailableReason?: string | null;
+        revision: number;
+        reason?: string;
+        scope: {
+          productionKey: string;
+          productionRevision: number;
+          activationEpoch: number;
+          sessionGeneration: number;
+        };
+      };
+    }
   | { type: 'live-speech'; payload: LiveSpeechPayload }
   /**
    * Whether a score exists. A single availability flag, an initial volume and
@@ -134,6 +171,10 @@ const AUDIENCE_VISIBLE: Record<StageEvent['type'], boolean> = {
   // The document id and revision are public canvas metadata; the document itself
   // is fetched from the approved visual route and is already audience-safe.
   'visual-update': true,
+  // Bounded Live Sketch control metadata only: booleans, clamped speed, an
+  // opaque production key and the approved revision. It never carries pending
+  // content, notes or raw drawing data.
+  'live-sketch': true,
   // Routed by explicit owner below so a director-owned utterance never reaches
   // the stage and a stage-owned utterance never reaches the director console.
   'live-speech': true,

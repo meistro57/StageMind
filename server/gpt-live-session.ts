@@ -384,6 +384,7 @@ export function createGptLiveSession(options: GptLiveSessionOptions): GptLiveSes
   let closeUsage: Record<string, unknown> | null = null;
   let terminatedAt: number | null = null;
   let socket: LiveSocketLike | null = null;
+  let connectCanvasBriefing: { revision: number; summary: string; intent: string } | null = null;
   let grantId: string | null = null;
   let adapter: ReturnType<typeof createLiveVoiceToolAdapter> | null = null;
   let activeTurn: ActiveTurn | null = null;
@@ -1144,6 +1145,12 @@ export function createGptLiveSession(options: GptLiveSessionOptions): GptLiveSes
   }
 
   function sessionStartPayload(): Record<string, unknown> {
+    const briefing = connectCanvasBriefing;
+    const briefingText = briefing
+      ? `\n\nSession-start approved live canvas briefing: revision ${briefing.revision}. ${briefing.summary}` +
+        `${briefing.intent ? ` Retained unfinished intent: ${briefing.intent}` : ''}` +
+        ' Call read_live_canvas before continuing, extend only unfinished work with small validated patches, and never replay completed strokes.'
+      : '';
     return {
       type: 'session.start',
       event_id: nextEventId('session_start'),
@@ -1155,7 +1162,7 @@ export function createGptLiveSession(options: GptLiveSessionOptions): GptLiveSes
           type: 'responses',
           responses: {
             model: backendModel,
-            instructions: SHOW_TOOLS_BACKEND_INSTRUCTIONS,
+            instructions: SHOW_TOOLS_BACKEND_INSTRUCTIONS + briefingText,
             tools: toResponsesToolDefinitions(SHOW_TOOL_DEFINITIONS),
             tool_choice: 'auto',
             parallel_tool_calls: true,
@@ -1197,9 +1204,14 @@ export function createGptLiveSession(options: GptLiveSessionOptions): GptLiveSes
       terminating = false;
       const connectStarted = now();
       let context: GptLiveContext;
+      connectCanvasBriefing = null;
       try {
         if (options.beforeConnect) await options.beforeConnect();
         context = options.resolveContext();
+        const briefing = context.deps.liveCanvas?.briefing?.();
+        connectCanvasBriefing = briefing
+          ? { revision: briefing.revision, summary: briefing.summary, intent: briefing.intent }
+          : null;
       } catch (error) {
         status = 'disconnected';
         lastError = error instanceof Error ? error.message : String(error);

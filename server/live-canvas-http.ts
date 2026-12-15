@@ -109,6 +109,20 @@ export async function handleLiveCanvasRoute(
     json(res, 200, { ok: true, state: liveCanvas.directorState() });
     return { handled: true };
   }
+  if (req.method === 'POST' && url.pathname === '/api/live-canvas/live-sketch') {
+    const action = typeof record.action === 'string' ? record.action : '';
+    liveCanvas.syncSafety(safety());
+    const result = liveCanvas.liveSketchCommand(action, {
+      ...(typeof record.speed === 'number' ? { speed: record.speed } : {}),
+    });
+    const status = result.ok ? 200 : result.code === 'live_sketch.invalid' ? 400 : 409;
+    json(res, status, {
+      ...result,
+      ...(result.ok ? {} : { error: result.error }),
+      state: { ...liveCanvas.directorState(), safety: safety() },
+    });
+    return { handled: true };
+  }
   if (req.method === 'POST' && url.pathname === '/api/live-canvas/working-draft-inspection') {
     if (typeof record.enabled !== 'boolean') {
       json(res, 400, { error: 'enabled must be a boolean.' });

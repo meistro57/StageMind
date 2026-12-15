@@ -7,15 +7,17 @@ const safety = (overrides: Record<string, unknown> = {}) => ({ stopped: false, m
 
 function makeCanvas(direct = false, authoring = true) {
   let clock = 1_800_000_000_000;
-  const published: Array<{ revision: number; document: unknown }> = [];
+  const published: Array<{ revision: number; document: unknown; info?: unknown }> = [];
+  const sketchEvents: Array<Record<string, unknown>> = [];
   const canvas = createLiveCanvas({
     initialScope: { productionId: 'prod-a', productionRevision: 1, activationEpoch: 1, sessionGeneration: 1 },
     now: () => clock,
-    onPublish: (document, revision) => published.push({ revision, document }),
+    onPublish: (document, revision, _scope, info) => published.push({ revision, document, ...(info ? { info } : {}) }),
+    onLiveSketch: (event) => sketchEvents.push(event as unknown as Record<string, unknown>),
   });
   canvas.setAuthoring(authoring);
   canvas.setDirectMode(direct);
-  return { canvas, published, advance: (ms: number) => (clock += ms) };
+  return { canvas, published, sketchEvents, advance: (ms: number) => (clock += ms) };
 }
 
 let requestCounter = 0;
@@ -269,4 +271,120 @@ test('a new session generation drops stale pending drafts but preserves approved
   canvas.setSessionGeneration(3);
   assert.equal(canvas.publicState().document?.id, LIVE_VISUAL_ID, 'approved canvas survives rollover');
   assert.equal(canvas.publicState().revision, 1);
+});
+
+test('Live Sketch is opt-in within direct authoring and emits bounded control and publish metadata', () => {
+  const { canvas, published, sketchEvents } = makeCanvas(false);
+  canvas.syncSafety({ stopped: false, mode: 'discuss' });
+  const initial = canvas.liveSketchState();
+  assert.equal(initial.enabled, false, 'preview remains the default');
+  assert.equal(initial.available, false);
+  assert.equal(initial.unavailableReason, 'direct-mode-off');
+  const refused = canvas.liveSketchCommand('enable');
+  assert.equal(refused.ok, false);
+  assert.equal(refused.code, 'live_sketch.unavailable');
+  assert.equal(sketchEvents.length, 0);
+
+  canvas.setDirectMode(true);
+  assert.equal(canvas.liveSketchState().available, true);
+  const enabled = canvas.liveSketchCommand('enable');
+  assert.equal(enabled.ok, true);
+  assert.equal(enabled.state.enabled, true);
+  assert.equal(sketchEvents.at(-1)?.action, 'enable');
+  assert.equal(sketchEvents.at(-1)?.documentId, 'live-sketch');
+  assert.equal(typeof sketchEvents.at(-1)?.scope, 'object');
+  assert.doesNotMatch(JSON.stringify(sketchEvents.at(-1)), /prod-a/, 'public control scope uses an opaque production key');
+
+  const direct = canvas.applyPatch(patch({ ops: [{ op: 'add', element: rect('live-box') }] }), safety());
+  assert.equal(direct.ok, true);
+  assert.equal(direct.direct, true);
+  const info = published.at(-1)?.info as Record<string, unknown>;
+  assert.equal(info.reason, 'patch');
+  assert.equal(typeof info.requestId, 'string');
+  assert.equal((info.liveSketch as Record<string, unknown>).enabled, true);
+
+  assert.equal(canvas.liveSketchCommand('pause').ok, true);
+  assert.equal(canvas.liveSketchCommand('pause').state.paused, true);
+  assert.equal(sketchEvents.at(-1)?.action, 'pause');
+  assert.equal(canvas.liveSketchCommand('resume').state.paused, false);
+  assert.equal(sketchEvents.at(-1)?.action, 'resume');
+  const speed = canvas.liveSketchCommand('speed', { speed: 99 });
+  assert.equal(speed.ok, true);
+  assert.equal(speed.state.speed, 4);
+  assert.equal(sketchEvents.at(-1)?.action, 'speed');
+  assert.equal(canvas.liveSketchCommand('finish').ok, true);
+  assert.equal(sketchEvents.at(-1)?.action, 'finish');
+  assert.equal(canvas.liveSketchCommand('speed', { speed: Number.NaN }).ok, false);
+  assert.equal(canvas.liveSketchCommand('unknown').code, 'live_sketch.invalid');
+  assert.equal(canvas.liveSketchCommand('disable').state.enabled, false);
+  assert.equal(sketchEvents.at(-1)?.action, 'disable');
+  assert.equal(canvas.liveSketchCommand('enable').ok, true);
+  canvas.invalidateLiveSketch('grant-revoked');
+  assert.equal(sketchEvents.at(-1)?.action, 'resync');
+  assert.equal(sketchEvents.at(-1)?.reason, 'grant-revoked');
+  assert.equal(canvas.liveSketchState().enabled, true, 'invalidation resyncs without discarding the opt-in mode');
+  assert.equal(canvas.liveSketchCommand('disable').state.enabled, false);
+
+  const second = canvas.applyPatch(patch({ baseRevision: 1, ops: [{ op: 'add', element: rect('preview-again') }] }), safety());
+  assert.equal(second.ok, true);
+  assert.equal((published.at(-1)?.info as Record<string, unknown>).liveSketch, null, 'disabled live sketch returns to legacy publish metadata');
+});
+
+test('Live Sketch auto-disables on STOP, leaving authoring modes, authoring/direct off and production change; rollover resyncs', () => {
+  const { canvas, sketchEvents } = makeCanvas(true);
+  canvas.syncSafety({ stopped: false, mode: 'discuss' });
+  canvas.setAuthoring(true);
+  canvas.setDirectMode(true);
+  assert.equal(canvas.liveSketchCommand('enable').ok, true);
+
+  canvas.syncSafety({ stopped: false, mode: 'explore' });
+  assert.equal(sketchEvents.at(-1)?.action, 'resync');
+  assert.equal(sketchEvents.at(-1)?.reason, 'mode-changed');
+  assert.equal(canvas.liveSketchState().enabled, true, 'switching between authoring modes resyncs without disabling');
+
+  canvas.syncSafety({ stopped: true, mode: 'blackout' });
+  assert.equal(canvas.liveSketchState().enabled, false);
+  assert.equal(canvas.liveSketchState().unavailableReason, 'stopped');
+  assert.equal(sketchEvents.at(-1)?.action, 'disable');
+  assert.equal(sketchEvents.at(-1)?.reason, 'stopped');
+  canvas.syncSafety({ stopped: false, mode: 'discuss' });
+  assert.equal(canvas.liveSketchState().enabled, false, 'clearing STOP never auto-restarts live sketch');
+
+  canvas.setDirectMode(true);
+  assert.equal(canvas.liveSketchCommand('enable').ok, true);
+  canvas.syncSafety({ stopped: false, mode: 'slides' });
+  assert.equal(canvas.liveSketchState().enabled, false);
+  assert.equal(canvas.liveSketchState().unavailableReason, 'mode');
+  canvas.syncSafety({ stopped: false, mode: 'discuss' });
+  canvas.setDirectMode(true);
+  assert.equal(canvas.liveSketchCommand('enable').ok, true);
+  canvas.setDirectMode(false);
+  assert.equal(canvas.liveSketchState().enabled, false);
+  assert.equal(sketchEvents.at(-1)?.reason, 'direct-mode-off');
+  canvas.setDirectMode(true);
+  assert.equal(canvas.liveSketchCommand('enable').ok, true);
+  canvas.setAuthoring(false);
+  assert.equal(canvas.liveSketchState().enabled, false);
+  assert.equal(sketchEvents.at(-1)?.action, 'disable');
+
+  canvas.setAuthoring(true);
+  canvas.setDirectMode(true);
+  assert.equal(canvas.liveSketchCommand('enable').ok, true);
+  canvas.applyPatch(patch({ ops: [{ op: 'add', element: rect('half') }] }), safety());
+  assert.equal(canvas.publicState().revision, 1);
+  canvas.setIntent('finish the second box');
+  canvas.setSessionGeneration(2);
+  assert.equal(sketchEvents.at(-1)?.action, 'resync');
+  assert.equal(sketchEvents.at(-1)?.reason, 'generation-changed');
+  assert.equal(canvas.liveSketchState().enabled, true, 'rollover keeps opt-in mode but invalidates the old animation');
+  assert.equal(canvas.publicState().revision, 1, 'approved canvas survives rollover');
+
+  const beforeKey = canvas.liveSketchState().scope.productionKey;
+  canvas.setProduction('prod-b', 2, 3);
+  assert.equal(canvas.liveSketchState().enabled, false);
+  assert.equal(canvas.liveSketchState().speed, 1);
+  assert.notEqual(canvas.liveSketchState().scope.productionKey, beforeKey);
+  assert.equal(sketchEvents.at(-1)?.action, 'resync');
+  assert.equal(sketchEvents.at(-1)?.reason, 'production-changed');
+  assert.equal(canvas.publicState().document, null);
 });

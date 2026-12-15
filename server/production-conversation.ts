@@ -76,6 +76,7 @@ export interface ProductionConversationOptions {
   liveSafety: () => LiveSafety;
   resolveContext: () => ProductionConversationContext;
   beforeConnect: () => void | Promise<void>;
+  onGrantRevoked?: (reason: string) => void;
   now?: () => number;
   gptLive?: Omit<
     Partial<GptLiveSessionOptions>,
@@ -163,11 +164,13 @@ export function createProductionConversation(options: ProductionConversationOpti
     async disconnect() {
       speechRouter.cancel('disconnect');
       const result = await session.disconnect();
+      options.onGrantRevoked?.('grant-revoked');
       return { ok: result.ok, state: state() };
     },
     async terminate() {
       speechRouter.cancel('terminate');
       const result = await session.terminate();
+      options.onGrantRevoked?.('grant-revoked');
       return {
         ...(result.ok ? { ok: true } : { ok: false, error: result.error ?? 'Termination did not complete cleanly.' }),
         state: state(),
@@ -279,6 +282,7 @@ export function createProductionConversation(options: ProductionConversationOpti
       } catch {
         // Best-effort shutdown cleanup; the process is exiting.
       }
+      options.onGrantRevoked?.('server-shutdown');
     },
   };
   return controller;

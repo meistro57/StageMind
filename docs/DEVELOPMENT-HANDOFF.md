@@ -52,6 +52,23 @@ Do not begin Mission 016 from this closeout.
   expanded canvas workspace (`Fit`, `Zoom In`, `Zoom Out`, `Restore`),
   preserved composer/history/draft/session state, scaled visual-memory
   thumbnails and Conversation-local `Allow AI show actions`.
+- Live Sketch mode (issue #43): opt-in progressive drawing on the audience
+  `/stage` for committed Direct patches within Discuss/Explore/Eli takeover
+  (Preview remains default). Pure deterministic reveal planner animates changed
+  outlines, lines/paths/polylines, fills and labels; unchanged artwork stays
+  static and the final frame is the exact canonical document. Bounded queue and
+  frame budget, bounded 0.5×–4× Director speed, pause/resume, finish instantly,
+  exit, reduced-motion instant rendering and deterministic fallback batching for
+  large single patches. Director controls live in Conversation with persistent
+  safety controls. STOP/blackout/Private/clear/mode/production/generation changes
+  cancel or settle reveals every time; duplicate/stale/out-of-order/gapped events
+  and reconnects resync canonical state without replay. Session-start GPT-Live
+  briefing includes approved revision/summary/intent and patch guidance
+  encourages small successive validated patches; mocked A→B→C renewal extends an
+  unfinished drawing without replaying prior strokes. Chromium audience-stage
+  evidence: `scripts/live-sketch-browser-check.ts` (19 distinct progressive
+  frames, controls, STOP cancellation, fallback/reduced motion, fit, pending
+  isolation, draft/session persistence, zero auto provider/audio calls).
 
 ## Current application version
 
@@ -60,9 +77,11 @@ Do not begin Mission 016 from this closeout.
 
 ## Remaining known defects and limits
 
-- Live canvas, pending drafts and conversational session state are in memory
-  only. A server restart does not restore approved live artwork or drafts;
-  durable production cartridge visuals remain the recovery path.
+- Live canvas, Live Sketch animation queues, pending drafts and conversational
+  session state are in memory only. A server restart does not restore approved
+  live artwork, in-flight reveals or drafts; durable production cartridge
+  visuals remain the recovery path. Speech playback is independent from drawing
+  progression; no precise word-level synchronization is claimed.
 - Automated browser evidence proves non-silent PCM and instrumented Web Audio
   start/stop, not physical speaker audibility, latency or room level.
 - Automated projector checks prove deterministic SVG fit/legibility at tested
@@ -150,6 +169,7 @@ node scripts/mission-014-portability-check.ts
 node --env-file=.env scripts/mission-014-rehearsal-check.ts
 # Other offline Chromium checks:
 PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/director-browser-check.ts
+PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/live-sketch-browser-check.ts
 PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/mission-013-browser-check.ts
 ```
 

@@ -57,6 +57,11 @@ Open **Conversation** for the production typed GPT-Live canvas:
   output owner (Off / Director browser / Audience stage).
 - Adjacent live canvas pending preview, exact-revision approval, reject, undo,
   clear and export, plus visual memory, continuity and continuous-voice controls.
+- **Live sketch mode** (opt-in inside Direct authoring): Start live sketch,
+  Pause, Resume, drawing speed (0.5×/1×/2×/4×), Finish instantly and Exit live
+  sketch. Committed Direct patches then animate on the audience stage while
+  Preview remains the default. STOP, blackout/Private and production/mode
+  changes cancel animation and never auto-restart it on clear.
 - Approval never starts playback. Pending edits stay director-only until approved.
 
 ### Canvas workspace

@@ -381,6 +381,30 @@
                   <label class="pair-hint"><input id="live-direct" type="checkbox"> Direct mode (commit without approval)</label>
                   <label class="pair-hint"><input id="live-draft-inspection" type="checkbox"> Authorize working-draft inspection</label>
                 </div>
+                <div class="panel" id="live-sketch-controls" style="margin-top:.6rem;background:#0b0d12;padding:.65rem">
+                  <h3>Live sketch mode</h3>
+                  <p class="pair-hint" style="margin:0 0 .45rem">
+                    Opt-in progressive drawing on the audience stage for committed Direct patches.
+                    Preview remains the default; STOP, blackout, Private and production changes cancel animation.
+                  </p>
+                  <div class="row">
+                    <button id="live-sketch-start" type="button">Start live sketch</button>
+                    <button id="live-sketch-pause" type="button" disabled>Pause</button>
+                    <button id="live-sketch-resume" type="button" disabled>Resume</button>
+                    <button id="live-sketch-finish" type="button" disabled>Finish instantly</button>
+                    <button id="live-sketch-exit" type="button" disabled>Exit live sketch</button>
+                  </div>
+                  <div class="row" style="margin-top:.4rem">
+                    <label class="pair-hint" for="live-sketch-speed">Drawing speed</label>
+                    <select id="live-sketch-speed">
+                      <option value="0.5">0.5× slow</option>
+                      <option value="1" selected>1× normal</option>
+                      <option value="2">2× fast</option>
+                      <option value="4">4× fastest</option>
+                    </select>
+                    <span id="live-sketch-status" class="pair-ttl" style="margin:0" aria-live="polite">Preview mode (default).</span>
+                  </div>
+                </div>
                 <div id="live-canvas-summary" class="pair-ttl"></div>
                 <div class="canvas-toolbar" role="toolbar" aria-label="Canvas view controls">
                   <button id="live-canvas-fit" type="button">Fit</button>

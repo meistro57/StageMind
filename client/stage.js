@@ -6,6 +6,7 @@
 
 import { mayPlayNarration, onPlayResolved, mayMakeSound, shouldDuck, musicGain } from './narration-rules.js';
 import { renderVisual } from './visual.js';
+import { createLiveSketchEngine } from './live-sketch.js';
 import { createLiveSpeechPlayer, liveSpeechAllowedState } from './live-speech-player.js';
 
 const body = document.body;
@@ -19,6 +20,8 @@ const canvasEl = document.getElementById('canvas');
 let lastRevision = -1;
 let lastState = null;
 const liveSpeechPlayer = createLiveSpeechPlayer({ owner: 'stage' });
+const liveSketchEngine = createLiveSketchEngine();
+let liveSketchTimer = null;
 
 function render(state) {
   if (typeof state.revision === 'number') {
@@ -67,11 +70,26 @@ let canvasRenderSeq = 0;
 
 async function loadVisual(id, revision, seq) {
   const cached = visualCache.get(id);
-  if (typeof revision === 'number' && cached && cached.revision === revision) return cached.document;
+  if (typeof revision === 'number' && cached && cached.revision === revision) {
+    return {
+      document: cached.document,
+      revision: typeof cached.liveRevision === 'number' ? cached.liveRevision : cached.revision,
+      scope: cached.scope ?? null,
+      liveSketch: cached.liveSketch ?? null,
+    };
+  }
   const response = await fetch(`/api/stage/visual/${encodeURIComponent(id)}`, { cache: 'no-store' });
   if (!response.ok) throw new Error(`visual ${id} unavailable`);
   const body = await response.json();
   if (!body?.document) throw new Error(`visual ${id} malformed`);
+  const liveRevision = typeof body.revision === 'number' ? body.revision : revision;
+  const entry = {
+    document: body.document,
+    revision,
+    liveRevision,
+    scope: body.scope ?? null,
+    liveSketch: body.liveSketch ?? null,
+  };
   if (seq === canvasRenderSeq) {
     const latestCached = visualCache.get(id);
     if (
@@ -80,10 +98,116 @@ async function loadVisual(id, revision, seq) {
       typeof latestCached.revision !== 'number' ||
       latestCached.revision <= revision
     ) {
-      visualCache.set(id, { document: body.document, revision });
+      visualCache.set(id, entry);
     }
   }
-  return body.document;
+  return {
+    document: body.document,
+    revision: liveRevision,
+    scope: body.scope ?? null,
+    liveSketch: body.liveSketch ?? null,
+  };
+}
+
+function prefersReducedMotion() {
+  return typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+function clearLiveSketchTimer() {
+  if (liveSketchTimer !== null) {
+    clearTimeout(liveSketchTimer);
+    liveSketchTimer = null;
+  }
+}
+
+function renderLiveSketchDocument(document, options = {}) {
+  if (!canvasEl) return;
+  canvasRenderSeq += 1;
+  if (!document) {
+    canvasEl.hidden = true;
+    canvasEl.textContent = '';
+    body.dataset.canvas = 'false';
+    return;
+  }
+  const reducedMotion = options.final === true ? prefersReducedMotion() : true;
+  canvasEl.innerHTML = renderVisual(document, { reducedMotion });
+  canvasEl.hidden = false;
+  body.dataset.canvas = 'true';
+}
+
+function applyLiveSketchFrame(frame) {
+  if (!frame) return;
+  renderLiveSketchDocument(frame.document, { final: frame.phase === 'final' });
+  body.dataset.liveSketch = frame.phase === 'final' ? 'final' : 'drawing';
+}
+
+function scheduleLiveSketchFrame() {
+  clearLiveSketchTimer();
+  if (!liveSketchEngine.hasQueue()) return;
+  if (liveSketchEngine.isPaused()) {
+    body.dataset.liveSketch = 'paused';
+    return;
+  }
+  const frame = liveSketchEngine.currentFrame();
+  if (!frame) return;
+  liveSketchTimer = setTimeout(() => {
+    liveSketchTimer = null;
+    if (!liveSketchEngine.hasQueue() || liveSketchEngine.isPaused()) return;
+    const next = liveSketchEngine.advanceStep();
+    if (!next) {
+      body.dataset.liveSketch = 'idle';
+      return;
+    }
+    applyLiveSketchFrame(next);
+    scheduleLiveSketchFrame();
+  }, Math.max(16, frame.delayMs));
+}
+
+function beginLiveSketchAnimation() {
+  clearLiveSketchTimer();
+  if (!liveSketchEngine.hasQueue()) return;
+  if (liveSketchEngine.isPaused()) {
+    body.dataset.liveSketch = 'paused';
+    return;
+  }
+  const frame = liveSketchEngine.currentFrame();
+  if (!frame) return;
+  applyLiveSketchFrame(frame);
+  scheduleLiveSketchFrame();
+}
+
+function stageCanvasVisible() {
+  if (!lastState) return false;
+  const mode = lastState.mode ?? 'slides';
+  const id = lastState.canvas?.documentId ?? lastState.visualId;
+  return Boolean(id) && ['slides', 'discuss', 'explore', 'eli'].includes(mode) && !lastState.stopped;
+}
+
+function hideStageCanvas() {
+  if (!canvasEl) return;
+  canvasRenderSeq += 1;
+  clearLiveSketchTimer();
+  canvasEl.hidden = true;
+  canvasEl.textContent = '';
+  body.dataset.canvas = 'false';
+}
+
+function settleLiveSketchDocument(document, label = 'final') {
+  clearLiveSketchTimer();
+  if (!document) {
+    hideStageCanvas();
+    body.dataset.liveSketch = 'idle';
+    return false;
+  }
+  if (!stageCanvasVisible()) {
+    if (lastState) void renderCanvas(lastState);
+    else hideStageCanvas();
+    body.dataset.liveSketch = 'idle';
+    return false;
+  }
+  renderLiveSketchDocument(document, { final: true });
+  body.dataset.liveSketch = label;
+  return true;
 }
 
 async function renderCanvas(state) {
@@ -93,24 +217,130 @@ async function renderCanvas(state) {
   const canvas = state.canvas;
   const id = canvas?.documentId ?? state.visualId;
   const visible = Boolean(id) && ['slides', 'discuss', 'explore', 'eli'].includes(mode) && !state.stopped;
+  const stageAdvice = liveSketchEngine.observeStage({
+    stopped: state.stopped === true,
+    muted: state.muted === true,
+    mode,
+    stageRevision: typeof state.revision === 'number' ? state.revision : undefined,
+    documentId: id ?? null,
+  });
+  if (stageAdvice?.cancel) clearLiveSketchTimer();
   body.dataset.canvas = String(visible);
   if (!visible) {
+    clearLiveSketchTimer();
     canvasEl.hidden = true;
     canvasEl.textContent = '';
     return;
   }
+  if (id === 'live-sketch' && liveSketchEngine.hasQueue()) {
+    if (liveSketchEngine.isPaused()) body.dataset.liveSketch = 'paused';
+    return;
+  }
   const revision = typeof state.revision === 'number' ? state.revision : null;
   try {
-    const document = await loadVisual(id, revision, seq);
+    const loaded = await loadVisual(id, revision, seq);
     if (seq !== canvasRenderSeq) return;
+    const document = loaded?.document ?? loaded;
+    if (id === 'live-sketch' && loaded?.scope) {
+      liveSketchEngine.setBaseline(document, loaded.revision, {
+        scope: loaded.scope,
+        liveSketch: loaded.liveSketch ?? null,
+      });
+    }
+    if (id === 'live-sketch' && liveSketchEngine.hasQueue()) return;
     const step = canvas ? canvas.step : undefined;
-    const reducedMotion = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const reducedMotion = prefersReducedMotion();
     canvasEl.innerHTML = renderVisual(document, { reducedMotion, ...(step === undefined ? {} : { step }) });
     canvasEl.hidden = false;
   } catch {
     if (seq !== canvasRenderSeq) return;
     canvasEl.hidden = true;
     canvasEl.textContent = '';
+  }
+}
+
+function handleVisualUpdatePayload(payload) {
+  const advice = liveSketchEngine.acceptVisualUpdate(payload, { reducedMotion: prefersReducedMotion() });
+  if (!advice || advice.action === 'ignore') return;
+  if (advice.action === 'legacy') {
+    if (advice.cancel && advice.hasDocument) {
+      settleLiveSketchDocument(advice.document);
+      return;
+    }
+    if (typeof payload.documentId === 'string') visualCache.delete(payload.documentId);
+    if (lastState) void renderCanvas(lastState);
+    return;
+  }
+  if (typeof payload.documentId === 'string') visualCache.delete(payload.documentId);
+  if (advice.action === 'enqueue') {
+    beginLiveSketchAnimation();
+    return;
+  }
+  if (advice.action === 'instant') {
+    clearLiveSketchTimer();
+    if (advice.hasDocument) {
+      if (advice.document) settleLiveSketchDocument(advice.document, 'final');
+      else settleLiveSketchDocument(null);
+    } else if (lastState) {
+      void renderCanvas(lastState);
+    }
+    return;
+  }
+  if (advice.action === 'resync') {
+    clearLiveSketchTimer();
+    if (advice.hasDocument && advice.document) settleLiveSketchDocument(advice.document, 'final');
+    else if (lastState) void renderCanvas(lastState);
+    else body.dataset.liveSketch = 'idle';
+  }
+}
+
+function handleLiveSketchControlPayload(payload) {
+  const advice = liveSketchEngine.controlEvent(payload);
+  if (!advice || advice.action === 'ignore') return;
+  if (advice.action === 'pause') {
+    clearLiveSketchTimer();
+    body.dataset.liveSketch = 'paused';
+    return;
+  }
+  if (advice.action === 'resume') {
+    beginLiveSketchAnimation();
+    return;
+  }
+  if (advice.action === 'speed') {
+    if (liveSketchEngine.hasQueue() && !liveSketchEngine.isPaused()) {
+      clearLiveSketchTimer();
+      scheduleLiveSketchFrame();
+    }
+    return;
+  }
+  if (advice.action === 'finish') {
+    clearLiveSketchTimer();
+    if (advice.hasDocument && advice.settleDocument) settleLiveSketchDocument(advice.settleDocument, 'final');
+    else if (lastState) void renderCanvas(lastState);
+    return;
+  }
+  if (advice.action === 'disable') {
+    clearLiveSketchTimer();
+    if (payload.reason === 'stopped' || payload.reason === 'mode') {
+      hideStageCanvas();
+      body.dataset.liveSketch = 'idle';
+      return;
+    }
+    if (advice.hasDocument && advice.settleDocument) settleLiveSketchDocument(advice.settleDocument, 'final');
+    else if (lastState) void renderCanvas(lastState);
+    body.dataset.liveSketch = 'idle';
+    return;
+  }
+  if (advice.action === 'resync') {
+    clearLiveSketchTimer();
+    const settled = advice.settleDocument ?? advice.document;
+    if (settled && advice.hasDocument !== false) settleLiveSketchDocument(settled, 'final');
+    else if (lastState) void renderCanvas(lastState);
+    body.dataset.liveSketch = 'idle';
+    return;
+  }
+  if (advice.action === 'enable') {
+    body.dataset.liveSketch = 'idle';
   }
 }
 
@@ -762,6 +992,7 @@ window.__liveSpeech = liveSpeechPlayer;
 window.__syncLiveSpeechGate = syncLiveSpeechGate;
 ensureAudioPrep();
 window.__music = { state: music, start: startMusic, stop: stopMusic, setVolume: setMusicVolume };
+window.__liveSketch = { engine: liveSketchEngine, snapshot: () => liveSketchEngine.snapshot(), finish: () => liveSketchEngine.finishNow(), isEnabled: () => liveSketchEngine.isEnabled(), isPaused: () => liveSketchEngine.isPaused(), hasQueue: () => liveSketchEngine.hasQueue() };
 window.__applyMusicGain = applyMusicGain;
 window.__setSlide = (n) => { narration.playingSlide = n; };
 
@@ -808,10 +1039,17 @@ function connect() {
   source.addEventListener('visual-update', (event) => {
     try {
       const payload = JSON.parse(event.data)?.payload ?? {};
-      if (typeof payload.documentId === 'string') visualCache.delete(payload.documentId);
-      if (lastState) void renderCanvas(lastState);
+      handleVisualUpdatePayload(payload);
     } catch {
       // A malformed update is ignored; the next state render re-syncs.
+    }
+  });
+  source.addEventListener('live-sketch', (event) => {
+    try {
+      const payload = JSON.parse(event.data)?.payload ?? {};
+      handleLiveSketchControlPayload(payload);
+    } catch {
+      // A malformed control frame is ignored; the next control/state re-syncs.
     }
   });
   source.addEventListener('music-command', (event) => {

@@ -26,7 +26,7 @@ import {
 import type { Bus } from './events.ts';
 import { audioView, type AudioHolder } from './audio-state.ts';
 import type { ProductionRuntime } from './production-runtime.ts';
-import { LIVE_VISUAL_ID, type LiveCanvasController } from './live-visual.ts';
+import { LIVE_VISUAL_ID, publicLiveSketchScope, type LiveCanvasController } from './live-visual.ts';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 
@@ -328,7 +328,28 @@ export async function handleStageRoute(
 
   if (req.method === 'GET' && path.startsWith('/api/stage/visual/')) {
     const id = decodeURIComponent(path.slice('/api/stage/visual/'.length));
-    const document = id === LIVE_VISUAL_ID ? liveCanvas?.publicState().document ?? null : runtime?.visual(id) ?? null;
+    if (id === LIVE_VISUAL_ID && liveCanvas) {
+      const live = liveCanvas.publicState();
+      if (!live.document) {
+        json(res, 404, { error: 'No such visual document in the active production.' });
+        return { handled: true };
+      }
+      const sketch = liveCanvas.liveSketchState();
+      json(res, 200, {
+        document: live.document,
+        revision: live.revision,
+        scope: publicLiveSketchScope(live.scope),
+        liveSketch: {
+          enabled: sketch.enabled,
+          paused: sketch.paused,
+          speed: sketch.speed,
+          revision: sketch.revision,
+          scope: sketch.scope,
+        },
+      });
+      return { handled: true };
+    }
+    const document = runtime?.visual(id) ?? null;
     if (!document) {
       json(res, 404, { error: 'No such visual document in the active production.' });
       return { handled: true };
@@ -1139,6 +1160,12 @@ export async function handleStageRoute(
 
   if (req.method === 'GET' && path === '/visual.js') {
     const js = await readFile(resolve(root, 'client/visual.js'), 'utf8');
+    res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' });
+    res.end(js);
+    return { handled: true };
+  }
+  if (req.method === 'GET' && path === '/live-sketch.js') {
+    const js = await readFile(resolve(root, 'client/live-sketch.js'), 'utf8');
     res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' });
     res.end(js);
     return { handled: true };

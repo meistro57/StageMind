@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { createId, sanitiseText } from './context-contract.ts';
 import { validateVisual, type SketchElement, type VisualDocument, type VisualFinding } from './visual.ts';
 
@@ -7,6 +8,9 @@ export const MAX_PATCH_OPS = 20;
 export const MAX_HISTORY = 20;
 export const MAX_REQUEST_IDS = 200;
 export const MAX_PATCHES_PER_MINUTE = 30;
+export const LIVE_SKETCH_MIN_SPEED = 0.5;
+export const LIVE_SKETCH_MAX_SPEED = 4;
+export const LIVE_SKETCH_DEFAULT_SPEED = 1;
 
 export interface LiveScope {
   productionId: string;
@@ -19,6 +23,85 @@ export interface LiveSafety {
   stopped: boolean;
   muted: boolean;
   mode: string;
+}
+
+export interface LiveSketchPublicScope {
+  productionKey: string;
+  productionRevision: number;
+  activationEpoch: number;
+  sessionGeneration: number;
+}
+
+export interface LiveSketchState {
+  enabled: boolean;
+  paused: boolean;
+  speed: number;
+  available: boolean;
+  unavailableReason: string | null;
+  revision: number;
+  scope: LiveSketchPublicScope;
+}
+
+export type LiveSketchControlAction = 'enable' | 'pause' | 'resume' | 'speed' | 'finish' | 'disable' | 'resync';
+
+export interface LiveSketchControlEvent extends LiveSketchState {
+  documentId: string;
+  action: LiveSketchControlAction;
+  reason?: string;
+}
+
+export interface LiveSketchCommandResult {
+  ok: boolean;
+  error?: string;
+  code?: string;
+  state: LiveSketchState;
+}
+
+export interface LivePublishInfo {
+  reason: 'patch' | 'approve' | 'undo' | 'clear';
+  requestId?: string;
+  liveSketch: LiveSketchState | null;
+}
+
+export function publicLiveSketchScope(scope: LiveScope): LiveSketchPublicScope {
+  return {
+    productionKey: createHash('sha256').update(scope.productionId).digest('hex').slice(0, 16),
+    productionRevision: scope.productionRevision,
+    activationEpoch: scope.activationEpoch,
+    sessionGeneration: scope.sessionGeneration,
+  };
+}
+
+export function liveSketchPublishPayload(
+  document: VisualDocument | null,
+  revision: number,
+  info: LivePublishInfo | undefined,
+  stageRevision?: number,
+): {
+  documentId: string;
+  revision: number;
+  document?: VisualDocument | null;
+  liveSketch?: { enabled: boolean; paused: boolean; speed: number };
+  scope?: LiveSketchPublicScope;
+  operationId?: string;
+  reason?: LivePublishInfo['reason'];
+  stageRevision?: number;
+} {
+  if (!info?.liveSketch?.enabled) return { documentId: LIVE_VISUAL_ID, revision };
+  return {
+    documentId: LIVE_VISUAL_ID,
+    revision,
+    document: document ? clone(document) : null,
+    liveSketch: {
+      enabled: info.liveSketch.enabled,
+      paused: info.liveSketch.paused,
+      speed: info.liveSketch.speed,
+    },
+    scope: info.liveSketch.scope,
+    operationId: info.requestId ?? info.reason,
+    reason: info.reason,
+    ...(typeof stageRevision === 'number' ? { stageRevision } : {}),
+  };
 }
 
 export interface CanvasPatch {
@@ -51,6 +134,7 @@ export interface LiveCanvasDirectorState {
   workingDraftInspection: boolean;
   intent: string;
   lastFindings: VisualFinding[];
+  liveSketch: LiveSketchState;
 }
 
 export interface LiveCanvasPublicState {
@@ -81,6 +165,9 @@ export interface LiveCanvasController {
   scope(): LiveScope;
   publicState(): LiveCanvasPublicState;
   directorState(): LiveCanvasDirectorState;
+  liveSketchState(): LiveSketchState;
+  liveSketchCommand(action: string, input?: { speed?: number }): LiveSketchCommandResult;
+  invalidateLiveSketch(reason: string): LiveSketchState;
   applyPatch(patch: CanvasPatch, safety: LiveSafety): PatchResult;
   proposeDocument(document: VisualDocument, safety: LiveSafety): PatchResult;
   proposeRestoredDocument(document: VisualDocument, safety: LiveSafety): PatchResult;
@@ -205,7 +292,8 @@ function resultFrom(self: LiveCanvasController, safety: LiveSafety, findings?: A
 export function createLiveCanvas(options: {
   initialScope?: Partial<LiveScope>;
   now?: () => number;
-  onPublish?: (document: VisualDocument | null, revision: number, scope: LiveScope) => void;
+  onPublish?: (document: VisualDocument | null, revision: number, scope: LiveScope, info?: LivePublishInfo) => void;
+  onLiveSketch?: (event: LiveSketchControlEvent) => void;
 } = {}): LiveCanvasController {
   const now = options.now ?? Date.now;
   let scope: LiveScope = {
@@ -223,17 +311,76 @@ export function createLiveCanvas(options: {
   let workingDraftInspection = false;
   let stopped = false;
   let authoringMode = true;
+  let lastMode: string | null = null;
   let intent = '';
   let lastFindings: VisualFinding[] = [];
+  let liveSketchEnabled = false;
+  let liveSketchPaused = false;
+  let liveSketchSpeed = LIVE_SKETCH_DEFAULT_SPEED;
   const history: Array<{ document: VisualDocument | null; revision: number }> = [];
   const pendingHistory: Array<{ document: VisualDocument | null; revision: number | null; summary: string }> = [];
   const requestIds = new Map<string, number>();
   const patchTimes: number[] = [];
 
+  function liveSketchUnavailableReason(): string | null {
+    if (stopped) return 'stopped';
+    if (!authoringMode) return 'mode';
+    if (!authoring) return 'authoring-off';
+    if (!directMode) return 'direct-mode-off';
+    return null;
+  }
+
+  function currentLiveSketchState(): LiveSketchState {
+    const unavailableReason = liveSketchUnavailableReason();
+    return {
+      enabled: liveSketchEnabled,
+      paused: liveSketchPaused,
+      speed: liveSketchSpeed,
+      available: unavailableReason === null,
+      unavailableReason,
+      revision: approvedRevision,
+      scope: publicLiveSketchScope(scope),
+    };
+  }
+
+  function announceLiveSketch(action: LiveSketchControlAction, reason?: string): void {
+    options.onLiveSketch?.({
+      documentId: LIVE_VISUAL_ID,
+      action,
+      ...currentLiveSketchState(),
+      ...(reason ? { reason } : {}),
+    });
+  }
+
+  function disableLiveSketch(reason: string): boolean {
+    if (!liveSketchEnabled && !liveSketchPaused) return false;
+    liveSketchEnabled = false;
+    liveSketchPaused = false;
+    announceLiveSketch('disable', reason);
+    return true;
+  }
+
   const syncSafetyState = (safety: Pick<LiveSafety, 'stopped' | 'mode'>): void => {
+    const previousMode = lastMode;
     stopped = safety.stopped === true;
-    if (typeof safety.mode === 'string') authoringMode = AUTHORING_MODES.has(safety.mode);
+    if (typeof safety.mode === 'string') {
+      authoringMode = AUTHORING_MODES.has(safety.mode);
+      lastMode = safety.mode;
+    }
     if (stopped || !authoringMode) directMode = false;
+    const unavailable = liveSketchUnavailableReason();
+    if (liveSketchEnabled && unavailable) {
+      liveSketchEnabled = false;
+      liveSketchPaused = false;
+      announceLiveSketch('disable', unavailable);
+    } else if (
+      liveSketchEnabled &&
+      previousMode !== null &&
+      lastMode !== null &&
+      previousMode !== lastMode
+    ) {
+      announceLiveSketch('resync', 'mode-changed');
+    }
   };
 
   const controller: LiveCanvasController = {
@@ -256,26 +403,35 @@ export function createLiveCanvas(options: {
       history.length = 0;
       pendingHistory.length = 0;
       requestIds.clear();
+      liveSketchEnabled = false;
+      liveSketchPaused = false;
+      liveSketchSpeed = LIVE_SKETCH_DEFAULT_SPEED;
+      lastMode = null;
+      announceLiveSketch('resync', 'production-changed');
     },
     setSessionGeneration(generation) {
       const next = Math.max(0, Math.trunc(generation));
-      if (next !== scope.sessionGeneration) {
+      const changed = next !== scope.sessionGeneration;
+      if (changed) {
         pending = null;
         pendingRevision = null;
         pendingHistory.length = 0;
         lastFindings = [];
       }
       scope = { ...scope, sessionGeneration: next };
+      if (changed && liveSketchEnabled) announceLiveSketch('resync', 'generation-changed');
     },
     syncSafety(safety) {
       syncSafetyState(safety);
     },
     setDirectMode(value) {
       directMode = value === true && authoring && !stopped && authoringMode;
+      if (liveSketchEnabled && !directMode) disableLiveSketch('direct-mode-off');
     },
     setAuthoring(value) {
       authoring = value === true;
       if (!authoring) directMode = false;
+      if (liveSketchEnabled && (!authoring || !directMode)) disableLiveSketch('authoring-off');
     },
     setWorkingDraftInspection(value) {
       workingDraftInspection = value === true;
@@ -287,6 +443,70 @@ export function createLiveCanvas(options: {
       intent = sanitiseText(value, 500);
     },
     scope: () => ({ ...scope }),
+    liveSketchState: () => currentLiveSketchState(),
+    invalidateLiveSketch(reason) {
+      if (liveSketchEnabled) announceLiveSketch('resync', sanitiseText(reason, 80) || 'invalidated');
+      return currentLiveSketchState();
+    },
+    liveSketchCommand(action, input = {}) {
+      if (action === 'enable') {
+        const reason = liveSketchUnavailableReason();
+        if (reason) {
+          return {
+            ok: false,
+            error: `Live sketch requires direct authoring in Discuss, Explore or Eli takeover (${reason}).`,
+            code: 'live_sketch.unavailable',
+            state: currentLiveSketchState(),
+          };
+        }
+        if (!liveSketchEnabled || liveSketchPaused) {
+          liveSketchEnabled = true;
+          liveSketchPaused = false;
+          announceLiveSketch('enable');
+        }
+        return { ok: true, state: currentLiveSketchState() };
+      }
+      if (action === 'disable') {
+        const changed = liveSketchEnabled || liveSketchPaused;
+        liveSketchEnabled = false;
+        liveSketchPaused = false;
+        if (changed) announceLiveSketch('disable', 'operator-exit');
+        return { ok: true, state: currentLiveSketchState() };
+      }
+      if (action === 'pause') {
+        if (!liveSketchEnabled) return { ok: false, error: 'Start live sketch first.', code: 'live_sketch.disabled', state: currentLiveSketchState() };
+        if (!liveSketchPaused) {
+          liveSketchPaused = true;
+          announceLiveSketch('pause');
+        }
+        return { ok: true, state: currentLiveSketchState() };
+      }
+      if (action === 'resume') {
+        if (!liveSketchEnabled) return { ok: false, error: 'Start live sketch first.', code: 'live_sketch.disabled', state: currentLiveSketchState() };
+        if (liveSketchPaused) {
+          liveSketchPaused = false;
+          announceLiveSketch('resume');
+        }
+        return { ok: true, state: currentLiveSketchState() };
+      }
+      if (action === 'speed') {
+        if (typeof input.speed !== 'number' || !Number.isFinite(input.speed)) {
+          return { ok: false, error: 'speed must be a finite number.', code: 'live_sketch.invalid', state: currentLiveSketchState() };
+        }
+        const next = Math.round(Math.min(LIVE_SKETCH_MAX_SPEED, Math.max(LIVE_SKETCH_MIN_SPEED, input.speed)) * 100) / 100;
+        if (next !== liveSketchSpeed) {
+          liveSketchSpeed = next;
+          if (liveSketchEnabled) announceLiveSketch('speed');
+        }
+        return { ok: true, state: currentLiveSketchState() };
+      }
+      if (action === 'finish') {
+        if (!liveSketchEnabled) return { ok: false, error: 'Start live sketch first.', code: 'live_sketch.disabled', state: currentLiveSketchState() };
+        announceLiveSketch('finish');
+        return { ok: true, state: currentLiveSketchState() };
+      }
+      return { ok: false, error: 'Unknown live sketch action.', code: 'live_sketch.invalid', state: currentLiveSketchState() };
+    },
     publicState: () => ({ document: approved ? clone(approved) : null, revision: approvedRevision, scope: { ...scope } }),
     directorState: () => ({
       approved: approved ? clone(approved) : null,
@@ -302,6 +522,7 @@ export function createLiveCanvas(options: {
       workingDraftInspection,
       intent,
       lastFindings: clone(lastFindings),
+      liveSketch: currentLiveSketchState(),
     }),
     applyPatch(patch, safety) {
       const findings: Array<{ code: string; message: string }> = [];
@@ -395,7 +616,11 @@ export function createLiveCanvas(options: {
         pending = null;
         pendingRevision = null;
         pendingHistory.length = 0;
-        options.onPublish?.(approved, approvedRevision, { ...scope });
+        options.onPublish?.(approved, approvedRevision, { ...scope }, {
+          reason: 'patch',
+          requestId: patch.requestId,
+          liveSketch: liveSketchEnabled ? currentLiveSketchState() : null,
+        });
         return resultFrom(controller, safety, undefined, true);
       }
       pendingHistory.push({
@@ -480,7 +705,10 @@ export function createLiveCanvas(options: {
       pending = null;
       pendingRevision = null;
       pendingHistory.length = 0;
-      options.onPublish?.(approved, approvedRevision, { ...scope });
+      options.onPublish?.(approved, approvedRevision, { ...scope }, {
+        reason: 'approve',
+        liveSketch: liveSketchEnabled ? currentLiveSketchState() : null,
+      });
       return resultFrom(controller, safety);
     },
     reject() {
@@ -501,7 +729,10 @@ export function createLiveCanvas(options: {
       pendingHistory.length = 0;
       approvedRevision += 1;
       lastFindings = [];
-      options.onPublish?.(null, approvedRevision, { ...scope });
+      options.onPublish?.(null, approvedRevision, { ...scope }, {
+        reason: 'clear',
+        liveSketch: liveSketchEnabled ? currentLiveSketchState() : null,
+      });
       return { ok: true, approvedRevision };
     },
     undo(safety) {
@@ -516,7 +747,10 @@ export function createLiveCanvas(options: {
       pending = null;
       pendingRevision = null;
       pendingHistory.length = 0;
-      options.onPublish?.(approved, approvedRevision, { ...scope });
+      options.onPublish?.(approved, approvedRevision, { ...scope }, {
+        reason: 'undo',
+        liveSketch: liveSketchEnabled ? currentLiveSketchState() : null,
+      });
       return resultFrom(controller, safety);
     },
     undoPending(safety) {

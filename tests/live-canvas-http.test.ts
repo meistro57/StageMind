@@ -297,3 +297,76 @@ test('live canvas routes are director-only and the director UI exposes preview/a
     await app.close();
   }
 });
+
+test('the live sketch control route is director-gated, requires direct authoring and exposes public metadata', async () => {
+  const app = await start();
+  try {
+    const before = await fetch(app.base + '/api/live-canvas/live-sketch', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: app.base },
+      body: JSON.stringify({ action: 'enable' }),
+    });
+    assert.equal(before.status, 409, 'live sketch cannot start before authoring/direct/mode are enabled');
+    const beforeBody = await before.json();
+    assert.equal(beforeBody.code, 'live_sketch.unavailable');
+    assert.equal(beforeBody.state.liveSketch.enabled, false);
+
+    await post(app.base, '/api/live-canvas/authoring', { enabled: true });
+    await post(app.base, '/api/live-canvas/direct', { enabled: true });
+    const stillWrongMode = await fetch(app.base + '/api/live-canvas/live-sketch', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: app.base },
+      body: JSON.stringify({ action: 'enable' }),
+    });
+    assert.equal(stillWrongMode.status, 409, 'slides mode is not an authoring mode');
+
+    await app.stage.apply({ type: 'mode', mode: 'discuss' }, { privileged: true });
+    await post(app.base, '/api/live-canvas/direct', { enabled: true });
+    const enabled = await fetch(app.base + '/api/live-canvas/live-sketch', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: app.base },
+      body: JSON.stringify({ action: 'enable' }),
+    });
+    assert.equal(enabled.status, 200);
+    const enabledBody = await enabled.json();
+    assert.equal(enabledBody.ok, true);
+    assert.equal(enabledBody.state.liveSketch.enabled, true);
+    assert.equal(enabledBody.state.liveSketch.speed, 1);
+
+    const speed = await fetch(app.base + '/api/live-canvas/live-sketch', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: app.base },
+      body: JSON.stringify({ action: 'speed', speed: 99 }),
+    });
+    assert.equal(speed.status, 200);
+    assert.equal((await speed.json()).state.liveSketch.speed, 4, 'speed is clamped to the bounded maximum');
+    const pause = await fetch(app.base + '/api/live-canvas/live-sketch', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: app.base },
+      body: JSON.stringify({ action: 'pause' }),
+    });
+    assert.equal((await pause.json()).state.liveSketch.paused, true);
+    const invalid = await fetch(app.base + '/api/live-canvas/live-sketch', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: app.base },
+      body: JSON.stringify({ action: 'bogus' }),
+    });
+    assert.equal(invalid.status, 400);
+
+    const patch = await post(app.base, '/api/live-canvas/patch', patchBody(0));
+    assert.equal(patch.status, 200);
+    const publicVisual = await fetch(app.base + '/api/stage/visual/live-sketch');
+    assert.equal(publicVisual.status, 200);
+    const publicBody = await publicVisual.json();
+    assert.equal(publicBody.revision, 1);
+    assert.equal(publicBody.liveSketch.enabled, true);
+    assert.equal(typeof publicBody.scope.productionKey, 'string');
+    assert.doesNotMatch(JSON.stringify(publicBody), /prod-a/, 'public visual metadata does not expose the production id');
+
+    const state = await (await fetch(app.base + '/api/live-canvas/state')).json();
+    assert.equal(state.liveSketch.enabled, true);
+    assert.equal(state.liveSketch.paused, true);
+  } finally {
+    await app.close();
+  }
+});
