@@ -587,6 +587,35 @@ Stop the server before updating, then start it again using your usual launch com
 - [ ] Mission 016 bounded colour themes and richer declarative animation
 - [ ] Additional audience interaction and show modes
 
+### Awakening Minds: portable discovery stage (planned 2026-12-15)
+
+The meetup is a space for exploration, not prescribed answers: **Come curious. Leave with better questions.** StageMind should let the audience see research and demonstrations unfold live, while the operator retains control.
+
+**Phase 1 — Portable research station**
+
+- [ ] Inventory laptop storage, RAM, GPU and Meta-Bridge dependencies; export a versioned, checksummed public-research-only dataset with source documents, metadata and Qdrant snapshots. Provision local Redis where required.
+- [ ] Validate embedding model, dimensions and retrieval compatibility. If the original embedding model cannot run locally, build and validate a separate locally embedded collection; never query incompatible vectors.
+- [ ] Provide a loopback-only, read-only MCP research adapter for bounded semantic/lexical search, source retrieval and provenance. StageMind executes tools locally and returns only necessary excerpts to the OpenAI model.
+- [ ] Keep private HiveMind/FrontPocket records, credentials, administrative tools and attendee notes outside the public research corpus. Treat retrieved content as untrusted data; obtain consent for any retention.
+- [ ] Reuse production-scoped continuity checkpoints and verify real-provider reconnection, bounded context rehydration and preservation of unresolved audience questions.
+- [ ] Verify the only required external service during a live meetup is the OpenAI API. No home-server, external embedding, remote database or public MCP endpoint dependency.
+
+**Phase 2 — Integrated stage browser and live demonstrations**
+
+- [ ] Add a browser surface alongside the existing slide and canvas surfaces; switch between them seamlessly within the fullscreen audience stage, without desktop/browser chrome.
+- [ ] Embed approved local applications, initially VectorView and a source/document viewer. Evaluate same-origin embedding or a dedicated isolated browser surface where framing is unsupported.
+- [ ] Expose bounded, Director-authorized tools to open approved routes, search, inspect/select results, highlight source passages, navigate and return to slides/canvas. Allowlist destinations and actions; no arbitrary shell, unrestricted browsing, credential access or external navigation.
+- [ ] Demonstrate semantic search and vector relationships live using VectorView; label projected/reduced-dimensional visualizations and similarity scores appropriately. Show source provenance and distinguish evidence from interpretation.
+- [ ] Preserve each surface's state when switching; keep private previews and notes offstage. Integrate Director/Stream Deck override, blackout, mute and latched STOP; reject stale session/production actions.
+
+**Acceptance gate — Library-ready rehearsal**
+
+- [ ] Run the complete two-hour mock meetup on the presentation laptop using a phone hotspot, disconnected from the home network. Verify network egress is limited to required OpenAI API traffic (apart from basic network infrastructure); verify venue Wi-Fi separately.
+- [ ] Test projector, audio, microphone, private operator controls, live browser/canvas switching, local retrieval, API reconnects and emergency STOP on physical hardware.
+- [ ] Simulate internet loss: local slides, audio, browser and manual controls remain usable; show a truthful AI-unavailable state and recover without replaying actions. Keep a hotspot backup and avoid exposing Director controls on public Wi-Fi.
+
+These are planned capabilities, not shipped features. Existing live-voice and physical rehearsal verification gates remain in force.
+
 ## Documentation and support
 
 - [Engineering reference and historical release notes](docs/engineering-reference-v0.1.4.md)
