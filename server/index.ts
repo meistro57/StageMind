@@ -34,6 +34,8 @@ import { createVisualMemoryServiceFromEnv } from './visual-memory.ts';
 import { createRehearsalService } from './rehearsal.ts';
 import { handleRehearsalRoute } from './rehearsal-http.ts';
 import { handleProductionRoute } from './production-http.ts';
+import { createWebStageController } from './web-stage.ts';
+import { handleWebStageRoute } from './web-stage-http.ts';
 import {
   SHOW_TOOL_NAMES,
   createShowControl,
@@ -92,6 +94,7 @@ const narrationDir = process.env.NARRATION_DIR?.trim() || resolve(fileURLToPath(
 const deck = await loadDeck(deckPath);
 let liveCanvasNotifier: ReturnType<typeof createLiveCanvas> | undefined;
 let productionConversationRef: ReturnType<typeof createProductionConversation> | undefined;
+let webStageRef: ReturnType<typeof createWebStageController> | undefined;
 const stage = createStage({
   settings,
   bus,
@@ -99,6 +102,7 @@ const stage = createStage({
   onChange: (state) => {
     liveCanvasNotifier?.syncSafety({ stopped: state.stopped, mode: state.mode });
     productionConversationRef?.onSafetyChange({ stopped: state.stopped, muted: state.muted, mode: state.mode });
+    webStageRef?.syncFromStage({ sceneId: state.sceneId, stopped: state.stopped, mode: state.mode });
   },
 });
 const defaultDeck = deck;
@@ -169,6 +173,19 @@ const liveCanvas = createLiveCanvas({
 });
 liveCanvasNotifier = liveCanvas;
 liveCanvas.syncSafety({ stopped: stage.state().stopped, mode: stage.state().mode });
+const webStage = createWebStageController({
+  enabled: settings.webStageEnabled,
+  initialScope: {
+    productionId: defaultProduction.id,
+    productionRevision: 0,
+    activationEpoch: 0,
+    sessionGeneration: 0,
+  },
+  onPublish: (payload) => {
+    bus.publish({ type: 'web-stage', payload });
+  },
+});
+webStageRef = webStage;
 const liveSafety = () => {
   const state = stage.state();
   return { stopped: state.stopped, muted: state.muted, mode: state.mode };
@@ -239,6 +256,18 @@ runtimeRef = createProductionRuntime({
       stage.apply({ type: 'canvas', command: { type: 'clear-canvas' } }, { privileged: true });
     }
     liveCanvas.setSessionGeneration(sessionGeneration);
+    const activeProd = runtimeRef?.active() ?? null;
+    webStage.loadProduction({
+      scope: {
+        productionId: summary?.id ?? defaultProduction.id,
+        productionRevision: summary?.revision ?? 0,
+        activationEpoch,
+        sessionGeneration,
+      },
+      document: activeProd?.webStage ?? null,
+      declaredMedia: activeProd?.media ?? [],
+      activeSceneId: stage.state().sceneId,
+    });
     await productionConversationRef?.onProductionChange();
     qdrant = createQdrant(scope);
   },
@@ -273,6 +302,7 @@ const productionConversation = createProductionConversation({
     sessionGeneration += 1;
     liveCanvas.syncSafety(liveSafety());
     liveCanvas.setSessionGeneration(sessionGeneration);
+    webStage.setSessionGeneration(sessionGeneration);
   },
   onGrantRevoked: (reason) => {
     liveCanvas.invalidateLiveSketch(reason);
@@ -398,6 +428,7 @@ const server = createServer(
         activeSessionIds.add(created.session.id);
         sessionGeneration += 1;
         liveCanvas.setSessionGeneration(sessionGeneration);
+        webStage.setSessionGeneration(sessionGeneration);
         let toolGrant: { grantId: string; allowedTools: string[] } | undefined;
         if (showToolsEnabled) {
           const scope = liveCanvas.scope();
@@ -439,6 +470,14 @@ const server = createServer(
       if (productionConversationResult.handled) return productionConversationResult;
       const liveResult = await handleLiveCanvasRoute(req, res, { liveCanvas, settings, safety: liveSafety });
       if (liveResult.handled) return liveResult;
+      const webStageResult = await handleWebStageRoute(req, res, {
+        webStage,
+        runtime: productionRuntime,
+        stage,
+        settings,
+        safety: liveSafety,
+      });
+      if (webStageResult.handled) return webStageResult;
       const cartridgeResult = await handleCartridgeRoute(req, res, { service: cartridgeService, settings });
       if (cartridgeResult.handled) return cartridgeResult;
       const productionResult = await handleProductionRoute(req, res, { runtime: productionRuntime, settings, stage, showControl, liveCanvas, liveSafety, toolRegistry: showToolRegistry });
@@ -474,7 +513,7 @@ const server = createServer(
       // field, not the object.
       const remote = await handleRemoteRoute(req, res, { stage, bus, settings, pairing, music, narrationDir, witness, admission, runtime: productionRuntime, liveCanvas });
       if (remote.handled) return remote;
-      return handleStageRoute(req, res, { stage, bus, settings, narrationDir, music, audio, witness, admission, runtime: productionRuntime, liveCanvas });
+      return handleStageRoute(req, res, { stage, bus, settings, narrationDir, music, audio, witness, admission, runtime: productionRuntime, liveCanvas, webStage });
     },
   }),
 );

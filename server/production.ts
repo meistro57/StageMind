@@ -21,6 +21,7 @@
 
 import { resolve, sep, relative, isAbsolute } from 'node:path';
 import { validateVisual, type VisualDocument } from './visual.ts';
+import { validateWebStageDocument, type WebStageDocument } from './web-stage.ts';
 
 // The reducer verbs a production may legally invoke. Kept in one place so the
 // allowlist cannot drift from server/stage.ts's Command union. "private" and
@@ -126,6 +127,8 @@ export interface Production {
   media: string[];
   /** Manifest-relative reference files (scoped research). */
   references: string[];
+  /** Optional opt-in Live Web Stage declarative pages (v1, Slice 1 / #45). */
+  webStage?: WebStageDocument;
 }
 
 /** A single named validation finding. Each distinct failure has its own code. */
@@ -151,7 +154,8 @@ export interface Finding {
     | 'cue.unknown_visual'
     | 'asset.missing'
     | 'asset.escape'
-    | 'reference.escape';
+    | 'reference.escape'
+    | 'webstage.invalid';
   /** Human-readable explanation; safe to show an operator, never a stack trace. */
   message: string;
 }
@@ -195,6 +199,7 @@ interface RawProduction {
   directorNotes?: unknown;
   media?: unknown;
   references?: unknown;
+  webStage?: unknown;
 }
 
 const ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
@@ -528,6 +533,23 @@ export async function preflightProduction(
     }
   }
 
+  // -- optional opt-in Live Web Stage document ---------------------------
+  let webStage: WebStageDocument | undefined;
+  if (raw.webStage !== undefined) {
+    const declaredMedia = new Set(assets);
+    const checked = validateWebStageDocument(raw.webStage, { sceneIds, declaredMedia });
+    if (!checked.ok) {
+      for (const finding of checked.findings) {
+        findings.push({
+          code: 'webstage.invalid',
+          message: `[${finding.code}] ${finding.message}`,
+        });
+      }
+    } else {
+      webStage = checked.document;
+    }
+  }
+
   const ok = findings.length === 0;
   const production: Production | undefined = ok
     ? {
@@ -542,6 +564,7 @@ export async function preflightProduction(
         directorNotes,
         media: assets,
         references,
+        ...(webStage ? { webStage } : {}),
       }
     : undefined;
 

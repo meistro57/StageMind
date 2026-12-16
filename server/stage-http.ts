@@ -27,6 +27,7 @@ import type { Bus } from './events.ts';
 import { audioView, type AudioHolder } from './audio-state.ts';
 import type { ProductionRuntime } from './production-runtime.ts';
 import { LIVE_VISUAL_ID, publicLiveSketchScope, type LiveCanvasController } from './live-visual.ts';
+import type { WebStageController } from './web-stage.ts';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 
@@ -288,6 +289,7 @@ export async function handleStageRoute(
     audio,
     runtime,
     liveCanvas,
+    webStage,
   }: {
     stage: Stage;
     bus: Bus;
@@ -320,6 +322,7 @@ export async function handleStageRoute(
     audio?: AudioHolder;
     runtime?: ProductionRuntime;
     liveCanvas?: LiveCanvasController;
+    webStage?: WebStageController;
   },
 ): Promise<StageRouteResult> {
   const url = new URL(req.url ?? '/', 'http://127.0.0.1');
@@ -912,6 +915,9 @@ export async function handleStageRoute(
     // of showing a blank stage until the next command.
     const now = stage.state();
     res.write(`event: state\ndata: ${JSON.stringify({ type: 'state', revision: now.revision, payload: audienceView(now) })}\n\n`);
+    if (webStage && webStage.enabled() && webStage.active()) {
+      res.write(`event: web-stage\ndata: ${JSON.stringify({ type: 'web-stage', payload: webStage.publicState() })}\n\n`);
+    }
     // Then tell THIS subscriber which clips exist. The audience laptop needs the
     // map to play anything, and /api/stage/narration is director-only, so a LAN
     // peer cannot fetch it over HTTP -- it would get 401. Delivering it on the
@@ -1166,6 +1172,12 @@ export async function handleStageRoute(
   }
   if (req.method === 'GET' && path === '/live-sketch.js') {
     const js = await readFile(resolve(root, 'client/live-sketch.js'), 'utf8');
+    res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' });
+    res.end(js);
+    return { handled: true };
+  }
+  if (req.method === 'GET' && path === '/web-stage.js') {
+    const js = await readFile(resolve(root, 'client/web-stage.js'), 'utf8');
     res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' });
     res.end(js);
     return { handled: true };

@@ -121,6 +121,7 @@ export type StageEvent =
       };
     }
   | { type: 'live-speech'; payload: LiveSpeechPayload }
+  | { type: 'web-stage'; payload: import('./web-stage.ts').WebStageEventPayload }
   /**
    * Whether a score exists. A single availability flag, an initial volume and
    * the bed's fixed URL -- it cannot carry notes, so unlike the clip map there
@@ -178,6 +179,10 @@ const AUDIENCE_VISIBLE: Record<StageEvent['type'], boolean> = {
   // Routed by explicit owner below so a director-owned utterance never reaches
   // the stage and a stage-owned utterance never reaches the director console.
   'live-speech': true,
+  // Structurally safe: WebStageEventPayload carries validated declarative
+  // pages/blocks, an opaque hashed productionKey and revision/seq fences.
+  // Speaker notes, briefings and directorNotes cannot exist on this type.
+  'web-stage': true,
   notes: false, // speaker notes are director-only
 };
 

@@ -8,6 +8,7 @@ import { mayPlayNarration, onPlayResolved, mayMakeSound, shouldDuck, musicGain }
 import { renderVisual } from './visual.js';
 import { createLiveSketchEngine } from './live-sketch.js';
 import { createLiveSpeechPlayer, liveSpeechAllowedState } from './live-speech-player.js';
+import { createWebStageClient, renderWebStageInto } from './web-stage.js';
 
 const body = document.body;
 const titleEl = document.getElementById('title');
@@ -16,11 +17,14 @@ const slideNo = document.getElementById('slide-no');
 const badge = document.getElementById('badge');
 const modeWord = document.getElementById('mode-word');
 const canvasEl = document.getElementById('canvas');
+const webStageEl = document.getElementById('web-stage');
 
 let lastRevision = -1;
 let lastState = null;
 const liveSpeechPlayer = createLiveSpeechPlayer({ owner: 'stage' });
 const liveSketchEngine = createLiveSketchEngine();
+const webStageClient = createWebStageClient();
+let webStageResyncInFlight = false;
 let liveSketchTimer = null;
 
 function render(state) {
@@ -53,6 +57,7 @@ function render(state) {
   if (modeWord) modeWord.textContent = WORD[state.mode ?? ''] ?? '';
 
   syncLiveSpeechGate();
+  syncWebStageVisibility();
   void renderCanvas(state);
   applyNarrationState(state);
   // Music is re-derived from the same authoritative state, in the same render,
@@ -63,6 +68,73 @@ function render(state) {
 
 function syncLiveSpeechGate() {
   liveSpeechPlayer.setAllowed(liveSpeechAllowedState(lastState) && narration.unlocked === true);
+}
+
+function webStageAllowedBySafety() {
+  if (!lastState) return true;
+  if (lastState.stopped === true) return false;
+  const mode = lastState.mode ?? 'slides';
+  return mode !== 'blackout' && mode !== 'blank';
+}
+
+function syncWebStageVisibility() {
+  const snap = webStageClient.currentSnapshot();
+  const active = Boolean(snap && snap.active && snap.activePage);
+  body.dataset.webStage = String(active);
+  if (!webStageEl) return;
+  if (!active || !webStageAllowedBySafety()) {
+    webStageEl.hidden = true;
+    return;
+  }
+  if (webStageEl.dataset.pageId !== snap.activePage.id || webStageEl.dataset.webRevision !== String(snap.webRevision)) {
+    renderWebStageInto(webStageEl, snap, document);
+  } else {
+    webStageEl.hidden = false;
+  }
+}
+
+async function resyncWebStage() {
+  if (webStageResyncInFlight) return;
+  webStageResyncInFlight = true;
+  try {
+    const res = await fetch('/api/stage/web/state', { cache: 'no-store' });
+    if (!res.ok) return;
+    const snap = await res.json();
+    const advice = webStageClient.acceptSnapshot(snap);
+    if (advice.action === 'render') {
+      if (webStageEl && webStageAllowedBySafety()) {
+        renderWebStageInto(webStageEl, advice.snapshot, document);
+      }
+      syncWebStageVisibility();
+    } else if (advice.action === 'deactivate') {
+      if (webStageEl) renderWebStageInto(webStageEl, null, document);
+      syncWebStageVisibility();
+    }
+  } catch {
+    // Keep last-good stage on transient fetch failure.
+  } finally {
+    webStageResyncInFlight = false;
+  }
+}
+
+function handleWebStagePayload(payload) {
+  const advice = webStageClient.acceptEvent(payload);
+  if (advice.action === 'ignore') return;
+  if (advice.action === 'resync') {
+    void resyncWebStage();
+    return;
+  }
+  if (advice.action === 'deactivate') {
+    if (webStageEl) renderWebStageInto(webStageEl, null, document);
+    syncWebStageVisibility();
+    return;
+  }
+  if (advice.action === 'render') {
+    if (webStageEl && webStageAllowedBySafety()) {
+      renderWebStageInto(webStageEl, advice.snapshot, document);
+    }
+    syncWebStageVisibility();
+  }
 }
 
 const visualCache = new Map();
@@ -993,6 +1065,7 @@ window.__syncLiveSpeechGate = syncLiveSpeechGate;
 ensureAudioPrep();
 window.__music = { state: music, start: startMusic, stop: stopMusic, setVolume: setMusicVolume };
 window.__liveSketch = { engine: liveSketchEngine, snapshot: () => liveSketchEngine.snapshot(), finish: () => liveSketchEngine.finishNow(), isEnabled: () => liveSketchEngine.isEnabled(), isPaused: () => liveSketchEngine.isPaused(), hasQueue: () => liveSketchEngine.hasQueue() };
+window.__webStage = { client: webStageClient, state: () => webStageClient.state(), resync: () => resyncWebStage(), handlePayload: (p) => handleWebStagePayload(p) };
 window.__applyMusicGain = applyMusicGain;
 window.__setSlide = (n) => { narration.playingSlide = n; };
 
@@ -1001,6 +1074,7 @@ function connect() {
   source.addEventListener('open', () => {
     body.dataset.link = 'live';
     syncLiveSpeechGate();
+    if (webStageClient.state().hasBaseline) void resyncWebStage();
   });
   source.addEventListener('state', (event) => {
     try {
@@ -1050,6 +1124,14 @@ function connect() {
       handleLiveSketchControlPayload(payload);
     } catch {
       // A malformed control frame is ignored; the next control/state re-syncs.
+    }
+  });
+  source.addEventListener('web-stage', (event) => {
+    try {
+      const payload = JSON.parse(event.data)?.payload ?? {};
+      handleWebStagePayload(payload);
+    } catch {
+      // A malformed Web Stage frame is ignored; snapshot resync restores truth.
     }
   });
   source.addEventListener('music-command', (event) => {
@@ -1124,6 +1206,7 @@ window.addEventListener('focus', () => {
     .catch(() => {
       body.dataset.link = 'lost';
     });
+  if (webStageClient.state().hasBaseline) void resyncWebStage();
 });
 
 // Best-effort cleanup on unload. The server drops a subscriber whose socket

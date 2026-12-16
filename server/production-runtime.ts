@@ -49,6 +49,7 @@ export interface ProductionRuntime {
   activate(id: string): Promise<ActivateResult>;
   deactivate(): { ok: boolean; refused?: string };
   active(): Production | null;
+  activeDir(): string | null;
   summary(): ActiveProductionSummary | null;
   layout(): RemoteLayoutView;
   visual(id: string): VisualDocument | null;
@@ -227,6 +228,7 @@ export function createProductionRuntime(options: {
     activate,
     deactivate,
     active: () => activeProduction,
+    activeDir: () => (activeProduction ? join(directory, activeProduction.id) : null),
     summary: () => (activeProduction ? activeSummaryOf(activeProduction) : null),
     layout,
     visual: (id) => activeProduction?.visuals.find((visual) => visual.id === id) ?? null,

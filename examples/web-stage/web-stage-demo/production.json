@@ -1,0 +1,318 @@
+{
+  "id": "web-stage-demo",
+  "revision": 1,
+  "title": "Live Web Stage — Architecture Spike",
+  "scenes": [
+    {
+      "id": "landing",
+      "title": "Presentations That Live Like The Web",
+      "body": "Opt-in Live Web Stage prototype running inside StageMind's authoritative server, reducer and SSE architecture.",
+      "notes": "DIRECTOR-ONLY: Open calmly on the landing page. Highlight that legacy slides, SVG and Live Sketch remain completely intact."
+    },
+    {
+      "id": "architecture",
+      "title": "Versioned Pages, Stable Blocks, Strict Boundaries",
+      "body": "Server-authoritative pages and declarative typed blocks with scope/revision fencing and atomic transactions.",
+      "notes": "DIRECTOR-ONLY: Point out the zero arbitrary HTML/JS boundary for Slice 1 and how STOP outranks everything."
+    },
+    {
+      "id": "roadmap",
+      "title": "Built Alongside Legacy Stage — Never Replacing It",
+      "body": "Opt-in feature flag, instant fallback to legacy slides, and clean extension points for Slices 2 through 7.",
+      "notes": "DIRECTOR-ONLY: Mention rollback by unsetting WEB_STAGE_ENABLED or deactivating the cartridge."
+    }
+  ],
+  "visuals": [
+    {
+      "version": 1,
+      "id": "spike-topology",
+      "width": 1280,
+      "components": [
+        {
+          "kind": "node-link",
+          "id": "webstage-flow",
+          "title": "Legacy SVG Coexistence Overlay",
+          "illustrative": true,
+          "source": "Slice 1 coexistence verification visual",
+          "nodes": [
+            { "id": "director", "label": "Director" },
+            { "id": "reducer", "label": "Stage Reducer" },
+            { "id": "webstage", "label": "Web Stage" },
+            { "id": "svg", "label": "SVG / Live Sketch" }
+          ],
+          "links": [
+            { "from": "director", "to": "reducer" },
+            { "from": "reducer", "to": "webstage" },
+            { "from": "reducer", "to": "svg" }
+          ]
+        }
+      ]
+    }
+  ],
+  "cues": [
+    { "name": "Landing Page", "action": { "verb": "goto", "sceneId": "landing" } },
+    { "name": "Architecture", "action": { "verb": "goto", "sceneId": "architecture" } },
+    { "name": "Coexistence", "action": { "verb": "goto", "sceneId": "roadmap" } },
+    { "name": "Overlay SVG Topology", "action": { "verb": "canvas-set", "documentId": "spike-topology" } },
+    { "name": "Clear SVG Overlay", "action": { "verb": "canvas-clear" } },
+    { "name": "Discuss Mode", "action": { "verb": "mode", "mode": "discuss" } }
+  ],
+  "remoteLayout": {
+    "buttons": [
+      { "label": "Landing", "action": { "verb": "goto", "sceneId": "landing" }, "order": 0, "group": "pages" },
+      { "label": "Architecture", "action": { "verb": "goto", "sceneId": "architecture" }, "order": 1, "group": "pages" },
+      { "label": "Coexistence", "action": { "verb": "goto", "sceneId": "roadmap" }, "order": 2, "group": "pages" },
+      { "label": "Previous", "action": { "verb": "previous" }, "order": 3, "group": "nav" },
+      { "label": "Next", "action": { "verb": "next" }, "order": 4, "group": "nav" },
+      { "label": "SVG Overlay", "action": { "verb": "canvas-set", "documentId": "spike-topology" }, "order": 5, "group": "visual" },
+      { "label": "Clear SVG", "action": { "verb": "canvas-clear" }, "order": 6, "group": "visual" },
+      { "label": "Discuss", "action": { "verb": "mode", "mode": "discuss" }, "order": 7, "group": "mode" }
+    ]
+  },
+  "briefing": "# DIRECTOR-ONLY BRIEFING\nThis prototype demonstrates Slice 1 (#45) of the Live Web Stage epic (#44). Never disclose director notes to the audience.",
+  "directorNotes": "DIRECTOR-ONLY NOTES: Use Next/Prev or /api/web-stage/navigate to move across the three pages; test STOP and SVG overlay.",
+  "media": [
+    "media/stage-prism.png",
+    "media/trust-layers.png"
+  ],
+  "references": [],
+  "webStage": {
+    "version": 1,
+    "theme": {
+      "preset": "midnight-prism",
+      "accent": "cyan",
+      "density": "comfortable"
+    },
+    "initialPageId": "landing",
+    "pages": [
+      {
+        "id": "landing",
+        "sceneId": "landing",
+        "eyebrow": "STAGEMIND · LIVE WEB STAGE",
+        "title": "Landing",
+        "subtitle": "Opt-in modular HTML stage inside the existing single-authority runtime",
+        "layout": "hero-landing",
+        "theme": {
+          "preset": "midnight-prism",
+          "accent": "cyan",
+          "density": "comfortable"
+        },
+        "blocks": [
+          {
+            "id": "landing-hero",
+            "kind": "hero",
+            "region": "main",
+            "props": {
+              "eyebrow": "EPIC #44 · SLICE 1 ARCHITECTURE SPIKE",
+              "badge": "OPT-IN · VERSIONED · LOCAL-FIRST",
+              "headline": "Presentations That Live Like The Web",
+              "lead": "Reusable declarative pages, crisp editorial typography and live server-authoritative updates — running right inside StageMind's existing /stage display without weakening a single safety boundary.",
+              "highlights": [
+                { "label": "State Authority", "value": "One Node Reducer" },
+                { "label": "Rendering Trust", "value": "Declarative Blocks" },
+                { "label": "Safety Precedence", "value": "Instant STOP Latch" }
+              ]
+            }
+          },
+          {
+            "id": "landing-visual",
+            "kind": "media",
+            "region": "aside",
+            "props": {
+              "src": "media/stage-prism.png",
+              "alt": "StageMind Live Web Stage architecture illustration showing Director, Server Reducer, SSE Fan-out, and Declarative Audience Stage",
+              "caption": "Authoritative server state driving modular web pages and legacy SVG side by side",
+              "credit": "Local cartridge asset · Offline",
+              "aspect": "16:9",
+              "fit": "cover"
+            }
+          },
+          {
+            "id": "landing-metrics",
+            "kind": "metrics",
+            "region": "footer",
+            "props": {
+              "illustrative": true,
+              "source": "Slice 1 (#45) contract specification",
+              "items": [
+                {
+                  "label": "Prototype Pages",
+                  "value": "03",
+                  "caption": "Hero landing, split architecture, editorial grid",
+                  "tone": "accent"
+                },
+                {
+                  "label": "Arbitrary Code Surface",
+                  "value": "0 B",
+                  "caption": "Zero raw HTML, JS or remote URLs in Slice 1",
+                  "tone": "ok"
+                },
+                {
+                  "label": "Legacy Regression",
+                  "value": "None",
+                  "caption": "Default flag OFF preserves classic stage byte-for-byte"
+                },
+                {
+                  "label": "Fence Dimensions",
+                  "value": "4×",
+                  "caption": "Production, revision, epoch and session generation",
+                  "tone": "accent"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "architecture",
+        "sceneId": "architecture",
+        "eyebrow": "02 · AUTHORITATIVE CONTRACT",
+        "title": "Architecture",
+        "subtitle": "How versioned pages, atomic transactions and strict fencing protect the room",
+        "layout": "split-feature",
+        "theme": {
+          "preset": "aurora-studio",
+          "accent": "violet",
+          "density": "comfortable"
+        },
+        "blocks": [
+          {
+            "id": "arch-heading",
+            "kind": "heading",
+            "region": "header",
+            "props": {
+              "eyebrow": "02 · STATE CONTRACT & TRUST BOUNDARIES",
+              "text": "Versioned Pages, Stable Blocks, Atomic Updates",
+              "level": 1
+            }
+          },
+          {
+            "id": "arch-steps",
+            "kind": "bullets",
+            "region": "main",
+            "props": {
+              "variant": "steps",
+              "items": [
+                {
+                  "title": "Preflight & Asset Confinement",
+                  "tag": "Cartridge",
+                  "detail": "Every page, stable block ID, theme token and local raster asset is validated before activation — no path traversal, no remote URLs, no raw HTML."
+                },
+                {
+                  "title": "Single Authoritative Controller",
+                  "tag": "Server",
+                  "detail": "Navigation locks to StageState scenes while atomic transactions enforce exact baseRevision, idempotent transactionId and 4-part scope fencing."
+                },
+                {
+                  "title": "Ordered SSE + Gap Resync",
+                  "tag": "Transport",
+                  "detail": "Audience clients drop stale epochs and duplicates, and automatically re-fetch an authoritative snapshot on reconnect or sequence gaps."
+                },
+                {
+                  "title": "Pure DOM Renderer",
+                  "tag": "Stage",
+                  "detail": "Zero innerHTML writes: typed blocks mount through createElement and textContent so hostile strings are always inert text."
+                }
+              ]
+            }
+          },
+          {
+            "id": "arch-diagram",
+            "kind": "media",
+            "region": "aside",
+            "props": {
+              "src": "media/trust-layers.png",
+              "alt": "Layered security and trust architecture diagram separating Director authority, validated schema, confined media assets, and emergency STOP override",
+              "caption": "Four-layer trust boundary from cartridge preflight to emergency STOP",
+              "credit": "Local cartridge asset · Offline",
+              "aspect": "4:3",
+              "fit": "contain"
+            }
+          },
+          {
+            "id": "arch-callout",
+            "kind": "callout",
+            "region": "footer",
+            "props": {
+              "label": "TRUST INVARIANT",
+              "title": "Emergency STOP, Blackout and Private Always Win",
+              "body": "The moment STOP or Private fires in server/stage.ts, the audience Web Stage hides immediately, audio cuts, and all pending or live mutations are refused until explicit clear-emergency.",
+              "tone": "accent"
+            }
+          }
+        ]
+      },
+      {
+        "id": "roadmap",
+        "sceneId": "roadmap",
+        "eyebrow": "03 · COEXISTENCE & MIGRATION",
+        "title": "Coexistence",
+        "subtitle": "Opt-in compatibility with every existing StageMind workflow",
+        "layout": "editorial-grid",
+        "theme": {
+          "preset": "editorial-ink",
+          "accent": "amber",
+          "density": "comfortable"
+        },
+        "blocks": [
+          {
+            "id": "road-heading",
+            "kind": "heading",
+            "region": "header",
+            "props": {
+              "eyebrow": "03 · ZERO-DISRUPTION ROLLOUT",
+              "text": "Built Alongside Legacy Stage — Never Replacing It",
+              "level": 1
+            }
+          },
+          {
+            "id": "road-cards",
+            "kind": "bullets",
+            "region": "main",
+            "props": {
+              "variant": "cards",
+              "items": [
+                {
+                  "title": "Classic Stage Intact",
+                  "tag": "Compatible",
+                  "detail": "Default decks, showcase/workshop cartridges, narration, ambient music, Pocket Remote, SVG charts and Live Sketch continue operating without changes."
+                },
+                {
+                  "title": "Clean Slice 2–7 Path",
+                  "tag": "Extensible",
+                  "detail": "Stable block IDs and versioned schemas unlock reusable component libraries (#46), AI authoring with Director approval (#47), embedded SVG (#49) and local Three.js (#50)."
+                },
+                {
+                  "title": "Gated Custom Code",
+                  "tag": "Isolated",
+                  "detail": "Arbitrary HTML/CSS/JS remains disabled until Slice 4 (#48) passes opaque-origin iframe sandboxing, CSP deny-by-default and adversarial browser verification."
+                }
+              ]
+            }
+          },
+          {
+            "id": "road-summary",
+            "kind": "text",
+            "region": "aside",
+            "props": {
+              "heading": "Why Start With A Strict Spike",
+              "emphasis": "lead",
+              "body": "Locking down ownership scopes, revision fencing, reconnect convergence and emergency precedence first ensures every future visual block inherits StageMind's rehearsal-grade reliability."
+            }
+          },
+          {
+            "id": "road-rollback",
+            "kind": "callout",
+            "region": "footer",
+            "props": {
+              "label": "INSTANT FALLBACK",
+              "title": "One-Switch Rollback To Legacy Mode",
+              "body": "Unset WEB_STAGE_ENABLED or deactivate the cartridge to return to the classic slide/SVG presentation stage immediately — even this cartridge still carries full fallback scenes.",
+              "tone": "ok"
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

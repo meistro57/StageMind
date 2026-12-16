@@ -225,9 +225,9 @@ async function readEntryBuffer(zip: import('yauzl').ZipFile, entry: import('yauz
   });
 }
 
-function openZip(path: string, options: import('yauzl').Options): Promise<import('yauzl').ZipFile> {
+function openZip(buffer: Buffer, options: import('yauzl').Options): Promise<import('yauzl').ZipFile> {
   return new Promise((resolveZip, reject) => {
-    yauzl.open(path, options, (error, zip) => {
+    yauzl.fromBuffer(buffer, options, (error, zip) => {
       if (error || !zip) reject(error ?? new Error('zip could not be opened'));
       else resolveZip(zip);
     });
@@ -235,7 +235,7 @@ function openZip(path: string, options: import('yauzl').Options): Promise<import
 }
 
 async function extractCartridge(
-  zipPath: string,
+  zipBuffer: Buffer,
   stagingDir: string,
   limits: CartridgeLimits,
 ): Promise<{ ok: true; files: Map<string, string> } | { ok: false; findings: CartridgeFinding[] }> {
@@ -247,7 +247,7 @@ async function extractCartridge(
 
   let zip: import('yauzl').ZipFile;
   try {
-    zip = await openZip(zipPath, { lazyEntries: true, validateEntrySizes: true, autoClose: true, strictFileNames: true });
+    zip = await openZip(zipBuffer, { lazyEntries: true, validateEntrySizes: true, strictFileNames: true });
   } catch {
     return { ok: false, findings: [{ code: 'archive.invalid', message: 'The upload is not a readable ZIP archive.' }] };
   }
@@ -460,7 +460,7 @@ export function createCartridgeService(options: {
     await writeFile(zipPath, buffer, { mode: 0o600 });
     let keep = false;
     try {
-      const extracted = await extractCartridge(zipPath, stagingDir, limits);
+      const extracted = await extractCartridge(buffer, stagingDir, limits);
       if (!extracted.ok) {
         await rm(stagingDir, { recursive: true, force: true }).catch(() => undefined);
         await rm(zipPath, { force: true }).catch(() => undefined);

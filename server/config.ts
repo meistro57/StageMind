@@ -74,6 +74,11 @@ export interface Settings {
    * scripts/ad-hoc-hotspot.sh separately. Explicit HOST wins over this mode.
    */
   hotspotMode: boolean;
+  /**
+   * Opt-in Live Web Stage (Epic #44 / Slice 1 #45). Default false: legacy
+   * slide/SVG stage and productions remain unchanged unless explicitly enabled.
+   */
+  webStageEnabled: boolean;
 }
 
 const MODEL_ID = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
@@ -155,6 +160,8 @@ export function settingsFromEnv(env: NodeJS.ProcessEnv = process.env): Settings 
   // explicit HOTSPOT_HOST, in which case we fall back to the NM default below.
   const hotspotRaw = env.HOTSPOT_MODE?.trim().toLowerCase();
   const hotspotMode = hotspotRaw === '1' || hotspotRaw === 'true';
+  const webStageRaw = env.WEB_STAGE_ENABLED?.trim().toLowerCase();
+  const webStageEnabled = webStageRaw === '1' || webStageRaw === 'true';
   const explicitHost = env.HOST?.trim();
   const host =
     explicitHost ||
@@ -191,6 +198,7 @@ export function settingsFromEnv(env: NodeJS.ProcessEnv = process.env): Settings 
     directorToken: env.DIRECTOR_TOKEN?.trim() || '',
     deckPath: env.DECK_PATH?.trim() || undefined,
     hotspotMode,
+    webStageEnabled,
   };
 }
 

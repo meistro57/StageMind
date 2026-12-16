@@ -1,0 +1,269 @@
+// HTTP routes for StageMind Live Web Stage (Slice 1 / issue #45).
+//
+// Audience routes (read-only, audience-safe):
+//   GET /api/stage/web/state         — current public Web Stage snapshot
+//   GET /api/stage/web/asset/<path>  — confined local raster media declared by
+//                                      the active Web Stage production
+//
+// Director routes (director-authenticated, exact Origin on POST):
+//   GET  /api/web-stage/state        — director status including full scope
+//   POST /api/web-stage/navigate     — server-authoritative page navigation
+//   POST /api/web-stage/transaction  — atomic revision/scope/idempotency-fenced
+//                                      block/page mutation
+
+import { readFile } from 'node:fs/promises';
+import { extname } from 'node:path';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { authorizeDirector, isLoopback } from './auth.ts';
+import type { Settings } from './config.ts';
+import { resolveProductionAsset } from './production.ts';
+import type { ProductionRuntime } from './production-runtime.ts';
+import type { Stage } from './stage-http.ts';
+import {
+  isSafeWebMediaPath,
+  type WebStageController,
+  type WebStageSafety,
+} from './web-stage.ts';
+
+export interface WebStageRouteDeps {
+  webStage: WebStageController;
+  runtime: ProductionRuntime;
+  stage: Stage;
+  settings: Settings;
+  safety: () => WebStageSafety;
+}
+
+const IMAGE_MIME: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.avif': 'image/avif',
+};
+
+function json(res: ServerResponse, status: number, body: unknown): void {
+  const payload = JSON.stringify(body);
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+    'content-length': Buffer.byteLength(payload),
+  });
+  res.end(payload);
+}
+
+class BodyTooLarge extends Error {}
+
+async function readJson(req: IncomingMessage, limit: number): Promise<unknown> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += (chunk as Buffer).length;
+    if (size > limit) throw new BodyTooLarge();
+    chunks.push(chunk as Buffer);
+  }
+  const text = Buffer.concat(chunks).toString('utf8');
+  return text.trim() === '' ? null : JSON.parse(text);
+}
+
+export async function handleWebStageRoute(
+  req: IncomingMessage,
+  res: ServerResponse,
+  { webStage, runtime, stage, settings, safety }: WebStageRouteDeps,
+): Promise<{ handled: boolean }> {
+  const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+  const path = url.pathname;
+
+  // --- Audience read-only routes --------------------------------------------
+  if (path === '/api/stage/web/state') {
+    if (req.method !== 'GET') {
+      json(res, 405, { error: 'GET only.' });
+      return { handled: true };
+    }
+    json(res, 200, webStage.publicState());
+    return { handled: true };
+  }
+
+  if (path.startsWith('/api/stage/web/asset/')) {
+    if (req.method !== 'GET') {
+      json(res, 405, { error: 'GET only.' });
+      return { handled: true };
+    }
+    if (!webStage.enabled() || !webStage.active()) {
+      json(res, 404, { error: 'No active Web Stage production.' });
+      return { handled: true };
+    }
+    const rawSegment = path.slice('/api/stage/web/asset/'.length);
+    let relPath: string;
+    try {
+      relPath = decodeURIComponent(rawSegment);
+    } catch {
+      json(res, 400, { error: 'Malformed asset path.' });
+      return { handled: true };
+    }
+    if (!isSafeWebMediaPath(relPath) || !webStage.isDeclaredMedia(relPath)) {
+      json(res, 404, { error: 'Asset not available in the active Web Stage production.' });
+      return { handled: true };
+    }
+    const rootDir = runtime.activeDir();
+    if (!rootDir) {
+      json(res, 404, { error: 'No active production directory.' });
+      return { handled: true };
+    }
+    const safePath = resolveProductionAsset(rootDir, relPath);
+    if (!safePath) {
+      json(res, 404, { error: 'Asset path escapes the production directory.' });
+      return { handled: true };
+    }
+    const mime = IMAGE_MIME[extname(safePath).toLowerCase()];
+    if (!mime) {
+      json(res, 404, { error: 'Unsupported Web Stage media type.' });
+      return { handled: true };
+    }
+    let data: Buffer;
+    try {
+      data = await readFile(safePath);
+    } catch {
+      json(res, 404, { error: 'Asset file is missing from disk.' });
+      return { handled: true };
+    }
+    res.writeHead(200, {
+      'content-type': mime,
+      'content-length': data.length,
+      'cache-control': 'no-store',
+      'x-content-type-options': 'nosniff',
+      'content-security-policy': "default-src 'none'; sandbox",
+    });
+    res.end(data);
+    return { handled: true };
+  }
+
+  // --- Director control routes ----------------------------------------------
+  if (!path.startsWith('/api/web-stage')) return { handled: false };
+
+  const loopback = isLoopback(req.socket.remoteAddress);
+  const isDirector =
+    loopback ||
+    authorizeDirector({
+      token: settings.directorToken,
+      loopback,
+      authorization: req.headers.authorization,
+    }) === 'director';
+  if (!isDirector) {
+    json(res, 401, { error: 'Director authentication required.' });
+    return { handled: true };
+  }
+  if (req.method !== 'GET' && req.headers.origin !== `http://${req.headers.host}`) {
+    json(res, 403, { error: 'Unexpected origin.' });
+    return { handled: true };
+  }
+
+  if (path === '/api/web-stage/state') {
+    if (req.method !== 'GET') {
+      json(res, 405, { error: 'GET only.' });
+      return { handled: true };
+    }
+    json(res, 200, webStage.directorState());
+    return { handled: true };
+  }
+
+  if (path === '/api/web-stage/navigate') {
+    if (req.method !== 'POST') {
+      json(res, 405, { error: 'POST only.' });
+      return { handled: true };
+    }
+    let payload: unknown;
+    try {
+      payload = await readJson(req, 4096);
+    } catch (error) {
+      json(res, error instanceof BodyTooLarge ? 413 : 400, {
+        error: error instanceof BodyTooLarge ? 'Request exceeds 4 KiB.' : 'A JSON body is required.',
+      });
+      return { handled: true };
+    }
+    const pageId = (payload as { pageId?: unknown })?.pageId;
+    if (typeof pageId !== 'string' || pageId.trim().length === 0) {
+      json(res, 400, { error: 'pageId is required.' });
+      return { handled: true };
+    }
+    const currentSafety = safety();
+    if (!webStage.enabled()) {
+      json(res, 409, { ok: false, code: 'disabled', error: 'Web Stage is disabled (set WEB_STAGE_ENABLED=1).' });
+      return { handled: true };
+    }
+    if (!webStage.active()) {
+      json(res, 409, { ok: false, code: 'inactive', error: 'No Web Stage production is active.' });
+      return { handled: true };
+    }
+    if (currentSafety.stopped) {
+      json(res, 409, { ok: false, code: 'stopped', error: 'Emergency STOP is latched.' });
+      return { handled: true };
+    }
+
+    const dirState = webStage.directorState();
+    const targetPage = dirState.document?.pages.find((entry) => entry.id === pageId);
+    if (!targetPage) {
+      json(res, 409, { ok: false, code: 'unknown_page', error: `Unknown Web Stage page "${pageId}".` });
+      return { handled: true };
+    }
+
+    // If the page is bound to a production scene, drive the authoritative stage
+    // reducer first so stage slide state, narration, continuity and Web Stage
+    // stay in lockstep. stage.onChange triggers webStage.syncFromStage().
+    if (targetPage.sceneId && stage.state().sceneId !== targetPage.sceneId) {
+      const stageResult = stage.apply({ type: 'goto-scene', sceneId: targetPage.sceneId }, { privileged: true });
+      if (!stageResult.ok && webStage.directorState().activePageId !== targetPage.id) {
+        const fallback = webStage.navigate(targetPage.id, safety());
+        json(res, fallback.ok ? 200 : 409, fallback);
+        return { handled: true };
+      }
+      const after = webStage.publicState();
+      json(res, 200, {
+        ok: true,
+        changed: true,
+        webRevision: after.webRevision,
+        seq: after.seq,
+        activePageId: after.activePageId,
+        snapshot: after,
+      });
+      return { handled: true };
+    }
+
+    const result = webStage.navigate(targetPage.id, currentSafety);
+    json(res, result.ok ? 200 : 409, result);
+    return { handled: true };
+  }
+
+  if (path === '/api/web-stage/transaction') {
+    if (req.method !== 'POST') {
+      json(res, 405, { error: 'POST only.' });
+      return { handled: true };
+    }
+    let payload: unknown;
+    try {
+      payload = await readJson(req, 64 * 1024);
+    } catch (error) {
+      json(res, error instanceof BodyTooLarge ? 413 : 400, {
+        error: error instanceof BodyTooLarge ? 'Transaction exceeds 64 KiB.' : 'A JSON body is required.',
+      });
+      return { handled: true };
+    }
+    const result = webStage.applyTransaction(payload, safety());
+    if (!result.ok) {
+      const status = result.code === 'invalid_transaction' ? 400 : 409;
+      json(res, status, result);
+      return { handled: true };
+    }
+    // If the committed transaction navigated to a scene-bound page, keep the
+    // authoritative stage scene aligned as well.
+    const nextSceneId = result.snapshot.activePage?.sceneId;
+    if (nextSceneId && stage.state().sceneId !== nextSceneId && !stage.state().stopped) {
+      stage.apply({ type: 'goto-scene', sceneId: nextSceneId }, { privileged: true });
+    }
+    json(res, 200, result);
+    return { handled: true };
+  }
+
+  json(res, 404, { error: 'Not found.' });
+  return { handled: true };
+}

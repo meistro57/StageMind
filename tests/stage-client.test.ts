@@ -126,7 +126,7 @@ function bootStage(options: { fetch?: (url: string) => Promise<{ ok: boolean; st
   // or code that "create if missing" never creates anything -- which is exactly
   // how the unlock button silently never appeared here.
   // Ids present in stage.html at load. Everything else is created by script.
-  const STATIC_IDS = new Set(['title', 'body', 'slide-no', 'badge', 'stage', 'deck', 'mode-word', 'canvas']);
+  const STATIC_IDS = new Set(['title', 'body', 'slide-no', 'badge', 'stage', 'deck', 'mode-word', 'canvas', 'web-stage']);
   const doc = {
     // Elements that exist in the real page's HTML. Returning null for these
     // makes render() throw into its catch block, which looks from outside
@@ -224,10 +224,12 @@ function bootStage(options: { fetch?: (url: string) => Promise<{ ok: boolean; st
     .replace(/^export\s+/gm, '');
   const liveSketch = readFileSync(resolve('client/live-sketch.js'), 'utf8')
     .replace(/^export\s+/gm, '');
+  const webStage = readFileSync(resolve('client/web-stage.js'), 'utf8')
+    .replace(/^export\s+/gm, '');
   const stage = readFileSync(resolve('client/stage.js'), 'utf8')
     .replace(/^\s*import\s+[^;]+;\s*$/gm, '');
   // Expose narration for assertions; otherwise it is module-private.
-  const code = rules + '\n' + liveSpeech + '\n' + visual + '\n' + liveSketch + '\n' + stage + '\n;globalThis.__narration = narration; globalThis.__narrationCtl = { play: playSlide, cancel: cancelClip }; globalThis.__music = { state: music, start: startMusic, stop: stopMusic }; globalThis.__applyMusicGain = applyMusicGain; globalThis.__setSlide = (n) => { narration.playingSlide = n; }; globalThis.__forceGain = () => musicGain({ volume: music.volume, ducking: shouldDuck(narration.playingSlide >= 0 && !AUDIO.paused), duckDepth: DUCK_DEPTH }); globalThis.musicGain = musicGain; globalThis.shouldDuck = shouldDuck;';
+  const code = rules + '\n' + liveSpeech + '\n' + visual + '\n' + liveSketch + '\n' + webStage + '\n' + stage + '\n;globalThis.__narration = narration; globalThis.__narrationCtl = { play: playSlide, cancel: cancelClip }; globalThis.__music = { state: music, start: startMusic, stop: stopMusic }; globalThis.__applyMusicGain = applyMusicGain; globalThis.__setSlide = (n) => { narration.playingSlide = n; }; globalThis.__forceGain = () => musicGain({ volume: music.volume, ducking: shouldDuck(narration.playingSlide >= 0 && !AUDIO.paused), duckDepth: DUCK_DEPTH }); globalThis.musicGain = musicGain; globalThis.shouldDuck = shouldDuck;';
   try {
     vm.runInContext(code, ctx);
   } catch (err) {
@@ -2059,4 +2061,94 @@ test('the provider settings panel renders status and never retains a submitted k
   assert.equal(providerRequests.at(-1)?.url, '/api/provider/apply');
   assert.deepEqual(providerRequests.at(-1)?.body, { key: 'sk-new-secret', confirm: true });
   assert.match(String(byId.get('provider-details')!.textContent), /Effective source: runtime/i);
+});
+
+test('stage.js subscribes to web-stage, hides #web-stage on STOP/blackout and resyncs on sequence gap', async () => {
+  let resyncCalls = 0;
+  const scope = { productionKey: 'abcd1234abcd1234', productionRevision: 1, activationEpoch: 1, sessionGeneration: 0 };
+  const page1 = {
+    id: 'landing',
+    title: 'Landing',
+    layout: 'hero-landing',
+    blocks: [{ id: 'h1', kind: 'hero', props: { headline: 'Hello Web Stage' } }],
+  };
+  const page3 = {
+    id: 'roadmap',
+    title: 'Roadmap',
+    layout: 'editorial-grid',
+    blocks: [{ id: 'r1', kind: 'heading', props: { text: 'Converged After Gap', level: 1 } }],
+  };
+  const { sources, ctx } = bootStage({
+    fetch: async (url: string) => {
+      if (url === '/api/stage/web/state') {
+        resyncCalls += 1;
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            enabled: true,
+            active: true,
+            webRevision: 4,
+            seq: 4,
+            scope,
+            activePageId: 'roadmap',
+            activePage: page3,
+            pageOrder: [{ id: 'landing', title: 'Landing' }, { id: 'roadmap', title: 'Roadmap' }],
+            document: { version: 1, theme: { preset: 'midnight-prism', accent: 'cyan' }, initialPageId: 'landing', pages: [page1, page3] },
+          }),
+        };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    },
+  });
+  const source = sources[0]!;
+  assert.ok(source.types.includes('web-stage'), 'stage.js must subscribe to web-stage SSE frames');
+
+  const doc = (ctx as unknown as { document: { getElementById: (id: string) => Record<string, any>; body: { dataset: Record<string, string> } } }).document;
+  const wsEl = doc.getElementById('web-stage');
+
+  // Deliver normal state + initial web-stage frame
+  source.emit('state', JSON.stringify({ type: 'state', revision: 1, payload: { revision: 1, slide: 0, total: 2, mode: 'slides', muted: false, stopped: false, title: 'T', body: 'B', canvas: null } }));
+  source.emit('web-stage', JSON.stringify({
+    type: 'web-stage',
+    payload: {
+      enabled: true,
+      active: true,
+      webRevision: 1,
+      seq: 1,
+      scope,
+      activePageId: 'landing',
+      activePage: page1,
+      pageOrder: [{ id: 'landing', title: 'Landing' }, { id: 'roadmap', title: 'Roadmap' }],
+      document: { version: 1, theme: { preset: 'midnight-prism', accent: 'cyan' }, initialPageId: 'landing', pages: [page1, page3] },
+    },
+  }));
+  assert.equal(doc.body.dataset.webStage, 'true');
+  assert.equal(wsEl.hidden, false);
+  assert.equal(wsEl.dataset.pageId, 'landing');
+
+  // STOP hides #web-stage immediately
+  source.emit('state', JSON.stringify({ type: 'state', revision: 2, payload: { revision: 2, slide: 0, total: 2, mode: 'blackout', muted: true, stopped: true, title: 'T', body: 'B', canvas: null } }));
+  assert.equal(wsEl.hidden, true, 'STOP must hide #web-stage immediately');
+
+  // Clear emergency restores #web-stage visibility
+  source.emit('state', JSON.stringify({ type: 'state', revision: 3, payload: { revision: 3, slide: 0, total: 2, mode: 'slides', muted: false, stopped: false, title: 'T', body: 'B', canvas: null } }));
+  assert.equal(wsEl.hidden, false);
+
+  // Sequence gap (seq 1 -> seq 4) triggers snapshot resync and converges to roadmap
+  source.emit('web-stage', JSON.stringify({
+    type: 'web-stage',
+    payload: {
+      enabled: true,
+      active: true,
+      webRevision: 4,
+      seq: 4,
+      scope,
+      activePageId: 'roadmap',
+      activePage: page3,
+    },
+  }));
+  await new Promise((r) => setTimeout(r, 25));
+  assert.equal(resyncCalls, 1, 'sequence gap must fetch authoritative /api/stage/web/state');
+  assert.equal(wsEl.dataset.pageId, 'roadmap');
 });
