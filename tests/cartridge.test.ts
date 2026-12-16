@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/p
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createRequire } from 'node:module';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { createContinuity } from '../server/continuity.ts';
 import { createMemoryCheckpointStore } from '../server/checkpoint-store.ts';
 import { settingsFromEnv } from '../server/config.ts';
@@ -442,6 +442,80 @@ test('a failed replacement restores the previous production and cleans staging',
     const installed = JSON.parse(await readFile(join(destRoot, 'alpha', 'production.json'), 'utf8'));
     assert.equal(installed.revision, 1, 'the previous production must be restored');
     assert.deepEqual(await flaky.listPreviews(), [], 'failed install staging is cleaned');
+  } finally {
+    await rm(sourceRoot, { recursive: true, force: true });
+    await rm(destRoot, { recursive: true, force: true });
+  }
+});
+
+test('yauzl.fromBuffer extracts multi-chunk (>600 KiB) media cleanly and enforces archive/file/total/ratio memory bounds', async () => {
+  const sourceRoot = await mkdtemp(join(tmpdir(), 'stagemind-cartridge-mem-src-'));
+  const destRoot = await mkdtemp(join(tmpdir(), 'stagemind-cartridge-mem-dst-'));
+  try {
+    // 1. Regression for Node 24 yauzl.open fd-slicer stall: >600 KiB incompressible asset
+    const prodDir = join(sourceRoot, 'bigmedia');
+    await mkdir(join(prodDir, 'media'), { recursive: true });
+    const bigPayload = randomBytes(640 * 1024);
+    await writeFile(join(prodDir, 'media', 'large-frame.png'), bigPayload);
+    await writeFile(
+      join(prodDir, 'production.json'),
+      JSON.stringify({
+        id: 'bigmedia',
+        revision: 1,
+        title: 'Large Media Regression',
+        scenes: [{ id: 's1', title: 'Scene 1', body: 'Body 1' }],
+        cues: [],
+        remoteLayout: { buttons: [] },
+        visuals: [],
+        media: ['media/large-frame.png'],
+        references: [],
+      }),
+    );
+    const bigZip = await exportBuffer(sourceRoot, 'bigmedia', false);
+    const { runtime } = makeRuntime(destRoot);
+    const service = createCartridgeService({ productionsDir: destRoot, runtime });
+    const okPreview = await service.previewBuffer(bigZip);
+    assert.equal(okPreview.ok, true, `640 KiB archive must extract cleanly: ${JSON.stringify(okPreview)}`);
+    if (okPreview.ok) await service.cancel(okPreview.preview.previewId);
+
+    // 2. maxArchiveBytes refuses oversized upload buffer immediately before ZIP parsing
+    const tightArchive = createCartridgeService({ productionsDir: destRoot, runtime, limits: { maxArchiveBytes: 32 * 1024 } });
+    const tooLargeArchive = await tightArchive.previewBuffer(bigZip);
+    assert.equal(tooLargeArchive.ok, false);
+    if (!tooLargeArchive.ok) assert.equal(tooLargeArchive.findings[0]!.code, 'archive.too_large');
+
+    // 3. maxFileBytes refuses individual entry exceeding per-file bound
+    const tightFile = createCartridgeService({ productionsDir: destRoot, runtime, limits: { maxFileBytes: 128 * 1024 } });
+    const tooLargeEntry = await tightFile.previewBuffer(bigZip);
+    assert.equal(tooLargeEntry.ok, false);
+    if (!tooLargeEntry.ok) assert.equal(tooLargeEntry.findings[0]!.code, 'archive.entry_too_large');
+
+    // 4. maxUncompressedBytes refuses cumulative multi-entry archive exceeding total budget
+    const twoEntryZip = await makeZip([
+      { name: 'media/a.png', data: Buffer.alloc(60 * 1024, 0x41) },
+      { name: 'media/b.png', data: Buffer.alloc(60 * 1024, 0x42) },
+    ]);
+    const tightTotal = createCartridgeService({
+      productionsDir: destRoot,
+      runtime,
+      limits: { maxFileBytes: 80 * 1024, maxUncompressedBytes: 100 * 1024, maxCompressionRatio: 10000 },
+    });
+    const tooLargeTotal = await tightTotal.previewBuffer(twoEntryZip);
+    assert.equal(tooLargeTotal.ok, false);
+    if (!tooLargeTotal.ok) assert.equal(tooLargeTotal.findings[0]!.code, 'archive.total_too_large');
+
+    // 5. maxCompressionRatio refuses highly compressible zip-bomb payload before full inflation
+    const bombZip = await makeZip([
+      { name: 'media/bomb.txt', data: Buffer.alloc(256 * 1024, 0x30) },
+    ]);
+    const ratioGuarded = createCartridgeService({
+      productionsDir: destRoot,
+      runtime,
+      limits: { maxCompressionRatio: 20 },
+    });
+    const bombRes = await ratioGuarded.previewBuffer(bombZip);
+    assert.equal(bombRes.ok, false);
+    if (!bombRes.ok) assert.equal(bombRes.findings[0]!.code, 'archive.compression_ratio');
   } finally {
     await rm(sourceRoot, { recursive: true, force: true });
     await rm(destRoot, { recursive: true, force: true });

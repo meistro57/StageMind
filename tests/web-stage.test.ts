@@ -18,7 +18,14 @@ import {
   type WebStageEventPayload,
 } from '../server/web-stage.ts';
 import { preflightProduction, resolveProductionAsset } from '../server/production.ts';
-import { createWebStageClient, isSafeWebStageAssetPath, webStageAssetUrl } from '../client/web-stage.js';
+import {
+  TRUSTED_COMPONENT_REGISTRY,
+  createWebStageClient,
+  createWebStageRenderer,
+  isSafeWebStageAssetPath,
+  listTrustedComponentKinds,
+  webStageAssetUrl,
+} from '../client/web-stage.js';
 
 function sampleDoc(): WebStageDocument {
   return {
@@ -452,13 +459,259 @@ test('committed 3-page prototype cartridge passes full production preflight with
   assert.doesNotMatch(serialized, /DIRECTOR-ONLY/);
 });
 
-test('client/web-stage.js never uses innerHTML, outerHTML, insertAdjacentHTML, eval or Function', async () => {
-  const src = await readFile(resolve('client/web-stage.js'), 'utf8');
-  const codeOnly = src
-    .split('\n')
-    .filter((line) => !line.trimStart().startsWith('//') && !line.trimStart().startsWith('*'))
-    .join('\n');
-  for (const banned of ['.innerHTML', '.outerHTML', 'insertAdjacentHTML', 'eval(', 'new Function']) {
-    assert.equal(codeOnly.includes(banned), false, `client/web-stage.js code must not contain ${banned}`);
+test('client/web-stage.js and client/web-stage-registry.js never use innerHTML, outerHTML, insertAdjacentHTML, eval or Function', async () => {
+  for (const file of ['client/web-stage.js', 'client/web-stage-registry.js']) {
+    const src = await readFile(resolve(file), 'utf8');
+    const codeOnly = src
+      .split('\n')
+      .filter((line) => !line.trimStart().startsWith('//') && !line.trimStart().startsWith('*'))
+      .join('\n');
+    for (const banned of ['.innerHTML', '.outerHTML', 'insertAdjacentHTML', 'eval(', 'new Function']) {
+      assert.equal(codeOnly.includes(banned), false, `${file} code must not contain ${banned}`);
+    }
   }
+});
+
+test('Slice 2 trusted component registry validates all 13 kinds, templates, datasets, video media and theme tokens', async () => {
+  assert.equal(listTrustedComponentKinds().length, 13);
+  for (const kind of ['hero', 'heading', 'text', 'rich-text', 'bullets', 'cards', 'grid', 'timeline', 'chart', 'callout', 'metrics', 'media', 'overlay']) {
+    assert.ok(TRUSTED_COMPONENT_REGISTRY[kind], `trusted client registry must expose ${kind}`);
+  }
+
+  // Awakening Minds cartridge passes full production preflight cleanly with zero private leaks
+  const root = resolve('examples/web-stage/awakening-minds');
+  const raw = JSON.parse(await readFile(join(root, 'production.json'), 'utf8')) as unknown;
+  const result = await preflightProduction(raw, root, {
+    exists: async (file) => {
+      const target = resolveProductionAsset(root, file);
+      if (!target) return false;
+      try {
+        return (await stat(target)).isFile();
+      } catch {
+        return false;
+      }
+    },
+  });
+  assert.equal(result.ok, true, `Awakening Minds preflight findings: ${JSON.stringify(result.findings)}`);
+  assert.ok(result.production?.webStage);
+  assert.equal(result.production?.webStage?.pages.length, 4);
+  assert.equal(result.production?.webStage?.brand?.name, 'Awakening Minds');
+  assert.doesNotMatch(JSON.stringify(result.production?.webStage), /DIRECTOR-ONLY/);
+
+  // Rejects unknown template ref, unknown dataRef, unsourced non-illustrative chart, and mismatched video/image media
+  const badTemplate = validateWebStageDocument({
+    ...sampleDoc(),
+    pages: [{ ...sampleDoc().pages[0]!, template: 'nonexistent-template' }],
+  });
+  assert.equal(badTemplate.ok, false);
+  if (!badTemplate.ok) assert.ok(badTemplate.findings.some((f) => f.code === 'webstage.unknown_template'));
+
+  const badDataRef = validateWebStageDocument({
+    version: 1,
+    theme: { preset: 'awakening-dusk', accent: 'gold', surface: 'glass', typography: 'editorial', motion: 'smooth', radius: 'soft' },
+    initialPageId: 'p1',
+    pages: [{
+      id: 'p1',
+      title: 'Chart',
+      layout: 'data-brief',
+      blocks: [{ id: 'c1', kind: 'chart', props: { chartType: 'bar', title: 'Missing Ref', dataRef: 'missing' } }],
+    }],
+  });
+  assert.equal(badDataRef.ok, false);
+  if (!badDataRef.ok) assert.ok(badDataRef.findings.some((f) => f.code === 'webstage.unknown_dataset'));
+
+  const badChartNoSource = validateWebStageDocument({
+    version: 1,
+    theme: { preset: 'ivory-atelier', accent: 'amber' },
+    initialPageId: 'p1',
+    pages: [{
+      id: 'p1',
+      title: 'Chart',
+      layout: 'data-brief',
+      blocks: [{ id: 'c1', kind: 'chart', props: { chartType: 'line', title: 'Unsourced', illustrative: false, points: [{ label: 'A', value: 1 }] } }],
+    }],
+  });
+  assert.equal(badChartNoSource.ok, false);
+  if (!badChartNoSource.ok) assert.ok(badChartNoSource.findings.some((f) => f.code === 'webstage.metrics_missing_source'));
+
+  const badVideoAsImage = validateWebStageDocument({
+    version: 1,
+    theme: { preset: 'midnight-prism' },
+    initialPageId: 'p1',
+    pages: [{
+      id: 'p1',
+      title: 'Media',
+      layout: 'stack',
+      blocks: [{ id: 'm1', kind: 'media', props: { mediaType: 'image', src: 'media/clip.webm', alt: 'Wrong type' } }],
+    }],
+  });
+  assert.equal(badVideoAsImage.ok, false);
+  if (!badVideoAsImage.ok) assert.ok(badVideoAsImage.findings.some((f) => f.code === 'webstage.media_unsafe_src'));
+});
+
+test('keyed block reconciler preserves unchanged DOM nodes & video state across sibling edits and pauses video on suspend', () => {
+  // Lightweight DOM tree supporting real child order, insertBefore, replaceWith and remove
+  const makeNode = (tag: string) => {
+    const classes = new Set<string>();
+    const node: Record<string, any> = {
+      tagName: tag.toUpperCase(),
+      className: '',
+      dataset: {},
+      style: { setProperty: () => undefined },
+      attributes: {} as Record<string, string>,
+      children: [] as any[],
+      parentNode: null as any,
+      hidden: false,
+      paused: false,
+      playCalls: 0,
+      pauseCalls: 0,
+      get textContent() { return this._text ?? ''; },
+      set textContent(v: string) {
+        this._text = v;
+        if (v === '') {
+          for (const c of this.children) c.parentNode = null;
+          this.children.length = 0;
+        }
+      },
+      classList: {
+        add: (c: string) => classes.add(c),
+        remove: (c: string) => classes.delete(c),
+        has: (c: string) => classes.has(c),
+      },
+      setAttribute(k: string, v: string) { this.attributes[k] = String(v); },
+      removeAttribute(k: string) { delete this.attributes[k]; },
+      appendChild(child: any) {
+        if (child.parentNode) {
+          const idx = child.parentNode.children.indexOf(child);
+          if (idx !== -1) child.parentNode.children.splice(idx, 1);
+        }
+        child.parentNode = this;
+        this.children.push(child);
+        return child;
+      },
+      insertBefore(child: any, ref: any) {
+        if (child.parentNode) {
+          const oldIdx = child.parentNode.children.indexOf(child);
+          if (oldIdx !== -1) child.parentNode.children.splice(oldIdx, 1);
+        }
+        child.parentNode = this;
+        const idx = ref ? this.children.indexOf(ref) : -1;
+        if (idx === -1) this.children.push(child);
+        else this.children.splice(idx, 0, child);
+        return child;
+      },
+      remove() {
+        if (!this.parentNode) return;
+        const idx = this.parentNode.children.indexOf(this);
+        if (idx !== -1) this.parentNode.children.splice(idx, 1);
+        this.parentNode = null;
+      },
+      replaceWith(next: any) {
+        if (!this.parentNode) return;
+        const idx = this.parentNode.children.indexOf(this);
+        next.parentNode = this.parentNode;
+        if (idx !== -1) this.parentNode.children[idx] = next;
+        this.parentNode = null;
+      },
+      play() { this.paused = false; this.playCalls += 1; return Promise.resolve(); },
+      pause() { this.paused = true; this.pauseCalls += 1; },
+      load() {},
+    };
+    return node;
+  };
+  const fakeDoc = {
+    createElement: (tag: string) => makeNode(tag),
+    createElementNS: (_ns: string, tag: string) => makeNode(tag),
+  };
+  const container = makeNode('div');
+  const renderer = createWebStageRenderer(container, fakeDoc);
+
+  const scope = { productionKey: 'k1', productionRevision: 1, activationEpoch: 1, sessionGeneration: 0 };
+  const blockA = { id: 'b-head', kind: 'heading', region: 'header', props: { text: 'Original Heading', level: 1 } };
+  const blockB = { id: 'b-video', kind: 'media', region: 'aside', props: { mediaType: 'video', src: 'media/ambient-pulse.webm', alt: 'Video', autoplay: true, loop: true } };
+  const blockC = { id: 'b-note', kind: 'callout', region: 'footer', props: { title: 'Note', body: 'Keep me', tone: 'ok' } };
+
+  const s1 = renderer.reconcile({
+    enabled: true,
+    active: true,
+    webRevision: 1,
+    seq: 1,
+    scope,
+    activePageId: 'p1',
+    pageOrder: [{ id: 'p1', title: 'Page 1' }],
+    document: { version: 1, theme: { preset: 'awakening-dusk', accent: 'gold' }, initialPageId: 'p1', pages: [] },
+    activePage: { id: 'p1', title: 'Page 1', layout: 'magazine-story', blocks: [blockA, blockB, blockC] },
+  }, { reducedMotion: false });
+  assert.equal(s1.mode, 'page-switch');
+  assert.equal(s1.mounted, 3);
+
+  // Locate mounted block DOM nodes and attach internal state to unchanged blocks
+  const findByBlockId = (root: any, id: string): any => {
+    if (root.dataset?.blockId === id) return root;
+    for (const child of root.children ?? []) {
+      const hit = findByBlockId(child, id);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  const videoSectionBefore = findByBlockId(container, 'b-video');
+  const noteSectionBefore = findByBlockId(container, 'b-note');
+  const headSectionBefore = findByBlockId(container, 'b-head');
+  assert.ok(videoSectionBefore && noteSectionBefore && headSectionBefore);
+  videoSectionBefore.__internalState = 'video-playback-alive';
+  noteSectionBefore.__internalState = 'note-state-alive';
+
+  // Patch ONLY blockA (heading) and reorder blockC before blockB -> unchanged b-video & b-note MUST keep exact DOM nodes!
+  const s2 = renderer.reconcile({
+    enabled: true,
+    active: true,
+    webRevision: 2,
+    seq: 2,
+    scope,
+    activePageId: 'p1',
+    pageOrder: [{ id: 'p1', title: 'Page 1' }],
+    document: { version: 1, theme: { preset: 'awakening-dusk', accent: 'gold' }, initialPageId: 'p1', pages: [] },
+    activePage: {
+      id: 'p1',
+      title: 'Page 1',
+      layout: 'magazine-story',
+      blocks: [
+        { ...blockA, props: { text: 'Patched Heading', level: 1 } },
+        blockC,
+        blockB,
+      ],
+    },
+  }, { reducedMotion: false });
+  assert.equal(s2.mode, 'patch');
+  assert.equal(s2.preserved, 2);
+  assert.equal(s2.patched, 1);
+  assert.equal(s2.mounted, 0);
+  assert.equal(s2.removed, 0);
+
+  const videoSectionAfter = findByBlockId(container, 'b-video');
+  const noteSectionAfter = findByBlockId(container, 'b-note');
+  const headSectionAfter = findByBlockId(container, 'b-head');
+  assert.strictEqual(videoSectionAfter, videoSectionBefore, 'unchanged video block DOM node must be preserved');
+  assert.strictEqual(noteSectionAfter, noteSectionBefore, 'unchanged note block DOM node must be preserved');
+  assert.equal(videoSectionAfter.__internalState, 'video-playback-alive');
+  assert.equal(noteSectionAfter.__internalState, 'note-state-alive');
+  assert.notStrictEqual(headSectionAfter, headSectionBefore, 'changed heading block must patch');
+
+  // Suspend (STOP/blackout/Private): synchronously pauses video and hides container
+  const findVideo = (root: any): any => {
+    if (root.tagName === 'VIDEO') return root;
+    for (const c of root.children ?? []) {
+      const hit = findVideo(c);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  const videoEl = findVideo(videoSectionAfter);
+  assert.ok(videoEl);
+  assert.equal(videoEl.paused, false);
+  renderer.setSuspended(true);
+  assert.equal(videoEl.paused, true, 'STOP/blackout suspend must pause mounted video immediately');
+  assert.equal(container.hidden, true);
+  renderer.setSuspended(false);
+  assert.equal(videoEl.paused, false, 'resuming from suspend restarts muted ambient video');
 });

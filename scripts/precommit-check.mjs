@@ -162,10 +162,11 @@ const LANES = {
     'server/visual-memory.ts',
     'tests/visual-memory.test.ts',
   ],
-  // Epic #44 / Slice 1 (#45): opt-in Live Web Stage contract, controller,
-  // HTTP routes and offline tests.
+  // Epic #44 / Slices 1-2 (#45-#46): opt-in Live Web Stage contract, trusted
+  // component registry, controller, HTTP routes and offline tests.
   'web-stage': [
     'server/web-stage.ts',
+    'server/web-stage-registry.ts',
     'server/web-stage-http.ts',
     'tests/web-stage.test.ts',
     'tests/web-stage-http.test.ts',

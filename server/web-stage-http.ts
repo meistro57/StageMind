@@ -33,13 +33,15 @@ export interface WebStageRouteDeps {
   safety: () => WebStageSafety;
 }
 
-const IMAGE_MIME: Record<string, string> = {
+const MEDIA_MIME: Record<string, string> = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
   '.webp': 'image/webp',
   '.gif': 'image/gif',
   '.avif': 'image/avif',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
 };
 
 function json(res: ServerResponse, status: number, body: unknown): void {
@@ -115,7 +117,7 @@ export async function handleWebStageRoute(
       json(res, 404, { error: 'Asset path escapes the production directory.' });
       return { handled: true };
     }
-    const mime = IMAGE_MIME[extname(safePath).toLowerCase()];
+    const mime = MEDIA_MIME[extname(safePath).toLowerCase()];
     if (!mime) {
       json(res, 404, { error: 'Unsupported Web Stage media type.' });
       return { handled: true };
@@ -127,12 +129,35 @@ export async function handleWebStageRoute(
       json(res, 404, { error: 'Asset file is missing from disk.' });
       return { handled: true };
     }
-    res.writeHead(200, {
+    const baseHeaders: Record<string, string | number> = {
       'content-type': mime,
-      'content-length': data.length,
       'cache-control': 'no-store',
+      'accept-ranges': 'bytes',
       'x-content-type-options': 'nosniff',
       'content-security-policy': "default-src 'none'; sandbox",
+    };
+    const rangeHeader = typeof req.headers.range === 'string' ? req.headers.range : '';
+    const rangeMatch = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim());
+    if (rangeMatch && data.length > 0) {
+      const start = rangeMatch[1] ? Number(rangeMatch[1]) : 0;
+      const end = rangeMatch[2] ? Math.min(Number(rangeMatch[2]), data.length - 1) : data.length - 1;
+      if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || start > end || start >= data.length) {
+        res.writeHead(416, { ...baseHeaders, 'content-range': `bytes */${data.length}` });
+        res.end();
+        return { handled: true };
+      }
+      const slice = data.subarray(start, end + 1);
+      res.writeHead(206, {
+        ...baseHeaders,
+        'content-range': `bytes ${start}-${end}/${data.length}`,
+        'content-length': slice.length,
+      });
+      res.end(slice);
+      return { handled: true };
+    }
+    res.writeHead(200, {
+      ...baseHeaders,
+      'content-length': data.length,
     });
     res.end(data);
     return { handled: true };

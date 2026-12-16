@@ -161,3 +161,43 @@ Before moving to **#46–#51**, reviewers should verify these Slice 1 contract c
 2. **Inline SVG/Live Sketch ownership (#49):** Slice 1 keeps legacy `#canvas` as a top overlay over `#web-stage` (`z-index: 2` vs `z-index: 1`). Slice 5 (#49) can add an `svg-visual` / `live-sketch` block kind that mounts the canonical renderer inside a page region while maintaining single canvas ownership.
 3. **Draft/approval pipeline (#47):** Slice 1's `applyTransaction` commits directly for Director-authenticated calls. Slice 3 (#47) will add a `pending` draft layer and `approve(expectedRevision)` mirroring `server/live-visual.ts` before exposing `web-stage` tools in `server/show-tools.ts`.
 4. **Custom code isolation (#48):** `FORBIDDEN_BLOCK_KINDS` explicitly blocks `custom-code`/`iframe`/`html`/`script` in v1 until Slice 4 passes its opaque-origin iframe + CSP + adversarial browser security gate.
+
+---
+
+## 7. Slice 2 (#46) Architectural Decisions — Trusted Component Registry, Themes & Keyed Reconciliation
+
+Slice 2 extends the Slice 1 contract additively (maintaining `version: 1` backwards compatibility so Slice 1 cartridges like `web-stage-demo` continue validating and rendering untouched).
+
+### 7.1 Modular Trusted Component Registry (`server/web-stage-registry.ts` + `client/web-stage-registry.js`)
+- **Closed 13-component vocabulary:** `hero`, `heading`, `text`, `rich-text`, `bullets`, `cards`, `grid`, `timeline`, `chart`, `callout`, `metrics`, `media` (local image + local muted video), and `overlay`.
+- **Zero-`innerHTML` rendering:** Every HTML and SVG chart node is constructed strictly via `document.createElement` / `document.createElementNS` and `textContent` (enforced by static test across both `client/web-stage.js` and `client/web-stage-registry.js`).
+- **Declarative rich prose (`rich-text`) without raw HTML:** Inline emphasis uses typed `runs` (`normal`, `strong`, `accent`, `muted`, `code`) and structured `quote` blocks with `attribution`, eliminating HTML sanitization drift.
+- **Local declarative SVG charts (`chart`):** Supports `bar`, `line`, `donut`, and `comparison` charts backed either by inline `points` or by a validated cartridge dataset (`dataRef` -> `webStage.data`). Enforces the same provenance rule as StageMind's canonical SVG engine: non-illustrative charts must declare a non-empty `source`.
+
+### 7.2 Semantic Theme Tokens, Brand Masthead & Cartridge Templates
+- **Semantic token set (zero arbitrary CSS):**
+  - `preset`: `midnight-prism` | `editorial-ink` | `aurora-studio` | `high-contrast` | `awakening-dusk` | `ivory-atelier` (dark & warm light-editorial palettes with WCAG projector contrast).
+  - `accent`: `cyan` | `violet` | `amber` | `emerald` | `rose` | `gold`.
+  - `surface`: `glass` | `elevated` | `solid` | `minimal`.
+  - `typography`: `editorial` (serif display + sans UI) | `geometric` | `humanist`.
+  - `density`: `comfortable` | `compact` | `spacious`.
+  - `radius`: `sharp` | `soft` | `pill`.
+  - `motion`: `smooth` | `crisp` | `none`.
+- **Cartridge-level `brand`, `templates`, and `data`:** Cartridges declare a non-interactive website masthead (`brand`), reusable named page templates (`templates` carrying layout + theme tokens inherited by `page.template`), and validated local datasets (`data`), all verified at preflight and preserved across `.stagemind` cartridge export/import.
+- **8 responsive projector layouts:** `hero-landing`, `split-feature`, `editorial-grid`, `showcase-bento`, `magazine-story`, `data-brief`, `focus-stage`, and `stack` tuned for both 1280×720 and 1920×1080 with zero overflow and zero block overlap.
+
+### 7.3 Keyed Block Reconciliation & Bounded Cancellable Transitions (`client/web-stage.js`)
+- `createWebStageRenderer(container, doc)` maintains a keyed map of mounted blocks (`blockId -> { signature, element, instance, descriptor }`).
+- **On same-page updates:** Only blocks whose deterministic `wsBlockSignature(block)` changed are patched; newly added blocks mount with a bounded `<= 340ms` compositor transition; removed blocks call `instance.unmount()` before DOM removal; **unchanged blocks keep their exact DOM node reference (`===`) and internal state (including live `<video>` playback position)** even across sibling edits and block reorders.
+- **Safety & reduced-motion cancellation:** `setSuspended(true)` runs synchronously on `STOP`, `blackout`, `blank`, or `Private`, clearing all transition timers, stripping `.ws-page-enter`/`.ws-block-enter`/`.ws-block-updated` classes, hiding `#web-stage` (including floating `.ws-overlay-layer` overlays), and calling `pause()` on every mounted video component. Under `prefers-reduced-motion: reduce`, `data-motion` forces `none` and local videos do not autoplay.
+
+### 7.4 Confined Local Video & Archive Memory Bounds
+- Local videos (`mediaType: 'video'`, `.mp4`/`.webm`) must be declared in `production.media`, are served from `/api/stage/web/asset/<path>` with HTTP byte-range (`206 Partial Content`), `X-Content-Type-Options: nosniff`, and `Content-Security-Policy: default-src 'none'; sandbox`, and are always mounted muted (`muted = true`, `playsInline = true`) to prevent surprise room audio.
+- Archive extraction (`server/cartridge.ts`) uses `yauzl.fromBuffer` (fixing the Node 24 `fd-slicer` stall on >450 KiB compressed assets) with explicit test coverage verifying `maxArchiveBytes`, `maxFileBytes`, `maxUncompressedBytes`, and `maxCompressionRatio` memory boundaries.
+
+### 7.5 Awakening Minds Reference Cartridge
+- Committed at `examples/web-stage/awakening-minds/` with 4 pages (`Overview`, `Atlas`, `Insights`, `Studio`), custom offline local artwork, a 47 KiB muted looping WebM clip, fallback `scenes[]`, legacy SVG coexistence cue, and full `.stagemind` roundtrip verification:
+  ```sh
+  WEB_STAGE_ENABLED=1 PRODUCTIONS_DIR=examples/web-stage npm run stage
+  ```
+

@@ -1,38 +1,61 @@
-// StageMind Live Web Stage — Audience Client Engine & Safe Declarative Renderer
-// (Slice 1 / issue #45).
+// StageMind Live Web Stage — Audience Client Engine, Keyed Block Reconciler &
+// Smooth Cancellable Transitions (Slices 1–2 / #45–#46).
 //
-// Security invariants:
-//   - NEVER uses innerHTML, outerHTML, insertAdjacentHTML or eval.
-//   - Constructs every DOM node explicitly via document.createElement and
-//     textContent, with allowlisted semantic classes and attributes only.
-//   - Local media paths are re-validated client-side before building a confined
-//     /api/stage/web/asset/<path> URL. Remote URLs, data:, javascript:, SVG and
-//     traversal paths are refused.
+// Security & reliability invariants:
+//   - Zero HTML-string injection: delegates all rendering to the closed
+//     TRUSTED_COMPONENT_REGISTRY using pure DOM creation + textContent.
+//   - Keyed block reconciliation: patches only changed blocks on the active
+//     page while preserving exact DOM node identity and internal state of
+//     unchanged sibling components.
+//   - Bounded page/block transitions cancel synchronously on STOP, blackout,
+//     blank, Private or prefers-reduced-motion.
 //   - Enforces epoch, revision, transaction idempotency and sequence-gap
 //     fencing so stale, duplicate or gapped SSE frames never corrupt the stage.
 
-const WS_ALLOWED_EXT = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.avif']);
-const WS_ALLOWED_THEMES = new Set(['midnight-prism', 'editorial-ink', 'aurora-studio', 'high-contrast']);
-const WS_ALLOWED_ACCENTS = new Set(['cyan', 'violet', 'amber', 'emerald', 'rose']);
+import {
+  TRUSTED_COMPONENT_REGISTRY,
+  isSafeWebStageAssetPath,
+  isSafeWebStageImagePath,
+  isSafeWebStageVideoPath,
+  webStageAssetUrl,
+  listTrustedComponentKinds,
+} from './web-stage-registry.js';
+
+export {
+  TRUSTED_COMPONENT_REGISTRY,
+  isSafeWebStageAssetPath,
+  isSafeWebStageImagePath,
+  isSafeWebStageVideoPath,
+  webStageAssetUrl,
+  listTrustedComponentKinds,
+};
+
+const WS_ALLOWED_THEMES = new Set([
+  'midnight-prism',
+  'editorial-ink',
+  'aurora-studio',
+  'high-contrast',
+  'awakening-dusk',
+  'ivory-atelier',
+]);
+const WS_ALLOWED_ACCENTS = new Set(['cyan', 'violet', 'amber', 'emerald', 'rose', 'gold']);
 const WS_ALLOWED_DENSITIES = new Set(['comfortable', 'compact', 'spacious']);
-const WS_ALLOWED_LAYOUTS = new Set(['hero-landing', 'split-feature', 'editorial-grid', 'focus-stage', 'stack']);
-const WS_ALLOWED_REGIONS = new Set(['main', 'header', 'aside', 'footer']);
+const WS_ALLOWED_SURFACES = new Set(['glass', 'elevated', 'solid', 'minimal']);
+const WS_ALLOWED_TYPOGRAPHIES = new Set(['editorial', 'geometric', 'humanist']);
+const WS_ALLOWED_MOTIONS = new Set(['smooth', 'crisp', 'none']);
+const WS_ALLOWED_RADII = new Set(['sharp', 'soft', 'pill']);
+const WS_ALLOWED_LAYOUTS = new Set([
+  'hero-landing',
+  'split-feature',
+  'editorial-grid',
+  'showcase-bento',
+  'magazine-story',
+  'data-brief',
+  'focus-stage',
+  'stack',
+]);
 
-export function isSafeWebStageAssetPath(src) {
-  if (typeof src !== 'string' || src.length === 0 || src.length > 200) return false;
-  if (src.includes('\0') || src.includes('\\') || src.includes('?') || src.includes('#')) return false;
-  if (src.startsWith('/') || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(src)) return false;
-  const parts = src.split('/');
-  if (parts.some((p) => p === '' || p === '.' || p === '..')) return false;
-  const dot = src.lastIndexOf('.');
-  if (dot <= 0) return false;
-  return WS_ALLOWED_EXT.has(src.slice(dot).toLowerCase());
-}
-
-export function webStageAssetUrl(src) {
-  if (!isSafeWebStageAssetPath(src)) return null;
-  return '/api/stage/web/asset/' + src.split('/').map((seg) => encodeURIComponent(seg)).join('/');
-}
+const WS_TRANSITION_MS = 340;
 
 function wsValidScope(scope) {
   return (
@@ -45,9 +68,21 @@ function wsValidScope(scope) {
 }
 
 /**
+ * Deterministic signature for keyed block diffing. Two blocks with identical
+ * id, kind, region and props produce the exact same signature so unchanged
+ * mounted components keep their DOM node and internal state intact.
+ */
+export function wsBlockSignature(block) {
+  return JSON.stringify({
+    id: block?.id ?? '',
+    kind: block?.kind ?? '',
+    region: block?.region ?? '',
+    props: block?.props ?? {},
+  });
+}
+
+/**
  * Pure client-side fence for Web Stage SSE events and authoritative snapshots.
- * Detects stale epochs, stale revisions, duplicate deliveries/transactions and
- * sequence gaps requiring snapshot resync.
  */
 export function createWebStageClient() {
   let hasBaseline = false;
@@ -101,8 +136,6 @@ export function createWebStageClient() {
         return { action: 'ignore', reason: 'stale_scope' };
       }
 
-      // Epoch advanced (production switch / deactivation): clear old tx window
-      // and adopt the new authoritative epoch frame.
       if (hasBaseline && incomingEpoch > activationEpoch) {
         seenTxIds.clear();
         txOrder.length = 0;
@@ -117,7 +150,6 @@ export function createWebStageClient() {
         return { action: 'render', snapshot: payload };
       }
 
-      // Same epoch: check production key/revision and revision/sequence fences.
       if (hasBaseline) {
         if (payload.scope.productionKey !== productionKey || payload.scope.productionRevision < productionRevision) {
           return { action: 'ignore', reason: 'stale_scope' };
@@ -131,7 +163,6 @@ export function createWebStageClient() {
         if (payload.webRevision === webRevision && payload.seq <= seq) {
           return { action: 'ignore', reason: 'duplicate' };
         }
-        // Sequence gap within the same epoch: request an authoritative HTTP snapshot.
         if (seq >= 0 && payload.seq > seq + 1) {
           return {
             action: 'resync',
@@ -200,231 +231,371 @@ export function createWebStageClient() {
   };
 }
 
-function wsEl(doc, tag, className, text) {
+function wsCreateEl(doc, tag, className, text) {
   const el = doc.createElement(tag);
   if (className) el.className = className;
   if (typeof text === 'string') el.textContent = text;
   return el;
 }
 
-function wsRenderBlock(doc, block) {
-  const section = wsEl(doc, 'section', `ws-block ws-block-${block.kind}`);
-  section.dataset.blockId = block.id;
-  section.dataset.blockKind = block.kind;
-  const region = WS_ALLOWED_REGIONS.has(block.region) ? block.region : 'main';
-  section.dataset.region = region;
-  const p = block.props ?? {};
-
-  switch (block.kind) {
-    case 'hero': {
-      if (p.align === 'center') section.dataset.align = 'center';
-      if (p.eyebrow || p.badge) {
-        const metaRow = wsEl(doc, 'div', 'ws-hero-meta');
-        if (p.eyebrow) metaRow.appendChild(wsEl(doc, 'span', 'ws-eyebrow', p.eyebrow));
-        if (p.badge) metaRow.appendChild(wsEl(doc, 'span', 'ws-badge-pill', p.badge));
-        section.appendChild(metaRow);
-      }
-      section.appendChild(wsEl(doc, 'h1', 'ws-hero-headline', p.headline ?? ''));
-      if (p.lead) section.appendChild(wsEl(doc, 'p', 'ws-hero-lead', p.lead));
-      if (Array.isArray(p.highlights) && p.highlights.length > 0) {
-        const row = wsEl(doc, 'div', 'ws-hero-highlights');
-        for (const item of p.highlights) {
-          const pill = wsEl(doc, 'div', 'ws-highlight-pill');
-          pill.appendChild(wsEl(doc, 'span', 'ws-highlight-label', item.label ?? ''));
-          pill.appendChild(wsEl(doc, 'span', 'ws-highlight-value', item.value ?? ''));
-          row.appendChild(pill);
-        }
-        section.appendChild(row);
-      }
-      break;
-    }
-
-    case 'heading': {
-      if (p.align === 'center') section.dataset.align = 'center';
-      if (p.eyebrow) section.appendChild(wsEl(doc, 'div', 'ws-eyebrow', p.eyebrow));
-      const tag = p.level === 2 ? 'h2' : p.level === 3 ? 'h3' : 'h1';
-      section.appendChild(wsEl(doc, tag, `ws-heading ws-heading-l${p.level ?? 1}`, p.text ?? ''));
-      break;
-    }
-
-    case 'text': {
-      const emphasis = p.emphasis === 'lead' || p.emphasis === 'muted' ? p.emphasis : 'normal';
-      section.dataset.emphasis = emphasis;
-      if (p.heading) section.appendChild(wsEl(doc, 'h3', 'ws-text-heading', p.heading));
-      section.appendChild(wsEl(doc, 'p', 'ws-text-body', p.body ?? ''));
-      break;
-    }
-
-    case 'bullets': {
-      const variant = p.variant === 'cards' || p.variant === 'steps' ? p.variant : 'list';
-      section.dataset.variant = variant;
-      if (p.heading) section.appendChild(wsEl(doc, 'h3', 'ws-section-heading', p.heading));
-      const list = wsEl(doc, variant === 'steps' ? 'ol' : 'ul', `ws-bullets ws-bullets-${variant}`);
-      const items = Array.isArray(p.items) ? p.items : [];
-      items.forEach((item, index) => {
-        const li = wsEl(doc, 'li', 'ws-bullet-item');
-        if (variant === 'steps') {
-          li.appendChild(wsEl(doc, 'span', 'ws-step-num', String(index + 1).padStart(2, '0')));
-        }
-        const content = wsEl(doc, 'div', 'ws-bullet-content');
-        const top = wsEl(doc, 'div', 'ws-bullet-top');
-        top.appendChild(wsEl(doc, 'span', 'ws-bullet-title', item.title ?? ''));
-        if (item.tag) top.appendChild(wsEl(doc, 'span', 'ws-bullet-tag', item.tag));
-        content.appendChild(top);
-        if (item.detail) content.appendChild(wsEl(doc, 'p', 'ws-bullet-detail', item.detail));
-        li.appendChild(content);
-        list.appendChild(li);
-      });
-      section.appendChild(list);
-      break;
-    }
-
-    case 'callout': {
-      const tone = ['info', 'accent', 'ok', 'warn'].includes(p.tone) ? p.tone : 'info';
-      section.dataset.tone = tone;
-      const box = wsEl(doc, 'div', 'ws-callout-box');
-      if (p.label) box.appendChild(wsEl(doc, 'div', 'ws-callout-label', p.label));
-      box.appendChild(wsEl(doc, 'div', 'ws-callout-title', p.title ?? ''));
-      box.appendChild(wsEl(doc, 'p', 'ws-callout-body', p.body ?? ''));
-      section.appendChild(box);
-      break;
-    }
-
-    case 'metrics': {
-      if (p.heading) section.appendChild(wsEl(doc, 'h3', 'ws-section-heading', p.heading));
-      const grid = wsEl(doc, 'div', 'ws-metrics-grid');
-      const items = Array.isArray(p.items) ? p.items : [];
-      for (const item of items) {
-        const card = wsEl(doc, 'div', 'ws-metric-card');
-        if (item.tone === 'accent' || item.tone === 'ok') card.dataset.tone = item.tone;
-        card.appendChild(wsEl(doc, 'div', 'ws-metric-value', item.value ?? ''));
-        card.appendChild(wsEl(doc, 'div', 'ws-metric-label', item.label ?? ''));
-        if (item.caption) card.appendChild(wsEl(doc, 'div', 'ws-metric-caption', item.caption));
-        grid.appendChild(card);
-      }
-      section.appendChild(grid);
-      if (p.illustrative || p.source) {
-        const foot = wsEl(
-          doc,
-          'div',
-          'ws-metrics-provenance',
-          [p.illustrative ? 'Illustrative' : null, p.source ? p.source : null].filter(Boolean).join(' · '),
-        );
-        section.appendChild(foot);
-      }
-      break;
-    }
-
-    case 'media': {
-      const safeUrl = webStageAssetUrl(p.src);
-      const fig = wsEl(doc, 'figure', 'ws-media-figure');
-      const frame = wsEl(doc, 'div', 'ws-media-frame');
-      if (p.aspect && ['16:9', '4:3', '1:1', 'auto'].includes(p.aspect)) {
-        frame.dataset.aspect = p.aspect;
-      }
-      if (p.fit === 'cover' || p.fit === 'contain') {
-        frame.dataset.fit = p.fit;
-      }
-      if (safeUrl) {
-        const img = doc.createElement('img');
-        img.className = 'ws-media-img';
-        img.setAttribute('src', safeUrl);
-        img.setAttribute('alt', p.alt ?? '');
-        img.setAttribute('decoding', 'async');
-        frame.appendChild(img);
-      } else {
-        frame.appendChild(wsEl(doc, 'div', 'ws-media-fallback', 'Media asset unavailable'));
-      }
-      fig.appendChild(frame);
-      if (p.caption || p.credit) {
-        const cap = wsEl(doc, 'figcaption', 'ws-media-caption');
-        if (p.caption) cap.appendChild(wsEl(doc, 'span', 'ws-media-caption-text', p.caption));
-        if (p.credit) cap.appendChild(wsEl(doc, 'span', 'ws-media-credit', p.credit));
-        fig.appendChild(cap);
-      }
-      section.appendChild(fig);
-      break;
-    }
-  }
-
-  return section;
+function wsPickToken(value, fallback, allowSet, defaultValue) {
+  if (allowSet.has(value)) return value;
+  if (allowSet.has(fallback)) return fallback;
+  return defaultValue;
 }
 
 /**
- * Render an authoritative Web Stage public snapshot into a container element
- * purely via DOM creation APIs (zero innerHTML).
+ * Stateful keyed DOM reconciler for Web Stage.
+ * Keeps unchanged blocks mounted across partial updates & reorders, runs
+ * bounded page/block transitions, and cancels all transitions & pauses video
+ * media synchronously on STOP / blackout / Private / reduced motion.
  */
-export function renderWebStageInto(container, snapshot, doc = document) {
-  if (!container) return false;
-  if (!snapshot || !snapshot.active || !snapshot.activePage) {
+export function createWebStageRenderer(container, doc = document) {
+  let activePageId = null;
+  let activeLayout = null;
+  let shellEl = null;
+  let headerEl = null;
+  let pageEl = null;
+  let overlayEl = null;
+  let suspended = false;
+  let lastReducedMotion = false;
+  let lastStats = { mode: 'idle', pageId: null, preserved: 0, patched: 0, mounted: 0, removed: 0 };
+  const mountedBlocks = new Map();
+  const transitionTimers = new Set();
+
+  function cancelTransitions() {
+    for (const timer of transitionTimers) clearTimeout(timer);
+    transitionTimers.clear();
+    if (pageEl?.classList) pageEl.classList.remove('ws-page-enter');
+    for (const rec of mountedBlocks.values()) {
+      rec.element?.classList?.remove('ws-block-enter');
+      rec.element?.classList?.remove('ws-block-updated');
+    }
+  }
+
+  function scheduleClassClear(el, className) {
+    if (!el?.classList) return;
+    el.classList.add(className);
+    const id = setTimeout(() => {
+      transitionTimers.delete(id);
+      el.classList.remove(className);
+    }, WS_TRANSITION_MS);
+    transitionTimers.add(id);
+  }
+
+  function unmountAllBlocks() {
+    for (const rec of mountedBlocks.values()) {
+      try {
+        rec.instance?.unmount?.();
+      } catch {
+        // Best-effort cleanup
+      }
+      if (typeof rec.element?.remove === 'function') rec.element.remove();
+    }
+    mountedBlocks.clear();
+  }
+
+  function ensureShell() {
+    if (shellEl && shellEl.parentNode === container) return;
     container.textContent = '';
-    container.hidden = true;
-    delete container.dataset.pageId;
-    delete container.dataset.webRevision;
-    return false;
+
+    const backdrop = wsCreateEl(doc, 'div', 'ws-backdrop');
+    backdrop.setAttribute('aria-hidden', 'true');
+    backdrop.appendChild(wsCreateEl(doc, 'div', 'ws-orb ws-orb-a'));
+    backdrop.appendChild(wsCreateEl(doc, 'div', 'ws-orb ws-orb-b'));
+    backdrop.appendChild(wsCreateEl(doc, 'div', 'ws-grid-sheen'));
+    container.appendChild(backdrop);
+
+    shellEl = wsCreateEl(doc, 'div', 'ws-shell');
+    headerEl = wsCreateEl(doc, 'header', 'ws-chrome-top');
+    shellEl.appendChild(headerEl);
+
+    overlayEl = wsCreateEl(doc, 'div', 'ws-overlay-layer');
+    container.appendChild(shellEl);
+    container.appendChild(overlayEl);
   }
 
-  const page = snapshot.activePage;
-  const docTheme = snapshot.document?.theme ?? { preset: 'midnight-prism', accent: 'cyan', density: 'comfortable' };
-  const theme = page.theme ?? docTheme;
-  const preset = WS_ALLOWED_THEMES.has(theme.preset) ? theme.preset : 'midnight-prism';
-  const accent = WS_ALLOWED_ACCENTS.has(theme.accent) ? theme.accent : (WS_ALLOWED_ACCENTS.has(docTheme.accent) ? docTheme.accent : 'cyan');
-  const density = WS_ALLOWED_DENSITIES.has(theme.density) ? theme.density : (WS_ALLOWED_DENSITIES.has(docTheme.density) ? docTheme.density : 'comfortable');
-  const layout = WS_ALLOWED_LAYOUTS.has(page.layout) ? page.layout : 'stack';
+  function syncChrome(snapshot) {
+    if (!headerEl) return;
+    headerEl.textContent = '';
+    const page = snapshot.activePage;
+    const brand = snapshot.document?.brand;
+    const brandWrap = wsCreateEl(doc, 'div', 'ws-chrome-brand');
+    if (brand?.mark) {
+      brandWrap.appendChild(wsCreateEl(doc, 'span', 'ws-brand-mark', brand.mark));
+    } else {
+      brandWrap.appendChild(wsCreateEl(doc, 'span', 'ws-chrome-dot'));
+    }
+    const brandText = wsCreateEl(doc, 'div', 'ws-brand-text');
+    brandText.appendChild(wsCreateEl(doc, 'span', 'ws-chrome-label', brand?.name || page.eyebrow || page.title));
+    if (brand?.tagline) {
+      brandText.appendChild(wsCreateEl(doc, 'span', 'ws-chrome-tagline', brand.tagline));
+    }
+    brandWrap.appendChild(brandText);
+    headerEl.appendChild(brandWrap);
 
-  container.dataset.theme = preset;
-  container.dataset.accent = accent;
-  container.dataset.density = density;
-  container.dataset.layout = layout;
-  container.dataset.pageId = page.id;
-  container.dataset.webRevision = String(snapshot.webRevision);
-  container.dataset.seq = String(snapshot.seq);
-
-  container.textContent = '';
-
-  // Subtle compositor-only ambient backdrop
-  const backdrop = wsEl(doc, 'div', 'ws-backdrop');
-  backdrop.setAttribute('aria-hidden', 'true');
-  backdrop.appendChild(wsEl(doc, 'div', 'ws-orb ws-orb-a'));
-  backdrop.appendChild(wsEl(doc, 'div', 'ws-orb ws-orb-b'));
-  backdrop.appendChild(wsEl(doc, 'div', 'ws-grid-sheen'));
-  container.appendChild(backdrop);
-
-  const shell = wsEl(doc, 'div', 'ws-shell');
-
-  // Non-interactive top navigation progress bar (audience display stays read-only)
-  const pages = Array.isArray(snapshot.pageOrder) ? snapshot.pageOrder : [];
-  if (pages.length > 0) {
-    const header = wsEl(doc, 'header', 'ws-chrome-top');
-    const brand = wsEl(doc, 'div', 'ws-chrome-brand');
-    brand.appendChild(wsEl(doc, 'span', 'ws-chrome-dot'));
-    brand.appendChild(wsEl(doc, 'span', 'ws-chrome-label', page.eyebrow || page.title));
-    header.appendChild(brand);
-
-    const nav = wsEl(doc, 'nav', 'ws-page-progress');
-    nav.setAttribute('aria-label', 'Presentation pages');
-    pages.forEach((entry, idx) => {
-      const pill = wsEl(doc, 'div', 'ws-page-pill');
-      pill.dataset.pageRef = entry.id;
-      if (entry.id === page.id) pill.dataset.active = 'true';
-      pill.appendChild(wsEl(doc, 'span', 'ws-page-pill-num', String(idx + 1).padStart(2, '0')));
-      pill.appendChild(wsEl(doc, 'span', 'ws-page-pill-title', entry.title));
-      nav.appendChild(pill);
-    });
-    header.appendChild(nav);
-    shell.appendChild(header);
+    const pages = Array.isArray(snapshot.pageOrder) ? snapshot.pageOrder : [];
+    if (pages.length > 0) {
+      const nav = wsCreateEl(doc, 'nav', 'ws-page-progress');
+      nav.setAttribute('aria-label', 'Presentation pages');
+      pages.forEach((entry, idx) => {
+        const pill = wsCreateEl(doc, 'div', 'ws-page-pill');
+        pill.dataset.pageRef = entry.id;
+        if (entry.id === page.id) pill.dataset.active = 'true';
+        pill.appendChild(wsCreateEl(doc, 'span', 'ws-page-pill-num', String(idx + 1).padStart(2, '0')));
+        pill.appendChild(wsCreateEl(doc, 'span', 'ws-page-pill-title', entry.title));
+        nav.appendChild(pill);
+      });
+      headerEl.appendChild(nav);
+    }
   }
 
-  const pageEl = wsEl(doc, 'article', `ws-page ws-layout-${layout}`);
-  pageEl.dataset.pageId = page.id;
+  function applyThemeTokens(snapshot, reducedMotion) {
+    const page = snapshot.activePage;
+    const docTheme = snapshot.document?.theme ?? {};
+    const pageTheme = page.theme ?? {};
+    const preset = wsPickToken(pageTheme.preset, docTheme.preset, WS_ALLOWED_THEMES, 'midnight-prism');
+    const accent = wsPickToken(pageTheme.accent, docTheme.accent, WS_ALLOWED_ACCENTS, 'cyan');
+    const density = wsPickToken(pageTheme.density, docTheme.density, WS_ALLOWED_DENSITIES, 'comfortable');
+    const surface = wsPickToken(pageTheme.surface, docTheme.surface, WS_ALLOWED_SURFACES, 'glass');
+    const typography = wsPickToken(pageTheme.typography, docTheme.typography, WS_ALLOWED_TYPOGRAPHIES, 'geometric');
+    const motion = reducedMotion
+      ? 'none'
+      : wsPickToken(pageTheme.motion, docTheme.motion, WS_ALLOWED_MOTIONS, 'smooth');
+    const radius = wsPickToken(pageTheme.radius, docTheme.radius, WS_ALLOWED_RADII, 'soft');
+    const layout = WS_ALLOWED_LAYOUTS.has(page.layout) ? page.layout : 'stack';
 
-  const blocks = Array.isArray(page.blocks) ? page.blocks : [];
-  for (const block of blocks) {
-    pageEl.appendChild(wsRenderBlock(doc, block));
+    container.dataset.theme = preset;
+    container.dataset.accent = accent;
+    container.dataset.density = density;
+    container.dataset.surface = surface;
+    container.dataset.typography = typography;
+    container.dataset.motion = motion;
+    container.dataset.radius = radius;
+    container.dataset.layout = layout;
+    container.dataset.pageId = page.id;
+    container.dataset.webRevision = String(snapshot.webRevision);
+    container.dataset.seq = String(snapshot.seq);
+    return { layout, animate: !reducedMotion && !suspended && motion !== 'none' };
   }
 
-  shell.appendChild(pageEl);
-  container.appendChild(shell);
-  container.hidden = false;
-  return true;
+  function syncChildOrder(host, desiredElements) {
+    if (!host || typeof host.appendChild !== 'function') return;
+    // Check if host supports real DOM childNodes + insertBefore (browser)
+    if (typeof host.insertBefore === 'function' && host.children) {
+      for (let i = 0; i < desiredElements.length; i += 1) {
+        const wanted = desiredElements[i];
+        const current = host.children[i];
+        if (current !== wanted) {
+          host.insertBefore(wanted, current ?? null);
+        }
+      }
+      return;
+    }
+    // Minimal DOM stub fallback (tests/stage-client.test.ts)
+    for (const wanted of desiredElements) {
+      if (!wanted.isConnected) host.appendChild(wanted);
+    }
+  }
+
+  function mountBlock(block, ctx) {
+    const descriptor = TRUSTED_COMPONENT_REGISTRY[block.kind];
+    if (!descriptor) return null;
+    const instance = descriptor.mount(doc, block, ctx);
+    return {
+      id: block.id,
+      kind: block.kind,
+      region: block.region ?? '',
+      signature: wsBlockSignature(block),
+      element: instance.element,
+      instance,
+      descriptor,
+    };
+  }
+
+  return {
+    reconcile(snapshot, options = {}) {
+      const reducedMotion = options.reducedMotion === true;
+      lastReducedMotion = reducedMotion;
+      if (!container) return { mode: 'idle', pageId: null, preserved: 0, patched: 0, mounted: 0, removed: 0 };
+
+      if (!snapshot || !snapshot.active || !snapshot.activePage) {
+        cancelTransitions();
+        unmountAllBlocks();
+        activePageId = null;
+        activeLayout = null;
+        shellEl = null;
+        headerEl = null;
+        pageEl = null;
+        overlayEl = null;
+        container.textContent = '';
+        container.hidden = true;
+        delete container.dataset.pageId;
+        delete container.dataset.webRevision;
+        lastStats = { mode: 'unmount', pageId: null, preserved: 0, patched: 0, mounted: 0, removed: 0 };
+        return lastStats;
+      }
+
+      const page = snapshot.activePage;
+      const blocks = Array.isArray(page.blocks) ? page.blocks : [];
+      ensureShell();
+      const { layout, animate } = applyThemeTokens(snapshot, reducedMotion);
+      syncChrome(snapshot);
+
+      const isSamePage = activePageId === page.id && activeLayout === layout && Boolean(pageEl);
+      const ctx = { reducedMotion, suspended };
+
+      if (!isSamePage) {
+        const prevCount = mountedBlocks.size;
+        cancelTransitions();
+        unmountAllBlocks();
+        if (pageEl && typeof pageEl.remove === 'function') pageEl.remove();
+
+        pageEl = wsCreateEl(doc, 'article', `ws-page ws-layout-${layout}`);
+        pageEl.dataset.pageId = page.id;
+        shellEl.appendChild(pageEl);
+
+        const pageNodes = [];
+        const overlayNodes = [];
+        let mounted = 0;
+
+        blocks.forEach((block, index) => {
+          const rec = mountBlock(block, ctx);
+          if (!rec) return;
+          if (animate && rec.element?.style) {
+            rec.element.style.setProperty?.('--ws-stagger', String(Math.min(index, 6)));
+          }
+          mountedBlocks.set(block.id, rec);
+          mounted += 1;
+          if (block.kind === 'overlay') overlayNodes.push(rec.element);
+          else pageNodes.push(rec.element);
+        });
+
+        syncChildOrder(pageEl, pageNodes);
+        syncChildOrder(overlayEl, overlayNodes);
+        if (animate) scheduleClassClear(pageEl, 'ws-page-enter');
+
+        activePageId = page.id;
+        activeLayout = layout;
+        container.hidden = suspended;
+        lastStats = { mode: 'page-switch', pageId: page.id, preserved: 0, patched: 0, mounted, removed: prevCount };
+        return lastStats;
+      }
+
+      // Same page: keyed block reconciliation!
+      const incomingIds = new Set(blocks.map((b) => b.id));
+      let removed = 0;
+      for (const [id, rec] of [...mountedBlocks.entries()]) {
+        if (!incomingIds.has(id)) {
+          try {
+            rec.instance?.unmount?.();
+          } catch {
+            // Best-effort cleanup
+          }
+          if (typeof rec.element?.remove === 'function') rec.element.remove();
+          mountedBlocks.delete(id);
+          removed += 1;
+        }
+      }
+
+      const pageNodes = [];
+      const overlayNodes = [];
+      let preserved = 0;
+      let patched = 0;
+      let mounted = 0;
+
+      for (const block of blocks) {
+        const sig = wsBlockSignature(block);
+        const existing = mountedBlocks.get(block.id);
+        let rec;
+
+        if (existing && existing.signature === sig) {
+          // Exact match: preserve live DOM element and internal state untouched!
+          rec = existing;
+          preserved += 1;
+        } else if (existing) {
+          // Changed block: unmount old instance and mount replacement cleanly
+          try {
+            existing.instance?.unmount?.();
+          } catch {
+            // Best-effort cleanup
+          }
+          const nextRec = mountBlock(block, ctx);
+          if (!nextRec) continue;
+          if (typeof existing.element?.replaceWith === 'function' && existing.kind === block.kind) {
+            existing.element.replaceWith(nextRec.element);
+          } else if (typeof existing.element?.remove === 'function') {
+            existing.element.remove();
+          }
+          if (animate) scheduleClassClear(nextRec.element, 'ws-block-updated');
+          mountedBlocks.set(block.id, nextRec);
+          rec = nextRec;
+          patched += 1;
+        } else {
+          const nextRec = mountBlock(block, ctx);
+          if (!nextRec) continue;
+          if (animate) scheduleClassClear(nextRec.element, 'ws-block-enter');
+          mountedBlocks.set(block.id, nextRec);
+          rec = nextRec;
+          mounted += 1;
+        }
+
+        if (block.kind === 'overlay') overlayNodes.push(rec.element);
+        else pageNodes.push(rec.element);
+      }
+
+      syncChildOrder(pageEl, pageNodes);
+      syncChildOrder(overlayEl, overlayNodes);
+      container.hidden = suspended;
+
+      lastStats = { mode: 'patch', pageId: page.id, preserved, patched, mounted, removed };
+      return lastStats;
+    },
+
+    setSuspended(nextSuspended) {
+      const flag = nextSuspended === true;
+      suspended = flag;
+      if (flag) {
+        cancelTransitions();
+        for (const rec of mountedBlocks.values()) {
+          try {
+            rec.instance?.pause?.();
+          } catch {
+            // Ignore pause error
+          }
+        }
+        if (container) container.hidden = true;
+      } else {
+        if (container && activePageId) container.hidden = false;
+        for (const rec of mountedBlocks.values()) {
+          try {
+            rec.instance?.resume?.({ reducedMotion: lastReducedMotion, suspended: false });
+          } catch {
+            // Ignore resume error
+          }
+        }
+      }
+    },
+
+    cancelTransitions,
+    stats: () => ({ ...lastStats }),
+    mountedBlockIds: () => [...mountedBlocks.keys()],
+  };
+}
+
+const wsRenderers = new WeakMap();
+
+/**
+ * Convenience entry point backed by a per-container keyed renderer so repeated
+ * calls on the same container reconcile changed blocks and preserve unchanged DOM.
+ */
+export function renderWebStageInto(container, snapshot, doc = document, options = {}) {
+  if (!container) return false;
+  let renderer = wsRenderers.get(container);
+  if (!renderer) {
+    renderer = createWebStageRenderer(container, doc);
+    wsRenderers.set(container, renderer);
+  }
+  const res = renderer.reconcile(snapshot, options);
+  return res.mode === 'page-switch' || res.mode === 'patch';
 }

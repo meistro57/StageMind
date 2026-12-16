@@ -1,0 +1,527 @@
+{
+  "id": "awakening-minds",
+  "revision": 1,
+  "title": "Awakening Minds — Living Web Presentation",
+  "scenes": [
+    {
+      "id": "home",
+      "title": "Awakening Minds",
+      "body": "Where human curiosity meets living intelligence — an editorial web stage running inside StageMind.",
+      "notes": "DIRECTOR-ONLY: Pause on the Awakening Minds hero landing page. Note that this is a live declarative HTML presentation driven by StageMind's authoritative server."
+    },
+    {
+      "id": "atlas",
+      "title": "Living Web Architecture",
+      "body": "Modular trusted components, semantic design tokens and keyed DOM reconciliation.",
+      "notes": "DIRECTOR-ONLY: Demonstrate updating a single tile live without remounting the unchanged diagram or cards."
+    },
+    {
+      "id": "insights",
+      "title": "Signals & Milestones",
+      "body": "Locally rendered declarative charts with explicit provenance, milestone timelines and bounded stage overlays.",
+      "notes": "DIRECTOR-ONLY: Emphasize that illustrative data is explicitly labeled and rendered locally with zero external CDN."
+    },
+    {
+      "id": "studio",
+      "title": "Editorial Light Theme & Local Media",
+      "body": "Warm ivory editorial mode with structured rich text, local muted video and seamless SVG coexistence.",
+      "notes": "DIRECTOR-ONLY: Show how switching to Ivory Atelier transforms the room cleanly and STOP pauses video immediately."
+    }
+  ],
+  "visuals": [
+    {
+      "version": 1,
+      "id": "awakening-legacy-svg",
+      "width": 1280,
+      "components": [
+        {
+          "kind": "bar",
+          "id": "legacy-coexistence-bar",
+          "title": "Legacy SVG Renderer Coexistence Check",
+          "illustrative": true,
+          "units": "score",
+          "source": "Awakening Minds coexistence verification",
+          "data": [
+            { "label": "Authoritative", "value": 100 },
+            { "label": "Legacy SVG", "value": 100 },
+            { "label": "Live Sketch", "value": 100 },
+            { "label": "Web Stage", "value": 100 }
+          ]
+        }
+      ]
+    }
+  ],
+  "cues": [
+    { "name": "Overview", "action": { "verb": "goto", "sceneId": "home" } },
+    { "name": "Atlas Bento", "action": { "verb": "goto", "sceneId": "atlas" } },
+    { "name": "Insights & Chart", "action": { "verb": "goto", "sceneId": "insights" } },
+    { "name": "Editorial Studio", "action": { "verb": "goto", "sceneId": "studio" } },
+    { "name": "Legacy SVG Overlay", "action": { "verb": "canvas-set", "documentId": "awakening-legacy-svg" } },
+    { "name": "Clear SVG Overlay", "action": { "verb": "canvas-clear" } },
+    { "name": "Discuss Mode", "action": { "verb": "mode", "mode": "discuss" } }
+  ],
+  "remoteLayout": {
+    "buttons": [
+      { "label": "Overview", "action": { "verb": "goto", "sceneId": "home" }, "order": 0, "group": "pages" },
+      { "label": "Atlas", "action": { "verb": "goto", "sceneId": "atlas" }, "order": 1, "group": "pages" },
+      { "label": "Insights", "action": { "verb": "goto", "sceneId": "insights" }, "order": 2, "group": "pages" },
+      { "label": "Studio", "action": { "verb": "goto", "sceneId": "studio" }, "order": 3, "group": "pages" },
+      { "label": "Previous", "action": { "verb": "previous" }, "order": 4, "group": "nav" },
+      { "label": "Next", "action": { "verb": "next" }, "order": 5, "group": "nav" },
+      { "label": "SVG Overlay", "action": { "verb": "canvas-set", "documentId": "awakening-legacy-svg" }, "order": 6, "group": "visual" },
+      { "label": "Clear SVG", "action": { "verb": "canvas-clear" }, "order": 7, "group": "visual" }
+    ]
+  },
+  "briefing": "# DIRECTOR-ONLY BRIEFING — Awakening Minds\nThis cartridge showcases Slice 2 (#46) trusted components, semantic themes, keyed reconciliation and local media.",
+  "directorNotes": "DIRECTOR-ONLY NOTES: Test live block patching on Atlas and Insights; test STOP while Studio's muted ambient video is playing.",
+  "media": [
+    "media/awakening-hero.png",
+    "media/awakening-constellation.png",
+    "media/ambient-poster.png",
+    "media/ambient-pulse.webm"
+  ],
+  "references": [],
+  "webStage": {
+    "version": 1,
+    "brand": {
+      "mark": "AM",
+      "name": "Awakening Minds",
+      "tagline": "Living Intelligence · Human Discovery"
+    },
+    "theme": {
+      "preset": "awakening-dusk",
+      "accent": "gold",
+      "density": "comfortable",
+      "surface": "glass",
+      "typography": "editorial",
+      "motion": "smooth",
+      "radius": "soft"
+    },
+    "templates": {
+      "landing-dusk": {
+        "layout": "hero-landing",
+        "theme": {
+          "preset": "awakening-dusk",
+          "accent": "gold",
+          "surface": "glass",
+          "typography": "editorial",
+          "motion": "smooth",
+          "radius": "soft"
+        }
+      },
+      "bento-dark": {
+        "layout": "showcase-bento",
+        "theme": {
+          "preset": "midnight-prism",
+          "accent": "cyan",
+          "surface": "glass",
+          "typography": "geometric",
+          "motion": "smooth",
+          "radius": "soft"
+        }
+      },
+      "insights-aurora": {
+        "layout": "data-brief",
+        "theme": {
+          "preset": "aurora-studio",
+          "accent": "violet",
+          "surface": "elevated",
+          "typography": "geometric",
+          "motion": "smooth",
+          "radius": "soft"
+        }
+      },
+      "story-light": {
+        "layout": "magazine-story",
+        "theme": {
+          "preset": "ivory-atelier",
+          "accent": "amber",
+          "surface": "elevated",
+          "typography": "editorial",
+          "motion": "smooth",
+          "radius": "soft"
+        }
+      }
+    },
+    "data": {
+      "rehearsal-readiness": {
+        "title": "Rehearsal Readiness Across Epic Milestones",
+        "units": "%",
+        "illustrative": true,
+        "source": "Awakening Minds rehearsal model (illustrative)",
+        "points": [
+          { "label": "Contract", "value": 100, "tone": "ok" },
+          { "label": "Registry", "value": 96, "tone": "accent" },
+          { "label": "Reconcile", "value": 92, "tone": "accent" },
+          { "label": "Themes", "value": 98, "tone": "ok" },
+          { "label": "Local Media", "value": 94, "tone": "default" }
+        ]
+      }
+    },
+    "initialPageId": "home",
+    "pages": [
+      {
+        "id": "home",
+        "sceneId": "home",
+        "template": "landing-dusk",
+        "eyebrow": "AWAKENING MINDS · LIVE EDITION",
+        "title": "Overview",
+        "subtitle": "Where human curiosity meets living intelligence on a local-first stage",
+        "blocks": [
+          {
+            "id": "am-home-hero",
+            "kind": "hero",
+            "region": "main",
+            "props": {
+              "eyebrow": "AWAKENING MINDS · SEASON 2026",
+              "badge": "LIVE WEB STAGE · LOCAL-FIRST",
+              "headline": "Where Human Curiosity Meets Living Intelligence",
+              "lead": "A living editorial web experience projected for the room — crafted from reusable declarative components, semantic themes and instant human-in-the-loop direction.",
+              "highlights": [
+                { "label": "Architecture", "value": "Single Authority" },
+                { "label": "Components", "value": "13 Trusted Blocks" },
+                { "label": "Privacy", "value": "100% Local Assets" }
+              ]
+            }
+          },
+          {
+            "id": "am-home-visual",
+            "kind": "media",
+            "region": "aside",
+            "props": {
+              "mediaType": "image",
+              "src": "media/awakening-hero.png",
+              "alt": "Awakening Minds luminous orbital constellation illustration in warm gold and obsidian cyan",
+              "caption": "Awakening Minds — Living Knowledge Stage",
+              "credit": "Bundled local artwork",
+              "aspect": "16:9",
+              "fit": "cover"
+            }
+          },
+          {
+            "id": "am-home-metrics",
+            "kind": "metrics",
+            "region": "footer",
+            "props": {
+              "illustrative": true,
+              "source": "Awakening Minds Slice 2 showcase specification",
+              "items": [
+                {
+                  "label": "Trusted Components",
+                  "value": "13",
+                  "caption": "Hero, rich text, cards, bento, charts, video, overlays",
+                  "tone": "accent"
+                },
+                {
+                  "label": "Theme Presets",
+                  "value": "06",
+                  "caption": "Dark dusk, aurora, midnight & warm ivory light mode",
+                  "tone": "ok"
+                },
+                {
+                  "label": "External CDN Calls",
+                  "value": "0",
+                  "caption": "Every asset, font stack and chart renders locally"
+                },
+                {
+                  "label": "Arbitrary JS Surface",
+                  "value": "Gated",
+                  "caption": "Zero raw HTML/JS until Slice 4 sandbox verification",
+                  "tone": "accent"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "atlas",
+        "sceneId": "atlas",
+        "template": "bento-dark",
+        "eyebrow": "02 · MODULAR WEB ARCHITECTURE",
+        "title": "Atlas",
+        "blocks": [
+          {
+            "id": "am-atlas-head",
+            "kind": "heading",
+            "region": "header",
+            "props": {
+              "eyebrow": "02 · REUSABLE COMPONENT REGISTRY & RECONCILIATION",
+              "text": "Built Like The Web — Governed Like A Stage",
+              "subtitle": "Keyed block reconciliation updates only what changed while preserving mounted sibling DOM and media state.",
+              "level": 1
+            }
+          },
+          {
+            "id": "am-atlas-bento",
+            "kind": "grid",
+            "region": "main",
+            "props": {
+              "columns": 2,
+              "tiles": [
+                {
+                  "id": "tile-keyed",
+                  "span": 2,
+                  "eyebrow": "RECONCILIATION",
+                  "badge": "ZERO FLICKER",
+                  "title": "Stable Block Keys Preserve Unchanged DOM & State",
+                  "body": "When a live transaction patches one block, sibling diagrams, videos and cards keep their exact mounted DOM nodes without reloading or losing playback position.",
+                  "tone": "accent"
+                },
+                {
+                  "id": "tile-tokens",
+                  "eyebrow": "DESIGN SYSTEM",
+                  "value": "7 Tokens",
+                  "title": "Semantic Cartridge Themes",
+                  "body": "Preset, accent, surface, typography, density, radius and motion — validated without raw CSS.",
+                  "tone": "ok"
+                },
+                {
+                  "id": "tile-templates",
+                  "eyebrow": "LAYOUT ENGINE",
+                  "value": "8 Layouts",
+                  "title": "Responsive Projector Grids",
+                  "body": "Hero, bento, data brief, magazine story and editorial grids tuned cleanly for 720p and 1080p."
+                }
+              ]
+            }
+          },
+          {
+            "id": "am-atlas-visual",
+            "kind": "media",
+            "region": "aside",
+            "props": {
+              "mediaType": "image",
+              "src": "media/awakening-constellation.png",
+              "alt": "Diagram illustrating keyed reconciliation preserving unchanged DOM nodes while patching modified slots",
+              "caption": "Keyed reconciliation and semantic tokens",
+              "credit": "Local cartridge asset",
+              "aspect": "4:3",
+              "fit": "contain"
+            }
+          },
+          {
+            "id": "am-atlas-cards",
+            "kind": "cards",
+            "region": "footer",
+            "props": {
+              "columns": 3,
+              "variant": "glass",
+              "items": [
+                {
+                  "id": "card-registry",
+                  "eyebrow": "TRUSTED",
+                  "tag": "Closed Set",
+                  "title": "Locally Bundled Registry",
+                  "body": "Every component mounts through createElement and textContent — hostile strings remain inert text.",
+                  "tone": "accent"
+                },
+                {
+                  "id": "card-transitions",
+                  "eyebrow": "MOTION",
+                  "tag": "<= 340ms",
+                  "title": "Bounded Smooth Transitions",
+                  "body": "Compositor-only page and block motion respects prefers-reduced-motion and cancels on STOP."
+                },
+                {
+                  "id": "card-cartridge",
+                  "eyebrow": "PORTABLE",
+                  "tag": "SHA-256",
+                  "title": "Cartridge Roundtrip Safe",
+                  "body": "Manifest-declared templates, data, themes and media survive .stagemind export and import.",
+                  "tone": "ok"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "insights",
+        "sceneId": "insights",
+        "template": "insights-aurora",
+        "eyebrow": "03 · SIGNALS & TRAJECTORY",
+        "title": "Insights",
+        "blocks": [
+          {
+            "id": "am-insights-head",
+            "kind": "heading",
+            "region": "header",
+            "props": {
+              "eyebrow": "03 · DECLARATIVE CHARTS, TIMELINES & STAGE OVERLAYS",
+              "text": "Signals & Milestone Momentum",
+              "level": 1
+            }
+          },
+          {
+            "id": "am-insights-chart",
+            "kind": "chart",
+            "region": "main",
+            "props": {
+              "chartType": "bar",
+              "title": "Living Stage Capability Readiness",
+              "subtitle": "Backed by cartridge-declared local dataset (dataRef: rehearsal-readiness)",
+              "dataRef": "rehearsal-readiness"
+            }
+          },
+          {
+            "id": "am-insights-timeline",
+            "kind": "timeline",
+            "region": "aside",
+            "props": {
+              "heading": "Epic #44 Delivery Track",
+              "orientation": "vertical",
+              "items": [
+                {
+                  "marker": "SLICE 1",
+                  "title": "Contract & Compatibility Spike",
+                  "detail": "Versioned schema, 4-part fencing, atomic transactions and opt-in shell.",
+                  "status": "done"
+                },
+                {
+                  "marker": "SLICE 2",
+                  "title": "Component Registry & Themes",
+                  "detail": "13 trusted components, keyed reconciliation, Awakening Minds cartridge.",
+                  "status": "active"
+                },
+                {
+                  "marker": "SLICE 3",
+                  "title": "AI Authoring & Director Approval",
+                  "detail": "Conversational block/page tools with pending preview and exact-rev publish.",
+                  "status": "next"
+                },
+                {
+                  "marker": "SLICE 4–7",
+                  "title": "Sandbox, SVG Block & Local 3D",
+                  "detail": "Opaque-origin custom code gate, inline Live Sketch and local Three.js.",
+                  "status": "next"
+                }
+              ]
+            }
+          },
+          {
+            "id": "am-insights-callout",
+            "kind": "callout",
+            "region": "footer",
+            "props": {
+              "label": "PROVENANCE DISCIPLINE",
+              "title": "Illustrative Charts Always Carry Explicit Attribution",
+              "body": "Just like StageMind's canonical SVG engine, every Web Stage chart or metric block refuses unsourced claims and renders cleanly offline with zero third-party charting CDNs.",
+              "tone": "accent"
+            }
+          },
+          {
+            "id": "am-insights-ribbon",
+            "kind": "overlay",
+            "region": "overlay",
+            "props": {
+              "position": "corner-card",
+              "eyebrow": "LIVE OVERLAY",
+              "title": "Dismisses on STOP or Private",
+              "tone": "accent",
+              "visible": true
+            }
+          }
+        ]
+      },
+      {
+        "id": "studio",
+        "sceneId": "studio",
+        "template": "story-light",
+        "eyebrow": "04 · EDITORIAL CRAFT & LOCAL MEDIA",
+        "title": "Studio",
+        "blocks": [
+          {
+            "id": "am-studio-head",
+            "kind": "heading",
+            "region": "header",
+            "props": {
+              "eyebrow": "04 · IVORY ATELIER LIGHT THEME · LOCAL VIDEO & RICH PROSE",
+              "text": "Editorial Clarity In Light Or Dark Rooms",
+              "subtitle": "Semantic tokens shift surface, ink contrast and serif display typography cleanly without a line of custom CSS.",
+              "level": 1
+            }
+          },
+          {
+            "id": "am-studio-story",
+            "kind": "rich-text",
+            "region": "main",
+            "props": {
+              "eyebrow": "LIVING MANIFESTO",
+              "heading": "Why Presentations Should Breathe Like The Web",
+              "blocks": [
+                {
+                  "kind": "lead",
+                  "runs": [
+                    { "text": "Slides freeze a conversation in advance. A ", "tone": "normal" },
+                    { "text": "Living Web Stage", "tone": "strong" },
+                    { "text": " adapts in real time while keeping ", "tone": "normal" },
+                    { "text": "authoritative server truth", "tone": "accent" },
+                    { "text": " and instant emergency controls.", "tone": "normal" }
+                  ]
+                },
+                {
+                  "kind": "paragraph",
+                  "runs": [
+                    { "text": "Every paragraph, emphasis span and ", "tone": "normal" },
+                    { "text": "structured code token", "tone": "code" },
+                    { "text": " mounts via safe DOM APIs — preserving projector readability and WCAG contrast across bright and dark venues.", "tone": "normal" }
+                  ]
+                },
+                {
+                  "kind": "quote",
+                  "text": "Technology should stay quiet in the background until curiosity calls it onto the stage.",
+                  "attribution": "Awakening Minds · Stage Design Principle"
+                }
+              ]
+            }
+          },
+          {
+            "id": "am-studio-video",
+            "kind": "media",
+            "region": "aside",
+            "props": {
+              "mediaType": "video",
+              "src": "media/ambient-pulse.webm",
+              "poster": "media/ambient-poster.png",
+              "alt": "Local muted looping ambient wave visual demonstrating offline WebM video playback",
+              "caption": "Muted local WebM video · Pauses instantly on STOP",
+              "credit": "Offline local clip · 47 KB",
+              "aspect": "16:9",
+              "fit": "cover",
+              "autoplay": true,
+              "loop": true
+            }
+          },
+          {
+            "id": "am-studio-cards",
+            "kind": "cards",
+            "region": "footer",
+            "props": {
+              "columns": 2,
+              "variant": "bordered",
+              "items": [
+                {
+                  "id": "card-svg-coexist",
+                  "eyebrow": "COEXISTENCE",
+                  "tag": "Preserved",
+                  "title": "Legacy SVG & Live Sketch Ready Anytime",
+                  "body": "Trigger any production SVG visual or Live Sketch from Director or Pocket Remote — the canonical SVG canvas overlays cleanly and clears right back to this page.",
+                  "tone": "ok"
+                },
+                {
+                  "id": "card-safety-video",
+                  "eyebrow": "SAFETY",
+                  "tag": "Zero Surprise Audio",
+                  "title": "Muted By Construction, Paused On STOP",
+                  "body": "Local videos never emit unapproved sound, respect prefers-reduced-motion, and halt immediately when STOP, blackout or Private engages.",
+                  "tone": "accent"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

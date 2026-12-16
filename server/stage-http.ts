@@ -1182,6 +1182,12 @@ export async function handleStageRoute(
     res.end(js);
     return { handled: true };
   }
+  if (req.method === 'GET' && path === '/web-stage-registry.js') {
+    const js = await readFile(resolve(root, 'client/web-stage-registry.js'), 'utf8');
+    res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' });
+    res.end(js);
+    return { handled: true };
+  }
   if (req.method === 'GET' && path === '/director.js') {
     const js = await readFile(resolve(root, 'client/director.js'), 'utf8');
     res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' });

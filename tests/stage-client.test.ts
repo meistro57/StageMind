@@ -224,12 +224,16 @@ function bootStage(options: { fetch?: (url: string) => Promise<{ ok: boolean; st
     .replace(/^export\s+/gm, '');
   const liveSketch = readFileSync(resolve('client/live-sketch.js'), 'utf8')
     .replace(/^export\s+/gm, '');
+  const webStageRegistry = readFileSync(resolve('client/web-stage-registry.js'), 'utf8')
+    .replace(/^export\s+/gm, '');
   const webStage = readFileSync(resolve('client/web-stage.js'), 'utf8')
+    .replace(/^\s*import\s+[\s\S]*?from\s+['"][^'"]+['"];\s*$/gm, '')
+    .replace(/^\s*export\s+\{[\s\S]*?\};\s*$/gm, '')
     .replace(/^export\s+/gm, '');
   const stage = readFileSync(resolve('client/stage.js'), 'utf8')
     .replace(/^\s*import\s+[^;]+;\s*$/gm, '');
   // Expose narration for assertions; otherwise it is module-private.
-  const code = rules + '\n' + liveSpeech + '\n' + visual + '\n' + liveSketch + '\n' + webStage + '\n' + stage + '\n;globalThis.__narration = narration; globalThis.__narrationCtl = { play: playSlide, cancel: cancelClip }; globalThis.__music = { state: music, start: startMusic, stop: stopMusic }; globalThis.__applyMusicGain = applyMusicGain; globalThis.__setSlide = (n) => { narration.playingSlide = n; }; globalThis.__forceGain = () => musicGain({ volume: music.volume, ducking: shouldDuck(narration.playingSlide >= 0 && !AUDIO.paused), duckDepth: DUCK_DEPTH }); globalThis.musicGain = musicGain; globalThis.shouldDuck = shouldDuck;';
+  const code = rules + '\n' + liveSpeech + '\n' + visual + '\n' + liveSketch + '\n' + webStageRegistry + '\n' + webStage + '\n' + stage + '\n;globalThis.__narration = narration; globalThis.__narrationCtl = { play: playSlide, cancel: cancelClip }; globalThis.__music = { state: music, start: startMusic, stop: stopMusic }; globalThis.__applyMusicGain = applyMusicGain; globalThis.__setSlide = (n) => { narration.playingSlide = n; }; globalThis.__forceGain = () => musicGain({ volume: music.volume, ducking: shouldDuck(narration.playingSlide >= 0 && !AUDIO.paused), duckDepth: DUCK_DEPTH }); globalThis.musicGain = musicGain; globalThis.shouldDuck = shouldDuck;';
   try {
     vm.runInContext(code, ctx);
   } catch (err) {

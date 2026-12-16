@@ -8,7 +8,7 @@ import { mayPlayNarration, onPlayResolved, mayMakeSound, shouldDuck, musicGain }
 import { renderVisual } from './visual.js';
 import { createLiveSketchEngine } from './live-sketch.js';
 import { createLiveSpeechPlayer, liveSpeechAllowedState } from './live-speech-player.js';
-import { createWebStageClient, renderWebStageInto } from './web-stage.js';
+import { createWebStageClient, createWebStageRenderer } from './web-stage.js';
 
 const body = document.body;
 const titleEl = document.getElementById('title');
@@ -24,6 +24,7 @@ let lastState = null;
 const liveSpeechPlayer = createLiveSpeechPlayer({ owner: 'stage' });
 const liveSketchEngine = createLiveSketchEngine();
 const webStageClient = createWebStageClient();
+const webStageRenderer = webStageEl ? createWebStageRenderer(webStageEl, document) : null;
 let webStageResyncInFlight = false;
 let liveSketchTimer = null;
 
@@ -81,13 +82,15 @@ function syncWebStageVisibility() {
   const snap = webStageClient.currentSnapshot();
   const active = Boolean(snap && snap.active && snap.activePage);
   body.dataset.webStage = String(active);
-  if (!webStageEl) return;
-  if (!active || !webStageAllowedBySafety()) {
-    webStageEl.hidden = true;
+  if (!webStageEl || !webStageRenderer) return;
+  const allowed = webStageAllowedBySafety();
+  if (!active || !allowed) {
+    webStageRenderer.setSuspended(true);
     return;
   }
+  webStageRenderer.setSuspended(false);
   if (webStageEl.dataset.pageId !== snap.activePage.id || webStageEl.dataset.webRevision !== String(snap.webRevision)) {
-    renderWebStageInto(webStageEl, snap, document);
+    webStageRenderer.reconcile(snap, { reducedMotion: prefersReducedMotion() });
   } else {
     webStageEl.hidden = false;
   }
@@ -102,12 +105,12 @@ async function resyncWebStage() {
     const snap = await res.json();
     const advice = webStageClient.acceptSnapshot(snap);
     if (advice.action === 'render') {
-      if (webStageEl && webStageAllowedBySafety()) {
-        renderWebStageInto(webStageEl, advice.snapshot, document);
+      if (webStageRenderer && webStageAllowedBySafety()) {
+        webStageRenderer.reconcile(advice.snapshot, { reducedMotion: prefersReducedMotion() });
       }
       syncWebStageVisibility();
     } else if (advice.action === 'deactivate') {
-      if (webStageEl) renderWebStageInto(webStageEl, null, document);
+      if (webStageRenderer) webStageRenderer.reconcile(null, { reducedMotion: prefersReducedMotion() });
       syncWebStageVisibility();
     }
   } catch {
@@ -125,13 +128,13 @@ function handleWebStagePayload(payload) {
     return;
   }
   if (advice.action === 'deactivate') {
-    if (webStageEl) renderWebStageInto(webStageEl, null, document);
+    if (webStageRenderer) webStageRenderer.reconcile(null, { reducedMotion: prefersReducedMotion() });
     syncWebStageVisibility();
     return;
   }
   if (advice.action === 'render') {
-    if (webStageEl && webStageAllowedBySafety()) {
-      renderWebStageInto(webStageEl, advice.snapshot, document);
+    if (webStageRenderer && webStageAllowedBySafety()) {
+      webStageRenderer.reconcile(advice.snapshot, { reducedMotion: prefersReducedMotion() });
     }
     syncWebStageVisibility();
   }
@@ -1065,7 +1068,7 @@ window.__syncLiveSpeechGate = syncLiveSpeechGate;
 ensureAudioPrep();
 window.__music = { state: music, start: startMusic, stop: stopMusic, setVolume: setMusicVolume };
 window.__liveSketch = { engine: liveSketchEngine, snapshot: () => liveSketchEngine.snapshot(), finish: () => liveSketchEngine.finishNow(), isEnabled: () => liveSketchEngine.isEnabled(), isPaused: () => liveSketchEngine.isPaused(), hasQueue: () => liveSketchEngine.hasQueue() };
-window.__webStage = { client: webStageClient, state: () => webStageClient.state(), resync: () => resyncWebStage(), handlePayload: (p) => handleWebStagePayload(p) };
+window.__webStage = { client: webStageClient, renderer: webStageRenderer, state: () => webStageClient.state(), stats: () => webStageRenderer?.stats() ?? null, resync: () => resyncWebStage(), handlePayload: (p) => handleWebStagePayload(p) };
 window.__applyMusicGain = applyMusicGain;
 window.__setSlide = (n) => { narration.playingSlide = n; };
 

@@ -1,115 +1,163 @@
-// StageMind Live Web Stage — Slice 1 (#45 / Epic #44).
+// StageMind Live Web Stage — Versioned Page/Block Contract & Authoritative Controller
+// (Slices 1–2 / #45–#46, parent Epic #44).
 //
-// Versioned page/block contract, strict declarative validation, scope fencing,
-// and atomic transaction controller for opt-in HTML presentations.
-//
-// Trust boundaries for Slice 1:
-//   - Declarative typed blocks ONLY. Arbitrary HTML, CSS, JavaScript, iframes,
-//     inline event handlers, remote URLs, data: URLs and SVG-as-image assets
-//     are rejected at validation time (fail-closed).
+// Trust boundaries:
+//   - Locally bundled declarative trusted component registry ONLY (no arbitrary
+//     HTML, CSS strings, JavaScript, iframes, remote URLs, data: URLs or SVG
+//     media uploads).
 //   - No speaker notes, briefings, directorNotes or pending drafts exist on
 //     this contract. The audience snapshot is structurally safe.
-//   - Single source of truth: StageState (server/stage.ts) still owns STOP,
-//     blackout, Private, mute, mode and scene progression. Web Stage syncs with
-//     stage transitions and refuses all mutations while STOP is latched.
+//   - Single source of truth: StageState (server/stage.ts) owns STOP, blackout,
+//     Private, mute, mode and scene progression. Web Stage syncs with stage
+//     transitions and refuses all mutations while STOP is latched.
 //   - Feature flag default OFF (WEB_STAGE_ENABLED). Legacy decks, productions,
 //     SVG visuals and Live Sketch remain completely untouched.
 
 import { createHash } from 'node:crypto';
-import { extname } from 'node:path';
+import {
+  WEB_STAGE_LAYOUTS,
+  WEB_STAGE_THEMES,
+  WEB_STAGE_ACCENTS,
+  WEB_STAGE_DENSITIES,
+  WEB_STAGE_SURFACES,
+  WEB_STAGE_TYPOGRAPHIES,
+  WEB_STAGE_MOTIONS,
+  WEB_STAGE_RADII,
+  WEB_STAGE_REGIONS,
+  WEB_STAGE_BLOCK_KINDS,
+  FORBIDDEN_BLOCK_KINDS,
+  ALLOWED_WEB_IMAGE_EXTENSIONS,
+  ALLOWED_WEB_VIDEO_EXTENSIONS,
+  ALLOWED_WEB_MEDIA_EXTENSIONS,
+  MAX_TEMPLATES,
+  MAX_DATASETS,
+  isPlainObject,
+  cleanText,
+  optionalText,
+  checkAllowedKeys,
+  isSafeWebImagePath,
+  isSafeWebVideoPath,
+  isSafeWebMediaPath,
+  validateThemeSpec,
+  validateBrandSpec,
+  validateTemplatesMap,
+  validateDatasetsMap,
+  validateTrustedBlock,
+  collectBlockMediaPaths,
+  type WebStageLayoutRole,
+  type WebStageThemeRole,
+  type WebStageAccentRole,
+  type WebStageDensityRole,
+  type WebStageSurfaceRole,
+  type WebStageTypographyRole,
+  type WebStageMotionRole,
+  type WebStageRadiusRole,
+  type WebStageRegion,
+  type WebStageBlockKind,
+  type WebStageThemeSpec,
+  type WebStageBrandSpec,
+  type WebStageTemplateSpec,
+  type WebStageChartPoint,
+  type WebStageDataSet,
+  type HeroHighlight,
+  type HeroBlockProps,
+  type HeadingBlockProps,
+  type TextBlockProps,
+  type RichTextRun,
+  type RichTextEntry,
+  type RichTextBlockProps,
+  type BulletItem,
+  type BulletsBlockProps,
+  type CardItem,
+  type CardsBlockProps,
+  type GridTile,
+  type GridBlockProps,
+  type TimelineItem,
+  type TimelineBlockProps,
+  type ChartBlockProps,
+  type CalloutBlockProps,
+  type MetricItem,
+  type MetricsBlockProps,
+  type MediaBlockProps,
+  type OverlayBlockProps,
+  type WebStageBlock,
+  type WebStageFindingCode,
+  type WebStageFinding,
+} from './web-stage-registry.ts';
+
+export {
+  WEB_STAGE_LAYOUTS,
+  WEB_STAGE_THEMES,
+  WEB_STAGE_ACCENTS,
+  WEB_STAGE_DENSITIES,
+  WEB_STAGE_SURFACES,
+  WEB_STAGE_TYPOGRAPHIES,
+  WEB_STAGE_MOTIONS,
+  WEB_STAGE_RADII,
+  WEB_STAGE_REGIONS,
+  WEB_STAGE_BLOCK_KINDS,
+  FORBIDDEN_BLOCK_KINDS,
+  ALLOWED_WEB_IMAGE_EXTENSIONS,
+  ALLOWED_WEB_VIDEO_EXTENSIONS,
+  ALLOWED_WEB_MEDIA_EXTENSIONS,
+  MAX_TEMPLATES,
+  MAX_DATASETS,
+  isSafeWebImagePath,
+  isSafeWebVideoPath,
+  isSafeWebMediaPath,
+};
+
+export type {
+  WebStageLayoutRole,
+  WebStageThemeRole,
+  WebStageAccentRole,
+  WebStageDensityRole,
+  WebStageSurfaceRole,
+  WebStageTypographyRole,
+  WebStageMotionRole,
+  WebStageRadiusRole,
+  WebStageRegion,
+  WebStageBlockKind,
+  WebStageThemeSpec,
+  WebStageBrandSpec,
+  WebStageTemplateSpec,
+  WebStageChartPoint,
+  WebStageDataSet,
+  HeroHighlight,
+  HeroBlockProps,
+  HeadingBlockProps,
+  TextBlockProps,
+  RichTextRun,
+  RichTextEntry,
+  RichTextBlockProps,
+  BulletItem,
+  BulletsBlockProps,
+  CardItem,
+  CardsBlockProps,
+  GridTile,
+  GridBlockProps,
+  TimelineItem,
+  TimelineBlockProps,
+  ChartBlockProps,
+  CalloutBlockProps,
+  MetricItem,
+  MetricsBlockProps,
+  MediaBlockProps,
+  OverlayBlockProps,
+  WebStageBlock,
+  WebStageFindingCode,
+  WebStageFinding,
+};
 
 export const WEB_STAGE_SCHEMA_VERSION = 1 as const;
-
-export const WEB_STAGE_LAYOUTS = [
-  'hero-landing',
-  'split-feature',
-  'editorial-grid',
-  'focus-stage',
-  'stack',
-] as const;
-export type WebStageLayoutRole = (typeof WEB_STAGE_LAYOUTS)[number];
-
-export const WEB_STAGE_THEMES = [
-  'midnight-prism',
-  'editorial-ink',
-  'aurora-studio',
-  'high-contrast',
-] as const;
-export type WebStageThemeRole = (typeof WEB_STAGE_THEMES)[number];
-
-export const WEB_STAGE_ACCENTS = ['cyan', 'violet', 'amber', 'emerald', 'rose'] as const;
-export type WebStageAccentRole = (typeof WEB_STAGE_ACCENTS)[number];
-
-export const WEB_STAGE_DENSITIES = ['comfortable', 'compact', 'spacious'] as const;
-export type WebStageDensityRole = (typeof WEB_STAGE_DENSITIES)[number];
-
-export const WEB_STAGE_REGIONS = ['main', 'header', 'aside', 'footer'] as const;
-export type WebStageRegion = (typeof WEB_STAGE_REGIONS)[number];
-
-export const WEB_STAGE_BLOCK_KINDS = [
-  'hero',
-  'heading',
-  'text',
-  'bullets',
-  'callout',
-  'metrics',
-  'media',
-] as const;
-export type WebStageBlockKind = (typeof WEB_STAGE_BLOCK_KINDS)[number];
-
-/** Explicitly disallowed kinds in Slice 1 — fail-closed with a named finding. */
-export const FORBIDDEN_BLOCK_KINDS = [
-  'html',
-  'raw-html',
-  'raw',
-  'script',
-  'iframe',
-  'custom',
-  'custom-code',
-  'embed',
-  'svg-raw',
-] as const;
-
-/** Safe raster image extensions allowed for local media blocks in Slice 1. */
-export const ALLOWED_WEB_MEDIA_EXTENSIONS = [
-  '.png',
-  '.jpg',
-  '.jpeg',
-  '.webp',
-  '.gif',
-  '.avif',
-] as const;
-
 export const MAX_WEB_PAGES = 24;
 export const MAX_BLOCKS_PER_PAGE = 24;
-export const MAX_WEB_STAGE_BYTES = 192 * 1024;
+export const MAX_WEB_STAGE_BYTES = 256 * 1024;
 export const MAX_TX_OPS = 20;
 export const MAX_TX_HISTORY = 200;
 
 const ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const TX_ID_PATTERN = /^[A-Za-z0-9_.:-]{1,100}$/;
-
-const FORBIDDEN_KEYS = new Set([
-  'html',
-  'rawhtml',
-  'innerhtml',
-  'outerhtml',
-  'dangerouslysetinnerhtml',
-  'script',
-  'scripts',
-  'js',
-  'javascript',
-  'css',
-  'style',
-  'styles',
-  'onclick',
-  'onload',
-  'onerror',
-  'onmouseover',
-  'notes',
-  'briefing',
-  'directornotes',
-]);
 
 export interface WebStageScope {
   productionId: string;
@@ -131,93 +179,10 @@ export interface WebStageSafety {
   mode: string;
 }
 
-export interface WebStageThemeSpec {
-  preset: WebStageThemeRole;
-  accent?: WebStageAccentRole;
-  density?: WebStageDensityRole;
-}
-
-export interface HeroHighlight {
-  label: string;
-  value: string;
-}
-
-export interface HeroBlockProps {
-  eyebrow?: string;
-  headline: string;
-  lead?: string;
-  badge?: string;
-  highlights?: HeroHighlight[];
-  align?: 'left' | 'center';
-}
-
-export interface HeadingBlockProps {
-  text: string;
-  level?: 1 | 2 | 3;
-  eyebrow?: string;
-  align?: 'left' | 'center';
-}
-
-export interface TextBlockProps {
-  heading?: string;
-  body: string;
-  emphasis?: 'normal' | 'lead' | 'muted';
-}
-
-export interface BulletItem {
-  title: string;
-  detail?: string;
-  tag?: string;
-}
-
-export interface BulletsBlockProps {
-  heading?: string;
-  items: BulletItem[];
-  variant?: 'list' | 'cards' | 'steps';
-}
-
-export interface CalloutBlockProps {
-  label?: string;
-  title: string;
-  body: string;
-  tone?: 'info' | 'accent' | 'ok' | 'warn';
-}
-
-export interface MetricItem {
-  label: string;
-  value: string;
-  caption?: string;
-  tone?: 'default' | 'accent' | 'ok';
-}
-
-export interface MetricsBlockProps {
-  heading?: string;
-  items: MetricItem[];
-  illustrative?: boolean;
-  source?: string;
-}
-
-export interface MediaBlockProps {
-  src: string;
-  alt: string;
-  caption?: string;
-  fit?: 'contain' | 'cover';
-  aspect?: '16:9' | '4:3' | '1:1' | 'auto';
-  credit?: string;
-}
-
-export type WebStageBlock =
-  | { id: string; kind: 'hero'; region?: WebStageRegion; props: HeroBlockProps }
-  | { id: string; kind: 'heading'; region?: WebStageRegion; props: HeadingBlockProps }
-  | { id: string; kind: 'text'; region?: WebStageRegion; props: TextBlockProps }
-  | { id: string; kind: 'bullets'; region?: WebStageRegion; props: BulletsBlockProps }
-  | { id: string; kind: 'callout'; region?: WebStageRegion; props: CalloutBlockProps }
-  | { id: string; kind: 'metrics'; region?: WebStageRegion; props: MetricsBlockProps }
-  | { id: string; kind: 'media'; region?: WebStageRegion; props: MediaBlockProps };
-
 export interface WebStagePage {
   id: string;
   sceneId?: string;
+  template?: string;
   title: string;
   subtitle?: string;
   eyebrow?: string;
@@ -228,35 +193,12 @@ export interface WebStagePage {
 
 export interface WebStageDocument {
   version: typeof WEB_STAGE_SCHEMA_VERSION;
+  brand?: WebStageBrandSpec;
   theme: WebStageThemeSpec;
+  templates?: Record<string, WebStageTemplateSpec>;
+  data?: Record<string, WebStageDataSet>;
   initialPageId: string;
   pages: WebStagePage[];
-}
-
-export type WebStageFindingCode =
-  | 'webstage.invalid'
-  | 'webstage.unsupported_version'
-  | 'webstage.too_large'
-  | 'webstage.forbidden_field'
-  | 'webstage.invalid_theme'
-  | 'webstage.invalid_pages'
-  | 'webstage.duplicate_page_id'
-  | 'webstage.unknown_initial_page'
-  | 'webstage.unknown_scene'
-  | 'webstage.duplicate_scene_binding'
-  | 'webstage.invalid_layout'
-  | 'webstage.invalid_block'
-  | 'webstage.duplicate_block_id'
-  | 'webstage.block_kind_forbidden'
-  | 'webstage.block_kind_unknown'
-  | 'webstage.media_unsafe_src'
-  | 'webstage.media_undeclared'
-  | 'webstage.metrics_missing_source';
-
-export interface WebStageFinding {
-  code: WebStageFindingCode;
-  message: string;
-  path?: string;
 }
 
 export type WebStageValidationResult =
@@ -362,56 +304,6 @@ function clone<T>(value: T): T {
   return structuredClone(value);
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function cleanText(value: unknown, maxLen: number): string | null {
-  if (typeof value !== 'string') return null;
-  const trimmed = value.replace(/\r\n/g, '\n').trim();
-  if (trimmed.length === 0 || trimmed.length > maxLen) return null;
-  if (trimmed.includes('\0')) return null;
-  return trimmed;
-}
-
-function optionalText(value: unknown, maxLen: number): { ok: true; value?: string } | { ok: false } {
-  if (value === undefined) return { ok: true };
-  if (typeof value !== 'string') return { ok: false };
-  const trimmed = value.replace(/\r\n/g, '\n').trim();
-  if (trimmed.includes('\0') || trimmed.length > maxLen) return { ok: false };
-  return trimmed.length > 0 ? { ok: true, value: trimmed } : { ok: true };
-}
-
-function checkAllowedKeys(
-  obj: Record<string, unknown>,
-  allowed: ReadonlySet<string>,
-  path: string,
-  findings: WebStageFinding[],
-): boolean {
-  let ok = true;
-  for (const key of Object.keys(obj)) {
-    const lower = key.toLowerCase();
-    if (FORBIDDEN_KEYS.has(lower) || lower.startsWith('on')) {
-      findings.push({
-        code: 'webstage.forbidden_field',
-        path: `${path}.${key}`,
-        message: `Field "${key}" is forbidden in Web Stage declarative documents.`,
-      });
-      ok = false;
-      continue;
-    }
-    if (!allowed.has(key)) {
-      findings.push({
-        code: 'webstage.invalid',
-        path: `${path}.${key}`,
-        message: `Unknown field "${key}" at ${path}.`,
-      });
-      ok = false;
-    }
-  }
-  return ok;
-}
-
 export function publicWebStageScope(scope: WebStageScope): WebStagePublicScope {
   return {
     productionKey: createHash('sha256').update(scope.productionId).digest('hex').slice(0, 16),
@@ -421,461 +313,10 @@ export function publicWebStageScope(scope: WebStageScope): WebStagePublicScope {
   };
 }
 
-/**
- * Safe local raster media path for Slice 1.
- * Rejects remote URLs, data:/javascript: schemes, path traversal, absolute
- * paths, backslashes and non-raster extensions (including .svg/.html/.js).
- */
-export function isSafeWebMediaPath(file: string): boolean {
-  if (typeof file !== 'string' || file.length === 0 || file.length > 200) return false;
-  if (file.includes('\0') || file.includes('\\') || file.includes('?') || file.includes('#')) return false;
-  if (file.startsWith('/') || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(file)) return false;
-  const parts = file.split('/');
-  if (parts.some((p) => p === '' || p === '.' || p === '..')) return false;
-  const ext = extname(file).toLowerCase();
-  return (ALLOWED_WEB_MEDIA_EXTENSIONS as readonly string[]).includes(ext);
-}
-
-function validateTheme(
-  raw: unknown,
-  path: string,
-  findings: WebStageFinding[],
-): WebStageThemeSpec | null {
-  if (!isPlainObject(raw)) {
-    findings.push({ code: 'webstage.invalid_theme', path, message: 'theme must be an object.' });
-    return null;
-  }
-  if (!checkAllowedKeys(raw, new Set(['preset', 'accent', 'density']), path, findings)) return null;
-  if (typeof raw.preset !== 'string' || !(WEB_STAGE_THEMES as readonly string[]).includes(raw.preset)) {
-    findings.push({
-      code: 'webstage.invalid_theme',
-      path: `${path}.preset`,
-      message: `theme.preset must be one of: ${WEB_STAGE_THEMES.join(', ')}.`,
-    });
-    return null;
-  }
-  const spec: WebStageThemeSpec = { preset: raw.preset as WebStageThemeRole };
-  if (raw.accent !== undefined) {
-    if (typeof raw.accent !== 'string' || !(WEB_STAGE_ACCENTS as readonly string[]).includes(raw.accent)) {
-      findings.push({
-        code: 'webstage.invalid_theme',
-        path: `${path}.accent`,
-        message: `theme.accent must be one of: ${WEB_STAGE_ACCENTS.join(', ')}.`,
-      });
-      return null;
-    }
-    spec.accent = raw.accent as WebStageAccentRole;
-  }
-  if (raw.density !== undefined) {
-    if (typeof raw.density !== 'string' || !(WEB_STAGE_DENSITIES as readonly string[]).includes(raw.density)) {
-      findings.push({
-        code: 'webstage.invalid_theme',
-        path: `${path}.density`,
-        message: `theme.density must be one of: ${WEB_STAGE_DENSITIES.join(', ')}.`,
-      });
-      return null;
-    }
-    spec.density = raw.density as WebStageDensityRole;
-  }
-  return spec;
-}
-
-function validateBlock(
-  raw: unknown,
-  path: string,
-  findings: WebStageFinding[],
-  declaredMedia?: ReadonlySet<string>,
-): WebStageBlock | null {
-  if (!isPlainObject(raw)) {
-    findings.push({ code: 'webstage.invalid_block', path, message: 'Block must be an object.' });
-    return null;
-  }
-  if (!checkAllowedKeys(raw, new Set(['id', 'kind', 'region', 'props']), path, findings)) return null;
-
-  const id = typeof raw.id === 'string' ? raw.id : '';
-  if (!ID_PATTERN.test(id)) {
-    findings.push({
-      code: 'webstage.invalid_block',
-      path: `${path}.id`,
-      message: `Block id must match ${ID_PATTERN.source}.`,
-    });
-    return null;
-  }
-
-  const kind = typeof raw.kind === 'string' ? raw.kind : '';
-  if ((FORBIDDEN_BLOCK_KINDS as readonly string[]).includes(kind.toLowerCase())) {
-    findings.push({
-      code: 'webstage.block_kind_forbidden',
-      path: `${path}.kind`,
-      message: `Block kind "${kind}" is forbidden in Web Stage v1 (no arbitrary HTML/JS/iframe).`,
-    });
-    return null;
-  }
-  if (!(WEB_STAGE_BLOCK_KINDS as readonly string[]).includes(kind)) {
-    findings.push({
-      code: 'webstage.block_kind_unknown',
-      path: `${path}.kind`,
-      message: `Unknown block kind "${kind}". Allowed: ${WEB_STAGE_BLOCK_KINDS.join(', ')}.`,
-    });
-    return null;
-  }
-
-  let region: WebStageRegion | undefined;
-  if (raw.region !== undefined) {
-    if (typeof raw.region !== 'string' || !(WEB_STAGE_REGIONS as readonly string[]).includes(raw.region)) {
-      findings.push({
-        code: 'webstage.invalid_block',
-        path: `${path}.region`,
-        message: `Block region must be one of: ${WEB_STAGE_REGIONS.join(', ')}.`,
-      });
-      return null;
-    }
-    region = raw.region as WebStageRegion;
-  }
-
-  if (!isPlainObject(raw.props)) {
-    findings.push({ code: 'webstage.invalid_block', path: `${path}.props`, message: 'Block props must be an object.' });
-    return null;
-  }
-  const p = raw.props;
-  const pPath = `${path}.props`;
-
-  switch (kind as WebStageBlockKind) {
-    case 'hero': {
-      if (!checkAllowedKeys(p, new Set(['eyebrow', 'headline', 'lead', 'badge', 'highlights', 'align']), pPath, findings)) return null;
-      const headline = cleanText(p.headline, 180);
-      if (!headline) {
-        findings.push({ code: 'webstage.invalid_block', path: `${pPath}.headline`, message: 'hero.headline must be a non-empty string (<=180 chars).' });
-        return null;
-      }
-      const eyebrow = optionalText(p.eyebrow, 80);
-      const lead = optionalText(p.lead, 500);
-      const badge = optionalText(p.badge, 80);
-      if (!eyebrow.ok || !lead.ok || !badge.ok) {
-        findings.push({ code: 'webstage.invalid_block', path: pPath, message: 'hero optional text props exceed limits or are invalid.' });
-        return null;
-      }
-      let align: 'left' | 'center' | undefined;
-      if (p.align !== undefined) {
-        if (p.align !== 'left' && p.align !== 'center') {
-          findings.push({ code: 'webstage.invalid_block', path: `${pPath}.align`, message: 'hero.align must be left or center.' });
-          return null;
-        }
-        align = p.align;
-      }
-      let highlights: HeroHighlight[] | undefined;
-      if (p.highlights !== undefined) {
-        if (!Array.isArray(p.highlights) || p.highlights.length > 6) {
-          findings.push({ code: 'webstage.invalid_block', path: `${pPath}.highlights`, message: 'hero.highlights must be an array of at most 6 items.' });
-          return null;
-        }
-        highlights = [];
-        for (let i = 0; i < p.highlights.length; i += 1) {
-          const item = p.highlights[i];
-          const iPath = `${pPath}.highlights[${i}]`;
-          if (!isPlainObject(item) || !checkAllowedKeys(item, new Set(['label', 'value']), iPath, findings)) return null;
-          const label = cleanText(item.label, 48);
-          const value = cleanText(item.value, 64);
-          if (!label || !value) {
-            findings.push({ code: 'webstage.invalid_block', path: iPath, message: 'Each highlight needs non-empty label and value.' });
-            return null;
-          }
-          highlights.push({ label, value });
-        }
-      }
-      const props: HeroBlockProps = {
-        headline,
-        ...(eyebrow.value ? { eyebrow: eyebrow.value } : {}),
-        ...(lead.value ? { lead: lead.value } : {}),
-        ...(badge.value ? { badge: badge.value } : {}),
-        ...(highlights && highlights.length > 0 ? { highlights } : {}),
-        ...(align ? { align } : {}),
-      };
-      return { id, kind: 'hero', ...(region ? { region } : {}), props };
-    }
-
-    case 'heading': {
-      if (!checkAllowedKeys(p, new Set(['text', 'level', 'eyebrow', 'align']), pPath, findings)) return null;
-      const text = cleanText(p.text, 180);
-      if (!text) {
-        findings.push({ code: 'webstage.invalid_block', path: `${pPath}.text`, message: 'heading.text must be a non-empty string (<=180 chars).' });
-        return null;
-      }
-      let level: 1 | 2 | 3 | undefined;
-      if (p.level !== undefined) {
-        if (p.level !== 1 && p.level !== 2 && p.level !== 3) {
-          findings.push({ code: 'webstage.invalid_block', path: `${pPath}.level`, message: 'heading.level must be 1, 2, or 3.' });
-          return null;
-        }
-        level = p.level;
-      }
-      const eyebrow = optionalText(p.eyebrow, 80);
-      if (!eyebrow.ok) {
-        findings.push({ code: 'webstage.invalid_block', path: `${pPath}.eyebrow`, message: 'heading.eyebrow is invalid.' });
-        return null;
-      }
-      let align: 'left' | 'center' | undefined;
-      if (p.align !== undefined) {
-        if (p.align !== 'left' && p.align !== 'center') {
-          findings.push({ code: 'webstage.invalid_block', path: `${pPath}.align`, message: 'heading.align must be left or center.' });
-          return null;
-        }
-        align = p.align;
-      }
-      return {
-        id,
-        kind: 'heading',
-        ...(region ? { region } : {}),
-        props: {
-          text,
-          ...(level ? { level } : {}),
-          ...(eyebrow.value ? { eyebrow: eyebrow.value } : {}),
-          ...(align ? { align } : {}),
-        },
-      };
-    }
-
-    case 'text': {
-      if (!checkAllowedKeys(p, new Set(['heading', 'body', 'emphasis']), pPath, findings)) return null;
-      const body = cleanText(p.body, 1600);
-      if (!body) {
-        findings.push({ code: 'webstage.invalid_block', path: `${pPath}.body`, message: 'text.body must be a non-empty string (<=1600 chars).' });
-        return null;
-      }
-      const heading = optionalText(p.heading, 120);
-      if (!heading.ok) {
-        findings.push({ code: 'webstage.invalid_block', path: `${pPath}.heading`, message: 'text.heading is invalid.' });
-        return null;
-      }
-      let emphasis: 'normal' | 'lead' | 'muted' | undefined;
-      if (p.emphasis !== undefined) {
-        if (p.emphasis !== 'normal' && p.emphasis !== 'lead' && p.emphasis !== 'muted') {
-          findings.push({ code: 'webstage.invalid_block', path: `${pPath}.emphasis`, message: 'text.emphasis must be normal, lead, or muted.' });
-          return null;
-        }
-        emphasis = p.emphasis;
-      }
-      return {
-        id,
-        kind: 'text',
-        ...(region ? { region } : {}),
-        props: {
-          body,
-          ...(heading.value ? { heading: heading.value } : {}),
-          ...(emphasis ? { emphasis } : {}),
-        },
-      };
-    }
-
-    case 'bullets': {
-      if (!checkAllowedKeys(p, new Set(['heading', 'items', 'variant']), pPath, findings)) return null;
-      const heading = optionalText(p.heading, 120);
-      if (!heading.ok) {
-        findings.push({ code: 'webstage.invalid_block', path: `${pPath}.heading`, message: 'bullets.heading is invalid.' });
-        return null;
-      }
-      if (!Array.isArray(p.items) || p.items.length === 0 || p.items.length > 10) {
-        findings.push({ code: 'webstage.invalid_block', path: `${pPath}.items`, message: 'bullets.items must contain 1..10 items.' });
-        return null;
-      }
-      let variant: 'list' | 'cards' | 'steps' | undefined;
-      if (p.variant !== undefined) {
-        if (p.variant !== 'list' && p.variant !== 'cards' && p.variant !== 'steps') {
-          findings.push({ code: 'webstage.invalid_block', path: `${pPath}.variant`, message: 'bullets.variant must be list, cards, or steps.' });
-          return null;
-        }
-        variant = p.variant;
-      }
-      const items: BulletItem[] = [];
-      for (let i = 0; i < p.items.length; i += 1) {
-        const entry = p.items[i];
-        const iPath = `${pPath}.items[${i}]`;
-        if (!isPlainObject(entry) || !checkAllowedKeys(entry, new Set(['title', 'detail', 'tag']), iPath, findings)) return null;
-        const title = cleanText(entry.title, 120);
-        const detail = optionalText(entry.detail, 360);
-        const tag = optionalText(entry.tag, 32);
-        if (!title || !detail.ok || !tag.ok) {
-          findings.push({ code: 'webstage.invalid_block', path: iPath, message: 'Each bullet item needs a valid title and bounded optional detail/tag.' });
-          return null;
-        }
-        items.push({
-          title,
-          ...(detail.value ? { detail: detail.value } : {}),
-          ...(tag.value ? { tag: tag.value } : {}),
-        });
-      }
-      return {
-        id,
-        kind: 'bullets',
-        ...(region ? { region } : {}),
-        props: {
-          ...(heading.value ? { heading: heading.value } : {}),
-          items,
-          ...(variant ? { variant } : {}),
-        },
-      };
-    }
-
-    case 'callout': {
-      if (!checkAllowedKeys(p, new Set(['label', 'title', 'body', 'tone']), pPath, findings)) return null;
-      const title = cleanText(p.title, 140);
-      const body = cleanText(p.body, 600);
-      const label = optionalText(p.label, 48);
-      if (!title || !body || !label.ok) {
-        findings.push({ code: 'webstage.invalid_block', path: pPath, message: 'callout needs non-empty title and body.' });
-        return null;
-      }
-      let tone: 'info' | 'accent' | 'ok' | 'warn' | undefined;
-      if (p.tone !== undefined) {
-        if (p.tone !== 'info' && p.tone !== 'accent' && p.tone !== 'ok' && p.tone !== 'warn') {
-          findings.push({ code: 'webstage.invalid_block', path: `${pPath}.tone`, message: 'callout.tone must be info, accent, ok, or warn.' });
-          return null;
-        }
-        tone = p.tone;
-      }
-      return {
-        id,
-        kind: 'callout',
-        ...(region ? { region } : {}),
-        props: {
-          title,
-          body,
-          ...(label.value ? { label: label.value } : {}),
-          ...(tone ? { tone } : {}),
-        },
-      };
-    }
-
-    case 'metrics': {
-      if (!checkAllowedKeys(p, new Set(['heading', 'items', 'illustrative', 'source']), pPath, findings)) return null;
-      const heading = optionalText(p.heading, 120);
-      const source = optionalText(p.source, 160);
-      if (!heading.ok || !source.ok) {
-        findings.push({ code: 'webstage.invalid_block', path: pPath, message: 'metrics heading/source is invalid.' });
-        return null;
-      }
-      if (p.illustrative !== undefined && typeof p.illustrative !== 'boolean') {
-        findings.push({ code: 'webstage.invalid_block', path: `${pPath}.illustrative`, message: 'metrics.illustrative must be a boolean.' });
-        return null;
-      }
-      const illustrative = p.illustrative === true;
-      if (!illustrative && !source.value) {
-        findings.push({
-          code: 'webstage.metrics_missing_source',
-          path: `${pPath}.source`,
-          message: 'Non-illustrative metrics must declare a provenance source (or set illustrative: true).',
-        });
-        return null;
-      }
-      if (!Array.isArray(p.items) || p.items.length === 0 || p.items.length > 6) {
-        findings.push({ code: 'webstage.invalid_block', path: `${pPath}.items`, message: 'metrics.items must contain 1..6 items.' });
-        return null;
-      }
-      const items: MetricItem[] = [];
-      for (let i = 0; i < p.items.length; i += 1) {
-        const entry = p.items[i];
-        const iPath = `${pPath}.items[${i}]`;
-        if (!isPlainObject(entry) || !checkAllowedKeys(entry, new Set(['label', 'value', 'caption', 'tone']), iPath, findings)) return null;
-        const label = cleanText(entry.label, 64);
-        const value = cleanText(entry.value, 48);
-        const caption = optionalText(entry.caption, 120);
-        if (!label || !value || !caption.ok) {
-          findings.push({ code: 'webstage.invalid_block', path: iPath, message: 'Each metric item needs non-empty label and value.' });
-          return null;
-        }
-        let tone: 'default' | 'accent' | 'ok' | undefined;
-        if (entry.tone !== undefined) {
-          if (entry.tone !== 'default' && entry.tone !== 'accent' && entry.tone !== 'ok') {
-            findings.push({ code: 'webstage.invalid_block', path: `${iPath}.tone`, message: 'metric item tone must be default, accent, or ok.' });
-            return null;
-          }
-          tone = entry.tone;
-        }
-        items.push({
-          label,
-          value,
-          ...(caption.value ? { caption: caption.value } : {}),
-          ...(tone ? { tone } : {}),
-        });
-      }
-      return {
-        id,
-        kind: 'metrics',
-        ...(region ? { region } : {}),
-        props: {
-          ...(heading.value ? { heading: heading.value } : {}),
-          items,
-          illustrative,
-          ...(source.value ? { source: source.value } : {}),
-        },
-      };
-    }
-
-    case 'media': {
-      if (!checkAllowedKeys(p, new Set(['src', 'alt', 'caption', 'fit', 'aspect', 'credit']), pPath, findings)) return null;
-      const src = typeof p.src === 'string' ? p.src.trim() : '';
-      if (!isSafeWebMediaPath(src)) {
-        findings.push({
-          code: 'webstage.media_unsafe_src',
-          path: `${pPath}.src`,
-          message: `media.src "${src}" must be a local manifest-relative raster image (${ALLOWED_WEB_MEDIA_EXTENSIONS.join(', ')}) with no URL scheme or traversal.`,
-        });
-        return null;
-      }
-      if (declaredMedia && !declaredMedia.has(src)) {
-        findings.push({
-          code: 'webstage.media_undeclared',
-          path: `${pPath}.src`,
-          message: `media.src "${src}" must be declared in production "media" so preflight and cartridge packaging verify it.`,
-        });
-        return null;
-      }
-      const alt = cleanText(p.alt, 240);
-      const caption = optionalText(p.caption, 240);
-      const credit = optionalText(p.credit, 120);
-      if (!alt || !caption.ok || !credit.ok) {
-        findings.push({ code: 'webstage.invalid_block', path: pPath, message: 'media block needs non-empty alt text and bounded caption/credit.' });
-        return null;
-      }
-      let fit: 'contain' | 'cover' | undefined;
-      if (p.fit !== undefined) {
-        if (p.fit !== 'contain' && p.fit !== 'cover') {
-          findings.push({ code: 'webstage.invalid_block', path: `${pPath}.fit`, message: 'media.fit must be contain or cover.' });
-          return null;
-        }
-        fit = p.fit;
-      }
-      let aspect: '16:9' | '4:3' | '1:1' | 'auto' | undefined;
-      if (p.aspect !== undefined) {
-        if (p.aspect !== '16:9' && p.aspect !== '4:3' && p.aspect !== '1:1' && p.aspect !== 'auto') {
-          findings.push({ code: 'webstage.invalid_block', path: `${pPath}.aspect`, message: 'media.aspect must be 16:9, 4:3, 1:1, or auto.' });
-          return null;
-        }
-        aspect = p.aspect;
-      }
-      return {
-        id,
-        kind: 'media',
-        ...(region ? { region } : {}),
-        props: {
-          src,
-          alt,
-          ...(caption.value ? { caption: caption.value } : {}),
-          ...(fit ? { fit } : {}),
-          ...(aspect ? { aspect } : {}),
-          ...(credit.value ? { credit: credit.value } : {}),
-        },
-      };
-    }
-  }
-}
-
 export function collectWebStageMediaPaths(document: WebStageDocument): string[] {
   const paths = new Set<string>();
   for (const page of document.pages) {
-    for (const block of page.blocks) {
-      if (block.kind === 'media') paths.add(block.props.src);
-    }
+    for (const file of collectBlockMediaPaths(page.blocks)) paths.add(file);
   }
   return [...paths];
 }
@@ -902,7 +343,12 @@ export function validateWebStageDocument(
     };
   }
 
-  checkAllowedKeys(payload, new Set(['version', 'theme', 'initialPageId', 'pages']), 'webStage', findings);
+  checkAllowedKeys(
+    payload,
+    new Set(['version', 'brand', 'theme', 'templates', 'data', 'initialPageId', 'pages']),
+    'webStage',
+    findings,
+  );
 
   if (payload.version !== WEB_STAGE_SCHEMA_VERSION) {
     findings.push({
@@ -912,10 +358,28 @@ export function validateWebStageDocument(
     });
   }
 
+  let brand: WebStageBrandSpec | undefined;
+  if (payload.brand !== undefined) {
+    const parsedBrand = validateBrandSpec(payload.brand, 'webStage.brand', findings);
+    if (parsedBrand) brand = parsedBrand;
+  }
+
   const theme: WebStageThemeSpec =
     payload.theme === undefined
       ? { preset: 'midnight-prism', accent: 'cyan', density: 'comfortable' }
-      : (validateTheme(payload.theme, 'webStage.theme', findings) ?? { preset: 'midnight-prism' });
+      : (validateThemeSpec(payload.theme, 'webStage.theme', findings) ?? { preset: 'midnight-prism' });
+
+  let templates: Record<string, WebStageTemplateSpec> | undefined;
+  if (payload.templates !== undefined) {
+    const parsedTemplates = validateTemplatesMap(payload.templates, 'webStage.templates', findings);
+    if (parsedTemplates && Object.keys(parsedTemplates).length > 0) templates = parsedTemplates;
+  }
+
+  let data: Record<string, WebStageDataSet> | undefined;
+  if (payload.data !== undefined) {
+    const parsedData = validateDatasetsMap(payload.data, 'webStage.data', findings);
+    if (parsedData && Object.keys(parsedData).length > 0) data = parsedData;
+  }
 
   const pages: WebStagePage[] = [];
   const seenPageIds = new Set<string>();
@@ -938,26 +402,18 @@ export function validateWebStageDocument(
       }
       checkAllowedKeys(
         entry,
-        new Set(['id', 'sceneId', 'title', 'subtitle', 'eyebrow', 'layout', 'theme', 'blocks']),
+        new Set(['id', 'sceneId', 'template', 'title', 'subtitle', 'eyebrow', 'layout', 'theme', 'blocks']),
         pagePath,
         findings,
       );
 
       const pageId = typeof entry.id === 'string' ? entry.id : '';
       if (!ID_PATTERN.test(pageId)) {
-        findings.push({
-          code: 'webstage.invalid_pages',
-          path: `${pagePath}.id`,
-          message: `Page id must match ${ID_PATTERN.source}.`,
-        });
+        findings.push({ code: 'webstage.invalid_pages', path: `${pagePath}.id`, message: `Page id must match ${ID_PATTERN.source}.` });
         continue;
       }
       if (seenPageIds.has(pageId)) {
-        findings.push({
-          code: 'webstage.duplicate_page_id',
-          path: `${pagePath}.id`,
-          message: `Page id "${pageId}" is declared more than once.`,
-        });
+        findings.push({ code: 'webstage.duplicate_page_id', path: `${pagePath}.id`, message: `Page id "${pageId}" is declared more than once.` });
         continue;
       }
       seenPageIds.add(pageId);
@@ -965,46 +421,48 @@ export function validateWebStageDocument(
       let sceneId: string | undefined;
       if (entry.sceneId !== undefined) {
         if (typeof entry.sceneId !== 'string' || !ID_PATTERN.test(entry.sceneId)) {
-          findings.push({
-            code: 'webstage.unknown_scene',
-            path: `${pagePath}.sceneId`,
-            message: `Page "${pageId}" sceneId must be a valid scene identifier.`,
-          });
+          findings.push({ code: 'webstage.unknown_scene', path: `${pagePath}.sceneId`, message: `Page "${pageId}" sceneId must be a valid scene identifier.` });
           continue;
         }
         if (options.sceneIds && !options.sceneIds.has(entry.sceneId)) {
-          findings.push({
-            code: 'webstage.unknown_scene',
-            path: `${pagePath}.sceneId`,
-            message: `Page "${pageId}" binds to unknown scene "${entry.sceneId}".`,
-          });
+          findings.push({ code: 'webstage.unknown_scene', path: `${pagePath}.sceneId`, message: `Page "${pageId}" binds to unknown scene "${entry.sceneId}".` });
           continue;
         }
         if (seenSceneBindings.has(entry.sceneId)) {
-          findings.push({
-            code: 'webstage.duplicate_scene_binding',
-            path: `${pagePath}.sceneId`,
-            message: `Scene "${entry.sceneId}" is bound to more than one Web Stage page.`,
-          });
+          findings.push({ code: 'webstage.duplicate_scene_binding', path: `${pagePath}.sceneId`, message: `Scene "${entry.sceneId}" is bound to more than one Web Stage page.` });
           continue;
         }
         seenSceneBindings.add(entry.sceneId);
         sceneId = entry.sceneId;
       }
 
+      let templateName: string | undefined;
+      let templateDef: WebStageTemplateSpec | undefined;
+      if (entry.template !== undefined) {
+        if (typeof entry.template !== 'string' || !ID_PATTERN.test(entry.template) || !templates?.[entry.template]) {
+          findings.push({
+            code: 'webstage.unknown_template',
+            path: `${pagePath}.template`,
+            message: `Page "${pageId}" references unknown template "${String(entry.template)}".`,
+          });
+          continue;
+        }
+        templateName = entry.template;
+        templateDef = templates[entry.template];
+      }
+
       const title = cleanText(entry.title, 140);
       const subtitle = optionalText(entry.subtitle, 240);
       const eyebrow = optionalText(entry.eyebrow, 80);
       if (!title || !subtitle.ok || !eyebrow.ok) {
-        findings.push({
-          code: 'webstage.invalid_pages',
-          path: pagePath,
-          message: `Page "${pageId}" needs a non-empty title and valid optional subtitle/eyebrow.`,
-        });
+        findings.push({ code: 'webstage.invalid_pages', path: pagePath, message: `Page "${pageId}" needs a non-empty title and valid optional subtitle/eyebrow.` });
         continue;
       }
 
-      const layout = typeof entry.layout === 'string' ? entry.layout : 'stack';
+      const layout =
+        typeof entry.layout === 'string'
+          ? entry.layout
+          : (templateDef?.layout ?? 'stack');
       if (!(WEB_STAGE_LAYOUTS as readonly string[]).includes(layout)) {
         findings.push({
           code: 'webstage.invalid_layout',
@@ -1014,24 +472,23 @@ export function validateWebStageDocument(
         continue;
       }
 
-      let pageTheme: WebStageThemeSpec | undefined;
+      let pageTheme: WebStageThemeSpec | undefined = templateDef?.theme ? { ...templateDef.theme } : undefined;
       if (entry.theme !== undefined) {
-        const parsedTheme = validateTheme(entry.theme, `${pagePath}.theme`, findings);
+        const parsedTheme = validateThemeSpec(entry.theme, `${pagePath}.theme`, findings);
         if (parsedTheme) pageTheme = parsedTheme;
       }
 
       const blocks: WebStageBlock[] = [];
       if (!Array.isArray(entry.blocks) || entry.blocks.length === 0 || entry.blocks.length > MAX_BLOCKS_PER_PAGE) {
-        findings.push({
-          code: 'webstage.invalid_block',
-          path: `${pagePath}.blocks`,
-          message: `Page "${pageId}" must have 1..${MAX_BLOCKS_PER_PAGE} blocks.`,
-        });
+        findings.push({ code: 'webstage.invalid_block', path: `${pagePath}.blocks`, message: `Page "${pageId}" must have 1..${MAX_BLOCKS_PER_PAGE} blocks.` });
         continue;
       }
 
       for (let bIndex = 0; bIndex < entry.blocks.length; bIndex += 1) {
-        const block = validateBlock(entry.blocks[bIndex], `${pagePath}.blocks[${bIndex}]`, findings, options.declaredMedia);
+        const block = validateTrustedBlock(entry.blocks[bIndex], `${pagePath}.blocks[${bIndex}]`, findings, {
+          declaredMedia: options.declaredMedia,
+          datasets: data,
+        });
         if (!block) continue;
         if (seenBlockIds.has(block.id)) {
           findings.push({
@@ -1048,6 +505,7 @@ export function validateWebStageDocument(
       pages.push({
         id: pageId,
         ...(sceneId ? { sceneId } : {}),
+        ...(templateName ? { template: templateName } : {}),
         title,
         ...(subtitle.value ? { subtitle: subtitle.value } : {}),
         ...(eyebrow.value ? { eyebrow: eyebrow.value } : {}),
@@ -1080,7 +538,10 @@ export function validateWebStageDocument(
     findings: [],
     document: {
       version: WEB_STAGE_SCHEMA_VERSION,
+      ...(brand ? { brand } : {}),
       theme,
+      ...(templates ? { templates } : {}),
+      ...(data ? { data } : {}),
       initialPageId,
       pages,
     },
@@ -1339,9 +800,6 @@ export function createWebStageController(options: {
         declaredMedia = new Set();
         webRevision += 1;
         lastGoodRevision = webRevision;
-        // Only publish a deactivation event when transitioning away from an
-        // active Web Stage (or when the feature flag is enabled). Keeping legacy
-        // mode completely silent preserves 100% of legacy SSE streams.
         if (wasActive) {
           return publish('deactivate');
         }
@@ -1449,8 +907,6 @@ export function createWebStageController(options: {
         };
       }
 
-      // Apply all operations atomically against a deep copy. Any failure aborts
-      // the entire transaction and preserves lastGoodDoc untouched.
       const draft = clone(activeDoc);
       let nextPageId = activePageId ?? draft.initialPageId;
 
@@ -1460,14 +916,7 @@ export function createWebStageController(options: {
           case 'navigate': {
             const page = draft.pages.find((entry) => entry.id === op.pageId);
             if (!page) {
-              return {
-                ok: false,
-                code: 'unknown_page',
-                error: `ops[${i}]: unknown page "${op.pageId}".`,
-                webRevision,
-                seq,
-                activePageId,
-              };
+              return { ok: false, code: 'unknown_page', error: `ops[${i}]: unknown page "${op.pageId}".`, webRevision, seq, activePageId };
             }
             nextPageId = page.id;
             break;
@@ -1535,10 +984,8 @@ export function createWebStageController(options: {
         }
       }
 
-      // Re-validate the entire resulting document before committing.
       const validated = validateWebStageDocument(draft, { declaredMedia });
       if (!validated.ok) {
-        // Explicit rollback guarantee: activeDoc remains lastGoodDoc.
         activeDoc = lastGoodDoc ? clone(lastGoodDoc) : activeDoc;
         return {
           ok: false,

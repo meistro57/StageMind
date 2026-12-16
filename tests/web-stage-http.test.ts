@@ -394,3 +394,64 @@ test('portable .stagemind cartridge export/import roundtrip preserves webStage a
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('Awakening Minds cartridge serves local WebM video with byte ranges and roundtrips through .stagemind', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'stagemind-am-http-'));
+  try {
+    await cp(resolve('examples/web-stage/awakening-minds'), join(dir, 'awakening-minds'), { recursive: true });
+    const h = await startHarness({ webStageEnabled: true, productionsDir: dir });
+    try {
+      const act = await fetch(`${h.origin}/api/production/activate`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: h.origin },
+        body: JSON.stringify({ id: 'awakening-minds' }),
+      });
+      assert.equal(act.status, 200);
+
+      // Verify /web-stage-registry.js is served
+      const regRes = await fetch(`${h.origin}/web-stage-registry.js`);
+      assert.equal(regRes.status, 200);
+      assert.match(regRes.headers.get('content-type') ?? '', /text\/javascript/);
+
+      // Verify local WebM video supports byte-range requests with strict security headers
+      const vidFull = await fetch(`${h.origin}/api/stage/web/asset/media/ambient-pulse.webm`);
+      assert.equal(vidFull.status, 200);
+      assert.equal(vidFull.headers.get('content-type'), 'video/webm');
+      assert.equal(vidFull.headers.get('x-content-type-options'), 'nosniff');
+      assert.match(vidFull.headers.get('content-security-policy') ?? '', /default-src 'none'/);
+
+      const vidRange = await fetch(`${h.origin}/api/stage/web/asset/media/ambient-pulse.webm`, {
+        headers: { range: 'bytes=0-1023' },
+      });
+      assert.equal(vidRange.status, 206);
+      assert.match(vidRange.headers.get('content-range') ?? '', /^bytes 0-1023\//);
+      const chunk = Buffer.from(await vidRange.arrayBuffer());
+      assert.equal(chunk.length, 1024);
+
+      // Verify .stagemind export/import roundtrip preserves Awakening Minds templates, datasets, brand and media
+      const cartridge = createCartridgeService({ productionsDir: dir, runtime: h.runtime });
+      const exported = await cartridge.exportProduction('awakening-minds', false);
+      assert.equal(exported.ok, true);
+      if (!exported.ok) return;
+      try {
+        const preview = await cartridge.previewBuffer(await readFile(exported.path));
+        assert.equal(preview.ok, true, `Awakening Minds preview failed: ${JSON.stringify(preview)}`);
+        if (!preview.ok) return;
+        const installed = await cartridge.install(preview.preview.previewId, { conflict: 'new-id', newId: 'awakening-copy' });
+        assert.equal(installed.ok, true);
+        const pf = await h.runtime.preflight('awakening-copy');
+        assert.equal(pf.ok, true);
+        assert.equal(pf.production?.webStage?.pages.length, 4);
+        assert.equal(pf.production?.webStage?.brand?.name, 'Awakening Minds');
+        assert.ok(pf.production?.webStage?.data?.['rehearsal-readiness']);
+        assert.ok(pf.production?.webStage?.templates?.['story-light']);
+      } finally {
+        await exported.cleanup();
+      }
+    } finally {
+      await h.close();
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

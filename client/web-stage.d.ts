@@ -1,7 +1,15 @@
 // Type surface for client/web-stage.js (plain JS browser module).
 
-export function isSafeWebStageAssetPath(src: unknown): boolean;
-export function webStageAssetUrl(src: unknown): string | null;
+export {
+  TRUSTED_COMPONENT_REGISTRY,
+  isSafeWebStageImagePath,
+  isSafeWebStageVideoPath,
+  isSafeWebStageAssetPath,
+  webStageAssetUrl,
+  listTrustedComponentKinds,
+} from './web-stage-registry.js';
+
+export function wsBlockSignature(block: unknown): string;
 
 export interface WebStageClientAdvice {
   action: 'ignore' | 'resync' | 'deactivate' | 'render';
@@ -29,5 +37,28 @@ export interface WebStageClient {
   currentSnapshot(): Record<string, any> | null;
 }
 
+export interface WebStageReconcileStats {
+  mode: 'idle' | 'unmount' | 'page-switch' | 'patch';
+  pageId: string | null;
+  preserved: number;
+  patched: number;
+  mounted: number;
+  removed: number;
+}
+
+export interface WebStageRenderer {
+  reconcile(snapshot: unknown, options?: { reducedMotion?: boolean }): WebStageReconcileStats;
+  setSuspended(suspended: boolean): void;
+  cancelTransitions(): void;
+  stats(): WebStageReconcileStats;
+  mountedBlockIds(): string[];
+}
+
 export function createWebStageClient(): WebStageClient;
-export function renderWebStageInto(container: any, snapshot: unknown, doc?: any): boolean;
+export function createWebStageRenderer(container: any, doc?: any): WebStageRenderer;
+export function renderWebStageInto(
+  container: any,
+  snapshot: unknown,
+  doc?: any,
+  options?: { reducedMotion?: boolean },
+): boolean;
