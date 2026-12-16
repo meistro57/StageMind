@@ -202,7 +202,7 @@ function createGeometry(THREE, spec) {
   }
 }
 
-function createMaterial(THREE, spec, textureLoader) {
+function createMaterial(THREE, spec, textureLoader, onTextureReady) {
   const m = spec.material || {};
   const color = m.color || '#38bdf8';
   if (spec.kind === 'line') {
@@ -213,12 +213,29 @@ function createMaterial(THREE, spec, textureLoader) {
         opacity: m.opacity ?? 1,
       }),
       texture: null,
+      markTextureDisposed: null,
     };
   }
   let texture = null;
+  let textureDisposed = false;
   if (typeof m.textureSrc === 'string' && isSafeWebStageImagePath(m.textureSrc) && textureLoader) {
     const url = webStageAssetUrl(m.textureSrc);
-    if (url) texture = textureLoader.load(url);
+    if (url) {
+      texture = textureLoader.load(
+        url,
+        (loadedTex) => {
+          if (textureDisposed) {
+            loadedTex?.dispose?.();
+            return;
+          }
+          onTextureReady?.();
+        },
+        undefined,
+        () => {
+          // Ignore missing/failed texture gracefully without breaking the 3D scene.
+        },
+      );
+    }
   }
   const mat = new THREE.MeshStandardMaterial({
     color,
@@ -232,11 +249,16 @@ function createMaterial(THREE, spec, textureLoader) {
     side: spec.kind === 'ring' || spec.kind === 'plane' ? THREE.DoubleSide : THREE.FrontSide,
     ...(texture ? { map: texture } : {}),
   });
-  return { material: mat, texture };
+  return {
+    material: mat,
+    texture,
+    markTextureDisposed: () => { textureDisposed = true; },
+  };
 }
 
 function disposeObjectRecord(rec) {
   if (!rec) return;
+  if (typeof rec.markTextureDisposed === 'function') rec.markTextureDisposed();
   if (rec.arrowHelper) {
     if (rec.arrowHelper.line?.geometry) { rec.arrowHelper.line.geometry.dispose(); telemetry.disposedGeometries += 1; }
     if (rec.arrowHelper.line?.material) { rec.arrowHelper.line.material.dispose(); telemetry.disposedMaterials += 1; }
@@ -326,6 +348,7 @@ export function mountScene3DBlock(doc, block, ctx = {}) {
   let textureLoader = null;
   let resizeObserver = null;
   let rafId = null;
+  let focusResizeTimer = null;
   let lastTickMs = 0;
   let simTime = 0;
 
@@ -533,12 +556,14 @@ export function mountScene3DBlock(doc, block, ctx = {}) {
           existing.geomSig = nextGeomSig;
         }
         if (existing.matSig !== nextMatSig && spec.kind !== 'group') {
+          if (typeof existing.markTextureDisposed === 'function') existing.markTextureDisposed();
           if (existing.material) { existing.material.dispose(); telemetry.disposedMaterials += 1; }
           if (existing.texture) { existing.texture.dispose(); telemetry.disposedTextures += 1; }
-          const built = createMaterial(THREE, spec, textureLoader);
+          const built = createMaterial(THREE, spec, textureLoader, () => renderOnce());
           existing.obj3d.material = built.material;
           existing.material = built.material;
           existing.texture = built.texture;
+          existing.markTextureDisposed = built.markTextureDisposed;
           existing.matSig = nextMatSig;
         }
         applyStaticTransform(existing.obj3d, spec);
@@ -559,6 +584,7 @@ export function mountScene3DBlock(doc, block, ctx = {}) {
       let geometry = null;
       let material = null;
       let texture = null;
+      let markTextureDisposed = null;
       let arrowHelper = null;
 
       if (spec.kind === 'group') {
@@ -575,9 +601,10 @@ export function mountScene3DBlock(doc, block, ctx = {}) {
         obj3d = arrowHelper;
       } else {
         geometry = createGeometry(THREE, spec);
-        const built = createMaterial(THREE, spec, textureLoader);
+        const built = createMaterial(THREE, spec, textureLoader, () => renderOnce());
         material = built.material;
         texture = built.texture;
+        markTextureDisposed = built.markTextureDisposed;
         obj3d = spec.kind === 'line' ? new THREE.Line(geometry, material) : new THREE.Mesh(geometry, material);
       }
 
@@ -589,6 +616,7 @@ export function mountScene3DBlock(doc, block, ctx = {}) {
         geometry,
         material,
         texture,
+        markTextureDisposed,
         arrowHelper,
         spec,
         fullSig: nextFullSig,
@@ -721,7 +749,7 @@ export function mountScene3DBlock(doc, block, ctx = {}) {
   }
 
   function renderOnce() {
-    if (!renderer || !scene || !camera || contextLost || destroyed) return;
+    if (!renderer || !scene || !camera || contextLost || destroyed || suspended) return;
     scene.updateMatrixWorld(true);
     renderer.render(scene, camera);
     projectLabels();
@@ -757,14 +785,14 @@ export function mountScene3DBlock(doc, block, ctx = {}) {
 
   // Interactive pointer / wheel / context-loss listeners
   const onPointerDown = (ev) => {
-    if (currentProps?.controls?.orbit === false) return;
+    if (destroyed || suspended || contextLost || currentProps?.controls?.orbit === false) return;
     orbitState.dragging = true;
     orbitState.lastX = ev.clientX;
     orbitState.lastY = ev.clientY;
     canvas?.setPointerCapture?.(ev.pointerId);
   };
   const onPointerMove = (ev) => {
-    if (!orbitState.dragging) return;
+    if (!orbitState.dragging || destroyed || suspended || contextLost) return;
     const dx = ev.clientX - orbitState.lastX;
     const dy = ev.clientY - orbitState.lastY;
     orbitState.lastX = ev.clientX;
@@ -778,7 +806,7 @@ export function mountScene3DBlock(doc, block, ctx = {}) {
     orbitState.dragging = false;
   };
   const onWheel = (ev) => {
-    if (currentProps?.controls?.zoom === false) return;
+    if (destroyed || suspended || contextLost || currentProps?.controls?.zoom === false) return;
     ev.preventDefault?.();
     const factor = ev.deltaY > 0 ? 1.08 : 0.92;
     orbitState.radius = Math.max(1.8, Math.min(80, orbitState.radius * factor));
@@ -786,13 +814,16 @@ export function mountScene3DBlock(doc, block, ctx = {}) {
     renderOnce();
   };
   const onDblClick = () => {
+    if (destroyed || suspended || contextLost) return;
     applyCameraSpecToOrbit(currentProps?.camera);
     syncCameraFromOrbit();
     renderOnce();
   };
   const onContextLost = (ev) => {
     ev.preventDefault?.();
+    if (destroyed) return;
     contextLost = true;
+    orbitState.dragging = false;
     telemetry.contextLostEvents += 1;
     stopLoop();
     overlayNotice.textContent = 'WebGL context lost — preserving scene state for recovery.';
@@ -800,24 +831,36 @@ export function mountScene3DBlock(doc, block, ctx = {}) {
     refreshStatus();
   };
   const onContextRestored = () => {
+    if (destroyed || !renderer || !scene) return;
     contextLost = false;
     telemetry.contextRestoredEvents += 1;
     overlayNotice.hidden = true;
+    // Rebuild GPU buffers/textures cleanly against the restored WebGL context.
+    for (const rec of objectRecords.values()) {
+      if (rec.obj3d.parent) rec.obj3d.parent.remove(rec.obj3d);
+      disposeObjectRecord(rec);
+    }
+    objectRecords.clear();
     rebuildLightsAndHelpers();
     reconcileObjects();
     updateSize();
     syncCameraFromOrbit();
-    renderOnce();
+    stepAnimation(0);
     refreshStatus();
-    if (isAnimating()) startLoop();
+    if (!suspended) {
+      renderOnce();
+      if (isAnimating()) startLoop();
+    }
   };
   const onPauseClick = () => {
+    if (destroyed || suspended || contextLost) return;
     localPaused = !localPaused;
     if (localPaused) stopLoop();
     else startLoop();
     refreshStatus();
   };
   const onResetClick = () => {
+    if (destroyed || suspended || contextLost) return;
     applyCameraSpecToOrbit(currentProps?.camera);
     syncCameraFromOrbit();
     renderOnce();
@@ -950,10 +993,15 @@ export function mountScene3DBlock(doc, block, ctx = {}) {
       focused = nextFocused === true;
       section.dataset.focused = focused ? 'true' : 'false';
       refreshStatus();
-      if (renderer) {
+      if (focusResizeTimer !== null) {
+        clearTimeout(focusResizeTimer);
+        focusResizeTimer = null;
+      }
+      if (renderer && !suspended) {
         // Resize cleanly on next microtask/frame after CSS fixed-position focus applies
-        setTimeout(() => {
-          if (!destroyed && renderer) {
+        focusResizeTimer = setTimeout(() => {
+          focusResizeTimer = null;
+          if (!destroyed && !suspended && renderer) {
             updateSize();
             renderOnce();
           }
@@ -962,6 +1010,7 @@ export function mountScene3DBlock(doc, block, ctx = {}) {
     },
     pause() {
       suspended = true;
+      orbitState.dragging = false;
       stopLoop();
       refreshStatus();
     },
@@ -997,7 +1046,12 @@ export function mountScene3DBlock(doc, block, ctx = {}) {
     objectCount: () => objectRecords.size,
     unmount() {
       destroyed = true;
+      orbitState.dragging = false;
       stopLoop();
+      if (focusResizeTimer !== null) {
+        clearTimeout(focusResizeTimer);
+        focusResizeTimer = null;
+      }
       pauseBtn.removeEventListener?.('click', onPauseClick);
       resetBtn.removeEventListener?.('click', onResetClick);
       if (resizeObserver) {
@@ -1028,6 +1082,7 @@ export function mountScene3DBlock(doc, block, ctx = {}) {
       for (const al of axisLabelNodes) al.el.remove();
       axisLabelNodes = [];
       if (renderer) {
+        renderer.renderLists?.dispose?.();
         renderer.dispose();
         telemetry.disposedRenderers += 1;
         telemetry.activeRenderers = Math.max(0, telemetry.activeRenderers - 1);

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { readFileSync } from 'node:fs';
-import { cp, mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { cp, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { settingsFromEnv } from '../server/config.ts';
@@ -303,6 +303,52 @@ test('local Three.js vendor files and bounded streaming video byte ranges are se
         headers: { range: 'bytes=99999999-999999999' },
       });
       assert.equal(rBad.status, 416);
+
+      // Malformed & multi-range byte requests must return 416 with Content-Range: bytes */<size>
+      for (const badRange of ['bytes=abc-def', 'bytes=-', 'bytes=-0', 'bytes=500-100', 'bytes=0-10, 20-30']) {
+        const res = await fetch(`${origin}/api/stage/web/asset/media/ambient-pulse.webm`, {
+          headers: { range: badRange },
+        });
+        assert.equal(res.status, 416, `expected 416 for Range: ${badRange}`);
+        assert.match(res.headers.get('content-range') ?? '', /^bytes \*\/\d+$/);
+      }
+
+      // Suffix byte range (bytes=-64) returns exact final 64 bytes
+      const fullBytes = await readFile(join(dir, 'awakening-minds', 'media', 'ambient-pulse.webm'));
+      const rSuffix = await fetch(`${origin}/api/stage/web/asset/media/ambient-pulse.webm`, {
+        headers: { range: 'bytes=-64' },
+      });
+      assert.equal(rSuffix.status, 206);
+      assert.equal(
+        rSuffix.headers.get('content-range'),
+        `bytes ${fullBytes.length - 64}-${fullBytes.length - 1}/${fullBytes.length}`,
+      );
+      assert.deepEqual(Buffer.from(await rSuffix.arrayBuffer()), fullBytes.subarray(fullBytes.length - 64));
+
+      // Symlink escape inside production media directory is refused (404)
+      const outsideSecret = join(dir, 'outside-secret.png');
+      await writeFile(outsideSecret, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+      await symlink(outsideSecret, join(dir, 'awakening-minds', 'media', 'escape-link.png'));
+      webStage.loadProduction({
+        scope: BASE_SCOPE,
+        document: active.webStage!,
+        declaredMedia: [...active.media, 'media/escape-link.png'],
+      });
+      const rEscape = await fetch(`${origin}/api/stage/web/asset/media/escape-link.png`);
+      assert.equal(rEscape.status, 404, 'symlink escaping production root must be refused');
+
+      // Interrupted stream abort cleans up cleanly and leaves server healthy
+      const ac = new AbortController();
+      const abortPromise = fetch(`${origin}/api/stage/web/asset/media/ambient-pulse.webm`, {
+        signal: ac.signal,
+      });
+      ac.abort();
+      await assert.rejects(abortPromise);
+      const rAfterAbort = await fetch(`${origin}/api/stage/web/asset/media/ambient-pulse.webm`, {
+        headers: { range: 'bytes=0-15' },
+      });
+      assert.equal(rAfterAbort.status, 206);
+      assert.equal((await rAfterAbort.arrayBuffer()).byteLength, 16);
     } finally {
       bus.closeAll();
       server.closeIdleConnections();
