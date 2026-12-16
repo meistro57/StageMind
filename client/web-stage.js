@@ -20,6 +20,10 @@ import {
   webStageAssetUrl,
   listTrustedComponentKinds,
 } from './web-stage-registry.js';
+import {
+  mountCustomCodeBlock,
+  getSandboxTelemetry,
+} from './web-stage-sandbox.js';
 
 export {
   TRUSTED_COMPONENT_REGISTRY,
@@ -28,6 +32,7 @@ export {
   isSafeWebStageVideoPath,
   webStageAssetUrl,
   listTrustedComponentKinds,
+  getSandboxTelemetry,
 };
 
 const WS_ALLOWED_THEMES = new Set([
@@ -376,7 +381,11 @@ export function createWebStageRenderer(container, doc = document) {
     container.dataset.pageId = page.id;
     container.dataset.webRevision = String(snapshot.webRevision);
     container.dataset.seq = String(snapshot.seq);
-    return { layout, animate: !reducedMotion && !suspended && motion !== 'none' };
+    return {
+      layout,
+      animate: !reducedMotion && !suspended && motion !== 'none',
+      theme: { preset, accent, reducedMotion: reducedMotion === true },
+    };
   }
 
   function syncChildOrder(host, desiredElements) {
@@ -399,6 +408,18 @@ export function createWebStageRenderer(container, doc = document) {
   }
 
   function mountBlock(block, ctx) {
+    if (block.kind === 'custom-code') {
+      const instance = mountCustomCodeBlock(doc, block, ctx);
+      return {
+        id: block.id,
+        kind: block.kind,
+        region: block.region ?? '',
+        signature: wsBlockSignature(block),
+        element: instance.element,
+        instance,
+        descriptor: null,
+      };
+    }
     const descriptor = TRUSTED_COMPONENT_REGISTRY[block.kind];
     if (!descriptor) return null;
     const instance = descriptor.mount(doc, block, ctx);
@@ -439,11 +460,18 @@ export function createWebStageRenderer(container, doc = document) {
       const page = snapshot.activePage;
       const blocks = Array.isArray(page.blocks) ? page.blocks : [];
       ensureShell();
-      const { layout, animate } = applyThemeTokens(snapshot, reducedMotion);
+      const { layout, animate, theme } = applyThemeTokens(snapshot, reducedMotion);
       syncChrome(snapshot);
 
       const isSamePage = activePageId === page.id && activeLayout === layout && Boolean(pageEl);
-      const ctx = { reducedMotion, suspended };
+      const ctx = {
+        reducedMotion,
+        suspended,
+        customCodeEnabled: snapshot.customCodeEnabled === true,
+        webRevision: snapshot.webRevision,
+        activationEpoch: snapshot.scope?.activationEpoch ?? 0,
+        theme,
+      };
 
       if (!isSamePage) {
         const prevCount = mountedBlocks.size;
@@ -511,6 +539,7 @@ export function createWebStageRenderer(container, doc = document) {
 
         if (existing && existing.signature === sig) {
           // Exact match: preserve live DOM element and internal state untouched!
+          existing.instance?.syncTheme?.(ctx.theme);
           rec = existing;
           preserved += 1;
         } else if (existing) {
@@ -580,6 +609,7 @@ export function createWebStageRenderer(container, doc = document) {
     cancelTransitions,
     stats: () => ({ ...lastStats }),
     mountedBlockIds: () => [...mountedBlocks.keys()],
+    sandboxTelemetry: () => getSandboxTelemetry(),
   };
 }
 

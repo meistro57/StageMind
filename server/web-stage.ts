@@ -28,7 +28,11 @@ import {
   WEB_STAGE_RADII,
   WEB_STAGE_REGIONS,
   WEB_STAGE_BLOCK_KINDS,
+  WEB_STAGE_CUSTOM_CODE_KIND,
+  WEB_STAGE_SANDBOX_LIBRARIES,
+  PERMANENTLY_FORBIDDEN_BLOCK_KINDS,
   FORBIDDEN_BLOCK_KINDS,
+  MAX_CUSTOM_CODE_BLOCKS_PER_PAGE,
   ALLOWED_WEB_IMAGE_EXTENSIONS,
   ALLOWED_WEB_VIDEO_EXTENSIONS,
   ALLOWED_WEB_MEDIA_EXTENSIONS,
@@ -41,6 +45,7 @@ import {
   isSafeWebImagePath,
   isSafeWebVideoPath,
   isSafeWebMediaPath,
+  computeCustomCodeDigest,
   validateThemeSpec,
   validateBrandSpec,
   validateTemplatesMap,
@@ -57,6 +62,7 @@ import {
   type WebStageRadiusRole,
   type WebStageRegion,
   type WebStageBlockKind,
+  type WebStageSandboxLibrary,
   type WebStageThemeSpec,
   type WebStageBrandSpec,
   type WebStageTemplateSpec,
@@ -83,6 +89,7 @@ import {
   type MetricsBlockProps,
   type MediaBlockProps,
   type OverlayBlockProps,
+  type CustomCodeBlockProps,
   type WebStageBlock,
   type WebStageFindingCode,
   type WebStageFinding,
@@ -99,7 +106,11 @@ export {
   WEB_STAGE_RADII,
   WEB_STAGE_REGIONS,
   WEB_STAGE_BLOCK_KINDS,
+  WEB_STAGE_CUSTOM_CODE_KIND,
+  WEB_STAGE_SANDBOX_LIBRARIES,
+  PERMANENTLY_FORBIDDEN_BLOCK_KINDS,
   FORBIDDEN_BLOCK_KINDS,
+  MAX_CUSTOM_CODE_BLOCKS_PER_PAGE,
   ALLOWED_WEB_IMAGE_EXTENSIONS,
   ALLOWED_WEB_VIDEO_EXTENSIONS,
   ALLOWED_WEB_MEDIA_EXTENSIONS,
@@ -108,6 +119,7 @@ export {
   isSafeWebImagePath,
   isSafeWebVideoPath,
   isSafeWebMediaPath,
+  computeCustomCodeDigest,
 };
 
 export type {
@@ -121,6 +133,7 @@ export type {
   WebStageRadiusRole,
   WebStageRegion,
   WebStageBlockKind,
+  WebStageSandboxLibrary,
   WebStageThemeSpec,
   WebStageBrandSpec,
   WebStageTemplateSpec,
@@ -147,6 +160,7 @@ export type {
   MetricsBlockProps,
   MediaBlockProps,
   OverlayBlockProps,
+  CustomCodeBlockProps,
   WebStageBlock,
   WebStageFindingCode,
   WebStageFinding,
@@ -250,10 +264,34 @@ export type WebStageErrorCode =
   | 'unknown_block'
   | 'no_pending'
   | 'no_history'
+  | 'custom_code_disabled'
+  | 'custom_code_direct_forbidden'
+  | 'custom_code_review_required'
   | 'validation_failed';
+
+export interface CustomCodeReviewItem {
+  blockId: string;
+  pageId: string;
+  change: 'added' | 'modified';
+  title: string;
+  description?: string;
+  libraries: WebStageSandboxLibrary[];
+  bytes: { html: number; css: number; js: number; data: number; total: number };
+  digest: string;
+  html: string;
+  css: string;
+  js: string;
+  data?: Record<string, unknown>;
+}
+
+export interface CustomCodeApprovalOptions {
+  approveCustomCode?: boolean;
+  customCodeDigests?: Record<string, string>;
+}
 
 export interface WebStagePublicSnapshot {
   enabled: boolean;
+  customCodeEnabled: boolean;
   active: boolean;
   schemaVersion: typeof WEB_STAGE_SCHEMA_VERSION;
   webRevision: number;
@@ -272,6 +310,7 @@ export interface WebStageEventPayload extends WebStagePublicSnapshot {}
 
 export interface WebStageDirectorState {
   enabled: boolean;
+  customCodeEnabled: boolean;
   active: boolean;
   webRevision: number;
   approvedRevision: number;
@@ -282,6 +321,7 @@ export interface WebStageDirectorState {
   workingDraftInspection: boolean;
   approvedHistoryCount: number;
   pendingHistoryCount: number;
+  customCodeReview: CustomCodeReviewItem[];
   seq: number;
   scope: WebStageScope;
   activePageId: string | null;
@@ -310,6 +350,8 @@ export type WebStageMutationResult =
       pendingRevision: number | null;
       direct: boolean;
       approvalRequired: boolean;
+      customCodeReviewRequired?: boolean;
+      customCodeReview?: CustomCodeReviewItem[];
       seq: number;
       activePageId: string | null;
       affectedIds: string[];
@@ -320,6 +362,7 @@ export type WebStageMutationResult =
       code: WebStageErrorCode;
       error: string;
       findings?: WebStageFinding[];
+      customCodeReview?: CustomCodeReviewItem[];
       webRevision: number;
       approvedRevision: number;
       pendingRevision: number | null;
@@ -329,6 +372,7 @@ export type WebStageMutationResult =
 
 export interface WebStageController {
   enabled(): boolean;
+  customCodeEnabled(): boolean;
   active(): boolean;
   scope(): WebStageScope;
   directMode(): boolean;
@@ -349,14 +393,15 @@ export interface WebStageController {
   syncFromStage(stage: { sceneId?: string; stopped: boolean; mode: string }): boolean;
   navigate(pageId: string, safety: WebStageSafety): WebStageMutationResult;
   /** Director direct atomic transaction (publishes immediately and records undo history). */
-  applyTransaction(tx: unknown, safety: WebStageSafety): WebStageMutationResult;
+  applyTransaction(tx: unknown, safety: WebStageSafety, review?: CustomCodeApprovalOptions): WebStageMutationResult;
   /**
    * Conversational AI authoring patch:
    * - Preview mode (default): stages in private pending draft, requires exact-revision approval.
-   * - Direct mode (explicit Director opt-in): commits atomically to approved stage.
+   * - Direct mode (explicit Director opt-in): commits atomically to approved stage for declarative blocks ONLY;
+   *   custom-code blocks are ALWAYS refused in Direct mode.
    */
   applyAuthoringPatch(tx: unknown, safety: WebStageSafety): WebStageMutationResult;
-  approve(expectedRevision: number, safety: WebStageSafety): WebStageMutationResult;
+  approve(expectedRevision: number, safety: WebStageSafety, review?: CustomCodeApprovalOptions): WebStageMutationResult;
   reject(): { ok: true; cleared: boolean; approvedRevision: number; pendingRevision: null };
   undo(safety: WebStageSafety): WebStageMutationResult;
   undoPending(safety: WebStageSafety): WebStageMutationResult;
@@ -383,9 +428,98 @@ export function collectWebStageMediaPaths(document: WebStageDocument): string[] 
   return [...paths];
 }
 
+export function diffCustomCodeBlocks(
+  baseDoc: WebStageDocument | null,
+  nextDoc: WebStageDocument | null,
+): CustomCodeReviewItem[] {
+  if (!nextDoc) return [];
+  const baseDigests = new Map<string, string>();
+  if (baseDoc) {
+    for (const page of baseDoc.pages) {
+      for (const block of page.blocks) {
+        if (block.kind === 'custom-code') {
+          baseDigests.set(block.id, computeCustomCodeDigest(block.props));
+        }
+      }
+    }
+  }
+  const items: CustomCodeReviewItem[] = [];
+  for (const page of nextDoc.pages) {
+    for (const block of page.blocks) {
+      if (block.kind !== 'custom-code') continue;
+      const digest = computeCustomCodeDigest(block.props);
+      const prev = baseDigests.get(block.id);
+      if (prev === digest) continue;
+      const html = block.props.html ?? '';
+      const css = block.props.css ?? '';
+      const js = block.props.js ?? '';
+      const htmlBytes = Buffer.byteLength(html, 'utf8');
+      const cssBytes = Buffer.byteLength(css, 'utf8');
+      const jsBytes = Buffer.byteLength(js, 'utf8');
+      const dataBytes = block.props.data ? Buffer.byteLength(JSON.stringify(block.props.data), 'utf8') : 0;
+      items.push({
+        blockId: block.id,
+        pageId: page.id,
+        change: prev === undefined ? 'added' : 'modified',
+        title: block.props.title,
+        ...(block.props.description ? { description: block.props.description } : {}),
+        libraries: block.props.libraries ? [...block.props.libraries] : [],
+        bytes: {
+          html: htmlBytes,
+          css: cssBytes,
+          js: jsBytes,
+          data: dataBytes,
+          total: htmlBytes + cssBytes + jsBytes + dataBytes,
+        },
+        digest,
+        html,
+        css,
+        js,
+        ...(block.props.data ? { data: clone(block.props.data) } : {}),
+      });
+    }
+  }
+  return items;
+}
+
+export function hasCustomCodeBlocks(doc: WebStageDocument | null): boolean {
+  if (!doc) return false;
+  return doc.pages.some((page) => page.blocks.some((block) => block.kind === 'custom-code'));
+}
+
+function verifyCustomCodeApproval(
+  reviewItems: readonly CustomCodeReviewItem[],
+  review: CustomCodeApprovalOptions | undefined,
+): { ok: true } | { ok: false; error: string } {
+  if (reviewItems.length === 0) return { ok: true };
+  if (!review || review.approveCustomCode !== true) {
+    return {
+      ok: false,
+      error: `Director code review and explicit approveCustomCode confirmation are required for ${reviewItems.length} custom-code block(s): ${reviewItems.map((i) => i.blockId).join(', ')}.`,
+    };
+  }
+  const digests = review.customCodeDigests;
+  if (!digests || typeof digests !== 'object') {
+    return {
+      ok: false,
+      error: 'customCodeDigests map with exact SHA-256 digests is required for every added or modified custom-code block.',
+    };
+  }
+  for (const item of reviewItems) {
+    const provided = digests[item.blockId];
+    if (typeof provided !== 'string' || provided !== item.digest) {
+      return {
+        ok: false,
+        error: `Custom-code digest mismatch for block "${item.blockId}" (expected reviewed SHA-256 ${item.digest.slice(0, 12)}...).`,
+      };
+    }
+  }
+  return { ok: true };
+}
+
 export function validateWebStageDocument(
   payload: unknown,
-  options: { sceneIds?: ReadonlySet<string>; declaredMedia?: ReadonlySet<string> } = {},
+  options: { sceneIds?: ReadonlySet<string>; declaredMedia?: ReadonlySet<string>; allowCustomCode?: boolean } = {},
 ): WebStageValidationResult {
   const findings: WebStageFinding[] = [];
   if (!isPlainObject(payload)) {
@@ -546,12 +680,25 @@ export function validateWebStageDocument(
         continue;
       }
 
+      let customCodeCount = 0;
       for (let bIndex = 0; bIndex < entry.blocks.length; bIndex += 1) {
         const block = validateTrustedBlock(entry.blocks[bIndex], `${pagePath}.blocks[${bIndex}]`, findings, {
           declaredMedia: options.declaredMedia,
           datasets: data,
+          allowCustomCode: options.allowCustomCode === true,
         });
         if (!block) continue;
+        if (block.kind === 'custom-code') {
+          customCodeCount += 1;
+          if (customCodeCount > MAX_CUSTOM_CODE_BLOCKS_PER_PAGE) {
+            findings.push({
+              code: 'webstage.too_large',
+              path: `${pagePath}.blocks[${bIndex}]`,
+              message: `Page "${pageId}" exceeds maximum of ${MAX_CUSTOM_CODE_BLOCKS_PER_PAGE} custom-code blocks per page.`,
+            });
+            continue;
+          }
+        }
         if (seenBlockIds.has(block.id)) {
           findings.push({
             code: 'webstage.duplicate_block_id',
@@ -824,10 +971,12 @@ function summarizePages(doc: WebStageDocument | null) {
 
 export function createWebStageController(options: {
   enabled: boolean;
+  customCodeEnabled?: boolean;
   initialScope: WebStageScope;
   onPublish?: (event: WebStageEventPayload) => void;
 }): WebStageController {
   const featureEnabled = options.enabled === true;
+  const customCodeOptIn = featureEnabled && options.customCodeEnabled === true;
   let currentScope: WebStageScope = { ...options.initialScope };
   let activeDoc: WebStageDocument | null = null;
   let lastGoodDoc: WebStageDocument | null = null;
@@ -864,11 +1013,13 @@ export function createWebStageController(options: {
     code: WebStageErrorCode,
     error: string,
     findings?: WebStageFinding[],
+    customCodeReview?: CustomCodeReviewItem[],
   ): WebStageMutationResult => ({
     ok: false,
     code,
     error,
     ...(findings ? { findings } : {}),
+    ...(customCodeReview && customCodeReview.length > 0 ? { customCodeReview } : {}),
     webRevision,
     approvedRevision: webRevision,
     pendingRevision,
@@ -886,6 +1037,7 @@ export function createWebStageController(options: {
       : null;
     return {
       enabled: featureEnabled,
+      customCodeEnabled: customCodeOptIn,
       active: isActive,
       schemaVersion: WEB_STAGE_SCHEMA_VERSION,
       webRevision,
@@ -1040,7 +1192,10 @@ export function createWebStageController(options: {
       }
     }
 
-    const validated = validateWebStageDocument(draft, { declaredMedia });
+    const validated = validateWebStageDocument(draft, {
+      declaredMedia,
+      allowCustomCode: customCodeOptIn,
+    });
     if (!validated.ok) {
       return {
         ok: false,
@@ -1064,6 +1219,7 @@ export function createWebStageController(options: {
     raw: unknown,
     safety: WebStageSafety,
     mode: 'direct' | 'authoring',
+    review?: CustomCodeApprovalOptions,
   ): WebStageMutationResult => {
     if (!featureEnabled) return fail('disabled', 'Web Stage is disabled (set WEB_STAGE_ENABLED=1).');
     if (!activeDoc) return fail('inactive', 'No Web Stage production is active.');
@@ -1092,6 +1248,28 @@ export function createWebStageController(options: {
     if (!executed.ok) {
       activeDoc = lastGoodDoc ? clone(lastGoodDoc) : activeDoc;
       return fail(executed.code, executed.error, executed.findings);
+    }
+
+    const touchedCustomCode = diffCustomCodeBlocks(sourceDoc, executed.document);
+    const pendingCustomReview = diffCustomCodeBlocks(activeDoc, executed.document);
+
+    // Slice 4 (#48) governance:
+    // - Direct AI authoring can NEVER publish new or modified custom-code blocks.
+    // - Direct Director transactions adding/modifying custom-code require explicit
+    //   code review & matching SHA-256 digest confirmation.
+    if (mode === 'authoring' && commitDirect && touchedCustomCode.length > 0) {
+      return fail(
+        'custom_code_direct_forbidden',
+        'Direct mode cannot publish custom-code blocks; disable Direct mode to draft in Preview for Director code review and exact-revision approval.',
+        undefined,
+        touchedCustomCode,
+      );
+    }
+    if (mode === 'direct' && pendingCustomReview.length > 0) {
+      const checked = verifyCustomCodeApproval(pendingCustomReview, review);
+      if (!checked.ok) {
+        return fail('custom_code_review_required', checked.error, undefined, pendingCustomReview);
+      }
     }
 
     recordTransactionId(tx.transactionId);
@@ -1138,6 +1316,9 @@ export function createWebStageController(options: {
       pendingRevision,
       direct: false,
       approvalRequired: true,
+      ...(pendingCustomReview.length > 0
+        ? { customCodeReviewRequired: true, customCodeReview: pendingCustomReview }
+        : {}),
       seq,
       activePageId: pendingActivePageId,
       affectedIds: executed.affectedIds,
@@ -1147,6 +1328,7 @@ export function createWebStageController(options: {
 
   return {
     enabled: () => featureEnabled,
+    customCodeEnabled: () => customCodeOptIn,
     active: () => featureEnabled && activeDoc !== null,
     scope: () => ({ ...currentScope }),
     directMode: () => direct,
@@ -1164,6 +1346,7 @@ export function createWebStageController(options: {
       const isActive = featureEnabled && activeDoc !== null;
       return {
         enabled: featureEnabled,
+        customCodeEnabled: customCodeOptIn,
         active: isActive,
         webRevision,
         approvedRevision: webRevision,
@@ -1174,6 +1357,7 @@ export function createWebStageController(options: {
         workingDraftInspection: workingDraftInspect,
         approvedHistoryCount: approvedHistory.length,
         pendingHistoryCount: pendingHistory.length,
+        customCodeReview: isActive && pendingDoc ? diffCustomCodeBlocks(activeDoc, pendingDoc) : [],
         seq,
         scope: { ...currentScope },
         activePageId: isActive ? activePageId : null,
@@ -1213,7 +1397,7 @@ export function createWebStageController(options: {
       approvedHistory.length = 0;
       workingDraftInspect = false;
 
-      if (!featureEnabled || !document) {
+      if (!featureEnabled || !document || (!customCodeOptIn && hasCustomCodeBlocks(document))) {
         activeDoc = null;
         lastGoodDoc = null;
         activePageId = null;
@@ -1293,16 +1477,26 @@ export function createWebStageController(options: {
       };
     },
 
-    applyTransaction: (raw, safety) => runTransaction(raw, safety, 'direct'),
+    applyTransaction: (raw, safety, review) => runTransaction(raw, safety, 'direct', review),
     applyAuthoringPatch: (raw, safety) => runTransaction(raw, safety, 'authoring'),
 
-    approve(expectedRevision, safety) {
+    approve(expectedRevision, safety, review) {
       if (!featureEnabled) return fail('disabled', 'Web Stage is disabled.');
       if (!activeDoc) return fail('inactive', 'No Web Stage production is active.');
       if (safety.stopped) return fail('stopped', 'Emergency STOP is latched.');
       if (!pendingDoc || pendingRevision === null) return fail('no_pending', 'There is no pending Web Stage draft to approve.');
       if (expectedRevision !== pendingRevision) {
         return fail('stale_revision', `Pending draft is at revision ${pendingRevision}, not ${expectedRevision}.`);
+      }
+      const reviewItems = diffCustomCodeBlocks(activeDoc, pendingDoc);
+      if (reviewItems.length > 0) {
+        if (!customCodeOptIn) {
+          return fail('custom_code_disabled', 'Custom-code execution is disabled (set WEB_STAGE_CUSTOM_CODE_ENABLED=1).', undefined, reviewItems);
+        }
+        const checked = verifyCustomCodeApproval(reviewItems, review);
+        if (!checked.ok) {
+          return fail('custom_code_review_required', checked.error, undefined, reviewItems);
+        }
       }
       pushHistory(approvedHistory, activeDoc, activePageId ?? activeDoc.initialPageId, webRevision);
       activeDoc = clone(pendingDoc);

@@ -8,10 +8,12 @@ import type { CanvasPatch, LiveCanvasController, LiveSafety, LiveScope, PatchRes
 import {
   WEB_STAGE_ACCENTS,
   WEB_STAGE_BLOCK_KINDS,
+  WEB_STAGE_CUSTOM_CODE_KIND,
   WEB_STAGE_DENSITIES,
   WEB_STAGE_LAYOUTS,
   WEB_STAGE_MOTIONS,
   WEB_STAGE_RADII,
+  WEB_STAGE_SANDBOX_LIBRARIES,
   WEB_STAGE_SURFACES,
   WEB_STAGE_THEMES,
   WEB_STAGE_TYPOGRAPHIES,
@@ -551,7 +553,12 @@ export function executeShowTool(name: string, rawArguments: string, deps: ShowTo
             }
           : null,
         capabilities: {
-          blockKinds: [...WEB_STAGE_BLOCK_KINDS],
+          blockKinds: state.customCodeEnabled
+            ? [...WEB_STAGE_BLOCK_KINDS, WEB_STAGE_CUSTOM_CODE_KIND]
+            : [...WEB_STAGE_BLOCK_KINDS],
+          customCodeEnabled: state.customCodeEnabled,
+          customCodeDirectAllowed: false,
+          sandboxLibraries: state.customCodeEnabled ? [...WEB_STAGE_SANDBOX_LIBRARIES] : [],
           layouts: [...WEB_STAGE_LAYOUTS],
           themes: [...WEB_STAGE_THEMES],
           accents: [...WEB_STAGE_ACCENTS],
@@ -605,6 +612,20 @@ export function executeShowTool(name: string, rawArguments: string, deps: ShowTo
         pendingRevision: outcome.pendingRevision,
         direct: outcome.direct,
         approvalRequired: outcome.approvalRequired,
+        ...(outcome.customCodeReviewRequired
+          ? {
+              customCodeReviewRequired: true,
+              customCodeReview: (outcome.customCodeReview ?? []).map((item) => ({
+                blockId: item.blockId,
+                pageId: item.pageId,
+                change: item.change,
+                title: item.title,
+                libraries: item.libraries,
+                bytes: item.bytes,
+                digest: item.digest,
+              })),
+            }
+          : {}),
         activePageId: outcome.activePageId,
         affectedIds: outcome.affectedIds,
         pageCount: outcome.snapshot.pageCount,

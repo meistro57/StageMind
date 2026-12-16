@@ -79,6 +79,14 @@ export interface Settings {
    * slide/SVG stage and productions remain unchanged unless explicitly enabled.
    */
   webStageEnabled: boolean;
+  /**
+   * Opt-in isolated custom HTML/CSS/JS blocks inside Web Stage (Slice 4 / #48).
+   * Default false (fail-closed). Requires WEB_STAGE_ENABLED=1 AND explicit
+   * WEB_STAGE_CUSTOM_CODE_ENABLED=1; even when enabled, Direct mode cannot
+   * publish custom code and Director code review + exact-revision SHA-256
+   * approval is mandatory.
+   */
+  webStageCustomCodeEnabled: boolean;
 }
 
 const MODEL_ID = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
@@ -162,6 +170,9 @@ export function settingsFromEnv(env: NodeJS.ProcessEnv = process.env): Settings 
   const hotspotMode = hotspotRaw === '1' || hotspotRaw === 'true';
   const webStageRaw = env.WEB_STAGE_ENABLED?.trim().toLowerCase();
   const webStageEnabled = webStageRaw === '1' || webStageRaw === 'true';
+  const webStageCustomRaw = env.WEB_STAGE_CUSTOM_CODE_ENABLED?.trim().toLowerCase();
+  const webStageCustomCodeEnabled =
+    webStageEnabled && (webStageCustomRaw === '1' || webStageCustomRaw === 'true');
   const explicitHost = env.HOST?.trim();
   const host =
     explicitHost ||
@@ -199,6 +210,7 @@ export function settingsFromEnv(env: NodeJS.ProcessEnv = process.env): Settings 
     deckPath: env.DECK_PATH?.trim() || undefined,
     hotspotMode,
     webStageEnabled,
+    webStageCustomCodeEnabled,
   };
 }
 

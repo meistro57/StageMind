@@ -277,4 +277,84 @@ All AI access runs through the authoritative `ShowToolRegistry` (requiring Direc
    ```
    This drives the full 9-step conversational authoring sequence offline against a real loopback StageMind server and writes screenshots + tool-call/revision evidence under `.stagemind/web-stage-slice3/`.
 
+---
+
+## 9. Slice 4 (#48) Isolated Custom-Code Runtime, Trust Boundaries & Residual Risk
+
+Slice 4 introduces **optional, default-disabled** `custom-code` blocks inside Web Stage (`WEB_STAGE_CUSTOM_CODE_ENABLED=1`, default **OFF**) behind defense-in-depth process, origin, CSP, bridge, watchdog, and Director SHA-256 code-review boundaries.
+
+### 9.1 Opt-In Policy & Director Code Review Governance
+
+- **Disabled by default (fail-closed everywhere):**
+  - `WEB_STAGE_CUSTOM_CODE_ENABLED` defaults to `false` and requires `WEB_STAGE_ENABLED=1` as well (`server/config.ts`).
+  - When disabled, `custom-code` is rejected by schema validation (`webstage.block_kind_forbidden`), cartridge preflight, runtime activation, AI show tools, and client rendering (zero `<iframe>` elements created).
+  - Permanently forbidden kinds (`html`, `raw-html`, `raw`, `script`, `iframe`, `custom`, `embed`, `svg-raw`) remain rejected even when `WEB_STAGE_CUSTOM_CODE_ENABLED=1`.
+- **Direct mode NEVER publishes arbitrary code:**
+  - Even when Director has enabled `direct: true` for fast declarative edits, any `web_stage_patch` that adds or modifies a `custom-code` block is refused with `custom_code_direct_forbidden`.
+  - Editing unrelated declarative sibling blocks on a page that already holds a previously approved `custom-code` block still works in Direct mode without remounting the sandboxed iframe.
+- **Director code review + exact-revision SHA-256 approval:**
+  - `custom-code` edits must be drafted in Preview (`direct: false`), staying Director-private in `pendingDoc`.
+  - `GET /api/web-stage/state` returns `customCodeReview[]` with full `html`, `css`, `js`, `libraries`, byte counts, and a canonical SHA-256 `digest` (`computeCustomCodeDigest`) for every added or modified `custom-code` block.
+  - `POST /api/web-stage/approve` (and Director `/api/web-stage/transaction`) refuses any unreviewed custom code with `409 custom_code_review_required` unless the Director explicitly supplies `approveCustomCode: true` AND exact matching `customCodeDigests: { [blockId]: sha256 }` alongside the exact `revision`. Any 1-byte change invalidates the digest.
+  - Non-loopback paired Pocket Remote sessions (`sm_remote`) continue receiving `401` on all `/api/web-stage/*` governance endpoints.
+- **Zero server-side code execution:** The Node server never runs `eval`, `new Function`, `vm`, shell commands, or filesystem writes for custom-code payloads; it only validates bounded strings, computes SHA-256 digests, and serves snapshots.
+
+### 9.2 Opaque-Origin Sandbox, Restrictive CSP, Vetted Libraries & Message Bridge (`client/web-stage-sandbox.js`)
+
+- **Opaque-origin sandboxed iframe (`sandbox="allow-scripts"` ONLY):**
+  - Never grants `allow-same-origin`, `allow-forms`, `allow-popups`, `allow-top-navigation`, `allow-modals`, `allow-downloads`, `allow-pointer-lock`, or `allow-presentation`.
+  - Sets `referrerpolicy="no-referrer"`, `credentialless`, and restrictive `allow="..."` Permissions Policy denying `microphone`, `camera`, `geolocation`, `display-capture`, `autoplay`, `fullscreen`, `clipboard-*`, `usb`, `serial`, `hid`, `bluetooth`, `midi`, `payment`, `publickey-credentials-get`, `screen-wake-lock`, and `xr-spatial-tracking`.
+- **Per-mount nonce CSP & network deny by default:**
+  ```
+  default-src 'none'; script-src 'nonce-<random>'; style-src 'unsafe-inline';
+  img-src 'none'; font-src 'none'; connect-src 'none'; media-src 'none';
+  object-src 'none'; child-src 'none'; frame-src 'none'; worker-src 'none';
+  manifest-src 'none'; form-action 'none'; base-uri 'none'
+  ```
+  - Blocks `eval()`, `new Function()`, external scripts, inline `onerror`/`onload` handlers, `fetch()`, `XMLHttpRequest`, `WebSocket`, `EventSource`, `navigator.sendBeacon()`, `<img src=...>`, CSS `url(...)`/`@import`, `<form>`, nested iframes, and workers.
+  - The bootstrap harness strips `nonce` attributes from `<script>` tags before user JS runs, and strips dangerous tags/attributes from `props.html` inside the sandbox container before mounting.
+- **Vetted locally bundled libraries (`WEB_STAGE_SANDBOX_LIBRARIES`):**
+  - Closed allowlist: `stage-math`, `stage-easing`, `stage-svg` (bundled inline inside `client/web-stage-sandbox.js` with zero network access and allowlisted SVG geometry tags only).
+- **Input & page budgets:**
+  - `html <= 16 KiB`, `css <= 16 KiB`, `js <= 24 KiB`, combined `<= 40 KiB`, `data <= 8 KiB` (max depth 4, no forbidden director/prototype keys), `height` integer `120..900`, max `4` `custom-code` blocks per page.
+- **Explicit bounded `postMessage` bridge (`stagemind-sandbox-v1`):**
+  - Host verifies exact `ev.source === iframe.contentWindow`, mandatory opaque origin `ev.origin === 'null'` (non-opaque origin immediately destroys the iframe!), per-mount random `mountToken`, `blockId`, `webRevision`, `activationEpoch`, `<= 2048` byte payload cap, and sliding-window rate cap (`15 msg/sec`).
+  - Closed inbound type allowlist: `ready`, `heartbeat`, `status`, `runtime-error`. **Zero privileged commands** (`stop`, `navigate`, `clear-emergency`, `command`, `tool`, `approve`, `fetch`, etc. are rejected and dropped).
+
+### 9.3 Hang Containment, Browser Process Isolation & Fail-Closed Guarantee
+
+- **Empirical Chromium 145 finding:**
+  - Without out-of-process sandboxed iframe isolation, a synchronous `while (true) {}` loop inside an `<iframe sandbox="allow-scripts">` freezes the parent `/stage` renderer thread and breaks emergency STOP/blackout responsiveness.
+  - With Chromium's Site Isolation + `IsolateSandboxedIframes` (`--site-per-process --enable-features=IsolateSandboxedIframes`, now enforced in `scripts/stage-kiosk.sh`), `<iframe sandbox="allow-scripts" srcdoc="...">` executes in a **separate OS renderer process**: host `/stage` timers stay responsive (~40ms on a 40ms timer) and emergency STOP destroys an actively hanging iframe in **< 10ms** (measured 5–6ms in Chromium 145).
+- **Runtime process-isolation self-probe (fail closed):**
+  - Before mounting the first `custom-code` block on `/stage`, `probeSandboxProcessIsolation()` runs a one-time invisible 220ms busy-spin inside a probe sandboxed iframe while sampling host 25ms ticks.
+  - If host jitter exceeds `120ms` or fewer than `3` host ticks fire, `/stage` **fails closed** (`data-sandbox-state="isolation-blocked"`), mounts **zero** custom-code iframes, and preserves STOP/blackout safety.
+- **Watchdogs & instant teardown:**
+  - Startup timeout (`2000ms`), heartbeat watchdog (`1200ms`), message-rate flood breaker (`>15 msg/s`), runtime error / unhandled rejection / `webglcontextlost` handlers all destroy the iframe cleanly and replace it with a declarative fallback card while preserving sibling blocks and the last-good stage.
+  - `STOP`, `blackout`, `blank`, `Private`, page switches, block removal, and production deactivation **immediately destroy** every active custom-code `<iframe>` (not merely CSS-hiding it).
+
+### 9.4 Documented Residual Risk
+
+Even with all Slice 4 controls enabled (`WEB_STAGE_CUSTOM_CODE_ENABLED=1`), operators must understand the residual risks that remain inherent to running custom browser-side code:
+1. **Browser engine zero-day / renderer sandbox escape:** StageMind relies on Chromium's Blink/V8/Site Isolation boundary; an unpatched browser renderer vulnerability could bypass process or origin isolation. Keep the presentation Chromium binary patched and run only in the dedicated kiosk profile (`scripts/stage-kiosk.sh`).
+2. **Host-wide OS CPU / GPU / RAM contention:** Although out-of-process iframes prevent main-thread `/stage` freezes and the `1200ms` heartbeat watchdog destroys hung blocks, a malicious script allocating large GPU textures or spinning 100% of one CPU core briefly before watchdog teardown can still cause momentary system fan/frame jitter on low-power laptops.
+3. **Visual / audience content safety (social engineering / flashing visuals):** Sandboxing cannot judge whether approved visual output is appropriate, accurate, or photosensitive-safe for a live audience — **Director visual + code review before SHA-256 approval** remains essential, and `STOP` / `Private` remain the instant kill switches.
+4. **Non-Chromium / non-isolated browsers:** On browsers that do not isolate opaque-origin `srcdoc` iframes into separate processes (including Firefox/WebKit without OOPIF for `srcdoc` or Chromium launched without Site Isolation), the runtime probe intentionally fails closed and blocks custom-code blocks from mounting.
+
+### 9.5 Operator Opt-In & Adversarial Verification Commands
+
+- **Keep disabled (recommended default):** Do not set `WEB_STAGE_CUSTOM_CODE_ENABLED`.
+- **Opt in locally with process-isolated kiosk browser:**
+  ```sh
+  WEB_STAGE_ENABLED=1 WEB_STAGE_CUSTOM_CODE_ENABLED=1 PRODUCTIONS_DIR=examples/web-stage npm run stage
+  # In a second terminal (enforces --site-per-process --enable-features=IsolateSandboxedIframes):
+  scripts/stage-kiosk.sh --url http://127.0.0.1:3000/stage
+  ```
+- **Run the automated Slice 4 adversarial Chromium security gate:**
+  ```sh
+  PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/web-stage-slice4-adversarial-check.ts
+  ```
+  Writes machine-readable verification evidence and screenshots under `.stagemind/web-stage-slice4/`.
+
+
 

@@ -112,6 +112,7 @@ export function createProductionRuntime(options: {
   stage: Stage;
   bus: Bus;
   defaultDeck: Deck;
+  allowCustomCode?: boolean;
   now?: () => number;
   onActivate?: (summary: ActiveProductionSummary | null) => void | Promise<void>;
 }): ProductionRuntime {
@@ -142,17 +143,22 @@ export function createProductionRuntime(options: {
       };
     }
     const root = join(directory, id);
-    return preflightProduction(payload, root, {
-      exists: async (file) => {
-        const target = resolveProductionAsset(root, file);
-        if (!target) return false;
-        try {
-          return (await stat(target)).isFile();
-        } catch {
-          return false;
-        }
+    return preflightProduction(
+      payload,
+      root,
+      {
+        exists: async (file) => {
+          const target = resolveProductionAsset(root, file);
+          if (!target) return false;
+          try {
+            return (await stat(target)).isFile();
+          } catch {
+            return false;
+          }
+        },
       },
-    });
+      { allowCustomCode: options.allowCustomCode === true },
+    );
   };
 
   const list = async (): Promise<ProductionSummary[]> => {

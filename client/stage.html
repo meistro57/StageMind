@@ -682,6 +682,35 @@
       .ws-overlay-title { font-size: 13px; font-weight: 700; color: var(--ws-ink); }
       .ws-overlay-body { font-size: 12px; color: var(--ws-ink-soft); }
 
+      /* Isolated custom-code sandbox container (Slice 4 / #48) */
+      .ws-block-custom-code {
+        display: flex; flex-direction: column; gap: 10px;
+        padding: 16px; border-radius: var(--ws-radius);
+        background: var(--ws-surface); border: 1px solid var(--ws-border);
+      }
+      .ws-custom-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+      .ws-custom-title-wrap { display: flex; align-items: center; gap: 10px; min-width: 0; }
+      .ws-custom-badge {
+        font-size: 10.5px; letter-spacing: .16em; text-transform: uppercase; font-weight: 800;
+        padding: 3px 8px; border-radius: 999px;
+        color: var(--ws-accent); border: 1px solid var(--ws-accent); background: var(--ws-accent-soft);
+      }
+      .ws-custom-title { margin: 0; font-size: 15px; font-weight: 700; color: var(--ws-ink); }
+      .ws-custom-status { font-size: 12px; color: var(--ws-ink-soft); white-space: nowrap; }
+      .ws-custom-frame-wrap {
+        position: relative; width: 100%; overflow: hidden;
+        border-radius: calc(var(--ws-radius) - 4px);
+        background: rgba(5, 10, 20, 0.55); border: 1px solid var(--ws-border);
+      }
+      .ws-custom-iframe { display: block; width: 100%; height: 100%; border: 0; background: transparent; }
+      .ws-custom-fallback {
+        display: flex; flex-direction: column; align-items: center; justify-content: center;
+        text-align: center; gap: 6px; width: 100%; height: 100%; padding: 20px; box-sizing: border-box;
+      }
+      .ws-custom-fallback-title { margin: 0; font-size: 14px; font-weight: 700; color: var(--ws-ink); }
+      .ws-custom-fallback-detail { margin: 0; font-size: 12.5px; color: var(--ws-ink-soft); max-width: 52ch; }
+      .ws-custom-caption { margin: 0; font-size: 11.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--ws-ink-soft); }
+
       @media (prefers-reduced-motion: reduce) {
         * { transition: none !important; }
         .ws-page, .ws-block { animation: none !important; }

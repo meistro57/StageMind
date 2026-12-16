@@ -243,17 +243,44 @@ export async function handleWebStageRoute(
     }
     let payload: unknown;
     try {
-      payload = await readJson(req, 2048);
+      payload = await readJson(req, 8192);
     } catch {
       json(res, 400, { error: 'A JSON body with exact revision is required.' });
       return { handled: true };
     }
-    const revision = (payload as { revision?: unknown })?.revision;
+    const body = payload as {
+      revision?: unknown;
+      approveCustomCode?: unknown;
+      customCodeDigests?: unknown;
+    } | null;
+    const revision = body?.revision;
     if (!Number.isInteger(revision) || (revision as number) < 0) {
       json(res, 400, { error: 'revision must be a non-negative integer.' });
       return { handled: true };
     }
-    const result = webStage.approve(Number(revision), safety());
+    if (body?.approveCustomCode !== undefined && typeof body.approveCustomCode !== 'boolean') {
+      json(res, 400, { error: 'approveCustomCode must be a boolean.' });
+      return { handled: true };
+    }
+    let customCodeDigests: Record<string, string> | undefined;
+    if (body?.customCodeDigests !== undefined) {
+      if (typeof body.customCodeDigests !== 'object' || body.customCodeDigests === null || Array.isArray(body.customCodeDigests)) {
+        json(res, 400, { error: 'customCodeDigests must be an object map of blockId -> sha256 hex digest.' });
+        return { handled: true };
+      }
+      customCodeDigests = {};
+      for (const [k, v] of Object.entries(body.customCodeDigests as Record<string, unknown>)) {
+        if (typeof v !== 'string') {
+          json(res, 400, { error: `customCodeDigests["${k}"] must be a string digest.` });
+          return { handled: true };
+        }
+        customCodeDigests[k] = v;
+      }
+    }
+    const result = webStage.approve(Number(revision), safety(), {
+      ...(typeof body?.approveCustomCode === 'boolean' ? { approveCustomCode: body.approveCustomCode } : {}),
+      ...(customCodeDigests ? { customCodeDigests } : {}),
+    });
     if (result.ok) {
       const nextSceneId = result.snapshot.activePage?.sceneId;
       if (nextSceneId && stage.state().sceneId !== nextSceneId && !stage.state().stopped) {
@@ -381,7 +408,22 @@ export async function handleWebStageRoute(
       });
       return { handled: true };
     }
-    const result = webStage.applyTransaction(payload, safety());
+    let review: { approveCustomCode?: boolean; customCodeDigests?: Record<string, string> } | undefined;
+    let txPayload = payload;
+    if (payload && typeof payload === 'object' && !Array.isArray(payload)) {
+      const rec = payload as Record<string, unknown>;
+      if ('approveCustomCode' in rec || 'customCodeDigests' in rec) {
+        const { approveCustomCode, customCodeDigests, ...rest } = rec;
+        txPayload = rest;
+        review = {
+          ...(typeof approveCustomCode === 'boolean' ? { approveCustomCode } : {}),
+          ...(customCodeDigests && typeof customCodeDigests === 'object' && !Array.isArray(customCodeDigests)
+            ? { customCodeDigests: customCodeDigests as Record<string, string> }
+            : {}),
+        };
+      }
+    }
+    const result = webStage.applyTransaction(txPayload, safety(), review);
     if (!result.ok) {
       const status = result.code === 'invalid_transaction' ? 400 : 409;
       json(res, status, result);

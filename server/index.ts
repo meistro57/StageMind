@@ -175,6 +175,7 @@ liveCanvasNotifier = liveCanvas;
 liveCanvas.syncSafety({ stopped: stage.state().stopped, mode: stage.state().mode });
 const webStage = createWebStageController({
   enabled: settings.webStageEnabled,
+  customCodeEnabled: settings.webStageCustomCodeEnabled,
   initialScope: {
     productionId: defaultProduction.id,
     productionRevision: 0,
@@ -247,6 +248,7 @@ runtimeRef = createProductionRuntime({
   stage,
   bus,
   defaultDeck,
+  allowCustomCode: settings.webStageCustomCodeEnabled,
   onActivate: async (summary) => {
     const scope = summary ? `${summary.id}#${summary.revision}` : defaultProduction.id;
     await continuity.setProduction({ id: scope, ...(summary?.title ? { title: summary.title } : {}) });

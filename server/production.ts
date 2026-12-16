@@ -276,6 +276,7 @@ export async function preflightProduction(
   payload: unknown,
   root: string,
   resolver: AssetResolver,
+  options: { allowCustomCode?: boolean } = {},
 ): Promise<PreflightResult> {
   const findings: Finding[] = [];
 
@@ -537,7 +538,11 @@ export async function preflightProduction(
   let webStage: WebStageDocument | undefined;
   if (raw.webStage !== undefined) {
     const declaredMedia = new Set(assets);
-    const checked = validateWebStageDocument(raw.webStage, { sceneIds, declaredMedia });
+    const checked = validateWebStageDocument(raw.webStage, {
+      sceneIds,
+      declaredMedia,
+      allowCustomCode: options.allowCustomCode === true,
+    });
     if (!checked.ok) {
       for (const finding of checked.findings) {
         findings.push({

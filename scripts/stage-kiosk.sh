@@ -91,6 +91,8 @@ ARGS=(
   --kiosk
   --app="$URL"
   --user-data-dir="$PROFILE"
+  --site-per-process
+  --enable-features=IsolateSandboxedIframes
   --no-first-run
   --no-default-browser-check
   --disable-session-crashed-bubble

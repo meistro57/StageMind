@@ -46,12 +46,16 @@ export interface WebStageReconcileStats {
   removed: number;
 }
 
+import type { SandboxTelemetry } from './web-stage-sandbox.js';
+export { getSandboxTelemetry } from './web-stage-sandbox.js';
+
 export interface WebStageRenderer {
   reconcile(snapshot: unknown, options?: { reducedMotion?: boolean }): WebStageReconcileStats;
   setSuspended(suspended: boolean): void;
   cancelTransitions(): void;
   stats(): WebStageReconcileStats;
   mountedBlockIds(): string[];
+  sandboxTelemetry(): SandboxTelemetry;
 }
 
 export function createWebStageClient(): WebStageClient;

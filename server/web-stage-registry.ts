@@ -5,6 +5,7 @@
 // token validators. Zero arbitrary HTML, CSS strings, inline event handlers,
 // remote URLs, data:/javascript: URIs, or SVG-as-media payloads are permitted.
 
+import { createHash } from 'node:crypto';
 import { extname } from 'node:path';
 
 export const WEB_STAGE_LAYOUTS = [
@@ -67,17 +68,40 @@ export const WEB_STAGE_BLOCK_KINDS = [
 ] as const;
 export type WebStageBlockKind = (typeof WEB_STAGE_BLOCK_KINDS)[number];
 
-/** Explicitly disallowed kinds — fail-closed until Slice 4 (#48) security gate. */
-export const FORBIDDEN_BLOCK_KINDS = [
+export const WEB_STAGE_CUSTOM_CODE_KIND = 'custom-code' as const;
+
+export const WEB_STAGE_SANDBOX_LIBRARIES = [
+  'stage-math',
+  'stage-easing',
+  'stage-svg',
+] as const;
+export type WebStageSandboxLibrary = (typeof WEB_STAGE_SANDBOX_LIBRARIES)[number];
+
+export const MAX_CUSTOM_CODE_HTML_BYTES = 16 * 1024;
+export const MAX_CUSTOM_CODE_CSS_BYTES = 16 * 1024;
+export const MAX_CUSTOM_CODE_JS_BYTES = 24 * 1024;
+export const MAX_CUSTOM_CODE_TOTAL_BYTES = 40 * 1024;
+export const MAX_CUSTOM_CODE_DATA_BYTES = 8 * 1024;
+export const MAX_CUSTOM_CODE_BLOCKS_PER_PAGE = 4;
+export const MIN_CUSTOM_CODE_HEIGHT = 120;
+export const MAX_CUSTOM_CODE_HEIGHT = 900;
+
+/** Permanently disallowed kinds — never accepted even when custom-code is opted in. */
+export const PERMANENTLY_FORBIDDEN_BLOCK_KINDS = [
   'html',
   'raw-html',
   'raw',
   'script',
   'iframe',
   'custom',
-  'custom-code',
   'embed',
   'svg-raw',
+] as const;
+
+/** Disallowed kinds by default — includes custom-code unless explicitly opted in. */
+export const FORBIDDEN_BLOCK_KINDS = [
+  ...PERMANENTLY_FORBIDDEN_BLOCK_KINDS,
+  WEB_STAGE_CUSTOM_CODE_KIND,
 ] as const;
 
 export const ALLOWED_WEB_IMAGE_EXTENSIONS = [
@@ -321,6 +345,19 @@ export interface OverlayBlockProps {
   visible?: boolean;
 }
 
+export interface CustomCodeBlockProps {
+  title: string;
+  description?: string;
+  html?: string;
+  css?: string;
+  js?: string;
+  libraries?: WebStageSandboxLibrary[];
+  height?: number;
+  data?: Record<string, unknown>;
+  illustrative?: boolean;
+  caption?: string;
+}
+
 export type WebStageBlock =
   | { id: string; kind: 'hero'; region?: WebStageRegion; props: HeroBlockProps }
   | { id: string; kind: 'heading'; region?: WebStageRegion; props: HeadingBlockProps }
@@ -334,7 +371,8 @@ export type WebStageBlock =
   | { id: string; kind: 'callout'; region?: WebStageRegion; props: CalloutBlockProps }
   | { id: string; kind: 'metrics'; region?: WebStageRegion; props: MetricsBlockProps }
   | { id: string; kind: 'media'; region?: WebStageRegion; props: MediaBlockProps }
-  | { id: string; kind: 'overlay'; region?: WebStageRegion; props: OverlayBlockProps };
+  | { id: string; kind: 'overlay'; region?: WebStageRegion; props: OverlayBlockProps }
+  | { id: string; kind: 'custom-code'; region?: WebStageRegion; props: CustomCodeBlockProps };
 
 export type WebStageFindingCode =
   | 'webstage.invalid'
@@ -358,7 +396,9 @@ export type WebStageFindingCode =
   | 'webstage.block_kind_unknown'
   | 'webstage.media_unsafe_src'
   | 'webstage.media_undeclared'
-  | 'webstage.metrics_missing_source';
+  | 'webstage.metrics_missing_source'
+  | 'webstage.custom_code_disabled'
+  | 'webstage.custom_code_invalid';
 
 export interface WebStageFinding {
   code: WebStageFindingCode;
@@ -675,6 +715,98 @@ export function validateDatasetsMap(
   return out;
 }
 
+function canonicalJson(value: unknown): string {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return '[' + value.map((item) => canonicalJson(item)).join(',') + ']';
+  const obj = value as Record<string, unknown>;
+  const keys = Object.keys(obj).sort();
+  return '{' + keys.map((k) => `${JSON.stringify(k)}:${canonicalJson(obj[k])}`).join(',') + '}';
+}
+
+/**
+ * Deterministic SHA-256 digest of a custom-code block's executable and data
+ * payload. Used for Director code review and exact-revision approval matching
+ * so a 1-byte change to HTML, CSS, JS, libraries or input data invalidates an
+ * unreviewed approval.
+ */
+export function computeCustomCodeDigest(props: CustomCodeBlockProps): string {
+  const payload = {
+    title: props.title,
+    html: props.html ?? '',
+    css: props.css ?? '',
+    js: props.js ?? '',
+    libraries: props.libraries ? [...props.libraries].sort() : [],
+    height: props.height ?? 360,
+    data: props.data ?? null,
+    illustrative: props.illustrative === true,
+    caption: props.caption ?? '',
+  };
+  return createHash('sha256').update(canonicalJson(payload)).digest('hex');
+}
+
+const CUSTOM_CODE_DATA_FORBIDDEN = new Set(['notes', 'briefing', 'directornotes', '__proto__', 'prototype', 'constructor']);
+
+function validateCustomCodeData(
+  value: unknown,
+  path: string,
+  depth: number,
+  findings: WebStageFinding[],
+): boolean {
+  if (depth > 4) {
+    findings.push({
+      code: 'webstage.custom_code_invalid',
+      path,
+      message: 'custom-code data exceeds maximum nesting depth of 4.',
+    });
+    return false;
+  }
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') {
+    if (typeof value === 'string' && value.includes('\0')) {
+      findings.push({ code: 'webstage.custom_code_invalid', path, message: 'custom-code data contains null byte.' });
+      return false;
+    }
+    return true;
+  }
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) {
+      findings.push({ code: 'webstage.custom_code_invalid', path, message: 'custom-code data numbers must be finite.' });
+      return false;
+    }
+    return true;
+  }
+  if (Array.isArray(value)) {
+    if (value.length > 64) {
+      findings.push({ code: 'webstage.custom_code_invalid', path, message: 'custom-code data array exceeds 64 items.' });
+      return false;
+    }
+    for (let i = 0; i < value.length; i += 1) {
+      if (!validateCustomCodeData(value[i], `${path}[${i}]`, depth + 1, findings)) return false;
+    }
+    return true;
+  }
+  if (isPlainObject(value)) {
+    const keys = Object.keys(value);
+    if (keys.length > 32) {
+      findings.push({ code: 'webstage.custom_code_invalid', path, message: 'custom-code data object exceeds 32 keys.' });
+      return false;
+    }
+    for (const key of keys) {
+      if (CUSTOM_CODE_DATA_FORBIDDEN.has(key.toLowerCase())) {
+        findings.push({
+          code: 'webstage.forbidden_field',
+          path: `${path}.${key}`,
+          message: `Field "${key}" is forbidden in custom-code data.`,
+        });
+        return false;
+      }
+      if (!validateCustomCodeData(value[key], `${path}.${key}`, depth + 1, findings)) return false;
+    }
+    return true;
+  }
+  findings.push({ code: 'webstage.custom_code_invalid', path, message: 'custom-code data must be plain JSON values.' });
+  return false;
+}
+
 export function validateTrustedBlock(
   raw: unknown,
   path: string,
@@ -682,6 +814,7 @@ export function validateTrustedBlock(
   options: {
     declaredMedia?: ReadonlySet<string>;
     datasets?: Readonly<Record<string, WebStageDataSet>>;
+    allowCustomCode?: boolean;
   } = {},
 ): WebStageBlock | null {
   if (!isPlainObject(raw)) {
@@ -697,15 +830,25 @@ export function validateTrustedBlock(
   }
 
   const kind = typeof raw.kind === 'string' ? raw.kind : '';
-  if ((FORBIDDEN_BLOCK_KINDS as readonly string[]).includes(kind.toLowerCase())) {
+  const lowerKind = kind.toLowerCase();
+  if ((PERMANENTLY_FORBIDDEN_BLOCK_KINDS as readonly string[]).includes(lowerKind)) {
     findings.push({
       code: 'webstage.block_kind_forbidden',
       path: `${path}.kind`,
-      message: `Block kind "${kind}" is forbidden in Web Stage v1 (no arbitrary HTML/JS/iframe).`,
+      message: `Block kind "${kind}" is forbidden in Web Stage v1 (no arbitrary raw HTML/script/iframe).`,
     });
     return null;
   }
-  if (!(WEB_STAGE_BLOCK_KINDS as readonly string[]).includes(kind)) {
+  if (lowerKind === WEB_STAGE_CUSTOM_CODE_KIND) {
+    if (options.allowCustomCode !== true) {
+      findings.push({
+        code: 'webstage.block_kind_forbidden',
+        path: `${path}.kind`,
+        message: 'Block kind "custom-code" is disabled by default (set WEB_STAGE_CUSTOM_CODE_ENABLED=1 to opt in).',
+      });
+      return null;
+    }
+  } else if (!(WEB_STAGE_BLOCK_KINDS as readonly string[]).includes(kind)) {
     findings.push({
       code: 'webstage.block_kind_unknown',
       path: `${path}.kind`,
@@ -731,7 +874,7 @@ export function validateTrustedBlock(
   const pPath = `${path}.props`;
   const { declaredMedia, datasets } = options;
 
-  switch (kind as WebStageBlockKind) {
+  switch (kind as WebStageBlockKind | typeof WEB_STAGE_CUSTOM_CODE_KIND) {
     case 'hero': {
       if (!checkAllowedKeys(p, new Set(['eyebrow', 'headline', 'lead', 'badge', 'highlights', 'align']), pPath, findings)) return null;
       const headline = cleanText(p.headline, 180);
@@ -1486,6 +1629,236 @@ export function validateTrustedBlock(
           ...(body.value ? { body: body.value } : {}),
           ...(tone ? { tone } : {}),
           ...(typeof p.visible === 'boolean' ? { visible: p.visible } : {}),
+        },
+      };
+    }
+
+    case 'custom-code': {
+      // Custom-code props have their own closed allowlist: html/css/js are
+      // explicitly scoped ONLY to this isolated sandboxed block kind, while
+      // director-private fields and raw handler fields remain forbidden.
+      const allowedCustomKeys = new Set([
+        'title',
+        'description',
+        'html',
+        'css',
+        'js',
+        'libraries',
+        'height',
+        'data',
+        'illustrative',
+        'caption',
+      ]);
+      const customForbidden = new Set([
+        'rawhtml',
+        'innerhtml',
+        'outerhtml',
+        'dangerouslysetinnerhtml',
+        'script',
+        'scripts',
+        'javascript',
+        'style',
+        'styles',
+        'notes',
+        'briefing',
+        'directornotes',
+      ]);
+      for (const key of Object.keys(p)) {
+        const lower = key.toLowerCase();
+        if (customForbidden.has(lower) || lower.startsWith('on')) {
+          findings.push({
+            code: 'webstage.forbidden_field',
+            path: `${pPath}.${key}`,
+            message: `Field "${key}" is forbidden in custom-code props.`,
+          });
+          return null;
+        }
+        if (!allowedCustomKeys.has(key)) {
+          findings.push({
+            code: 'webstage.custom_code_invalid',
+            path: `${pPath}.${key}`,
+            message: `Unknown field "${key}" in custom-code props.`,
+          });
+          return null;
+        }
+      }
+
+      const title = cleanText(p.title, 120);
+      const description = optionalText(p.description, 240);
+      const caption = optionalText(p.caption, 180);
+      if (!title || !description.ok || !caption.ok) {
+        findings.push({
+          code: 'webstage.custom_code_invalid',
+          path: pPath,
+          message: 'custom-code requires a non-empty title (<=120 chars) and bounded description/caption.',
+        });
+        return null;
+      }
+
+      const parseCode = (
+        rawCode: unknown,
+        field: 'html' | 'css' | 'js',
+        maxBytes: number,
+      ): { ok: true; value?: string; bytes: number } | { ok: false } => {
+        if (rawCode === undefined) return { ok: true, bytes: 0 };
+        if (typeof rawCode !== 'string' || rawCode.includes('\0')) {
+          findings.push({
+            code: 'webstage.custom_code_invalid',
+            path: `${pPath}.${field}`,
+            message: `custom-code.${field} must be a UTF-8 string without null bytes.`,
+          });
+          return { ok: false };
+        }
+        const bytes = Buffer.byteLength(rawCode, 'utf8');
+        if (bytes > maxBytes) {
+          findings.push({
+            code: 'webstage.too_large',
+            path: `${pPath}.${field}`,
+            message: `custom-code.${field} exceeds ${maxBytes} byte limit.`,
+          });
+          return { ok: false };
+        }
+        if (field === 'js' && /<\/script/i.test(rawCode)) {
+          findings.push({
+            code: 'webstage.custom_code_invalid',
+            path: `${pPath}.js`,
+            message: 'custom-code.js must not contain a closing </script sequence.',
+          });
+          return { ok: false };
+        }
+        if (field === 'css' && /<\/style/i.test(rawCode)) {
+          findings.push({
+            code: 'webstage.custom_code_invalid',
+            path: `${pPath}.css`,
+            message: 'custom-code.css must not contain a closing </style sequence.',
+          });
+          return { ok: false };
+        }
+        return rawCode.trim().length > 0 ? { ok: true, value: rawCode, bytes } : { ok: true, bytes: 0 };
+      };
+
+      const htmlRes = parseCode(p.html, 'html', MAX_CUSTOM_CODE_HTML_BYTES);
+      const cssRes = parseCode(p.css, 'css', MAX_CUSTOM_CODE_CSS_BYTES);
+      const jsRes = parseCode(p.js, 'js', MAX_CUSTOM_CODE_JS_BYTES);
+      if (!htmlRes.ok || !cssRes.ok || !jsRes.ok) return null;
+      if (!htmlRes.value && !jsRes.value) {
+        findings.push({
+          code: 'webstage.custom_code_invalid',
+          path: pPath,
+          message: 'custom-code must provide non-empty html or js.',
+        });
+        return null;
+      }
+      if (htmlRes.bytes + cssRes.bytes + jsRes.bytes > MAX_CUSTOM_CODE_TOTAL_BYTES) {
+        findings.push({
+          code: 'webstage.too_large',
+          path: pPath,
+          message: `custom-code combined html+css+js exceeds ${MAX_CUSTOM_CODE_TOTAL_BYTES} byte limit.`,
+        });
+        return null;
+      }
+
+      let libraries: WebStageSandboxLibrary[] | undefined;
+      if (p.libraries !== undefined) {
+        if (!Array.isArray(p.libraries) || p.libraries.length > 4) {
+          findings.push({
+            code: 'webstage.custom_code_invalid',
+            path: `${pPath}.libraries`,
+            message: 'custom-code.libraries must be an array of at most 4 vetted library IDs.',
+          });
+          return null;
+        }
+        const seenLibs = new Set<WebStageSandboxLibrary>();
+        for (let i = 0; i < p.libraries.length; i += 1) {
+          const lib = p.libraries[i];
+          if (typeof lib !== 'string' || !(WEB_STAGE_SANDBOX_LIBRARIES as readonly string[]).includes(lib)) {
+            findings.push({
+              code: 'webstage.custom_code_invalid',
+              path: `${pPath}.libraries[${i}]`,
+              message: `Unknown or unvetted sandbox library "${String(lib)}". Allowed: ${WEB_STAGE_SANDBOX_LIBRARIES.join(', ')}.`,
+            });
+            return null;
+          }
+          seenLibs.add(lib as WebStageSandboxLibrary);
+        }
+        libraries = [...seenLibs];
+      }
+
+      let height: number | undefined;
+      if (p.height !== undefined) {
+        if (
+          typeof p.height !== 'number' ||
+          !Number.isInteger(p.height) ||
+          p.height < MIN_CUSTOM_CODE_HEIGHT ||
+          p.height > MAX_CUSTOM_CODE_HEIGHT
+        ) {
+          findings.push({
+            code: 'webstage.custom_code_invalid',
+            path: `${pPath}.height`,
+            message: `custom-code.height must be an integer between ${MIN_CUSTOM_CODE_HEIGHT} and ${MAX_CUSTOM_CODE_HEIGHT}.`,
+          });
+          return null;
+        }
+        height = p.height;
+      }
+
+      let data: Record<string, unknown> | undefined;
+      if (p.data !== undefined) {
+        if (!isPlainObject(p.data)) {
+          findings.push({
+            code: 'webstage.custom_code_invalid',
+            path: `${pPath}.data`,
+            message: 'custom-code.data must be a plain JSON object.',
+          });
+          return null;
+        }
+        let dataBytes = 0;
+        try {
+          dataBytes = Buffer.byteLength(JSON.stringify(p.data), 'utf8');
+        } catch {
+          findings.push({
+            code: 'webstage.custom_code_invalid',
+            path: `${pPath}.data`,
+            message: 'custom-code.data must be JSON-serializable.',
+          });
+          return null;
+        }
+        if (dataBytes > MAX_CUSTOM_CODE_DATA_BYTES) {
+          findings.push({
+            code: 'webstage.too_large',
+            path: `${pPath}.data`,
+            message: `custom-code.data exceeds ${MAX_CUSTOM_CODE_DATA_BYTES} byte limit.`,
+          });
+          return null;
+        }
+        if (!validateCustomCodeData(p.data, `${pPath}.data`, 0, findings)) return null;
+        data = structuredClone(p.data);
+      }
+
+      if (p.illustrative !== undefined && typeof p.illustrative !== 'boolean') {
+        findings.push({
+          code: 'webstage.custom_code_invalid',
+          path: `${pPath}.illustrative`,
+          message: 'custom-code.illustrative must be a boolean.',
+        });
+        return null;
+      }
+
+      return {
+        id,
+        kind: 'custom-code',
+        ...(region ? { region } : {}),
+        props: {
+          title,
+          ...(description.value ? { description: description.value } : {}),
+          ...(htmlRes.value !== undefined ? { html: htmlRes.value } : {}),
+          ...(cssRes.value !== undefined ? { css: cssRes.value } : {}),
+          ...(jsRes.value !== undefined ? { js: jsRes.value } : {}),
+          ...(libraries && libraries.length > 0 ? { libraries } : {}),
+          ...(height !== undefined ? { height } : {}),
+          ...(data !== undefined ? { data } : {}),
+          ...(typeof p.illustrative === 'boolean' ? { illustrative: p.illustrative } : {}),
+          ...(caption.value ? { caption: caption.value } : {}),
         },
       };
     }
