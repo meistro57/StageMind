@@ -188,7 +188,115 @@ export async function handleWebStageRoute(
       json(res, 405, { error: 'GET only.' });
       return { handled: true };
     }
-    json(res, 200, webStage.directorState());
+    json(res, 200, { ...webStage.directorState(), safety: safety() });
+    return { handled: true };
+  }
+
+  if (path === '/api/web-stage/direct') {
+    if (req.method !== 'POST') {
+      json(res, 405, { error: 'POST only.' });
+      return { handled: true };
+    }
+    let payload: unknown;
+    try {
+      payload = await readJson(req, 2048);
+    } catch {
+      json(res, 400, { error: 'A JSON body is required.' });
+      return { handled: true };
+    }
+    const enabled = (payload as { enabled?: unknown })?.enabled;
+    if (typeof enabled !== 'boolean') {
+      json(res, 400, { error: 'enabled must be a boolean.' });
+      return { handled: true };
+    }
+    webStage.setDirectMode(enabled);
+    json(res, 200, { ok: true, direct: webStage.directMode(), state: { ...webStage.directorState(), safety: safety() } });
+    return { handled: true };
+  }
+
+  if (path === '/api/web-stage/working-draft-inspection') {
+    if (req.method !== 'POST') {
+      json(res, 405, { error: 'POST only.' });
+      return { handled: true };
+    }
+    let payload: unknown;
+    try {
+      payload = await readJson(req, 2048);
+    } catch {
+      json(res, 400, { error: 'A JSON body is required.' });
+      return { handled: true };
+    }
+    const enabled = (payload as { enabled?: unknown })?.enabled;
+    if (typeof enabled !== 'boolean') {
+      json(res, 400, { error: 'enabled must be a boolean.' });
+      return { handled: true };
+    }
+    webStage.setWorkingDraftInspection(enabled);
+    json(res, 200, { ok: true, workingDraftInspection: webStage.workingDraftInspection(), state: { ...webStage.directorState(), safety: safety() } });
+    return { handled: true };
+  }
+
+  if (path === '/api/web-stage/approve') {
+    if (req.method !== 'POST') {
+      json(res, 405, { error: 'POST only.' });
+      return { handled: true };
+    }
+    let payload: unknown;
+    try {
+      payload = await readJson(req, 2048);
+    } catch {
+      json(res, 400, { error: 'A JSON body with exact revision is required.' });
+      return { handled: true };
+    }
+    const revision = (payload as { revision?: unknown })?.revision;
+    if (!Number.isInteger(revision) || (revision as number) < 0) {
+      json(res, 400, { error: 'revision must be a non-negative integer.' });
+      return { handled: true };
+    }
+    const result = webStage.approve(Number(revision), safety());
+    if (result.ok) {
+      const nextSceneId = result.snapshot.activePage?.sceneId;
+      if (nextSceneId && stage.state().sceneId !== nextSceneId && !stage.state().stopped) {
+        stage.apply({ type: 'goto-scene', sceneId: nextSceneId }, { privileged: true });
+      }
+    }
+    json(res, result.ok ? 200 : 409, result);
+    return { handled: true };
+  }
+
+  if (path === '/api/web-stage/reject') {
+    if (req.method !== 'POST') {
+      json(res, 405, { error: 'POST only.' });
+      return { handled: true };
+    }
+    const result = webStage.reject();
+    json(res, 200, { ...result, state: { ...webStage.directorState(), safety: safety() } });
+    return { handled: true };
+  }
+
+  if (path === '/api/web-stage/undo') {
+    if (req.method !== 'POST') {
+      json(res, 405, { error: 'POST only.' });
+      return { handled: true };
+    }
+    const result = webStage.undo(safety());
+    if (result.ok) {
+      const nextSceneId = result.snapshot.activePage?.sceneId;
+      if (nextSceneId && stage.state().sceneId !== nextSceneId && !stage.state().stopped) {
+        stage.apply({ type: 'goto-scene', sceneId: nextSceneId }, { privileged: true });
+      }
+    }
+    json(res, result.ok ? 200 : 409, result);
+    return { handled: true };
+  }
+
+  if (path === '/api/web-stage/pending-undo') {
+    if (req.method !== 'POST') {
+      json(res, 405, { error: 'POST only.' });
+      return { handled: true };
+    }
+    const result = webStage.undoPending(safety());
+    json(res, result.ok ? 200 : 409, result);
     return { handled: true };
   }
 

@@ -162,14 +162,15 @@ const LANES = {
     'server/visual-memory.ts',
     'tests/visual-memory.test.ts',
   ],
-  // Epic #44 / Slices 1-2 (#45-#46): opt-in Live Web Stage contract, trusted
-  // component registry, controller, HTTP routes and offline tests.
+  // Epic #44 / Slices 1-3 (#45-#47): opt-in Live Web Stage contract, trusted
+  // component registry, controller, conversational authoring, HTTP routes and offline tests.
   'web-stage': [
     'server/web-stage.ts',
     'server/web-stage-registry.ts',
     'server/web-stage-http.ts',
     'tests/web-stage.test.ts',
     'tests/web-stage-http.test.ts',
+    'tests/web-stage-authoring.test.ts',
   ],
   'docs': ['docs/', 'README.md'],
   // The guard and its test are infrastructure, not a product lane. Claimed so

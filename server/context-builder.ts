@@ -20,6 +20,7 @@ export interface BuildBriefingInput {
   plan: PlanBriefing | null;
   recall?: RecallRecord[];
   liveCanvas?: { revision: number; summary: string; intent: string } | null;
+  webStage?: { revision: number; activePageId: string; activePageTitle: string; pageCount: number; summary: string } | null;
   budgetChars?: number;
 }
 
@@ -183,6 +184,13 @@ export function buildRehydrationBriefing(input: BuildBriefingInput): BuildBriefi
       `Approved live canvas: revision ${input.liveCanvas.revision}. ${input.liveCanvas.summary}`,
       ...(input.liveCanvas.intent ? [`Unfinished intent retained by the director: ${input.liveCanvas.intent}`] : []),
       'This is a summary only. Call read_live_canvas for the current revision; do not replay drawing patches.',
+    ]);
+  }
+
+  if (input.webStage) {
+    addBlock('approved web stage', [
+      `Approved Web Stage: revision ${input.webStage.revision}. ${input.webStage.summary}`,
+      'This is a summary of the current approved Web Stage only. Call read_web_stage for full block IDs and revision; do not replay historical edits or mutations.',
     ]);
   }
 

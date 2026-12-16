@@ -5,11 +5,36 @@ import type { Deck, StageState } from './stage.ts';
 import type { Command } from './stage.ts';
 import type { VisualDocument } from './visual.ts';
 import type { CanvasPatch, LiveCanvasController, LiveSafety, LiveScope, PatchResult } from './live-visual.ts';
+import {
+  WEB_STAGE_ACCENTS,
+  WEB_STAGE_BLOCK_KINDS,
+  WEB_STAGE_DENSITIES,
+  WEB_STAGE_LAYOUTS,
+  WEB_STAGE_MOTIONS,
+  WEB_STAGE_RADII,
+  WEB_STAGE_SURFACES,
+  WEB_STAGE_THEMES,
+  WEB_STAGE_TYPOGRAPHIES,
+  type WebStageController,
+} from './web-stage.ts';
 
-export const SHOW_TOOL_NAMES = ['read_show_state', 'read_show_outline', 'read_live_canvas', 'request_show_action', 'canvas-patch'] as const;
+export const SHOW_TOOL_NAMES = [
+  'read_show_state',
+  'read_show_outline',
+  'read_live_canvas',
+  'read_web_stage',
+  'request_show_action',
+  'canvas-patch',
+  'web_stage_patch',
+] as const;
 export type ShowToolName = (typeof SHOW_TOOL_NAMES)[number];
 
-export const READ_ONLY_SHOW_TOOLS: readonly ShowToolName[] = ['read_show_state', 'read_show_outline', 'read_live_canvas'];
+export const READ_ONLY_SHOW_TOOLS: readonly ShowToolName[] = [
+  'read_show_state',
+  'read_show_outline',
+  'read_live_canvas',
+  'read_web_stage',
+];
 
 export const SHOW_ACTION_NAMES = [
   'next',
@@ -22,6 +47,9 @@ export const SHOW_ACTION_NAMES = [
   'live-canvas-undo',
   'live-canvas-pending-undo',
   'live-canvas-clear',
+  'web-stage-navigate',
+  'web-stage-undo',
+  'web-stage-pending-undo',
 ] as const;
 export type ShowActionName = (typeof SHOW_ACTION_NAMES)[number];
 
@@ -125,14 +153,73 @@ export const SHOW_TOOL_DEFINITIONS = [
   },
   {
     type: 'function' as const,
+    name: 'read_web_stage',
+    strict: true,
+    description: 'Read the active Web Stage presentation: approved or Director-authorized pending draft, active page, block IDs, available trusted component kinds, layout roles, semantic theme tokens and current revision. Read-only; never returns speaker notes or private briefings.',
+    parameters: {
+      type: 'object',
+      properties: {
+        source: { type: 'string', enum: ['approved', 'pending'], description: 'Document source to inspect. Defaults to approved. Pending requires explicit Director authorization.' },
+        pageId: { type: 'string', description: 'Optional page id to inspect in detail; defaults to the active page.' },
+        revision: { type: 'number', description: 'Optional expected revision of the selected source; refuses as stale if moved.' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    type: 'function' as const,
+    name: 'web_stage_patch',
+    strict: true,
+    description: 'Submit an atomic, typed Web Stage patch (1-20 ops: add-page, update-page, remove-page, reorder-page, set-layout, navigate, add-block, update-block, remove-block, reorder-block, set-theme). Writes to a private pending draft by default unless Direct mode is explicitly enabled by the Director. Only trusted declarative component kinds are allowed; arbitrary HTML/CSS/JS is refused. Non-illustrative charts/metrics must declare a source.',
+    parameters: {
+      type: 'object',
+      properties: {
+        baseRevision: { type: 'number', description: 'Exact base revision (pendingRevision if a pending draft exists in Preview mode, otherwise approvedRevision).' },
+        requestId: { type: 'string', description: 'Unique bounded idempotency request id matching [A-Za-z0-9_.:-]{1,100}.' },
+        ops: {
+          type: 'array',
+          description: '1-20 atomic validated Web Stage operations.',
+          items: {
+            type: 'object',
+            properties: {
+              op: {
+                type: 'string',
+                enum: ['navigate', 'add-page', 'update-page', 'remove-page', 'reorder-page', 'set-layout', 'add-block', 'update-block', 'remove-block', 'reorder-block', 'set-theme'],
+              },
+              pageId: { type: 'string' },
+              blockId: { type: 'string' },
+              page: { type: 'object' },
+              block: { type: 'object' },
+              props: { type: 'object' },
+              region: { type: 'string' },
+              layout: { type: 'string' },
+              template: { type: 'string' },
+              title: { type: 'string' },
+              subtitle: { type: 'string' },
+              eyebrow: { type: 'string' },
+              theme: { type: 'object' },
+              index: { type: 'number' },
+              toIndex: { type: 'number' },
+            },
+            required: ['op'],
+          },
+        },
+      },
+      required: ['baseRevision', 'requestId', 'ops'],
+      additionalProperties: false,
+    },
+  },
+  {
+    type: 'function' as const,
     name: 'request_show_action',
     strict: true,
-    description: 'Request one allowlisted show action. Human control and STOP always outrank this. live-canvas-undo restores a previously approved revision and live-canvas-clear clears the live canvas. Supply only action, plus sceneId for goto-scene, mode for mode (slides|discuss|demo|eli|break), or documentId for canvas-set; omit all other fields.',
+    description: 'Request one allowlisted show action. Human control and STOP always outrank this. Supports deck/canvas controls, live-canvas undo/clear, and Web Stage navigation/undo (web-stage-navigate with pageId, web-stage-undo, web-stage-pending-undo). Supply only action plus the single parameter it requires.',
     parameters: {
       type: 'object',
       properties: {
         action: { type: 'string', enum: [...SHOW_ACTION_NAMES] },
         sceneId: { type: 'string', description: 'Only for action goto-scene; omit otherwise.' },
+        pageId: { type: 'string', description: 'Only for action web-stage-navigate; omit otherwise.' },
         mode: { type: 'string', enum: ['slides', 'discuss', 'demo', 'eli', 'break'], description: 'Only for action mode; omit otherwise.' },
         documentId: { type: 'string', description: 'Only for action canvas-set; omit otherwise.' },
       },
@@ -148,6 +235,7 @@ export interface ShowToolDeps {
   enabled: boolean;
   visuals: VisualDocument[];
   liveCanvas?: LiveCanvasController;
+  webStage?: WebStageController;
   liveSafety?: LiveSafety;
   apply(command: Command): { ok: boolean; status: number; body: unknown };
   /** Overrides the controller's current scope for fenced dispatch (grant-owned). */
@@ -210,7 +298,18 @@ export function validateShowToolArguments(name: string, argumentsValue: unknown)
       return { ok: false, error: 'revision must be a non-negative integer.' };
     return { ok: true, value: record };
   }
-  if (name === 'canvas-patch') {
+  if (name === 'read_web_stage') {
+    const extras = Object.keys(record).filter((key) => !['source', 'pageId', 'revision'].includes(key));
+    if (extras.length > 0) return { ok: false, error: 'Only source, pageId and revision may be supplied to read_web_stage.' };
+    if (record.source !== undefined && record.source !== 'approved' && record.source !== 'pending')
+      return { ok: false, error: 'source must be approved or pending.' };
+    if (record.pageId !== undefined && (typeof record.pageId !== 'string' || !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(record.pageId)))
+      return { ok: false, error: 'pageId must be a valid page identifier.' };
+    if (record.revision !== undefined && (!Number.isInteger(record.revision) || (record.revision as number) < 0))
+      return { ok: false, error: 'revision must be a non-negative integer.' };
+    return { ok: true, value: record };
+  }
+  if (name === 'canvas-patch' || name === 'web_stage_patch') {
     const extras = Object.keys(record).filter((key) => !['baseRevision', 'requestId', 'ops'].includes(key));
     if (extras.length > 0) return { ok: false, error: 'Only baseRevision, requestId and ops may be supplied.' };
     if (!Number.isInteger(record.baseRevision) || (record.baseRevision as number) < 0)
@@ -227,15 +326,18 @@ export function validateShowToolArguments(name: string, argumentsValue: unknown)
   const action = record.action;
   if (typeof action !== 'string' || !(SHOW_ACTION_NAMES as readonly string[]).includes(action))
     return { ok: false, error: 'Unknown show action.' };
-  const extras = Object.keys(record).filter((key) => !['action', 'sceneId', 'mode', 'documentId'].includes(key));
-  if (extras.length > 0) return { ok: false, error: 'Only action, sceneId, mode and documentId may be supplied.' };
+  const extras = Object.keys(record).filter((key) => !['action', 'sceneId', 'pageId', 'mode', 'documentId'].includes(key));
+  if (extras.length > 0) return { ok: false, error: 'Only action, sceneId, pageId, mode and documentId may be supplied.' };
   if (record.sceneId !== undefined && (typeof record.sceneId !== 'string' || !record.sceneId || record.sceneId.length > 128))
     return { ok: false, error: 'sceneId must be a non-empty bounded string.' };
+  if (record.pageId !== undefined && (typeof record.pageId !== 'string' || !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(record.pageId)))
+    return { ok: false, error: 'pageId must be a valid Web Stage page id.' };
   if (record.documentId !== undefined && (typeof record.documentId !== 'string' || !record.documentId || record.documentId.length > 128))
     return { ok: false, error: 'documentId must be a non-empty bounded string.' };
   if (record.mode !== undefined && (typeof record.mode !== 'string' || !(SHOW_MODES as readonly string[]).includes(record.mode)))
     return { ok: false, error: 'That mode is not available to AI control.' };
   if (action === 'goto-scene' && typeof record.sceneId !== 'string') return { ok: false, error: 'sceneId is required.' };
+  if (action === 'web-stage-navigate' && typeof record.pageId !== 'string') return { ok: false, error: 'pageId is required.' };
   if (action === 'canvas-set' && typeof record.documentId !== 'string') return { ok: false, error: 'documentId is required.' };
   if (action === 'mode' && typeof record.mode !== 'string') return { ok: false, error: 'mode is required.' };
   return { ok: true, value: record };
@@ -360,6 +462,155 @@ export function executeShowTool(name: string, rawArguments: string, deps: ShowTo
       },
     };
   }
+  if (name === 'read_web_stage') {
+    if (!deps.webStage) return { ok: false, error: 'Web Stage is not wired.', code: 'webstage.unwired' };
+    const state = deps.webStage.directorState();
+    if (!state.enabled) return { ok: false, refused: 'Web Stage is disabled (set WEB_STAGE_ENABLED=1).', code: 'webstage.disabled' };
+    if (!state.active || !state.document) return { ok: false, refused: 'No Web Stage production is active.', code: 'webstage.inactive' };
+    const args = validated.value;
+    const source: 'approved' | 'pending' = args.source === 'pending' ? 'pending' : 'approved';
+    const expectedRevision = typeof args.revision === 'number' ? args.revision : undefined;
+    if (source === 'pending' && !deps.webStage.workingDraftInspection()) {
+      return {
+        ok: false,
+        refused: 'Working-draft inspection for Web Stage is not authorized by the director.',
+        code: 'draft.unauthorized',
+        result: {
+          source,
+          approvedRevision: state.approvedRevision,
+          pendingRevision: state.pendingRevision,
+          hasPending: state.hasPending,
+        },
+      };
+    }
+    const doc = source === 'pending' ? state.pendingDocument : state.document;
+    const revision = source === 'pending' ? state.pendingRevision : state.approvedRevision;
+    if (expectedRevision !== undefined && expectedRevision !== revision) {
+      return {
+        ok: false,
+        refused: `The ${source} Web Stage inspection is stale: expected revision ${expectedRevision}, current revision ${revision === null ? 'none' : revision}.`,
+        code: 'inspection.stale',
+        result: {
+          source,
+          revision,
+          expectedRevision,
+          approvedRevision: state.approvedRevision,
+          pendingRevision: state.pendingRevision,
+        },
+      };
+    }
+    const targetPageId =
+      typeof args.pageId === 'string'
+        ? args.pageId
+        : (source === 'pending' ? state.pendingActivePageId : state.activePageId) ?? doc?.initialPageId ?? null;
+    const targetPage = doc && targetPageId ? doc.pages.find((entry) => entry.id === targetPageId) ?? null : null;
+    if (doc && typeof args.pageId === 'string' && !targetPage) {
+      return {
+        ok: false,
+        error: `Unknown Web Stage page "${args.pageId}".`,
+        code: 'webstage.unknown_page',
+      };
+    }
+    return {
+      ok: true,
+      result: {
+        scope: state.scope,
+        source,
+        revision,
+        approvedRevision: state.approvedRevision,
+        pendingRevision: state.pendingRevision,
+        hasPending: state.hasPending,
+        direct: state.direct,
+        activePageId: source === 'pending' ? state.pendingActivePageId : state.activePageId,
+        theme: doc?.theme ?? null,
+        brand: doc?.brand ?? null,
+        templates: doc?.templates ? Object.entries(doc.templates).map(([id, def]) => ({ id, layout: def.layout })) : [],
+        datasets: doc?.data ? Object.entries(doc.data).map(([id, ds]) => ({ id, illustrative: ds.illustrative, source: ds.source ?? null })) : [],
+        pages: doc
+          ? doc.pages.map((page) => ({
+              id: page.id,
+              title: page.title,
+              layout: page.layout,
+              ...(page.sceneId ? { sceneId: page.sceneId } : {}),
+              blockIds: page.blocks.map((b) => b.id),
+            }))
+          : [],
+        page: targetPage
+          ? {
+              id: targetPage.id,
+              title: targetPage.title,
+              layout: targetPage.layout,
+              ...(targetPage.template ? { template: targetPage.template } : {}),
+              ...(targetPage.theme ? { theme: targetPage.theme } : {}),
+              blocks: targetPage.blocks.map((b) => ({
+                id: b.id,
+                kind: b.kind,
+                region: b.region ?? 'main',
+                props: b.props,
+              })),
+            }
+          : null,
+        capabilities: {
+          blockKinds: [...WEB_STAGE_BLOCK_KINDS],
+          layouts: [...WEB_STAGE_LAYOUTS],
+          themes: [...WEB_STAGE_THEMES],
+          accents: [...WEB_STAGE_ACCENTS],
+          densities: [...WEB_STAGE_DENSITIES],
+          surfaces: [...WEB_STAGE_SURFACES],
+          typographies: [...WEB_STAGE_TYPOGRAPHIES],
+          motions: [...WEB_STAGE_MOTIONS],
+          radii: [...WEB_STAGE_RADII],
+        },
+      },
+    };
+  }
+  if (name === 'web_stage_patch') {
+    if (!deps.webStage || !deps.liveSafety) return { ok: false, error: 'Web Stage is not wired.', code: 'webstage.unwired' };
+    const record = validated.value;
+    const scope = deps.scopeOverride ?? deps.webStage.scope();
+    const outcome = deps.webStage.applyAuthoringPatch(
+      {
+        transactionId: record.requestId as string,
+        baseRevision: Number(record.baseRevision),
+        scope,
+        ops: record.ops,
+      },
+      deps.liveSafety,
+    );
+    if (!outcome.ok) {
+      return {
+        ok: false,
+        refused: outcome.error,
+        code: `webstage.${outcome.code}`,
+        result: {
+          code: outcome.code,
+          error: outcome.error,
+          findings: outcome.findings ?? [],
+          approvedRevision: outcome.approvedRevision,
+          pendingRevision: outcome.pendingRevision,
+          activePageId: outcome.activePageId,
+        },
+      };
+    }
+    if (outcome.direct) {
+      const nextSceneId = outcome.snapshot.activePage?.sceneId;
+      if (nextSceneId && deps.state.sceneId !== nextSceneId && !deps.state.stopped) {
+        deps.apply({ type: 'goto-scene', sceneId: nextSceneId });
+      }
+    }
+    return {
+      ok: true,
+      result: {
+        approvedRevision: outcome.approvedRevision,
+        pendingRevision: outcome.pendingRevision,
+        direct: outcome.direct,
+        approvalRequired: outcome.approvalRequired,
+        activePageId: outcome.activePageId,
+        affectedIds: outcome.affectedIds,
+        pageCount: outcome.snapshot.pageCount,
+      },
+    };
+  }
   if (name === 'canvas-patch') {
     if (!deps.liveCanvas || !deps.liveSafety) return { ok: false, error: 'Live canvas is not wired.', code: 'canvas.unwired' };
     const record = validated.value;
@@ -464,6 +715,71 @@ export function executeShowTool(name: string, rawArguments: string, deps: ShowTo
       if (!deps.liveCanvas) return { ok: false, error: 'Live canvas is not wired.', code: 'canvas.unwired' };
       const result = deps.liveCanvas.clear();
       return { ok: true, result: { ...result, approvalRequired: false } };
+    }
+    case 'web-stage-navigate': {
+      if (!deps.webStage || !deps.liveSafety) return { ok: false, error: 'Web Stage is not wired.', code: 'webstage.unwired' };
+      const pageId = action.pageId as string;
+      const dirState = deps.webStage.directorState();
+      if (!dirState.enabled) return { ok: false, refused: 'Web Stage is disabled.', code: 'webstage.disabled' };
+      if (!dirState.active || !dirState.document) return { ok: false, refused: 'No Web Stage production is active.', code: 'webstage.inactive' };
+      const target = dirState.document.pages.find((entry) => entry.id === pageId);
+      if (!target) return { ok: false, error: `Unknown Web Stage page "${pageId}".`, code: 'webstage.unknown_page' };
+      if (target.sceneId && deps.state.sceneId !== target.sceneId) {
+        const applied = deps.apply({ type: 'goto-scene', sceneId: target.sceneId });
+        if (!applied.ok && deps.webStage.directorState().activePageId !== target.id) {
+          const fallback = deps.webStage.navigate(target.id, deps.liveSafety);
+          if (!fallback.ok) return { ok: false, refused: fallback.error, code: `webstage.${fallback.code}` };
+        }
+        const after = deps.webStage.directorState();
+        return {
+          ok: true,
+          result: {
+            activePageId: after.activePageId,
+            approvedRevision: after.approvedRevision,
+            pendingRevision: after.pendingRevision,
+            approvalRequired: false,
+          },
+        };
+      }
+      const nav = deps.webStage.navigate(target.id, deps.liveSafety);
+      if (!nav.ok) return { ok: false, refused: nav.error, code: `webstage.${nav.code}` };
+      return {
+        ok: true,
+        result: {
+          activePageId: nav.activePageId,
+          approvedRevision: nav.approvedRevision,
+          pendingRevision: nav.pendingRevision,
+          approvalRequired: false,
+        },
+      };
+    }
+    case 'web-stage-undo': {
+      if (!deps.webStage || !deps.liveSafety) return { ok: false, error: 'Web Stage is not wired.', code: 'webstage.unwired' };
+      const undone = deps.webStage.undo(deps.liveSafety);
+      if (!undone.ok) return { ok: false, refused: undone.error, code: `webstage.${undone.code}` };
+      return {
+        ok: true,
+        result: {
+          approvedRevision: undone.approvedRevision,
+          pendingRevision: undone.pendingRevision,
+          activePageId: undone.activePageId,
+          approvalRequired: false,
+        },
+      };
+    }
+    case 'web-stage-pending-undo': {
+      if (!deps.webStage || !deps.liveSafety) return { ok: false, error: 'Web Stage is not wired.', code: 'webstage.unwired' };
+      const undone = deps.webStage.undoPending(deps.liveSafety);
+      if (!undone.ok) return { ok: false, refused: undone.error, code: `webstage.${undone.code}` };
+      return {
+        ok: true,
+        result: {
+          approvedRevision: undone.approvedRevision,
+          pendingRevision: undone.pendingRevision,
+          activePageId: undone.activePageId,
+          approvalRequired: undone.approvalRequired,
+        },
+      };
     }
     default:
       return { ok: false, error: 'Unknown show action.', code: 'action.unknown' };

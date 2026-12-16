@@ -208,6 +208,7 @@ const continuity = createContinuity({
   retentionDefault: settings.contextRetention,
   budgetChars: settings.contextBudgetChars,
   liveCanvas: () => liveCanvas.briefing(),
+  webStage: () => webStage.briefing(),
   plan: () =>
     composePlanBriefing(stage.deck(), stage.state(), {
       ...(runtimeRef?.summary() ? {} : { deckPath }),
@@ -293,6 +294,7 @@ const productionConversation = createProductionConversation({
       enabled: showControl.enabled(),
       visuals: active?.visuals ?? [],
       liveCanvas,
+      webStage,
       liveSafety: safety,
       apply: (command: Parameters<typeof stage.apply>[0]) => stage.apply(command, { privileged: true }),
     };
@@ -480,7 +482,7 @@ const server = createServer(
       if (webStageResult.handled) return webStageResult;
       const cartridgeResult = await handleCartridgeRoute(req, res, { service: cartridgeService, settings });
       if (cartridgeResult.handled) return cartridgeResult;
-      const productionResult = await handleProductionRoute(req, res, { runtime: productionRuntime, settings, stage, showControl, liveCanvas, liveSafety, toolRegistry: showToolRegistry });
+      const productionResult = await handleProductionRoute(req, res, { runtime: productionRuntime, settings, stage, showControl, liveCanvas, webStage, liveSafety, toolRegistry: showToolRegistry });
       if (productionResult.handled) return productionResult;
       const continuityResult = await handleContinuityRoute(req, res, {
         continuity,

@@ -201,3 +201,80 @@ Slice 2 extends the Slice 1 contract additively (maintaining `version: 1` backwa
   WEB_STAGE_ENABLED=1 PRODUCTIONS_DIR=examples/web-stage npm run stage
   ```
 
+---
+
+## 8. Slice 3 (#47) Conversational AI Authoring Contract & Operator Guide
+
+Slice 3 wires the Web Stage into StageMind's existing governed AI show-tool architecture (`server/show-tools.ts`), continuity rehydration (`server/context-builder.ts` + `server/continuity.ts`), and Director authorization model — preserving Preview-by-default governance, exact-revision approval, bounded undo, session-generation fencing, and zero widening of the trusted component boundary.
+
+### 8.1 Bounded Typed Show Tools (`server/show-tools.ts`)
+
+All AI access runs through the authoritative `ShowToolRegistry` (requiring Director AI opt-in via `POST /api/show/ai` and an active session-scoped grant):
+
+| Tool | Read/Write | Purpose & Key Arguments | Governance / Fencing |
+| --- | --- | --- | --- |
+| `read_web_stage` | Read-only (`READ_ONLY_SHOW_TOOLS`) | Reads current Web Stage `approvedRevision`, `pendingRevision`, `hasPending`, `directMode`, `workingDraftInspectionEnabled`, `scope`, `activePageId`, `pages` summary, active page `blocks` (IDs, kinds, regions, props), `theme`, `brand`, `templates`, `dataKeys`, `availableComponents`, `availableLayouts`, and `themeTokens`. Optional `target` (`'approved'` \| `'pending'`, default `'approved'`) and optional `pageId`. | Reading `target: 'pending'` requires explicit Director opt-in (`workingDraftInspection: true`); otherwise fails closed with `draft.unauthorized`. Also rejects stale `expectedRevision` with `inspection.stale`. |
+| `web_stage_patch` | Write (Director AI opt-in) | Applies an atomic transaction (`baseRevision`, `transactionId`, `ops[]`, optional `reason`) of 1..20 typed ops: `add-page`, `update-page`, `remove-page`, `reorder-page`, `set-layout`, `navigate`, `add-block`, `update-block`, `remove-block`, `reorder-block`, `set-theme`. | Enforces `STOP` (`safety.stop`), scope/epoch/generation fencing (`generation.stale` / `scope.stale`), replay rejection (`request.replayed`), exact `baseRevision` (`webstage.stale_revision`), full document & registry validation (`webstage.validation_failed`, including provenance checks on charts/metrics and forbidden HTML/script/notes rejection), and zero partial mutations on failure. |
+| `request_show_action` | Write (Director AI opt-in) | Extended with three Web Stage actions: `web-stage-navigate` (`pageId`), `web-stage-undo`, and `web-stage-pending-undo` (alongside existing slide/cue/live-canvas actions). | `web-stage-navigate` syncs `StageState` via `goto-scene` when the target page is scene-bound so slides, narration, and Web Stage stay in lockstep. STOP, Private, mute, and blackout remain non-AI actions. |
+
+### 8.2 Private Pending Drafts, Exact-Revision Approval, Direct Mode & Bounded Undo
+
+- **Preview mode (default, `direct: false`):**
+  - `web_stage_patch` writes exclusively to a private server-held `pendingDoc` / `pendingRevision` / `pendingActivePageId`.
+  - The audience `/stage` view and `GET /api/stage/web/state` **never** see pending drafts, pending revisions, or pending page switches.
+  - Consecutive `web_stage_patch` calls while a pending draft exists chain against `pendingRevision` (using `baseRevision === pendingRevision`) so multi-turn drafting composes cleanly before approval.
+  - Each pending edit records a bounded snapshot in `pendingHistory` (max 20 entries) so `pending-undo` can revert draft steps without touching the live audience stage.
+- **Exact-revision approval (`POST /api/web-stage/approve`):**
+  - Director supplies `{ expectedRevision }`. If `expectedRevision !== pendingRevision`, approval is refused (`409 stale_revision`) so the Director can never accidentally publish a draft that changed mid-review.
+  - On match, the previous approved snapshot is pushed onto bounded `approvedHistory` (max 20 entries), `pendingDoc` promotes atomically to `activeDoc`, `webRevision` advances to `pendingRevision`, pending state clears, and a single ordered `event: web-stage` SSE frame broadcasts to `/stage`.
+  - If the approved active page is scene-bound, the server synchronizes `StageState` via `goto-scene` in the same step.
+- **Direct mode (explicit Director opt-in, `POST /api/web-stage/direct` with `{ enabled: true }`):**
+  - When enabled, `web_stage_patch` validates and commits atomically to the live `activeDoc`, records the previous snapshot in `approvedHistory`, and publishes immediately to `/stage` with keyed reconciliation preserving unchanged sibling DOM nodes.
+  - If an unapproved pending draft is already open when switching to Direct mode, `web_stage_patch` remains guarded (approve or reject the pending draft first, or stay in Preview).
+- **Rejection & Undo:**
+  - `POST /api/web-stage/reject` discards the private pending draft and its pending undo stack without modifying the audience stage.
+  - `POST /api/web-stage/undo` (and `request_show_action` `web-stage-undo`) pops the most recent snapshot from `approvedHistory`, increments `webRevision` monotonically (never rewinds revisions), and broadcasts the restored document cleanly.
+  - `POST /api/web-stage/pending-undo` (and `request_show_action` `web-stage-pending-undo`) reverts the latest step in the private pending draft.
+- **Pocket Remote & Audience Boundary:**
+  - All `/api/web-stage/*` governance endpoints enforce `authorizeDirector` (loopback or constant-time `DIRECTOR_TOKEN`) plus exact `Origin` matching on `POST`.
+  - Non-loopback paired Pocket Remote sessions (`sm_remote` cookie) are refused with `401` on all `/api/web-stage/*` routes; the Pocket Remote cannot approve drafts, toggle Direct mode, or mutate Web Stage content.
+
+### 8.3 Continuity & Session Rollover Semantics
+
+- `webStage.setSessionGeneration(n)` advances `scope.sessionGeneration` while preserving the approved `activeDoc`, `activePageId`, and `webRevision` within the same production epoch.
+- Any in-flight or stale tool call bound to the old session generation is immediately refused (`generation.stale`).
+- `server/context-builder.ts` includes `webStage.briefing()` in the local rehydration briefing for a new provider session:
+  - Contains **only** the current approved Web Stage summary (active page ID/title, page list, approved revision, and current theme tokens).
+  - **Never** includes private pending drafts, director notes, or historical mutation/tool-call logs.
+  - Explicitly instructs the resumed model to call `read_web_stage` for full block IDs/revision and **never** replay historical edits.
+
+### 8.4 Operator Instructions (Offline Walkthrough)
+
+1. **Start StageMind with Web Stage enabled:**
+   ```sh
+   WEB_STAGE_ENABLED=1 PRODUCTIONS_DIR=examples/web-stage npm run stage
+   ```
+2. **Activate the Awakening Minds cartridge** (loopback Director):
+   ```sh
+   curl -s -X POST http://127.0.0.1:3000/api/production/activate \
+     -H 'Content-Type: application/json' \
+     -H 'Origin: http://127.0.0.1:3000' \
+     -d '{"id":"awakening-minds"}'
+   ```
+   Open `http://127.0.0.1:3000/stage` in the audience browser and `http://127.0.0.1:3000/director` in the Director console.
+3. **Enable AI show control and mint a session grant** (`POST /api/show/ai` with `{"enabled":true}`), keeping Preview mode (`direct: false`) by default.
+4. **Inspect or toggle governance controls** (all Director-authenticated with exact `Origin`):
+   - Inspect authoritative state + pending draft: `GET /api/web-stage/state`
+   - Allow/disallow AI inspection of private pending drafts: `POST /api/web-stage/working-draft-inspection` with `{"enabled":true|false}`
+   - Approve exact pending revision: `POST /api/web-stage/approve` with `{"expectedRevision":<n>}`
+   - Discard pending draft: `POST /api/web-stage/reject` with `{}`
+   - Toggle Direct mode (optional): `POST /api/web-stage/direct` with `{"enabled":true|false}`
+   - Undo approved or pending edit: `POST /api/web-stage/undo` or `POST /api/web-stage/pending-undo`
+5. **Emergency safety:** Press **STOP** (`{"type":"stop"}`) at any time — `#web-stage` hides immediately, audio cuts, and all AI/Director Web Stage mutations are refused until explicit `clear-emergency`.
+6. **Run the automated offline Slice 3 Chromium proof:**
+   ```sh
+   PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/web-stage-slice3-browser-check.ts
+   ```
+   This drives the full 9-step conversational authoring sequence offline against a real loopback StageMind server and writes screenshots + tool-call/revision evidence under `.stagemind/web-stage-slice3/`.
+
+

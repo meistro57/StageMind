@@ -5,6 +5,7 @@ import type { ProductionRuntime } from './production-runtime.ts';
 import type { Stage } from './stage-http.ts';
 import { SHOW_TOOL_NAMES, createShowToolRegistry, type ShowToolDeps, type ShowToolRegistry, type ShowToolResult } from './show-tools.ts';
 import type { LiveCanvasController, LiveSafety } from './live-visual.ts';
+import type { WebStageController } from './web-stage.ts';
 
 export interface ProductionRouteDeps {
   runtime: ProductionRuntime;
@@ -12,6 +13,7 @@ export interface ProductionRouteDeps {
   stage: Stage;
   showControl: { enabled(): boolean; set(value: boolean): boolean };
   liveCanvas?: LiveCanvasController;
+  webStage?: WebStageController;
   liveSafety?: () => LiveSafety;
   toolRegistry?: ShowToolRegistry;
 }
@@ -43,7 +45,7 @@ async function readJson(req: IncomingMessage, limit: number): Promise<unknown> {
 export async function handleProductionRoute(
   req: IncomingMessage,
   res: ServerResponse,
-  { runtime, settings, stage, showControl, liveCanvas, liveSafety, toolRegistry }: ProductionRouteDeps,
+  { runtime, settings, stage, showControl, liveCanvas, webStage, liveSafety, toolRegistry }: ProductionRouteDeps,
 ): Promise<{ handled: boolean }> {
   const url = new URL(req.url ?? '/', 'http://127.0.0.1');
   if (!url.pathname.startsWith('/api/production') && !url.pathname.startsWith('/api/show')) return { handled: false };
@@ -100,13 +102,14 @@ export async function handleProductionRoute(
     const raw = typeof record.arguments === 'string' ? record.arguments : JSON.stringify(record.arguments ?? {});
     const active = runtime.active();
     const registry = toolRegistry ?? createShowToolRegistry();
-    const activeScope = liveCanvas?.scope();
+    const activeScope = webStage?.active() ? webStage.scope() : liveCanvas?.scope();
     const deps = {
       deck: stage.deck(),
       state: stage.state(),
       enabled: showControl.enabled(),
       visuals: active?.visuals ?? [],
       ...(liveCanvas ? { liveCanvas } : {}),
+      ...(webStage ? { webStage } : {}),
       ...(liveSafety ? { liveSafety: liveSafety() } : {}),
       apply: (command: Parameters<ShowToolDeps['apply']>[0]) => stage.apply(command, { privileged: true }),
     };

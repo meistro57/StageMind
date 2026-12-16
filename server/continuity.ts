@@ -43,6 +43,7 @@ export interface ContinuityDeps {
   budgetChars?: number;
   recall?: (checkpoint: Checkpoint) => Promise<RecallRecord[]>;
   liveCanvas?: () => { revision: number; summary: string; intent: string } | null;
+  webStage?: () => { revision: number; activePageId: string; activePageTitle: string; pageCount: number; summary: string } | null;
   retentionDefault?: boolean;
 }
 
@@ -394,6 +395,7 @@ export function createContinuity(deps: ContinuityDeps): Continuity {
       plan,
       ...(recall ? { recall } : {}),
       ...(deps.liveCanvas?.() ? { liveCanvas: deps.liveCanvas() } : {}),
+      ...(deps.webStage?.() ? { webStage: deps.webStage() } : {}),
       ...(deps.budgetChars ? { budgetChars: deps.budgetChars } : {}),
     });
     const generationId = currentGeneration();

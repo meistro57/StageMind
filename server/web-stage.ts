@@ -1,15 +1,18 @@
-// StageMind Live Web Stage — Versioned Page/Block Contract & Authoritative Controller
-// (Slices 1–2 / #45–#46, parent Epic #44).
+// StageMind Live Web Stage — Versioned Page/Block Contract, Authoritative
+// Controller & Director Governance (Slices 1–3 / #45–#47, parent Epic #44).
 //
 // Trust boundaries:
 //   - Locally bundled declarative trusted component registry ONLY (no arbitrary
 //     HTML, CSS strings, JavaScript, iframes, remote URLs, data: URLs or SVG
 //     media uploads).
-//   - No speaker notes, briefings, directorNotes or pending drafts exist on
-//     this contract. The audience snapshot is structurally safe.
+//   - Preview by default for conversational AI patches: pending drafts remain
+//     strictly Director-private until exact-revision approval or explicit
+//     Director-authorized Direct mode (trusted declarative blocks only).
+//   - No speaker notes, briefings, directorNotes or pending drafts ever enter
+//     audience snapshots or SSE events.
 //   - Single source of truth: StageState (server/stage.ts) owns STOP, blackout,
-//     Private, mute, mode and scene progression. Web Stage syncs with stage
-//     transitions and refuses all mutations while STOP is latched.
+//     Private, mute, mode and scene progression. STOP blocks all mutations,
+//     approvals, navigation and undo.
 //   - Feature flag default OFF (WEB_STAGE_ENABLED). Legacy decks, productions,
 //     SVG visuals and Live Sketch remain completely untouched.
 
@@ -155,6 +158,7 @@ export const MAX_BLOCKS_PER_PAGE = 24;
 export const MAX_WEB_STAGE_BYTES = 256 * 1024;
 export const MAX_TX_OPS = 20;
 export const MAX_TX_HISTORY = 200;
+export const MAX_WEB_HISTORY = 20;
 
 const ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const TX_ID_PATTERN = /^[A-Za-z0-9_.:-]{1,100}$/;
@@ -207,6 +211,20 @@ export type WebStageValidationResult =
 
 export type WebStageOp =
   | { op: 'navigate'; pageId: string }
+  | { op: 'add-page'; page: WebStagePage; index?: number }
+  | {
+      op: 'update-page';
+      pageId: string;
+      title?: string;
+      subtitle?: string;
+      eyebrow?: string;
+      layout?: WebStageLayoutRole;
+      template?: string;
+      theme?: WebStageThemeSpec;
+    }
+  | { op: 'remove-page'; pageId: string }
+  | { op: 'reorder-page'; pageId: string; toIndex: number }
+  | { op: 'set-layout'; pageId: string; layout: WebStageLayoutRole }
   | { op: 'add-block'; pageId: string; block: WebStageBlock; index?: number }
   | { op: 'update-block'; pageId: string; blockId: string; props: Record<string, unknown>; region?: WebStageRegion }
   | { op: 'remove-block'; pageId: string; blockId: string }
@@ -230,6 +248,8 @@ export type WebStageErrorCode =
   | 'invalid_transaction'
   | 'unknown_page'
   | 'unknown_block'
+  | 'no_pending'
+  | 'no_history'
   | 'validation_failed';
 
 export interface WebStagePublicSnapshot {
@@ -245,7 +265,7 @@ export interface WebStagePublicSnapshot {
   document: WebStageDocument | null;
   activePage: WebStagePage | null;
   transactionId?: string;
-  reason?: 'activate' | 'deactivate' | 'navigate' | 'stage-sync' | 'transaction' | 'snapshot';
+  reason?: 'activate' | 'deactivate' | 'navigate' | 'stage-sync' | 'transaction' | 'approve' | 'undo' | 'snapshot';
 }
 
 export interface WebStageEventPayload extends WebStagePublicSnapshot {}
@@ -254,12 +274,31 @@ export interface WebStageDirectorState {
   enabled: boolean;
   active: boolean;
   webRevision: number;
+  approvedRevision: number;
+  pendingRevision: number | null;
+  hasPending: boolean;
+  pendingActivePageId: string | null;
+  direct: boolean;
+  workingDraftInspection: boolean;
+  approvedHistoryCount: number;
+  pendingHistoryCount: number;
   seq: number;
   scope: WebStageScope;
   activePageId: string | null;
   lastGoodRevision: number;
   pages: Array<{ id: string; title: string; layout: WebStageLayoutRole; sceneId?: string; blockCount: number }>;
+  pendingPages: Array<{ id: string; title: string; layout: WebStageLayoutRole; sceneId?: string; blockCount: number }>;
   document: WebStageDocument | null;
+  pendingDocument: WebStageDocument | null;
+}
+
+export interface WebStageBriefingSummary {
+  revision: number;
+  activePageId: string;
+  activePageTitle: string;
+  pageCount: number;
+  pages: Array<{ id: string; title: string; layout: WebStageLayoutRole; blockCount: number }>;
+  summary: string;
 }
 
 export type WebStageMutationResult =
@@ -267,8 +306,13 @@ export type WebStageMutationResult =
       ok: true;
       changed: boolean;
       webRevision: number;
+      approvedRevision: number;
+      pendingRevision: number | null;
+      direct: boolean;
+      approvalRequired: boolean;
       seq: number;
       activePageId: string | null;
+      affectedIds: string[];
       snapshot: WebStagePublicSnapshot;
     }
   | {
@@ -277,6 +321,8 @@ export type WebStageMutationResult =
       error: string;
       findings?: WebStageFinding[];
       webRevision: number;
+      approvedRevision: number;
+      pendingRevision: number | null;
       seq: number;
       activePageId: string | null;
     };
@@ -285,8 +331,13 @@ export interface WebStageController {
   enabled(): boolean;
   active(): boolean;
   scope(): WebStageScope;
+  directMode(): boolean;
+  setDirectMode(enabled: boolean): boolean;
+  workingDraftInspection(): boolean;
+  setWorkingDraftInspection(enabled: boolean): boolean;
   publicState(): WebStagePublicSnapshot;
   directorState(): WebStageDirectorState;
+  briefing(): WebStageBriefingSummary | null;
   isDeclaredMedia(relPath: string): boolean;
   loadProduction(options: {
     scope: WebStageScope;
@@ -297,7 +348,18 @@ export interface WebStageController {
   setSessionGeneration(generation: number): void;
   syncFromStage(stage: { sceneId?: string; stopped: boolean; mode: string }): boolean;
   navigate(pageId: string, safety: WebStageSafety): WebStageMutationResult;
+  /** Director direct atomic transaction (publishes immediately and records undo history). */
   applyTransaction(tx: unknown, safety: WebStageSafety): WebStageMutationResult;
+  /**
+   * Conversational AI authoring patch:
+   * - Preview mode (default): stages in private pending draft, requires exact-revision approval.
+   * - Direct mode (explicit Director opt-in): commits atomically to approved stage.
+   */
+  applyAuthoringPatch(tx: unknown, safety: WebStageSafety): WebStageMutationResult;
+  approve(expectedRevision: number, safety: WebStageSafety): WebStageMutationResult;
+  reject(): { ok: true; cleared: boolean; approvedRevision: number; pendingRevision: null };
+  undo(safety: WebStageSafety): WebStageMutationResult;
+  undoPending(safety: WebStageSafety): WebStageMutationResult;
 }
 
 function clone<T>(value: T): T {
@@ -596,6 +658,58 @@ function parseTransaction(raw: unknown): { ok: true; tx: WebStageTransaction } |
         }
         ops.push({ op: 'navigate', pageId: entry.pageId });
         break;
+      case 'add-page':
+        if (!isPlainObject(entry.page)) {
+          return { ok: false, error: `ops[${i}].page must be an object.` };
+        }
+        if (entry.index !== undefined && (!Number.isInteger(entry.index) || (entry.index as number) < 0)) {
+          return { ok: false, error: `ops[${i}].index must be a non-negative integer.` };
+        }
+        ops.push({
+          op: 'add-page',
+          page: entry.page as unknown as WebStagePage,
+          ...(typeof entry.index === 'number' ? { index: entry.index } : {}),
+        });
+        break;
+      case 'update-page':
+        if (typeof entry.pageId !== 'string' || !ID_PATTERN.test(entry.pageId)) {
+          return { ok: false, error: `ops[${i}].pageId must be a valid page id.` };
+        }
+        ops.push({
+          op: 'update-page',
+          pageId: entry.pageId,
+          ...(typeof entry.title === 'string' ? { title: entry.title } : {}),
+          ...(typeof entry.subtitle === 'string' ? { subtitle: entry.subtitle } : {}),
+          ...(typeof entry.eyebrow === 'string' ? { eyebrow: entry.eyebrow } : {}),
+          ...(typeof entry.layout === 'string' ? { layout: entry.layout as WebStageLayoutRole } : {}),
+          ...(typeof entry.template === 'string' ? { template: entry.template } : {}),
+          ...(isPlainObject(entry.theme) ? { theme: entry.theme as unknown as WebStageThemeSpec } : {}),
+        });
+        break;
+      case 'remove-page':
+        if (typeof entry.pageId !== 'string' || !ID_PATTERN.test(entry.pageId)) {
+          return { ok: false, error: `ops[${i}].pageId must be a valid page id.` };
+        }
+        ops.push({ op: 'remove-page', pageId: entry.pageId });
+        break;
+      case 'reorder-page':
+        if (typeof entry.pageId !== 'string' || !ID_PATTERN.test(entry.pageId)) {
+          return { ok: false, error: `ops[${i}].pageId must be a valid page id.` };
+        }
+        if (typeof entry.toIndex !== 'number' || !Number.isInteger(entry.toIndex) || entry.toIndex < 0) {
+          return { ok: false, error: `ops[${i}].toIndex must be a non-negative integer.` };
+        }
+        ops.push({ op: 'reorder-page', pageId: entry.pageId, toIndex: entry.toIndex });
+        break;
+      case 'set-layout':
+        if (typeof entry.pageId !== 'string' || !ID_PATTERN.test(entry.pageId)) {
+          return { ok: false, error: `ops[${i}].pageId must be a valid page id.` };
+        }
+        if (typeof entry.layout !== 'string' || !(WEB_STAGE_LAYOUTS as readonly string[]).includes(entry.layout)) {
+          return { ok: false, error: `ops[${i}].layout must be one of: ${WEB_STAGE_LAYOUTS.join(', ')}.` };
+        }
+        ops.push({ op: 'set-layout', pageId: entry.pageId, layout: entry.layout as WebStageLayoutRole });
+        break;
       case 'add-block':
         if (typeof entry.pageId !== 'string' || !ID_PATTERN.test(entry.pageId)) {
           return { ok: false, error: `ops[${i}].pageId must be a valid page id.` };
@@ -691,6 +805,23 @@ function parseTransaction(raw: unknown): { ok: true; tx: WebStageTransaction } |
   };
 }
 
+interface HistoryEntry {
+  document: WebStageDocument;
+  activePageId: string;
+  revision: number;
+}
+
+function summarizePages(doc: WebStageDocument | null) {
+  if (!doc) return [];
+  return doc.pages.map((page) => ({
+    id: page.id,
+    title: page.title,
+    layout: page.layout,
+    ...(page.sceneId ? { sceneId: page.sceneId } : {}),
+    blockCount: page.blocks.length,
+  }));
+}
+
 export function createWebStageController(options: {
   enabled: boolean;
   initialScope: WebStageScope;
@@ -701,10 +832,17 @@ export function createWebStageController(options: {
   let activeDoc: WebStageDocument | null = null;
   let lastGoodDoc: WebStageDocument | null = null;
   let activePageId: string | null = null;
+  let pendingDoc: WebStageDocument | null = null;
+  let pendingRevision: number | null = null;
+  let pendingActivePageId: string | null = null;
+  let direct = false;
+  let workingDraftInspect = false;
   let declaredMedia = new Set<string>();
   let webRevision = 0;
   let lastGoodRevision = 0;
   let seq = 0;
+  const approvedHistory: HistoryEntry[] = [];
+  const pendingHistory: HistoryEntry[] = [];
   const appliedTransactionIds: string[] = [];
   const appliedTransactionSet = new Set<string>();
 
@@ -716,6 +854,27 @@ export function createWebStageController(options: {
       if (oldest) appliedTransactionSet.delete(oldest);
     }
   };
+
+  const pushHistory = (stack: HistoryEntry[], doc: WebStageDocument, pageId: string, rev: number) => {
+    stack.push({ document: clone(doc), activePageId: pageId, revision: rev });
+    while (stack.length > MAX_WEB_HISTORY) stack.shift();
+  };
+
+  const fail = (
+    code: WebStageErrorCode,
+    error: string,
+    findings?: WebStageFinding[],
+  ): WebStageMutationResult => ({
+    ok: false,
+    code,
+    error,
+    ...(findings ? { findings } : {}),
+    webRevision,
+    approvedRevision: webRevision,
+    pendingRevision,
+    seq,
+    activePageId,
+  });
 
   const buildSnapshot = (
     reason: WebStagePublicSnapshot['reason'] = 'snapshot',
@@ -757,10 +916,249 @@ export function createWebStageController(options: {
     return snapshot;
   };
 
+  const executeOps = (
+    baseDoc: WebStageDocument,
+    basePageId: string,
+    ops: WebStageOp[],
+  ):
+    | { ok: true; document: WebStageDocument; nextPageId: string; affectedIds: string[] }
+    | { ok: false; code: WebStageErrorCode; error: string; findings?: WebStageFinding[] } => {
+    const draft = clone(baseDoc);
+    let nextPageId = basePageId;
+    const affected: string[] = [];
+
+    for (let i = 0; i < ops.length; i += 1) {
+      const op = ops[i]!;
+      switch (op.op) {
+        case 'navigate': {
+          const page = draft.pages.find((entry) => entry.id === op.pageId);
+          if (!page) return { ok: false, code: 'unknown_page', error: `ops[${i}]: unknown page "${op.pageId}".` };
+          nextPageId = page.id;
+          affected.push(page.id);
+          break;
+        }
+        case 'add-page': {
+          const idx = op.index === undefined ? draft.pages.length : Math.min(op.index, draft.pages.length);
+          const nextPage = clone(op.page);
+          draft.pages.splice(idx, 0, nextPage);
+          if (typeof nextPage.id === 'string') affected.push(nextPage.id);
+          break;
+        }
+        case 'update-page': {
+          const page = draft.pages.find((entry) => entry.id === op.pageId);
+          if (!page) return { ok: false, code: 'unknown_page', error: `ops[${i}]: unknown page "${op.pageId}".` };
+          if (op.title !== undefined) page.title = op.title;
+          if (op.subtitle !== undefined) page.subtitle = op.subtitle;
+          if (op.eyebrow !== undefined) page.eyebrow = op.eyebrow;
+          if (op.template !== undefined) page.template = op.template;
+          if (op.layout !== undefined) page.layout = op.layout;
+          if (op.theme !== undefined) page.theme = clone(op.theme);
+          affected.push(page.id);
+          break;
+        }
+        case 'remove-page': {
+          const idx = draft.pages.findIndex((entry) => entry.id === op.pageId);
+          if (idx === -1) return { ok: false, code: 'unknown_page', error: `ops[${i}]: unknown page "${op.pageId}".` };
+          if (draft.pages.length <= 1) {
+            return { ok: false, code: 'validation_failed', error: 'Cannot remove the last remaining Web Stage page.' };
+          }
+          draft.pages.splice(idx, 1);
+          if (draft.initialPageId === op.pageId) draft.initialPageId = draft.pages[0]!.id;
+          if (nextPageId === op.pageId) {
+            nextPageId = draft.pages[Math.max(0, Math.min(idx, draft.pages.length - 1))]!.id;
+          }
+          affected.push(op.pageId);
+          break;
+        }
+        case 'reorder-page': {
+          const fromIdx = draft.pages.findIndex((entry) => entry.id === op.pageId);
+          if (fromIdx === -1) return { ok: false, code: 'unknown_page', error: `ops[${i}]: unknown page "${op.pageId}".` };
+          const [moved] = draft.pages.splice(fromIdx, 1);
+          const target = Math.min(op.toIndex, draft.pages.length);
+          draft.pages.splice(target, 0, moved!);
+          affected.push(op.pageId);
+          break;
+        }
+        case 'set-layout': {
+          const page = draft.pages.find((entry) => entry.id === op.pageId);
+          if (!page) return { ok: false, code: 'unknown_page', error: `ops[${i}]: unknown page "${op.pageId}".` };
+          page.layout = op.layout;
+          affected.push(page.id);
+          break;
+        }
+        case 'add-block': {
+          const page = draft.pages.find((entry) => entry.id === op.pageId);
+          if (!page) return { ok: false, code: 'unknown_page', error: `ops[${i}]: unknown page "${op.pageId}".` };
+          const idx = op.index === undefined ? page.blocks.length : Math.min(op.index, page.blocks.length);
+          const nextBlock = clone(op.block);
+          page.blocks.splice(idx, 0, nextBlock);
+          if (typeof nextBlock.id === 'string') affected.push(nextBlock.id);
+          break;
+        }
+        case 'update-block': {
+          const page = draft.pages.find((entry) => entry.id === op.pageId);
+          if (!page) return { ok: false, code: 'unknown_page', error: `ops[${i}]: unknown page "${op.pageId}".` };
+          const block = page.blocks.find((entry) => entry.id === op.blockId);
+          if (!block) return { ok: false, code: 'unknown_block', error: `ops[${i}]: unknown block "${op.blockId}" on page "${op.pageId}".` };
+          block.props = { ...(block.props as unknown as Record<string, unknown>), ...clone(op.props) } as unknown as typeof block.props;
+          if (op.region !== undefined) block.region = op.region;
+          affected.push(block.id);
+          break;
+        }
+        case 'remove-block': {
+          const page = draft.pages.find((entry) => entry.id === op.pageId);
+          if (!page) return { ok: false, code: 'unknown_page', error: `ops[${i}]: unknown page "${op.pageId}".` };
+          const index = page.blocks.findIndex((entry) => entry.id === op.blockId);
+          if (index === -1) return { ok: false, code: 'unknown_block', error: `ops[${i}]: unknown block "${op.blockId}" on page "${op.pageId}".` };
+          page.blocks.splice(index, 1);
+          affected.push(op.blockId);
+          break;
+        }
+        case 'reorder-block': {
+          const page = draft.pages.find((entry) => entry.id === op.pageId);
+          if (!page) return { ok: false, code: 'unknown_page', error: `ops[${i}]: unknown page "${op.pageId}".` };
+          const fromIndex = page.blocks.findIndex((entry) => entry.id === op.blockId);
+          if (fromIndex === -1) return { ok: false, code: 'unknown_block', error: `ops[${i}]: unknown block "${op.blockId}" on page "${op.pageId}".` };
+          const [moved] = page.blocks.splice(fromIndex, 1);
+          const target = Math.min(op.toIndex, page.blocks.length);
+          page.blocks.splice(target, 0, moved!);
+          affected.push(op.blockId);
+          break;
+        }
+        case 'set-theme': {
+          if (op.pageId) {
+            const page = draft.pages.find((entry) => entry.id === op.pageId);
+            if (!page) return { ok: false, code: 'unknown_page', error: `ops[${i}]: unknown page "${op.pageId}".` };
+            page.theme = clone(op.theme);
+            affected.push(page.id);
+          } else {
+            draft.theme = clone(op.theme);
+            affected.push('theme');
+          }
+          break;
+        }
+      }
+    }
+
+    const validated = validateWebStageDocument(draft, { declaredMedia });
+    if (!validated.ok) {
+      return {
+        ok: false,
+        code: 'validation_failed',
+        error: validated.findings.map((f) => f.message).join('; '),
+        findings: validated.findings,
+      };
+    }
+    const resolvedPage = validated.document.pages.some((p) => p.id === nextPageId)
+      ? nextPageId
+      : validated.document.initialPageId;
+    return {
+      ok: true,
+      document: validated.document,
+      nextPageId: resolvedPage,
+      affectedIds: [...new Set(affected)],
+    };
+  };
+
+  const runTransaction = (
+    raw: unknown,
+    safety: WebStageSafety,
+    mode: 'direct' | 'authoring',
+  ): WebStageMutationResult => {
+    if (!featureEnabled) return fail('disabled', 'Web Stage is disabled (set WEB_STAGE_ENABLED=1).');
+    if (!activeDoc) return fail('inactive', 'No Web Stage production is active.');
+    if (safety.stopped) return fail('stopped', 'Emergency STOP is latched.');
+
+    const parsed = parseTransaction(raw);
+    if (!parsed.ok) return fail('invalid_transaction', parsed.error);
+    const tx = parsed.tx;
+
+    if (!sameScope(tx.scope, currentScope)) {
+      return fail('stale_scope', 'Transaction scope does not match the active production, revision, epoch or session generation.');
+    }
+    if (appliedTransactionSet.has(tx.transactionId)) {
+      return fail('duplicate_transaction', `Transaction "${tx.transactionId}" was already applied.`);
+    }
+
+    const commitDirect = mode === 'direct' || direct;
+    const expectedBase = !commitDirect && pendingDoc !== null && pendingRevision !== null ? pendingRevision : webRevision;
+    if (tx.baseRevision !== expectedBase) {
+      return fail('stale_revision', `Expected baseRevision ${expectedBase}, got ${tx.baseRevision}.`);
+    }
+
+    const sourceDoc = !commitDirect && pendingDoc !== null ? pendingDoc : activeDoc;
+    const sourcePageId = (!commitDirect && pendingActivePageId) || activePageId || sourceDoc.initialPageId;
+    const executed = executeOps(sourceDoc, sourcePageId, tx.ops);
+    if (!executed.ok) {
+      activeDoc = lastGoodDoc ? clone(lastGoodDoc) : activeDoc;
+      return fail(executed.code, executed.error, executed.findings);
+    }
+
+    recordTransactionId(tx.transactionId);
+
+    if (commitDirect) {
+      pushHistory(approvedHistory, activeDoc, activePageId ?? activeDoc.initialPageId, webRevision);
+      activeDoc = executed.document;
+      lastGoodDoc = clone(executed.document);
+      activePageId = executed.nextPageId;
+      pendingDoc = null;
+      pendingRevision = null;
+      pendingActivePageId = null;
+      pendingHistory.length = 0;
+      webRevision += 1;
+      lastGoodRevision = webRevision;
+      const snapshot = publish('transaction', tx.transactionId);
+      return {
+        ok: true,
+        changed: true,
+        webRevision,
+        approvedRevision: webRevision,
+        pendingRevision: null,
+        direct: true,
+        approvalRequired: false,
+        seq,
+        activePageId,
+        affectedIds: executed.affectedIds,
+        snapshot,
+      };
+    }
+
+    // Preview mode: keep private pending draft isolated from audience stage!
+    if (pendingDoc !== null && pendingRevision !== null) {
+      pushHistory(pendingHistory, pendingDoc, pendingActivePageId ?? pendingDoc.initialPageId, pendingRevision);
+    }
+    pendingDoc = executed.document;
+    pendingActivePageId = executed.nextPageId;
+    pendingRevision = (pendingRevision ?? webRevision) + 1;
+    return {
+      ok: true,
+      changed: true,
+      webRevision,
+      approvedRevision: webRevision,
+      pendingRevision,
+      direct: false,
+      approvalRequired: true,
+      seq,
+      activePageId: pendingActivePageId,
+      affectedIds: executed.affectedIds,
+      snapshot: buildSnapshot('snapshot'),
+    };
+  };
+
   return {
     enabled: () => featureEnabled,
     active: () => featureEnabled && activeDoc !== null,
     scope: () => ({ ...currentScope }),
+    directMode: () => direct,
+    setDirectMode(value) {
+      direct = value === true;
+      return direct;
+    },
+    workingDraftInspection: () => workingDraftInspect,
+    setWorkingDraftInspection(value) {
+      workingDraftInspect = value === true;
+      return workingDraftInspect;
+    },
     publicState: () => buildSnapshot('snapshot'),
     directorState: () => {
       const isActive = featureEnabled && activeDoc !== null;
@@ -768,21 +1166,37 @@ export function createWebStageController(options: {
         enabled: featureEnabled,
         active: isActive,
         webRevision,
+        approvedRevision: webRevision,
+        pendingRevision: isActive ? pendingRevision : null,
+        hasPending: isActive && pendingDoc !== null,
+        pendingActivePageId: isActive ? pendingActivePageId : null,
+        direct,
+        workingDraftInspection: workingDraftInspect,
+        approvedHistoryCount: approvedHistory.length,
+        pendingHistoryCount: pendingHistory.length,
         seq,
         scope: { ...currentScope },
         activePageId: isActive ? activePageId : null,
         lastGoodRevision,
-        pages:
-          isActive && activeDoc
-            ? activeDoc.pages.map((page) => ({
-                id: page.id,
-                title: page.title,
-                layout: page.layout,
-                ...(page.sceneId ? { sceneId: page.sceneId } : {}),
-                blockCount: page.blocks.length,
-              }))
-            : [],
+        pages: isActive ? summarizePages(activeDoc) : [],
+        pendingPages: isActive ? summarizePages(pendingDoc) : [],
         document: isActive && activeDoc ? clone(activeDoc) : null,
+        pendingDocument: isActive && pendingDoc ? clone(pendingDoc) : null,
+      };
+    },
+    briefing() {
+      if (!featureEnabled || !activeDoc) return null;
+      const activePage = activeDoc.pages.find((p) => p.id === activePageId) ?? activeDoc.pages[0];
+      if (!activePage) return null;
+      const pages = summarizePages(activeDoc);
+      const list = pages.map((p) => `${p.id} ("${p.title}", ${p.layout}, ${p.blockCount} blocks)`).join('; ');
+      return {
+        revision: webRevision,
+        activePageId: activePage.id,
+        activePageTitle: activePage.title,
+        pageCount: pages.length,
+        pages,
+        summary: `Active page "${activePage.id}" (${activePage.title}, ${activePage.layout}) of ${pages.length} page(s): ${list}.`,
       };
     },
     isDeclaredMedia: (relPath) => featureEnabled && activeDoc !== null && declaredMedia.has(relPath),
@@ -792,6 +1206,12 @@ export function createWebStageController(options: {
       currentScope = { ...scope };
       appliedTransactionIds.length = 0;
       appliedTransactionSet.clear();
+      pendingDoc = null;
+      pendingRevision = null;
+      pendingActivePageId = null;
+      pendingHistory.length = 0;
+      approvedHistory.length = 0;
+      workingDraftInspect = false;
 
       if (!featureEnabled || !document) {
         activeDoc = null;
@@ -800,9 +1220,7 @@ export function createWebStageController(options: {
         declaredMedia = new Set();
         webRevision += 1;
         lastGoodRevision = webRevision;
-        if (wasActive) {
-          return publish('deactivate');
-        }
+        if (wasActive) return publish('deactivate');
         return buildSnapshot('deactivate');
       }
 
@@ -836,176 +1254,159 @@ export function createWebStageController(options: {
     },
 
     navigate(pageId, safety) {
-      if (!featureEnabled) {
-        return { ok: false, code: 'disabled', error: 'Web Stage is disabled (set WEB_STAGE_ENABLED=1).', webRevision, seq, activePageId };
-      }
-      if (!activeDoc) {
-        return { ok: false, code: 'inactive', error: 'No Web Stage production is active.', webRevision, seq, activePageId };
-      }
-      if (safety.stopped) {
-        return { ok: false, code: 'stopped', error: 'Emergency STOP is latched.', webRevision, seq, activePageId };
-      }
+      if (!featureEnabled) return fail('disabled', 'Web Stage is disabled (set WEB_STAGE_ENABLED=1).');
+      if (!activeDoc) return fail('inactive', 'No Web Stage production is active.');
+      if (safety.stopped) return fail('stopped', 'Emergency STOP is latched.');
       const target = activeDoc.pages.find((page) => page.id === pageId);
-      if (!target) {
-        return { ok: false, code: 'unknown_page', error: `Unknown Web Stage page "${pageId}".`, webRevision, seq, activePageId };
-      }
+      if (!target) return fail('unknown_page', `Unknown Web Stage page "${pageId}".`);
       if (activePageId === target.id) {
-        return { ok: true, changed: false, webRevision, seq, activePageId, snapshot: buildSnapshot('navigate') };
+        return {
+          ok: true,
+          changed: false,
+          webRevision,
+          approvedRevision: webRevision,
+          pendingRevision,
+          direct: true,
+          approvalRequired: false,
+          seq,
+          activePageId,
+          affectedIds: [target.id],
+          snapshot: buildSnapshot('navigate'),
+        };
       }
       activePageId = target.id;
       webRevision += 1;
       lastGoodRevision = webRevision;
       const snapshot = publish('navigate');
-      return { ok: true, changed: true, webRevision, seq, activePageId, snapshot };
+      return {
+        ok: true,
+        changed: true,
+        webRevision,
+        approvedRevision: webRevision,
+        pendingRevision,
+        direct: true,
+        approvalRequired: false,
+        seq,
+        activePageId,
+        affectedIds: [target.id],
+        snapshot,
+      };
     },
 
-    applyTransaction(raw, safety) {
-      if (!featureEnabled) {
-        return { ok: false, code: 'disabled', error: 'Web Stage is disabled (set WEB_STAGE_ENABLED=1).', webRevision, seq, activePageId };
-      }
-      if (!activeDoc) {
-        return { ok: false, code: 'inactive', error: 'No Web Stage production is active.', webRevision, seq, activePageId };
-      }
-      if (safety.stopped) {
-        return { ok: false, code: 'stopped', error: 'Emergency STOP is latched.', webRevision, seq, activePageId };
-      }
+    applyTransaction: (raw, safety) => runTransaction(raw, safety, 'direct'),
+    applyAuthoringPatch: (raw, safety) => runTransaction(raw, safety, 'authoring'),
 
-      const parsed = parseTransaction(raw);
-      if (!parsed.ok) {
-        return { ok: false, code: 'invalid_transaction', error: parsed.error, webRevision, seq, activePageId };
+    approve(expectedRevision, safety) {
+      if (!featureEnabled) return fail('disabled', 'Web Stage is disabled.');
+      if (!activeDoc) return fail('inactive', 'No Web Stage production is active.');
+      if (safety.stopped) return fail('stopped', 'Emergency STOP is latched.');
+      if (!pendingDoc || pendingRevision === null) return fail('no_pending', 'There is no pending Web Stage draft to approve.');
+      if (expectedRevision !== pendingRevision) {
+        return fail('stale_revision', `Pending draft is at revision ${pendingRevision}, not ${expectedRevision}.`);
       }
-      const tx = parsed.tx;
+      pushHistory(approvedHistory, activeDoc, activePageId ?? activeDoc.initialPageId, webRevision);
+      activeDoc = clone(pendingDoc);
+      lastGoodDoc = clone(pendingDoc);
+      activePageId = pendingActivePageId ?? activeDoc.initialPageId;
+      webRevision = Math.max(webRevision + 1, pendingRevision);
+      lastGoodRevision = webRevision;
+      pendingDoc = null;
+      pendingRevision = null;
+      pendingActivePageId = null;
+      pendingHistory.length = 0;
+      const snapshot = publish('approve');
+      return {
+        ok: true,
+        changed: true,
+        webRevision,
+        approvedRevision: webRevision,
+        pendingRevision: null,
+        direct: false,
+        approvalRequired: false,
+        seq,
+        activePageId,
+        affectedIds: activePageId ? [activePageId] : [],
+        snapshot,
+      };
+    },
 
-      if (!sameScope(tx.scope, currentScope)) {
-        return {
-          ok: false,
-          code: 'stale_scope',
-          error: 'Transaction scope does not match the active production, revision, epoch or session generation.',
-          webRevision,
-          seq,
-          activePageId,
-        };
-      }
-      if (appliedTransactionSet.has(tx.transactionId)) {
-        return {
-          ok: false,
-          code: 'duplicate_transaction',
-          error: `Transaction "${tx.transactionId}" was already applied.`,
-          webRevision,
-          seq,
-          activePageId,
-        };
-      }
-      if (tx.baseRevision !== webRevision) {
-        return {
-          ok: false,
-          code: 'stale_revision',
-          error: `Expected baseRevision ${webRevision}, got ${tx.baseRevision}.`,
-          webRevision,
-          seq,
-          activePageId,
-        };
-      }
+    reject() {
+      const cleared = pendingDoc !== null;
+      pendingDoc = null;
+      pendingRevision = null;
+      pendingActivePageId = null;
+      pendingHistory.length = 0;
+      return { ok: true, cleared, approvedRevision: webRevision, pendingRevision: null };
+    },
 
-      const draft = clone(activeDoc);
-      let nextPageId = activePageId ?? draft.initialPageId;
-
-      for (let i = 0; i < tx.ops.length; i += 1) {
-        const op = tx.ops[i]!;
-        switch (op.op) {
-          case 'navigate': {
-            const page = draft.pages.find((entry) => entry.id === op.pageId);
-            if (!page) {
-              return { ok: false, code: 'unknown_page', error: `ops[${i}]: unknown page "${op.pageId}".`, webRevision, seq, activePageId };
-            }
-            nextPageId = page.id;
-            break;
-          }
-          case 'add-block': {
-            const page = draft.pages.find((entry) => entry.id === op.pageId);
-            if (!page) {
-              return { ok: false, code: 'unknown_page', error: `ops[${i}]: unknown page "${op.pageId}".`, webRevision, seq, activePageId };
-            }
-            const idx = op.index === undefined ? page.blocks.length : Math.min(op.index, page.blocks.length);
-            page.blocks.splice(idx, 0, clone(op.block));
-            break;
-          }
-          case 'update-block': {
-            const page = draft.pages.find((entry) => entry.id === op.pageId);
-            if (!page) {
-              return { ok: false, code: 'unknown_page', error: `ops[${i}]: unknown page "${op.pageId}".`, webRevision, seq, activePageId };
-            }
-            const block = page.blocks.find((entry) => entry.id === op.blockId);
-            if (!block) {
-              return { ok: false, code: 'unknown_block', error: `ops[${i}]: unknown block "${op.blockId}" on page "${op.pageId}".`, webRevision, seq, activePageId };
-            }
-            block.props = { ...(block.props as unknown as Record<string, unknown>), ...clone(op.props) } as unknown as typeof block.props;
-            if (op.region !== undefined) block.region = op.region;
-            break;
-          }
-          case 'remove-block': {
-            const page = draft.pages.find((entry) => entry.id === op.pageId);
-            if (!page) {
-              return { ok: false, code: 'unknown_page', error: `ops[${i}]: unknown page "${op.pageId}".`, webRevision, seq, activePageId };
-            }
-            const index = page.blocks.findIndex((entry) => entry.id === op.blockId);
-            if (index === -1) {
-              return { ok: false, code: 'unknown_block', error: `ops[${i}]: unknown block "${op.blockId}" on page "${op.pageId}".`, webRevision, seq, activePageId };
-            }
-            page.blocks.splice(index, 1);
-            break;
-          }
-          case 'reorder-block': {
-            const page = draft.pages.find((entry) => entry.id === op.pageId);
-            if (!page) {
-              return { ok: false, code: 'unknown_page', error: `ops[${i}]: unknown page "${op.pageId}".`, webRevision, seq, activePageId };
-            }
-            const fromIndex = page.blocks.findIndex((entry) => entry.id === op.blockId);
-            if (fromIndex === -1) {
-              return { ok: false, code: 'unknown_block', error: `ops[${i}]: unknown block "${op.blockId}" on page "${op.pageId}".`, webRevision, seq, activePageId };
-            }
-            const [moved] = page.blocks.splice(fromIndex, 1);
-            const target = Math.min(op.toIndex, page.blocks.length);
-            page.blocks.splice(target, 0, moved!);
-            break;
-          }
-          case 'set-theme': {
-            if (op.pageId) {
-              const page = draft.pages.find((entry) => entry.id === op.pageId);
-              if (!page) {
-                return { ok: false, code: 'unknown_page', error: `ops[${i}]: unknown page "${op.pageId}".`, webRevision, seq, activePageId };
-              }
-              page.theme = clone(op.theme);
-            } else {
-              draft.theme = clone(op.theme);
-            }
-            break;
-          }
-        }
-      }
-
-      const validated = validateWebStageDocument(draft, { declaredMedia });
-      if (!validated.ok) {
-        activeDoc = lastGoodDoc ? clone(lastGoodDoc) : activeDoc;
-        return {
-          ok: false,
-          code: 'validation_failed',
-          error: validated.findings.map((f) => f.message).join('; '),
-          findings: validated.findings,
-          webRevision,
-          seq,
-          activePageId,
-        };
-      }
-
-      activeDoc = validated.document;
-      lastGoodDoc = clone(validated.document);
-      activePageId = nextPageId;
+    undo(safety) {
+      if (!featureEnabled) return fail('disabled', 'Web Stage is disabled.');
+      if (!activeDoc) return fail('inactive', 'No Web Stage production is active.');
+      if (safety.stopped) return fail('stopped', 'Emergency STOP is latched.');
+      const previous = approvedHistory.pop();
+      if (!previous) return fail('no_history', 'No prior approved Web Stage revision is available to undo.');
+      activeDoc = clone(previous.document);
+      lastGoodDoc = clone(previous.document);
+      activePageId = previous.activePageId;
       webRevision += 1;
       lastGoodRevision = webRevision;
-      recordTransactionId(tx.transactionId);
-      const snapshot = publish('transaction', tx.transactionId);
-      return { ok: true, changed: true, webRevision, seq, activePageId, snapshot };
+      const snapshot = publish('undo');
+      return {
+        ok: true,
+        changed: true,
+        webRevision,
+        approvedRevision: webRevision,
+        pendingRevision,
+        direct: true,
+        approvalRequired: false,
+        seq,
+        activePageId,
+        affectedIds: activePageId ? [activePageId] : [],
+        snapshot,
+      };
+    },
+
+    undoPending(safety) {
+      if (!featureEnabled) return fail('disabled', 'Web Stage is disabled.');
+      if (!activeDoc) return fail('inactive', 'No Web Stage production is active.');
+      if (safety.stopped) return fail('stopped', 'Emergency STOP is latched.');
+      if (!pendingDoc || pendingRevision === null) return fail('no_pending', 'There is no pending Web Stage draft to undo.');
+      const previous = pendingHistory.pop();
+      if (!previous) {
+        // Reverting the first pending step clears the pending draft cleanly without touching approved.
+        pendingDoc = null;
+        pendingRevision = null;
+        pendingActivePageId = null;
+        return {
+          ok: true,
+          changed: true,
+          webRevision,
+          approvedRevision: webRevision,
+          pendingRevision: null,
+          direct: false,
+          approvalRequired: false,
+          seq,
+          activePageId,
+          affectedIds: [],
+          snapshot: buildSnapshot('snapshot'),
+        };
+      }
+      pendingDoc = clone(previous.document);
+      pendingActivePageId = previous.activePageId;
+      pendingRevision = Math.max((pendingRevision ?? webRevision) + 1, previous.revision + 1);
+      return {
+        ok: true,
+        changed: true,
+        webRevision,
+        approvedRevision: webRevision,
+        pendingRevision,
+        direct: false,
+        approvalRequired: true,
+        seq,
+        activePageId: pendingActivePageId,
+        affectedIds: pendingActivePageId ? [pendingActivePageId] : [],
+        snapshot: buildSnapshot('snapshot'),
+      };
     },
   };
 }

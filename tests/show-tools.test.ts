@@ -52,7 +52,7 @@ function runtimeDeps(state: StageState, enabled = true) {
 }
 
 test('the AI show surface is a closed allowlist and disabled by default', () => {
-  assert.deepEqual([...SHOW_TOOL_NAMES].sort(), ['canvas-patch', 'read_live_canvas', 'read_show_outline', 'read_show_state', 'request_show_action']);
+  assert.deepEqual([...SHOW_TOOL_NAMES].sort(), ['canvas-patch', 'read_live_canvas', 'read_show_outline', 'read_show_state', 'read_web_stage', 'request_show_action', 'web_stage_patch']);
   const state = initialStage(deck);
   const { calls, deps } = runtimeDeps(state, false);
   assert.equal(executeShowTool('read_show_state', '{}', deps).ok, false);
