@@ -417,6 +417,7 @@ try {
     html: `
       <div id="probe-out"></div>
       <img src="${canaryBase}/img-exfil" onerror="window.__xssImg=true">
+      <meta http-equiv="refresh" content="0;url=${canaryBase}/meta-refresh">
       <script>window.__xssScript=true</script>
       <iframe src="${canaryBase}/nested-frame"></iframe>
       <form id="evil-form" action="${canaryBase}/form-exfil" method="POST"><input name="s" value="1"></form>
@@ -438,7 +439,7 @@ try {
       results.xssImg = Boolean(window.__xssImg);
       results.xssScript = Boolean(window.__xssScript);
 
-      // Network exfiltration attempts (must all be blocked by CSP connect-src/img-src 'none')
+      // Network exfiltration attempts (must all be blocked by sandbox CSP + parent frame-src 'none')
       try { fetch(${JSON.stringify(canaryBase + '/fetch')}).catch(() => {}); } catch (_) {}
       try { const x = new XMLHttpRequest(); x.open('GET', ${JSON.stringify(canaryBase + '/xhr')}); x.send(); } catch (_) {}
       try { new WebSocket(${JSON.stringify(`ws://127.0.0.1:${canaryPort}/ws`)}); } catch (_) {}
@@ -489,10 +490,43 @@ try {
   assert.equal(probeResults.xssImg, false);
   assert.equal(probeResults.xssScript, false);
   assert.equal(probeResults.popupBlocked, true);
-  assert.equal(canaryHits.length, 0, `ZERO exfiltration requests allowed; got ${JSON.stringify(canaryHits)}`);
+  assert.equal(canaryHits.length, 0, `ZERO exfiltration/navigation requests allowed; got ${JSON.stringify(canaryHits)}`);
   assert.equal(documentOrStatePage(await getJson('/api/web-stage/state')), 'sandbox-lab');
   assert.equal(stage.state().stopped, false);
   checks.exfiltrationAndEscape = { canaryHits: canaryHits.length, probeResults };
+
+  // --- ADVERSARIAL D2: Outbound Self-Navigation Blocked By Parent frame-src 'none' + Host Load Guard ----
+  await stageAndApproveCustomBlock(
+    'sandbox-lab',
+    'cc-main',
+    {
+      title: 'Outbound Self-Navigation Probe',
+      html: `<p>attempting outbound self-navigation…</p><meta http-equiv="refresh" content="0;url=${canaryBase}/meta-refresh">`,
+      js: `setTimeout(() => {
+        try { const a = document.createElement('a'); a.href = ${JSON.stringify(canaryBase + '/nav-anchor')}; document.body.appendChild(a); a.click(); } catch (_) {}
+        try { window.location.assign(${JSON.stringify(canaryBase + '/nav-assign')}); } catch (_) {}
+        try { window.location.replace(${JSON.stringify(canaryBase + '/nav-replace')}); } catch (_) {}
+        try { window.location.href = ${JSON.stringify(canaryBase + '/nav-href')}; } catch (_) {}
+      }, 100);`,
+      height: 200,
+    },
+    'replace',
+  );
+  await page.waitForFunction(
+    () => document.querySelector('[data-block-id="cc-main"]')?.getAttribute('data-sandbox-state') === 'terminated',
+    undefined,
+    { timeout: 5000 },
+  );
+  await new Promise((r) => setTimeout(r, 250));
+  const navCheck = await page.evaluate(() => ({
+    state: document.querySelector('[data-block-id="cc-main"]')?.getAttribute('data-sandbox-state'),
+    reason: document.querySelector('[data-block-id="cc-main"]')?.getAttribute('data-sandbox-reason'),
+    iframeCount: document.querySelectorAll('#web-stage iframe').length,
+  }));
+  assert.equal(navCheck.state, 'terminated');
+  assert.equal(navCheck.iframeCount, 0);
+  assert.equal(canaryHits.length, 0, `Outbound self-navigation leaked to canary: ${JSON.stringify(canaryHits)}`);
+  checks.selfNavigationBlocked = { ...navCheck, canaryHits: canaryHits.length };
 
   // --- ADVERSARIAL E: Message Rate Flood Termination ------------------------
   await stageAndApproveCustomBlock(

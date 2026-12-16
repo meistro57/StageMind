@@ -341,7 +341,10 @@ export function buildSandboxSrcdoc({
     if (ev.source !== window.parent || !ev.data || typeof ev.data !== 'object') return;
     if (ev.data.protocol !== cfg.protocol || ev.data.mountToken !== cfg.mountToken) return;
     if (ev.data.type === 'ping') {
-      __smPost('heartbeat', { seq: Number(ev.data.seq) || 0 });
+      __smPost('heartbeat', {
+        seq: Number(ev.data.seq) || 0,
+        nonce: typeof ev.data.nonce === 'string' ? ev.data.nonce.slice(0, 40) : '',
+      });
     } else if (ev.data.type === 'theme-sync' && ev.data.theme && typeof ev.data.theme === 'object') {
       currentTheme = Object.freeze({
         preset: String(ev.data.theme.preset || currentTheme.preset),
@@ -450,7 +453,8 @@ export function validateSandboxMessage({
   }
   if (data.type === 'heartbeat') {
     const seq = typeof data.seq === 'number' && Number.isFinite(data.seq) ? data.seq : 0;
-    return { ok: true, type: 'heartbeat', seq };
+    const nonce = typeof data.nonce === 'string' ? data.nonce.slice(0, 40) : '';
+    return { ok: true, type: 'heartbeat', seq, nonce };
   }
   if (data.type === 'status') {
     const label = typeof data.label === 'string' ? data.label.replace(/[\r\n\0]+/g, ' ').trim().slice(0, 80) : '';
@@ -610,8 +614,13 @@ export function mountCustomCodeBlock(doc, block, ctx = {}) {
   let activeIframe = null;
   let activeToken = null;
   let messageHandler = null;
+  let loadHandler = null;
   let initTimer = null;
+  let pingInterval = null;
   let watchdogTimer = null;
+  let pendingPingNonce = null;
+  let pingSeq = 0;
+  let loadCount = 0;
   let oversizedStrikes = 0;
   const recentMessageTimes = [];
 
@@ -631,15 +640,25 @@ export function mountCustomCodeBlock(doc, block, ctx = {}) {
       clearTimeout(initTimer);
       initTimer = null;
     }
+    if (pingInterval !== null) {
+      clearInterval(pingInterval);
+      pingInterval = null;
+    }
     if (watchdogTimer !== null) {
       clearTimeout(watchdogTimer);
       watchdogTimer = null;
     }
+    pendingPingNonce = null;
+    loadCount = 0;
     if (messageHandler && win && typeof win.removeEventListener === 'function') {
       win.removeEventListener('message', messageHandler);
       messageHandler = null;
     }
     if (activeIframe) {
+      if (loadHandler && typeof activeIframe.removeEventListener === 'function') {
+        activeIframe.removeEventListener('load', loadHandler);
+      }
+      loadHandler = null;
       try {
         activeIframe.srcdoc = '';
       } catch {
@@ -705,7 +724,26 @@ export function mountCustomCodeBlock(doc, block, ctx = {}) {
     iframe.setAttribute('credentialless', '');
     iframe.title = props.title || 'Sandboxed custom component';
 
-    const resetHeartbeatWatchdog = () => {
+    const sendChallengePing = () => {
+      if (destroyed || !activeIframe?.contentWindow || !activeToken) return;
+      if (pendingPingNonce !== null) return;
+      pingSeq += 1;
+      const nonce = `p-${pingSeq}-${randomHex(6)}`;
+      pendingPingNonce = nonce;
+      try {
+        activeIframe.contentWindow.postMessage(
+          {
+            protocol: SANDBOX_PROTOCOL,
+            mountToken: activeToken,
+            type: 'ping',
+            seq: pingSeq,
+            nonce,
+          },
+          '*',
+        );
+      } catch {
+        // Ignore postMessage failure on closing iframe
+      }
       if (watchdogTimer !== null) clearTimeout(watchdogTimer);
       watchdogTimer = setTimeout(() => {
         if (destroyed || !activeIframe) return;
@@ -713,11 +751,34 @@ export function mountCustomCodeBlock(doc, block, ctx = {}) {
         teardownIframe(
           'unresponsive_hang',
           'Sandbox terminated (unresponsive)',
-          'The custom component stopped responding to liveness checks and was terminated to protect the stage.',
+          'The custom component failed active challenge-response liveness checks and was terminated to protect the stage.',
           'terminated',
         );
       }, SANDBOX_HEARTBEAT_TIMEOUT_MS);
     };
+
+    const startActiveWatchdog = () => {
+      if (pingInterval !== null) return;
+      sendChallengePing();
+      pingInterval = setInterval(sendChallengePing, 450);
+    };
+
+    // Detect any unexpected second document load (e.g. location.reload() or
+    // about:blank navigation) in addition to parent CSP frame-src 'none'.
+    loadHandler = () => {
+      loadCount += 1;
+      if (loadCount > 1 && !destroyed && activeIframe) {
+        teardownIframe(
+          'self_navigation_detected',
+          'Sandbox terminated (navigation blocked)',
+          'Custom component attempted self-navigation and was destroyed.',
+          'terminated',
+        );
+      }
+    };
+    if (typeof iframe.addEventListener === 'function') {
+      iframe.addEventListener('load', loadHandler);
+    }
 
     messageHandler = (ev) => {
       if (!activeIframe || ev.source !== activeIframe.contentWindow) return;
@@ -788,7 +849,7 @@ export function mountCustomCodeBlock(doc, block, ctx = {}) {
         section.dataset.sandboxState = 'ready';
         section.dataset.sandboxReason = 'ok';
         statusEl.textContent = 'Isolated';
-        resetHeartbeatWatchdog();
+        startActiveWatchdog();
       } else if (checked.type === 'heartbeat') {
         if (initTimer !== null) {
           clearTimeout(initTimer);
@@ -798,8 +859,15 @@ export function mountCustomCodeBlock(doc, block, ctx = {}) {
           section.dataset.sandboxState = 'ready';
           section.dataset.sandboxReason = 'ok';
           statusEl.textContent = 'Isolated';
+          startActiveWatchdog();
         }
-        resetHeartbeatWatchdog();
+        if (pendingPingNonce !== null && checked.nonce === pendingPingNonce) {
+          pendingPingNonce = null;
+          if (watchdogTimer !== null) {
+            clearTimeout(watchdogTimer);
+            watchdogTimer = null;
+          }
+        }
       } else if (checked.type === 'status') {
         statusEl.textContent = checked.label || 'Isolated';
       } else if (checked.type === 'runtime-error') {

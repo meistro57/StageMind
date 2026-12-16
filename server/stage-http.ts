@@ -1139,7 +1139,18 @@ export async function handleStageRoute(
         );
       }
     }
-    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+    const htmlHeaders: Record<string, string> = {
+      'content-type': 'text/html; charset=utf-8',
+      'cache-control': 'no-store',
+    };
+    if (!isDirector) {
+      // Slice 4 (#48): block iframe self-navigation & outbound navigation requests
+      // (location.href/assign/replace, <a href>, <meta refresh>) from any sandboxed
+      // srcdoc iframe before a network packet can leave the browser. CSP3 frame-src
+      // 'none' still permits srcdoc while denying all URL navigations.
+      htmlHeaders['content-security-policy'] = "frame-src 'none'; object-src 'none';";
+    }
+    res.writeHead(200, htmlHeaders);
     res.end(html);
     return { handled: true };
   }

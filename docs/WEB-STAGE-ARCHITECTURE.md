@@ -312,6 +312,7 @@ Slice 4 introduces **optional, default-disabled** `custom-code` blocks inside We
   manifest-src 'none'; form-action 'none'; base-uri 'none'
   ```
   - Blocks `eval()`, `new Function()`, external scripts, inline `onerror`/`onload` handlers, `fetch()`, `XMLHttpRequest`, `WebSocket`, `EventSource`, `navigator.sendBeacon()`, `<img src=...>`, CSS `url(...)`/`@import`, `<form>`, nested iframes, and workers.
+  - **Parent `/stage` navigation lock (`frame-src 'none'; object-src 'none'`):** Sent as both an HTTP `Content-Security-Policy` response header (`server/stage-http.ts`) and `<meta http-equiv="Content-Security-Policy">` (`client/stage.html`), permitting `srcdoc` frames while blocking ALL outbound iframe self-navigation (`window.location.href/assign/replace`, `<a href>`, `<meta http-equiv="refresh">`) before a single network packet leaves the browser. A host `iframe.load` count guard also immediately destroys the iframe (`self_navigation_detected`) if any secondary load occurs (e.g. `about:blank` or reload).
   - The bootstrap harness strips `nonce` attributes from `<script>` tags before user JS runs, and strips dangerous tags/attributes from `props.html` inside the sandbox container before mounting.
 - **Vetted locally bundled libraries (`WEB_STAGE_SANDBOX_LIBRARIES`):**
   - Closed allowlist: `stage-math`, `stage-easing`, `stage-svg` (bundled inline inside `client/web-stage-sandbox.js` with zero network access and allowlisted SVG geometry tags only).
@@ -326,11 +327,12 @@ Slice 4 introduces **optional, default-disabled** `custom-code` blocks inside We
 - **Empirical Chromium 145 finding:**
   - Without out-of-process sandboxed iframe isolation, a synchronous `while (true) {}` loop inside an `<iframe sandbox="allow-scripts">` freezes the parent `/stage` renderer thread and breaks emergency STOP/blackout responsiveness.
   - With Chromium's Site Isolation + `IsolateSandboxedIframes` (`--site-per-process --enable-features=IsolateSandboxedIframes`, now enforced in `scripts/stage-kiosk.sh`), `<iframe sandbox="allow-scripts" srcdoc="...">` executes in a **separate OS renderer process**: host `/stage` timers stay responsive (~40ms on a 40ms timer) and emergency STOP destroys an actively hanging iframe in **< 10ms** (measured 5–6ms in Chromium 145).
-- **Runtime process-isolation self-probe (fail closed):**
+- **Runtime process-isolation self-probe (fail closed — narrow scope):**
   - Before mounting the first `custom-code` block on `/stage`, `probeSandboxProcessIsolation()` runs a one-time invisible 220ms busy-spin inside a probe sandboxed iframe while sampling host 25ms ticks.
   - If host jitter exceeds `120ms` or fewer than `3` host ticks fire, `/stage` **fails closed** (`data-sandbox-state="isolation-blocked"`), mounts **zero** custom-code iframes, and preserves STOP/blackout safety.
-- **Watchdogs & instant teardown:**
-  - Startup timeout (`2000ms`), heartbeat watchdog (`1200ms`), message-rate flood breaker (`>15 msg/s`), runtime error / unhandled rejection / `webglcontextlost` handlers all destroy the iframe cleanly and replace it with a declarative fallback card while preserving sibling blocks and the last-good stage.
+  - **Important caveat:** A passing iframe hang probe verifies only that a short synchronous busy-spin in a sandboxed iframe does not block the parent `/stage` main thread. It must **not** be treated as proof of comprehensive CPU, GPU, or OS memory isolation.
+- **Active challenge-response watchdog & instant teardown:**
+  - Host issues periodic challenge `ping` messages with fresh random nonces every `450ms` and requires a matching `heartbeat` echo within `1200ms` (plus `2000ms` startup timeout, `>15 msg/s` flood breaker, runtime error / unhandled rejection / `webglcontextlost` handlers, and `load`-count navigation guard). Any failure immediately destroys the iframe and renders a declarative fallback card while preserving sibling blocks and the last-good stage.
   - `STOP`, `blackout`, `blank`, `Private`, page switches, block removal, and production deactivation **immediately destroy** every active custom-code `<iframe>` (not merely CSS-hiding it).
 
 ### 9.4 Documented Residual Risk
