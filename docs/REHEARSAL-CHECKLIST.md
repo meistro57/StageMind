@@ -258,13 +258,15 @@ verification.
 
 ## Live Web Stage (Slice 7 / #51)
 
-Offline first: `npm run check` and the eight Chromium suites (Director, Web Stage
-slices 1–7; see `docs/WEB-STAGE-ARCHITECTURE.md` §12) cover the integrated
-Awakening Minds lifecycle, preview/approval/reject/undo, embedded Live Sketch and
-local Three.js 3D in-place updates, full-screen focus, blackout/STOP/clear,
-repeated generation rollover, offline plus audience reload recovery, zero
-external requests, and 25 mount/unmount page transitions with WebGL disposal and
-DOM/heap/listener measurements. Evidence lives under `.stagemind/web-stage-slice7/`
+Offline first: `npm run check` and the sixteen offline Chromium suites
+(Director, Live Sketch regression, Mission 013 conversational Studio,
+conversation, visual memory, context reconciliation, stage audio, spatial,
+animation, and Web Stage slices 1–7; see `docs/WEB-STAGE-ARCHITECTURE.md` §12)
+cover the integrated Awakening Minds lifecycle, preview/approval/reject/undo,
+embedded Live Sketch and local Three.js 3D in-place updates, full-screen focus,
+blackout/STOP/clear, repeated generation rollover, offline plus audience reload
+recovery, zero external requests, and 25 mount/unmount page transitions with
+WebGL disposal and DOM/heap/listener measurements. Evidence lives under `.stagemind/web-stage-slice7/`
 (and each slice directory). Expected offline suite result: typecheck clean,
 783 passing tests, 5 named expected skips, 0 failures. These are offline mock
 results; no paid provider call is required or permitted.

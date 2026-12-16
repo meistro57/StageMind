@@ -52,7 +52,25 @@ async function waitState(port: number, predicate: (value: any) => boolean, timeo
 async function sendChat(page: any, port: number, message: string): Promise<any> {
   const before = await conversation(port);
   const beforeCount = before.messages.length;
+  // Wait for the composer's prior request to settle before sending the next one.
+  await page.waitForFunction(
+    () => {
+      const input = document.querySelector('#chat-input') as HTMLTextAreaElement | null;
+      const clear = document.querySelector('#chat-clear') as HTMLButtonElement | null;
+      return Boolean(input && clear && !clear.disabled && input.value.trim() === '');
+    },
+    null,
+    { timeout: 5000 },
+  );
   await page.fill('#chat-input', message);
+  await page.waitForFunction(
+    () => {
+      const send = document.querySelector('#chat-send') as HTMLButtonElement | null;
+      return Boolean(send && !send.disabled);
+    },
+    null,
+    { timeout: 5000 },
+  );
   await page.press('#chat-input', 'Enter');
   const deadline = Date.now() + 10000;
   while (Date.now() < deadline) {

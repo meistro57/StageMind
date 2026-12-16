@@ -89,7 +89,8 @@ commit. Do not begin Mission 016 from this closeout.
   errors, 0 orphaned WebGL canvases, measured DOM/heap/listener deltas, 6
   screenshots under `.stagemind/web-stage-slice7/`). Full `npm run check` reports
   typecheck clean and 783 passing, 5 expected skips, 0 failures (with provider
-  env keys unset for the offline baseline); all eight Chromium suites pass.
+  env keys unset for the offline baseline); all sixteen offline Chromium suites
+  (including the Live Sketch regression) and the portability check pass.
 
 ## Current application version
 
@@ -206,6 +207,12 @@ node --env-file=.env scripts/mission-014-rehearsal-check.ts
 PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/director-browser-check.ts
 PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/live-sketch-browser-check.ts
 PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/mission-013-browser-check.ts
+PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/conversation-browser-check.ts
+PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/visual-memory-browser-check.ts
+PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/context-reconciliation-browser-check.ts
+PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/stage-audio-browser-check.ts
+PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/spatial-browser-check.ts
+PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/animation-browser-check.ts
 # Web Stage slices 1-7 (integrated Slice 7 rehearsal included):
 PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/web-stage-browser-check.ts
 PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/web-stage-slice2-browser-check.ts

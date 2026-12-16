@@ -24,6 +24,8 @@ import { handleProductionRoute } from '../server/production-http.ts';
 import { createShowControl, createShowToolRegistry } from '../server/show-tools.ts';
 import { createLiveCanvas, LIVE_VISUAL_ID, liveSketchPublishPayload } from '../server/live-visual.ts';
 import { handleLiveCanvasRoute } from '../server/live-canvas-http.ts';
+import { createWebStageController } from '../server/web-stage.ts';
+import { handleWebStageRoute } from '../server/web-stage-http.ts';
 import { createProductionConversation } from '../server/production-conversation.ts';
 import { createProductionCanvasMemory } from '../server/production-canvas-memory.ts';
 import { handleProductionConversationRoute } from '../server/production-conversation-http.ts';
@@ -250,6 +252,11 @@ export async function startDirectorFixture(options: DirectorFixtureOptions = {})
     const state = stage.state();
     return { stopped: state.stopped, muted: state.muted, mode: state.mode };
   };
+  const webStage = createWebStageController({
+    enabled: settings.webStageEnabled === true,
+    customCodeEnabled: settings.webStageCustomCodeEnabled === true,
+    initialScope: { productionId: 'alpha', productionRevision: 1, activationEpoch: 1, sessionGeneration: 1 },
+  });
   const rehearsalService = createRehearsalService({ productionsDir, dir: rehearsalDir, runtime, liveCanvas });
   const cartridgeService = createCartridgeService({ productionsDir, runtime });
   const showControl = createShowControl(false);
@@ -357,6 +364,8 @@ export async function startDirectorFixture(options: DirectorFixtureOptions = {})
     provider,
     continuity: { takeOpening: () => continuity.takeOpening() },
     stage: async (req, res) => {
+      const web = await handleWebStageRoute(req, res, { webStage, runtime, stage, settings, safety: liveSafety });
+      if (web.handled) return web;
       const rehearsal = await handleRehearsalRoute(req, res, { service: rehearsalService, settings });
       if (rehearsal.handled) return rehearsal;
       const productionConversationResult = await handleProductionConversationRoute(req, res, {
