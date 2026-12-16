@@ -1205,6 +1205,32 @@ export async function handleStageRoute(
     res.end(js);
     return { handled: true };
   }
+  if (req.method === 'GET' && path === '/web-stage-3d.js') {
+    const js = await readFile(resolve(root, 'client/web-stage-3d.js'), 'utf8');
+    res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' });
+    res.end(js);
+    return { handled: true };
+  }
+  if (req.method === 'GET' && path === '/vendor/three/three.module.min.js') {
+    const js = await readFile(resolve(root, 'node_modules/three/build/three.module.min.js'), 'utf8');
+    res.writeHead(200, {
+      'content-type': 'text/javascript; charset=utf-8',
+      'cache-control': 'public, max-age=3600',
+      'x-content-type-options': 'nosniff',
+    });
+    res.end(js);
+    return { handled: true };
+  }
+  if (req.method === 'GET' && path === '/vendor/three/three.core.min.js') {
+    const js = await readFile(resolve(root, 'node_modules/three/build/three.core.min.js'), 'utf8');
+    res.writeHead(200, {
+      'content-type': 'text/javascript; charset=utf-8',
+      'cache-control': 'public, max-age=3600',
+      'x-content-type-options': 'nosniff',
+    });
+    res.end(js);
+    return { handled: true };
+  }
   if (req.method === 'GET' && path === '/director.js') {
     const js = await readFile(resolve(root, 'client/director.js'), 'utf8');
     res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' });

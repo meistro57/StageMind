@@ -191,7 +191,7 @@ test('full 9-step offline multi-turn conversational authoring sequence on Awaken
   assert.equal(inspect1.ok, true);
   assert.equal(inspect1.result.activePageId, 'home');
   assert.equal(inspect1.result.approvedRevision, 1);
-  assert.equal(inspect1.result.pages.length, 4);
+  assert.equal(inspect1.result.pages.length, 5);
   assert.ok(inspect1.result.capabilities.blockKinds.includes('chart'));
   assert.ok(inspect1.result.capabilities.themes.includes('awakening-dusk'));
   assert.doesNotMatch(JSON.stringify(inspect1), /DIRECTOR-ONLY/, 'read_web_stage must never leak notes');
@@ -228,7 +228,7 @@ test('full 9-step offline multi-turn conversational authoring sequence on Awaken
   assert.equal(createCuriosity.pendingRevision, 2);
 
   // Audience public snapshot MUST NOT contain the private pending curiosity page yet!
-  assert.equal(h.webStage.publicState().pageCount, 4);
+  assert.equal(h.webStage.publicState().pageCount, 5);
   assert.equal(h.webStage.publicState().activePageId, 'home');
   assert.doesNotMatch(JSON.stringify(h.webStage.publicState()), /The Architecture Of Curiosity/);
 
@@ -342,7 +342,7 @@ test('full 9-step offline multi-turn conversational authoring sequence on Awaken
   const approved = h.webStage.approve(3, h.safety());
   assert.equal(approved.ok, true);
   assert.equal(h.webStage.publicState().activePageId, 'curiosity');
-  assert.equal(h.webStage.publicState().pageCount, 5);
+  assert.equal(h.webStage.publicState().pageCount, 6);
   const revAfterApprove = h.webStage.publicState().webRevision;
   assert.equal(revAfterApprove, 3);
 

@@ -405,6 +405,83 @@ Slice 5 embeds StageMind's canonical SVG renderer (`client/visual.js`) and Live 
   ```
   Writes revision traces, checks, and 10 screenshots (720p & 1080p) under `.stagemind/web-stage-slice5/`.
 
+---
+
+## 11. Slice 6 (#50) Locally Bundled Three.js 3D & Bounded Streaming Multimedia
+
+Slice 6 adds first-class declarative 3D scenes (`scene-3d`) powered by a pinned local copy of Three.js, typed conversational 3D updates (`patch-3d`), in-place WebGL context preservation, full-screen 3D focus, explicit GPU resource disposal, static no-WebGL fallback, and bounded streaming for larger local multimedia assets. Custom executable components (`WEB_STAGE_CUSTOM_CODE_ENABLED`) remain **disabled by default**.
+
+### 11.1 Local Three.js Bundling (Zero CDN / Zero Transitive Runtime Dependencies)
+
+- **Pinned package:** `three@0.174.0` installed locally in `package.json` / `package-lock.json` with zero transitive dependencies.
+- **Local static routes (`server/stage-http.ts`):**
+  - `/web-stage-3d.js` → `client/web-stage-3d.js`
+  - `/vendor/three/three.module.min.js` → `node_modules/three/build/three.module.min.js`
+  - `/vendor/three/three.core.min.js` → `node_modules/three/build/three.core.min.js`
+- **Lazy offline import:** `client/web-stage-3d.js` loads `/vendor/three/three.module.min.js` on demand only when a page contains a `scene-3d` block, makes zero external network/CDN requests, and contains zero `innerHTML`, `eval`, or `new Function`.
+
+### 11.2 Declarative `scene-3d` Schema & Resource Bounds (`server/web-stage-registry.ts`)
+
+Every `scene-3d` block is strictly schema-validated on cartridge preflight, production activation, and AI/Director mutations:
+
+- **Allowed object kinds:** `group`, `sphere`, `box`, `cylinder`, `cone`, `torus`, `plane`, `octahedron`, `icosahedron`, `ring`, `line`, `arrow`.
+- **Hierarchy & transforms:** Optional `parentId` grouping with cycle detection and max nesting depth (`MAX_SCENE3D_GROUP_DEPTH = 4`); finite bounded `position`, `rotation`, `scale`, `size` (`MAX_SCENE3D_SEGMENTS = 48`), `material` (`color`, `emissive`, `emissiveIntensity`, `roughness`, `metalness`, `opacity`, `wireframe`, optional local relative `textureSrc` validated as a cartridge image asset), optional `label`, and bounded `motion` (`spin`, `orbit`, `bob`).
+- **Lighting, camera & helpers:** Up to `6` bounded lights (`ambient`, `directional`, `point`, `hemisphere`), perspective `camera` (`position`, `target`, `fov` 20–90°, `near`, `far`, optional `autoRotate`/`autoRotateSpeed`), optional `axes` with custom X/Y/Z axis labels, and optional `grid`.
+- **Enforceable GPU & memory caps:**
+  - Max `3` `scene-3d` blocks per page (`MAX_SCENE3D_BLOCKS_PER_PAGE = 3`)
+  - Max `48` objects per scene (`MAX_SCENE3D_OBJECTS = 48`)
+  - Max `6` lights (`MAX_SCENE3D_LIGHTS = 6`), max `4` local textures (`MAX_SCENE3D_TEXTURES = 4`), max `48` geometry segments (`MAX_SCENE3D_SEGMENTS = 48`), max `64` line/arrow points
+  - `animation.maxFps` capped at `1..60` (default `45`) and `renderer.setPixelRatio` capped at `<= 2`, canvas backing size capped at `<= 1920x1080`
+- **Provenance invariant:** Every `scene-3d` block requires `illustrative: true` or a non-empty `source` string, surfacing an explicit `ILLUSTRATIVE` badge on conceptual models.
+
+### 11.3 Typed Conversational 3D Updates (`patch-3d`) & In-Place WebGL Preservation
+
+- **Typed mutation op (`server/web-stage.ts` + `server/show-tools.ts`):** `web_stage_patch` supports `op: 'patch-3d'` targeting `(pageId, blockId)` to atomically update:
+  - `camera` (position, target, fov, autoRotate, autoRotateSpeed)
+  - `animation` (`playing`, `speed`, `maxFps`)
+  - `axes` / `grid` visibility & styling
+  - `upsertObjects` (adds new objects or deep-merges `material`, `size`, `motion`, `position`, `rotation`, `scale`, `label` into existing objects by `id`)
+  - `removeObjectIds`
+- **Governance & continuity:** Reuses exact Preview/Direct semantics, Director exact-revision approval, bounded undo, `sessionGeneration` / `activationEpoch` / `productionRevision` fencing, and continuity rollover without replaying historical mutations.
+- **In-place WebGL context & object preservation (`client/web-stage-3d.js` + `client/web-stage.js`):**
+  - When a `scene-3d` block is patched (or an unrelated sibling block is updated, or focus is toggled), `createWebStageRenderer` invokes `instance.update(nextBlock, ctx)` in place.
+  - The existing `<canvas class="ws-3d-canvas">` and WebGL context remain identical (`===`), unchanged `THREE.Object3D` instances are preserved untouched (tracked via `getScene3DTelemetry().preservedObjects`), and only modified geometries/materials/textures are replaced and explicitly disposed.
+- **Interactive controls & full-screen focus:**
+  - Supports pointer-drag spherical orbit, scroll-wheel zoom, double-click camera reset, local `Pause`/`Resume` and `Reset` buttons, and server-authoritative full-screen focus (`POST /api/web-stage/focus` or `web-stage-focus-canvas` / `web-stage-exit-focus`) returning cleanly to the originating page layout.
+
+### 11.4 Explicit Disposal, Context Loss, Static Fallback & Safety Suspension
+
+- **Explicit cleanup on unmount / page switch / deactivation:** `destroy()` stops `requestAnimationFrame`, disconnects `ResizeObserver`, removes all pointer/wheel/dblclick/`webglcontextlost`/`webglcontextrestored` listeners, disposes every `BufferGeometry`, `Material`, `Texture`, and `ArrowHelper`, calls `renderer.dispose()`, and decrements `activeRenderers` to `0`.
+- **WebGL context loss & restoration:** `webglcontextlost` prevents default browser discard, halts the RAF loop, retains the declarative scene spec, and shows an explicit recovery notice (`data-scene-state="context-lost"`); `webglcontextrestored` rebuilds GPU resources from the authoritative spec and resumes cleanly (`data-scene-state="ready"`).
+- **Static no-WebGL fallback:** When WebGL is unavailable (or disabled via `window.__STAGEMIND_FORCE_NO_WEBGL = true`), `scene-3d` mounts a zero-WebGL declarative isometric SVG projection (showing axes, orbital rings, vector arrows, and object labels) via safe `createElementNS` DOM calls (`data-scene-state="fallback"`).
+- **Safety & reduced motion:**
+  - `STOP`, `blackout`, `blank`, `Private`, and page deactivation immediately suspend all 3D animation loops and rendering (`data-scene-state="suspended"`).
+  - `prefers-reduced-motion: reduce` renders a single authoritative static frame with zero continuous RAF animation (`data-scene-state="static"`).
+  - Fixed a fresh-load SSE race in `client/stage.js` where an incoming `stage` event could paint the legacy full-screen `#canvas` before the `web-stage` event hydrated an embedded `svg-canvas` slot (`canvasRenderSeq` cancellation + post-fetch `webStageOwnsLiveCanvas()` check).
+
+### 11.5 Bounded Streaming for Larger Local Multimedia Assets (`server/web-stage-http.ts`)
+
+- `GET /api/stage/web/asset/<path>` streams local cartridge assets directly via `fs.createReadStream(safePath, { start, end })` instead of buffering whole files in memory.
+- Enforces `MAX_WEB_MEDIA_ASSET_BYTES = 128 MiB` for media files (`206 Partial Content` with valid `Accept-Ranges: bytes` and `Content-Range`), and caps open-ended `Range: bytes=start-` windows to `MAX_STREAM_CHUNK_BYTES = 4 MiB` per HTTP response to bound per-request server memory and bandwidth spikes.
+
+### 11.6 Awakening Minds Spatial Studio & Observed Headless Performance / Limitations
+
+- `examples/web-stage/awakening-minds/production.json` adds a 5th `spatial` page (`layout: "spatial-gallery"`) hosting:
+  1. `am-spatial-solar` — illustrative orbital mechanics demonstration (`Orbital System`)
+  2. `am-spatial-geo` — 3D nested polyhedra & harmonic symmetry model (`Geometric Relationships`)
+  3. `am-spatial-vectors` — illustrative semantic vector space (`Vector Space`)
+  4. `am-spatial-text` — adjacent editorial narrative
+  5. `am-spatial-sketch` — embedded canonical Live Sketch canvas
+- **Observed offline headless Chromium telemetry & explicit limitations:**
+  - Verified in headless Chromium 145 (`scripts/web-stage-slice6-browser-check.ts`) at both 1280×720 and 1920×1080: `0` external/CDN network requests, `0` horizontal/vertical overflow, `3ms` STOP suspension latency, `~47–61fps` observed `requestAnimationFrame` cadence with 3 simultaneous scenes, `activeRenderers === 0` after navigating away, and verified `webglcontextlost`/`webglcontextrestored`, no-WebGL fallback, and `prefers-reduced-motion` static rendering.
+  - **Caveat:** These observations come from offline headless Chromium (software/SwiftShader WebGL on the development machine) and **do not** constitute a physical laptop + projector GPU benchmark or live paid AI provider execution. Operators running on lower-power presentation laptops should keep `animation.maxFps <= 30–45`, stay within 1–3 concurrent `scene-3d` blocks per page, and rehearse on the target venue hardware.
+- **Run the automated Slice 6 Chromium proof:**
+  ```sh
+  PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/web-stage-slice6-browser-check.ts
+  ```
+  Writes telemetry, checks, and 7 screenshots (720p & 1080p) under `.stagemind/web-stage-slice6/`.
+
+
 
 
 

@@ -276,7 +276,7 @@ async function main() {
     assert.equal(s1.status, 200);
     assert.equal(s1.body.ok, true);
     assert.equal(s1.body.result.activePageId, 'home');
-    assert.equal(s1.body.result.pages.length, 4);
+    assert.equal(s1.body.result.pages.length, 5);
 
     // STEP 2: Create a new page about curiosity (Preview default -> private pending draft!)
     const s2 = await dispatchTool('2-create-curiosity-draft', grant.id, 'demo-c2', 'web_stage_patch', {

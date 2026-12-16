@@ -472,8 +472,8 @@ test('client/web-stage.js and client/web-stage-registry.js never use innerHTML, 
   }
 });
 
-test('Slice 2+ trusted component registry validates all 14 kinds, templates, datasets, video media and theme tokens', async () => {
-  assert.equal(listTrustedComponentKinds().length, 14);
+test('Slice 2+ trusted component registry validates all 15 kinds, templates, datasets, video media and theme tokens', async () => {
+  assert.equal(listTrustedComponentKinds().length, 15);
   for (const kind of ['hero', 'heading', 'text', 'rich-text', 'bullets', 'cards', 'grid', 'timeline', 'chart', 'callout', 'metrics', 'media', 'overlay']) {
     assert.ok(TRUSTED_COMPONENT_REGISTRY[kind], `trusted client registry must expose ${kind}`);
   }
@@ -494,7 +494,7 @@ test('Slice 2+ trusted component registry validates all 14 kinds, templates, dat
   });
   assert.equal(result.ok, true, `Awakening Minds preflight findings: ${JSON.stringify(result.findings)}`);
   assert.ok(result.production?.webStage);
-  assert.equal(result.production?.webStage?.pages.length, 4);
+  assert.equal(result.production?.webStage?.pages.length, 5);
   assert.equal(result.production?.webStage?.brand?.name, 'Awakening Minds');
   assert.doesNotMatch(JSON.stringify(result.production?.webStage), /DIRECTOR-ONLY/);
 

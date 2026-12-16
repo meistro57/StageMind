@@ -11,7 +11,8 @@
 //   POST /api/web-stage/transaction  — atomic revision/scope/idempotency-fenced
 //                                      block/page mutation
 
-import { readFile } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
+import { stat } from 'node:fs/promises';
 import { extname } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { authorizeDirector, isLoopback } from './auth.ts';
@@ -32,6 +33,9 @@ export interface WebStageRouteDeps {
   settings: Settings;
   safety: () => WebStageSafety;
 }
+
+const MAX_WEB_MEDIA_ASSET_BYTES = 128 * 1024 * 1024; // 128 MiB ceiling per local asset
+const MAX_STREAM_CHUNK_BYTES = 4 * 1024 * 1024; // 4 MiB bounded window for open-ended byte ranges
 
 const MEDIA_MIME: Record<string, string> = {
   '.png': 'image/png',
@@ -122,11 +126,20 @@ export async function handleWebStageRoute(
       json(res, 404, { error: 'Unsupported Web Stage media type.' });
       return { handled: true };
     }
-    let data: Buffer;
+    let fileSize = 0;
     try {
-      data = await readFile(safePath);
+      const st = await stat(safePath);
+      if (!st.isFile()) {
+        json(res, 404, { error: 'Asset file is missing from disk.' });
+        return { handled: true };
+      }
+      fileSize = st.size;
     } catch {
       json(res, 404, { error: 'Asset file is missing from disk.' });
+      return { handled: true };
+    }
+    if (fileSize > MAX_WEB_MEDIA_ASSET_BYTES) {
+      json(res, 413, { error: 'Asset exceeds maximum permitted size.' });
       return { handled: true };
     }
     const baseHeaders: Record<string, string | number> = {
@@ -136,30 +149,56 @@ export async function handleWebStageRoute(
       'x-content-type-options': 'nosniff',
       'content-security-policy': "default-src 'none'; sandbox",
     };
+    const streamRange = (start: number, end: number, status: 200 | 206) =>
+      new Promise<void>((resolveStream) => {
+        const length = end >= start ? end - start + 1 : 0;
+        const headers: Record<string, string | number> = {
+          ...baseHeaders,
+          'content-length': length,
+          ...(status === 206 ? { 'content-range': `bytes ${start}-${end}/${fileSize}` } : {}),
+        };
+        res.writeHead(status, headers);
+        if (length === 0) {
+          res.end();
+          resolveStream();
+          return;
+        }
+        const stream = createReadStream(safePath, { start, end });
+        const cleanup = () => {
+          if (!stream.destroyed) stream.destroy();
+          resolveStream();
+        };
+        req.once('close', cleanup);
+        stream.once('error', () => {
+          if (!res.writableEnded) res.end();
+          resolveStream();
+        });
+        stream.once('end', resolveStream);
+        stream.pipe(res);
+      });
+
     const rangeHeader = typeof req.headers.range === 'string' ? req.headers.range : '';
     const rangeMatch = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim());
-    if (rangeMatch && data.length > 0) {
+    if (rangeMatch && fileSize > 0) {
       const start = rangeMatch[1] ? Number(rangeMatch[1]) : 0;
-      const end = rangeMatch[2] ? Math.min(Number(rangeMatch[2]), data.length - 1) : data.length - 1;
-      if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || start > end || start >= data.length) {
-        res.writeHead(416, { ...baseHeaders, 'content-range': `bytes */${data.length}` });
+      const requestedEnd = rangeMatch[2]
+        ? Math.min(Number(rangeMatch[2]), fileSize - 1)
+        : Math.min(start + MAX_STREAM_CHUNK_BYTES - 1, fileSize - 1);
+      if (
+        !Number.isInteger(start) ||
+        !Number.isInteger(requestedEnd) ||
+        start < 0 ||
+        start > requestedEnd ||
+        start >= fileSize
+      ) {
+        res.writeHead(416, { ...baseHeaders, 'content-range': `bytes */${fileSize}` });
         res.end();
         return { handled: true };
       }
-      const slice = data.subarray(start, end + 1);
-      res.writeHead(206, {
-        ...baseHeaders,
-        'content-range': `bytes ${start}-${end}/${data.length}`,
-        'content-length': slice.length,
-      });
-      res.end(slice);
+      await streamRange(start, requestedEnd, 206);
       return { handled: true };
     }
-    res.writeHead(200, {
-      ...baseHeaders,
-      'content-length': data.length,
-    });
-    res.end(data);
+    await streamRange(0, Math.max(0, fileSize - 1), 200);
     return { handled: true };
   }
 

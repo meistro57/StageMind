@@ -119,6 +119,7 @@ async function syncEmbeddedCanvases() {
     // Navigated to a Web Stage page without an embedded live-canvas block:
     // keep the legacy full-screen overlay hidden when Web Stage owns live-sketch.
     if (webStageOwnsLiveCanvas() && lastState?.canvas?.documentId === 'live-sketch' && canvasEl) {
+      canvasRenderSeq += 1;
       canvasEl.hidden = true;
       canvasEl.textContent = '';
       body.dataset.canvas = 'false';
@@ -126,6 +127,9 @@ async function syncEmbeddedCanvases() {
     return;
   }
 
+  // Cancel any in-flight legacy full-screen renderCanvas() started before the
+  // initial web-stage SSE event arrived.
+  canvasRenderSeq += 1;
   if (canvasEl) {
     canvasEl.hidden = true;
     canvasEl.textContent = '';
@@ -516,6 +520,12 @@ async function renderCanvas(state) {
       });
     }
     if (id === 'live-sketch' && liveSketchEngine.hasQueue()) return;
+    if (id === 'live-sketch' && webStageOwnsLiveCanvas()) {
+      canvasEl.hidden = true;
+      canvasEl.textContent = '';
+      void syncEmbeddedCanvases();
+      return;
+    }
     const step = canvas ? canvas.step : undefined;
     const reducedMotion = prefersReducedMotion();
     canvasEl.innerHTML = renderVisual(document, { reducedMotion, ...(step === undefined ? {} : { step }) });

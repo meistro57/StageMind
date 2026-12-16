@@ -33,6 +33,8 @@ import {
   PERMANENTLY_FORBIDDEN_BLOCK_KINDS,
   FORBIDDEN_BLOCK_KINDS,
   MAX_CUSTOM_CODE_BLOCKS_PER_PAGE,
+  MAX_SCENE3D_BLOCKS_PER_PAGE,
+  SCENE3D_OBJECT_KINDS,
   ALLOWED_WEB_IMAGE_EXTENSIONS,
   ALLOWED_WEB_VIDEO_EXTENSIONS,
   ALLOWED_WEB_MEDIA_EXTENSIONS,
@@ -90,6 +92,13 @@ import {
   type MediaBlockProps,
   type OverlayBlockProps,
   type SvgCanvasBlockProps,
+  type Scene3DBlockProps,
+  type Scene3DObjectSpec,
+  type Scene3DCameraSpec,
+  type Scene3DAnimationSpec,
+  type Scene3DAxesSpec,
+  type Scene3DGridSpec,
+  type Scene3DObjectKind,
   type CustomCodeBlockProps,
   type WebStageBlock,
   type WebStageFindingCode,
@@ -112,6 +121,8 @@ export {
   PERMANENTLY_FORBIDDEN_BLOCK_KINDS,
   FORBIDDEN_BLOCK_KINDS,
   MAX_CUSTOM_CODE_BLOCKS_PER_PAGE,
+  MAX_SCENE3D_BLOCKS_PER_PAGE,
+  SCENE3D_OBJECT_KINDS,
   ALLOWED_WEB_IMAGE_EXTENSIONS,
   ALLOWED_WEB_VIDEO_EXTENSIONS,
   ALLOWED_WEB_MEDIA_EXTENSIONS,
@@ -162,6 +173,13 @@ export type {
   MediaBlockProps,
   OverlayBlockProps,
   SvgCanvasBlockProps,
+  Scene3DBlockProps,
+  Scene3DObjectSpec,
+  Scene3DCameraSpec,
+  Scene3DAnimationSpec,
+  Scene3DAxesSpec,
+  Scene3DGridSpec,
+  Scene3DObjectKind,
   CustomCodeBlockProps,
   WebStageBlock,
   WebStageFindingCode,
@@ -245,7 +263,18 @@ export type WebStageOp =
   | { op: 'update-block'; pageId: string; blockId: string; props: Record<string, unknown>; region?: WebStageRegion }
   | { op: 'remove-block'; pageId: string; blockId: string }
   | { op: 'reorder-block'; pageId: string; blockId: string; toIndex: number }
-  | { op: 'set-theme'; pageId?: string; theme: WebStageThemeSpec };
+  | { op: 'set-theme'; pageId?: string; theme: WebStageThemeSpec }
+  | {
+      op: 'patch-3d';
+      pageId: string;
+      blockId: string;
+      camera?: Partial<Scene3DCameraSpec>;
+      animation?: Partial<Scene3DAnimationSpec>;
+      axes?: Partial<Scene3DAxesSpec>;
+      grid?: Partial<Scene3DGridSpec>;
+      upsertObjects?: Array<Record<string, unknown>>;
+      removeObjectIds?: string[];
+    };
 
 export interface WebStageTransaction {
   transactionId: string;
@@ -694,6 +723,7 @@ export function validateWebStageDocument(
 
       let customCodeCount = 0;
       let liveCanvasCount = 0;
+      let scene3dCount = 0;
       for (let bIndex = 0; bIndex < entry.blocks.length; bIndex += 1) {
         const block = validateTrustedBlock(entry.blocks[bIndex], `${pagePath}.blocks[${bIndex}]`, findings, {
           declaredMedia: options.declaredMedia,
@@ -709,6 +739,17 @@ export function validateWebStageDocument(
               code: 'webstage.invalid_block',
               path: `${pagePath}.blocks[${bIndex}]`,
               message: `Page "${pageId}" may contain at most one live-sketch svg-canvas block (single drawing-state authority).`,
+            });
+            continue;
+          }
+        }
+        if (block.kind === 'scene-3d') {
+          scene3dCount += 1;
+          if (scene3dCount > MAX_SCENE3D_BLOCKS_PER_PAGE) {
+            findings.push({
+              code: 'webstage.too_large',
+              path: `${pagePath}.blocks[${bIndex}]`,
+              message: `Page "${pageId}" exceeds maximum of ${MAX_SCENE3D_BLOCKS_PER_PAGE} scene-3d blocks per page.`,
             });
             continue;
           }
@@ -957,6 +998,47 @@ function parseTransaction(raw: unknown): { ok: true; tx: WebStageTransaction } |
           theme: entry.theme as unknown as WebStageThemeSpec,
         });
         break;
+      case 'patch-3d': {
+        if (typeof entry.pageId !== 'string' || !ID_PATTERN.test(entry.pageId)) {
+          return { ok: false, error: `ops[${i}].pageId must be a valid page id.` };
+        }
+        if (typeof entry.blockId !== 'string' || !ID_PATTERN.test(entry.blockId)) {
+          return { ok: false, error: `ops[${i}].blockId must be a valid block id.` };
+        }
+        if (entry.camera !== undefined && !isPlainObject(entry.camera)) {
+          return { ok: false, error: `ops[${i}].camera must be an object.` };
+        }
+        if (entry.animation !== undefined && !isPlainObject(entry.animation)) {
+          return { ok: false, error: `ops[${i}].animation must be an object.` };
+        }
+        if (entry.axes !== undefined && !isPlainObject(entry.axes)) {
+          return { ok: false, error: `ops[${i}].axes must be an object.` };
+        }
+        if (entry.grid !== undefined && !isPlainObject(entry.grid)) {
+          return { ok: false, error: `ops[${i}].grid must be an object.` };
+        }
+        if (entry.upsertObjects !== undefined && (!Array.isArray(entry.upsertObjects) || entry.upsertObjects.length > 24)) {
+          return { ok: false, error: `ops[${i}].upsertObjects must be an array of at most 24 objects.` };
+        }
+        if (
+          entry.removeObjectIds !== undefined &&
+          (!Array.isArray(entry.removeObjectIds) || !entry.removeObjectIds.every((id) => typeof id === 'string' && ID_PATTERN.test(id)))
+        ) {
+          return { ok: false, error: `ops[${i}].removeObjectIds must be an array of valid object ids.` };
+        }
+        ops.push({
+          op: 'patch-3d',
+          pageId: entry.pageId,
+          blockId: entry.blockId,
+          ...(isPlainObject(entry.camera) ? { camera: entry.camera as Partial<Scene3DCameraSpec> } : {}),
+          ...(isPlainObject(entry.animation) ? { animation: entry.animation as Partial<Scene3DAnimationSpec> } : {}),
+          ...(isPlainObject(entry.axes) ? { axes: entry.axes as Partial<Scene3DAxesSpec> } : {}),
+          ...(isPlainObject(entry.grid) ? { grid: entry.grid as Partial<Scene3DGridSpec> } : {}),
+          ...(Array.isArray(entry.upsertObjects) ? { upsertObjects: entry.upsertObjects as Array<Record<string, unknown>> } : {}),
+          ...(Array.isArray(entry.removeObjectIds) ? { removeObjectIds: entry.removeObjectIds as string[] } : {}),
+        });
+        break;
+      }
       default:
         return { ok: false, error: `ops[${i}].op "${entry.op}" is not supported.` };
     }
@@ -1054,13 +1136,15 @@ export function createWebStageController(options: {
     activePageId,
   });
 
+  const isFocusableBlock = (b: WebStageBlock) => b.kind === 'svg-canvas' || b.kind === 'scene-3d';
+
   const sanitizeFocus = () => {
     if (!focusedBlockId || !activeDoc) {
       focusedBlockId = null;
       return;
     }
     const page = activeDoc.pages.find((entry) => entry.id === activePageId);
-    const stillValid = page?.blocks.some((b) => b.id === focusedBlockId && b.kind === 'svg-canvas');
+    const stillValid = page?.blocks.some((b) => b.id === focusedBlockId && isFocusableBlock(b));
     if (!stillValid) focusedBlockId = null;
   };
 
@@ -1234,6 +1318,63 @@ export function createWebStageController(options: {
             draft.theme = clone(op.theme);
             affected.push('theme');
           }
+          break;
+        }
+        case 'patch-3d': {
+          const page = draft.pages.find((entry) => entry.id === op.pageId);
+          if (!page) return { ok: false, code: 'unknown_page', error: `ops[${i}]: unknown page "${op.pageId}".` };
+          const block = page.blocks.find((entry) => entry.id === op.blockId);
+          if (!block || block.kind !== 'scene-3d') {
+            return { ok: false, code: 'unknown_block', error: `ops[${i}]: unknown scene-3d block "${op.blockId}" on page "${op.pageId}".` };
+          }
+          if (op.camera) block.props.camera = { ...block.props.camera, ...clone(op.camera) };
+          if (op.animation) block.props.animation = { ...(block.props.animation ?? {}), ...clone(op.animation) };
+          if (op.axes) block.props.axes = { ...(block.props.axes ?? {}), ...clone(op.axes) };
+          if (op.grid) block.props.grid = { ...(block.props.grid ?? {}), ...clone(op.grid) };
+          if (op.removeObjectIds && op.removeObjectIds.length > 0) {
+            const drop = new Set(op.removeObjectIds);
+            block.props.objects = block.props.objects.filter((o) => !drop.has(o.id));
+          }
+          if (op.upsertObjects) {
+            for (const rawUpsert of op.upsertObjects) {
+              if (!isPlainObject(rawUpsert) || typeof rawUpsert.id !== 'string') {
+                return { ok: false, code: 'validation_failed', error: `ops[${i}].upsertObjects entries require a string id.` };
+              }
+              const idx = block.props.objects.findIndex((o) => o.id === rawUpsert.id);
+              if (idx === -1) {
+                block.props.objects.push(clone(rawUpsert) as unknown as Scene3DObjectSpec);
+              } else {
+                const existing = block.props.objects[idx]!;
+                const patch = clone(rawUpsert);
+                const merged: Record<string, unknown> = {
+                  ...existing,
+                  ...patch,
+                  ...(isPlainObject(patch.material)
+                    ? { material: { ...(existing.material ?? {}), ...patch.material } }
+                    : {}),
+                  ...(isPlainObject(patch.size)
+                    ? { size: { ...(existing.size ?? {}), ...patch.size } }
+                    : {}),
+                  ...(isPlainObject(patch.motion)
+                    ? {
+                        motion: {
+                          ...(existing.motion ?? {}),
+                          ...patch.motion,
+                          ...(isPlainObject(patch.motion.orbit)
+                            ? { orbit: { ...(existing.motion?.orbit ?? {}), ...patch.motion.orbit } }
+                            : {}),
+                          ...(isPlainObject(patch.motion.bob)
+                            ? { bob: { ...(existing.motion?.bob ?? {}), ...patch.motion.bob } }
+                            : {}),
+                        },
+                      }
+                    : {}),
+                };
+                block.props.objects[idx] = merged as unknown as Scene3DObjectSpec;
+              }
+            }
+          }
+          affected.push(block.id);
           break;
         }
       }
@@ -1543,9 +1684,9 @@ export function createWebStageController(options: {
       if (!page) return fail('unknown_page', 'No active Web Stage page.');
 
       if (blockId !== null) {
-        const block = page.blocks.find((entry) => entry.id === blockId && entry.kind === 'svg-canvas');
+        const block = page.blocks.find((entry) => entry.id === blockId && isFocusableBlock(entry));
         if (!block) {
-          return fail('unknown_block', `No svg-canvas block "${blockId}" exists on active page "${page.id}".`);
+          return fail('unknown_block', `No focusable svg-canvas or scene-3d block "${blockId}" exists on active page "${page.id}".`);
         }
       }
       if (focusedBlockId === blockId) {

@@ -16,6 +16,7 @@ export const WEB_STAGE_LAYOUTS = [
   'magazine-story',
   'data-brief',
   'focus-stage',
+  'spatial-gallery',
   'stack',
 ] as const;
 export type WebStageLayoutRole = (typeof WEB_STAGE_LAYOUTS)[number];
@@ -66,6 +67,7 @@ export const WEB_STAGE_BLOCK_KINDS = [
   'media',
   'overlay',
   'svg-canvas',
+  'scene-3d',
 ] as const;
 export type WebStageBlockKind = (typeof WEB_STAGE_BLOCK_KINDS)[number];
 
@@ -86,6 +88,29 @@ export const MAX_CUSTOM_CODE_DATA_BYTES = 8 * 1024;
 export const MAX_CUSTOM_CODE_BLOCKS_PER_PAGE = 4;
 export const MIN_CUSTOM_CODE_HEIGHT = 120;
 export const MAX_CUSTOM_CODE_HEIGHT = 900;
+
+export const MAX_SCENE3D_BLOCKS_PER_PAGE = 3;
+export const MAX_SCENE3D_OBJECTS = 48;
+export const MAX_SCENE3D_LIGHTS = 6;
+export const MAX_SCENE3D_TEXTURES = 4;
+export const MAX_SCENE3D_SEGMENTS = 48;
+export const MAX_SCENE3D_POINTS = 32;
+export const MAX_SCENE3D_GROUP_DEPTH = 4;
+export const SCENE3D_OBJECT_KINDS = [
+  'sphere',
+  'box',
+  'cylinder',
+  'cone',
+  'torus',
+  'icosahedron',
+  'octahedron',
+  'plane',
+  'line',
+  'arrow',
+  'ring',
+  'group',
+] as const;
+export type Scene3DObjectKind = (typeof SCENE3D_OBJECT_KINDS)[number];
 
 /** Permanently disallowed kinds — never accepted even when custom-code is opted in. */
 export const PERMANENTLY_FORBIDDEN_BLOCK_KINDS = [
@@ -358,6 +383,120 @@ export interface SvgCanvasBlockProps {
   illustrative?: boolean;
 }
 
+export type Vec3 = [number, number, number];
+
+export interface Scene3DCameraSpec {
+  position: Vec3;
+  target?: Vec3;
+  fov?: number;
+  near?: number;
+  far?: number;
+  zoom?: number;
+  autoRotate?: boolean;
+  autoRotateSpeed?: number;
+}
+
+export interface Scene3DLightSpec {
+  kind: 'ambient' | 'directional' | 'point' | 'hemisphere';
+  color?: string;
+  groundColor?: string;
+  intensity?: number;
+  position?: Vec3;
+}
+
+export interface Scene3DAxesSpec {
+  visible?: boolean;
+  size?: number;
+  labels?: [string, string, string];
+}
+
+export interface Scene3DGridSpec {
+  visible?: boolean;
+  size?: number;
+  divisions?: number;
+  color?: string;
+}
+
+export interface Scene3DAnimationSpec {
+  playing?: boolean;
+  speed?: number;
+  maxFps?: number;
+}
+
+export interface Scene3DControlsSpec {
+  orbit?: boolean;
+  zoom?: boolean;
+  allowFocus?: boolean;
+}
+
+export interface Scene3DMaterialSpec {
+  color?: string;
+  emissive?: string;
+  emissiveIntensity?: number;
+  roughness?: number;
+  metalness?: number;
+  opacity?: number;
+  wireframe?: boolean;
+  textureSrc?: string;
+}
+
+export interface Scene3DMotionSpec {
+  spin?: Vec3;
+  orbit?: {
+    radius: number;
+    speed: number;
+    phase?: number;
+    tilt?: number;
+    center?: Vec3;
+  };
+  bob?: {
+    amplitude: number;
+    speed: number;
+    phase?: number;
+  };
+}
+
+export interface Scene3DSizeSpec {
+  radius?: number;
+  width?: number;
+  height?: number;
+  depth?: number;
+  tube?: number;
+  innerRadius?: number;
+  outerRadius?: number;
+  segments?: number;
+}
+
+export interface Scene3DObjectSpec {
+  id: string;
+  kind: Scene3DObjectKind;
+  parentId?: string;
+  label?: string;
+  position?: Vec3;
+  rotation?: Vec3;
+  scale?: Vec3;
+  size?: Scene3DSizeSpec;
+  points?: Vec3[];
+  material?: Scene3DMaterialSpec;
+  motion?: Scene3DMotionSpec;
+}
+
+export interface Scene3DBlockProps {
+  title: string;
+  caption?: string;
+  illustrative: boolean;
+  source?: string;
+  aspectRatio?: '16:9' | '4:3' | '3:2' | '1:1' | 'auto';
+  background?: string;
+  camera: Scene3DCameraSpec;
+  lights?: Scene3DLightSpec[];
+  axes?: Scene3DAxesSpec;
+  grid?: Scene3DGridSpec;
+  animation?: Scene3DAnimationSpec;
+  controls?: Scene3DControlsSpec;
+  objects: Scene3DObjectSpec[];
+}
+
 export interface CustomCodeBlockProps {
   title: string;
   description?: string;
@@ -386,6 +525,7 @@ export type WebStageBlock =
   | { id: string; kind: 'media'; region?: WebStageRegion; props: MediaBlockProps }
   | { id: string; kind: 'overlay'; region?: WebStageRegion; props: OverlayBlockProps }
   | { id: string; kind: 'svg-canvas'; region?: WebStageRegion; props: SvgCanvasBlockProps }
+  | { id: string; kind: 'scene-3d'; region?: WebStageRegion; props: Scene3DBlockProps }
   | { id: string; kind: 'custom-code'; region?: WebStageRegion; props: CustomCodeBlockProps };
 
 export type WebStageFindingCode =
@@ -1758,6 +1898,519 @@ export function validateTrustedBlock(
       };
     }
 
+    case 'scene-3d': {
+      const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
+      const parseNum = (v: unknown, min: number, max: number): number | null =>
+        typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max ? v : null;
+      const parseVec3 = (v: unknown, min: number, max: number): Vec3 | null => {
+        if (!Array.isArray(v) || v.length !== 3) return null;
+        const a = parseNum(v[0], min, max);
+        const b = parseNum(v[1], min, max);
+        const c = parseNum(v[2], min, max);
+        return a !== null && b !== null && c !== null ? [a, b, c] : null;
+      };
+      const parseHex = (v: unknown, allowTransparent = false): string | null => {
+        if (typeof v !== 'string') return null;
+        if (allowTransparent && v === 'transparent') return 'transparent';
+        return HEX_COLOR.test(v) ? v : null;
+      };
+
+      if (
+        !checkAllowedKeys(
+          p,
+          new Set([
+            'title',
+            'caption',
+            'illustrative',
+            'source',
+            'aspectRatio',
+            'background',
+            'camera',
+            'lights',
+            'axes',
+            'grid',
+            'animation',
+            'controls',
+            'objects',
+          ]),
+          pPath,
+          findings,
+        )
+      ) {
+        return null;
+      }
+
+      const title = cleanText(p.title, 120);
+      const caption = optionalText(p.caption, 240);
+      const source = optionalText(p.source, 160);
+      if (!title || !caption.ok || !source.ok) {
+        findings.push({ code: 'webstage.invalid_block', path: pPath, message: 'scene-3d requires a non-empty title (<=120 chars) and bounded caption/source.' });
+        return null;
+      }
+      if (p.illustrative !== undefined && typeof p.illustrative !== 'boolean') {
+        findings.push({ code: 'webstage.invalid_block', path: `${pPath}.illustrative`, message: 'scene-3d.illustrative must be a boolean.' });
+        return null;
+      }
+      const illustrative = p.illustrative === true;
+      if (!illustrative && !source.value) {
+        findings.push({
+          code: 'webstage.metrics_missing_source',
+          path: `${pPath}.source`,
+          message: 'Non-illustrative scene-3d blocks must declare a provenance source (or set illustrative: true).',
+        });
+        return null;
+      }
+
+      let aspectRatio: Scene3DBlockProps['aspectRatio'];
+      if (p.aspectRatio !== undefined) {
+        if (!['16:9', '4:3', '3:2', '1:1', 'auto'].includes(String(p.aspectRatio))) {
+          findings.push({ code: 'webstage.invalid_block', path: `${pPath}.aspectRatio`, message: 'scene-3d.aspectRatio is invalid.' });
+          return null;
+        }
+        aspectRatio = p.aspectRatio as Scene3DBlockProps['aspectRatio'];
+      }
+      let background: string | undefined;
+      if (p.background !== undefined) {
+        const bg = parseHex(p.background, true);
+        if (!bg) {
+          findings.push({ code: 'webstage.invalid_block', path: `${pPath}.background`, message: 'scene-3d.background must be #RRGGBB or "transparent".' });
+          return null;
+        }
+        background = bg;
+      }
+
+      // Camera
+      if (!isPlainObject(p.camera) || !checkAllowedKeys(p.camera, new Set(['position', 'target', 'fov', 'near', 'far', 'zoom', 'autoRotate', 'autoRotateSpeed']), `${pPath}.camera`, findings)) {
+        findings.push({ code: 'webstage.invalid_block', path: `${pPath}.camera`, message: 'scene-3d.camera must be an object with position.' });
+        return null;
+      }
+      const camPos = parseVec3(p.camera.position, -120, 120);
+      if (!camPos) {
+        findings.push({ code: 'webstage.invalid_block', path: `${pPath}.camera.position`, message: 'scene-3d.camera.position must be a finite [x,y,z] vector within -120..120.' });
+        return null;
+      }
+      const camera: Scene3DCameraSpec = { position: camPos };
+      if (p.camera.target !== undefined) {
+        const tgt = parseVec3(p.camera.target, -100, 100);
+        if (!tgt) {
+          findings.push({ code: 'webstage.invalid_block', path: `${pPath}.camera.target`, message: 'scene-3d.camera.target must be [x,y,z].' });
+          return null;
+        }
+        camera.target = tgt;
+      }
+      if (p.camera.fov !== undefined) {
+        const fov = parseNum(p.camera.fov, 20, 85);
+        if (fov === null) { findings.push({ code: 'webstage.invalid_block', path: `${pPath}.camera.fov`, message: 'camera.fov must be 20..85.' }); return null; }
+        camera.fov = fov;
+      }
+      if (p.camera.near !== undefined) {
+        const near = parseNum(p.camera.near, 0.01, 10);
+        if (near === null) { findings.push({ code: 'webstage.invalid_block', path: `${pPath}.camera.near`, message: 'camera.near must be 0.01..10.' }); return null; }
+        camera.near = near;
+      }
+      if (p.camera.far !== undefined) {
+        const far = parseNum(p.camera.far, 20, 1000);
+        if (far === null) { findings.push({ code: 'webstage.invalid_block', path: `${pPath}.camera.far`, message: 'camera.far must be 20..1000.' }); return null; }
+        camera.far = far;
+      }
+      if (p.camera.zoom !== undefined) {
+        const zoom = parseNum(p.camera.zoom, 0.4, 3);
+        if (zoom === null) { findings.push({ code: 'webstage.invalid_block', path: `${pPath}.camera.zoom`, message: 'camera.zoom must be 0.4..3.' }); return null; }
+        camera.zoom = zoom;
+      }
+      if (p.camera.autoRotate !== undefined) {
+        if (typeof p.camera.autoRotate !== 'boolean') { findings.push({ code: 'webstage.invalid_block', path: `${pPath}.camera.autoRotate`, message: 'camera.autoRotate must be boolean.' }); return null; }
+        camera.autoRotate = p.camera.autoRotate;
+      }
+      if (p.camera.autoRotateSpeed !== undefined) {
+        const sp = parseNum(p.camera.autoRotateSpeed, -2, 2);
+        if (sp === null) { findings.push({ code: 'webstage.invalid_block', path: `${pPath}.camera.autoRotateSpeed`, message: 'camera.autoRotateSpeed must be -2..2.' }); return null; }
+        camera.autoRotateSpeed = sp;
+      }
+
+      // Lights (optional, max 6)
+      let lights: Scene3DLightSpec[] | undefined;
+      if (p.lights !== undefined) {
+        if (!Array.isArray(p.lights) || p.lights.length === 0 || p.lights.length > MAX_SCENE3D_LIGHTS) {
+          findings.push({ code: 'webstage.invalid_block', path: `${pPath}.lights`, message: `scene-3d.lights must have 1..${MAX_SCENE3D_LIGHTS} entries.` });
+          return null;
+        }
+        lights = [];
+        for (let i = 0; i < p.lights.length; i += 1) {
+          const rawLight = p.lights[i];
+          const lPath = `${pPath}.lights[${i}]`;
+          if (!isPlainObject(rawLight) || !checkAllowedKeys(rawLight, new Set(['kind', 'color', 'groundColor', 'intensity', 'position']), lPath, findings)) return null;
+          if (!['ambient', 'directional', 'point', 'hemisphere'].includes(String(rawLight.kind))) {
+            findings.push({ code: 'webstage.invalid_block', path: `${lPath}.kind`, message: 'Invalid light kind.' });
+            return null;
+          }
+          const light: Scene3DLightSpec = { kind: rawLight.kind as Scene3DLightSpec['kind'] };
+          if (rawLight.color !== undefined) {
+            const c = parseHex(rawLight.color);
+            if (!c) { findings.push({ code: 'webstage.invalid_block', path: `${lPath}.color`, message: 'Light color must be #RRGGBB.' }); return null; }
+            light.color = c;
+          }
+          if (rawLight.groundColor !== undefined) {
+            const gc = parseHex(rawLight.groundColor);
+            if (!gc) { findings.push({ code: 'webstage.invalid_block', path: `${lPath}.groundColor`, message: 'Light groundColor must be #RRGGBB.' }); return null; }
+            light.groundColor = gc;
+          }
+          if (rawLight.intensity !== undefined) {
+            const int = parseNum(rawLight.intensity, 0, 5);
+            if (int === null) { findings.push({ code: 'webstage.invalid_block', path: `${lPath}.intensity`, message: 'Light intensity must be 0..5.' }); return null; }
+            light.intensity = int;
+          }
+          if (rawLight.position !== undefined) {
+            const pos = parseVec3(rawLight.position, -100, 100);
+            if (!pos) { findings.push({ code: 'webstage.invalid_block', path: `${lPath}.position`, message: 'Light position must be [x,y,z].' }); return null; }
+            light.position = pos;
+          }
+          lights.push(light);
+        }
+      }
+
+      // Axes & Grid
+      let axes: Scene3DAxesSpec | undefined;
+      if (p.axes !== undefined) {
+        if (!isPlainObject(p.axes) || !checkAllowedKeys(p.axes, new Set(['visible', 'size', 'labels']), `${pPath}.axes`, findings)) return null;
+        axes = {};
+        if (p.axes.visible !== undefined) {
+          if (typeof p.axes.visible !== 'boolean') { findings.push({ code: 'webstage.invalid_block', path: `${pPath}.axes.visible`, message: 'axes.visible must be boolean.' }); return null; }
+          axes.visible = p.axes.visible;
+        }
+        if (p.axes.size !== undefined) {
+          const sz = parseNum(p.axes.size, 1, 20);
+          if (sz === null) { findings.push({ code: 'webstage.invalid_block', path: `${pPath}.axes.size`, message: 'axes.size must be 1..20.' }); return null; }
+          axes.size = sz;
+        }
+        if (p.axes.labels !== undefined) {
+          if (!Array.isArray(p.axes.labels) || p.axes.labels.length !== 3) {
+            findings.push({ code: 'webstage.invalid_block', path: `${pPath}.axes.labels`, message: 'axes.labels must be a 3-string tuple.' });
+            return null;
+          }
+          const lx = cleanText(p.axes.labels[0], 32);
+          const ly = cleanText(p.axes.labels[1], 32);
+          const lz = cleanText(p.axes.labels[2], 32);
+          if (!lx || !ly || !lz) {
+            findings.push({ code: 'webstage.invalid_block', path: `${pPath}.axes.labels`, message: 'Each axis label must be 1..32 chars.' });
+            return null;
+          }
+          axes.labels = [lx, ly, lz];
+        }
+      }
+
+      let grid: Scene3DGridSpec | undefined;
+      if (p.grid !== undefined) {
+        if (!isPlainObject(p.grid) || !checkAllowedKeys(p.grid, new Set(['visible', 'size', 'divisions', 'color']), `${pPath}.grid`, findings)) return null;
+        grid = {};
+        if (p.grid.visible !== undefined) {
+          if (typeof p.grid.visible !== 'boolean') { findings.push({ code: 'webstage.invalid_block', path: `${pPath}.grid.visible`, message: 'grid.visible must be boolean.' }); return null; }
+          grid.visible = p.grid.visible;
+        }
+        if (p.grid.size !== undefined) {
+          const sz = parseNum(p.grid.size, 2, 40);
+          if (sz === null) { findings.push({ code: 'webstage.invalid_block', path: `${pPath}.grid.size`, message: 'grid.size must be 2..40.' }); return null; }
+          grid.size = sz;
+        }
+        if (p.grid.divisions !== undefined) {
+          const div = parseNum(p.grid.divisions, 2, 40);
+          if (div === null || !Number.isInteger(div)) { findings.push({ code: 'webstage.invalid_block', path: `${pPath}.grid.divisions`, message: 'grid.divisions must be integer 2..40.' }); return null; }
+          grid.divisions = div;
+        }
+        if (p.grid.color !== undefined) {
+          const gc = parseHex(p.grid.color);
+          if (!gc) { findings.push({ code: 'webstage.invalid_block', path: `${pPath}.grid.color`, message: 'grid.color must be #RRGGBB.' }); return null; }
+          grid.color = gc;
+        }
+      }
+
+      // Animation & Controls
+      let animation: Scene3DAnimationSpec | undefined;
+      if (p.animation !== undefined) {
+        if (!isPlainObject(p.animation) || !checkAllowedKeys(p.animation, new Set(['playing', 'speed', 'maxFps']), `${pPath}.animation`, findings)) return null;
+        animation = {};
+        if (p.animation.playing !== undefined) {
+          if (typeof p.animation.playing !== 'boolean') { findings.push({ code: 'webstage.invalid_block', path: `${pPath}.animation.playing`, message: 'animation.playing must be boolean.' }); return null; }
+          animation.playing = p.animation.playing;
+        }
+        if (p.animation.speed !== undefined) {
+          const sp = parseNum(p.animation.speed, 0, 4);
+          if (sp === null) { findings.push({ code: 'webstage.invalid_block', path: `${pPath}.animation.speed`, message: 'animation.speed must be 0..4.' }); return null; }
+          animation.speed = sp;
+        }
+        if (p.animation.maxFps !== undefined) {
+          const fps = parseNum(p.animation.maxFps, 15, 60);
+          if (fps === null || !Number.isInteger(fps)) { findings.push({ code: 'webstage.invalid_block', path: `${pPath}.animation.maxFps`, message: 'animation.maxFps must be integer 15..60.' }); return null; }
+          animation.maxFps = fps;
+        }
+      }
+
+      let controls: Scene3DControlsSpec | undefined;
+      if (p.controls !== undefined) {
+        if (!isPlainObject(p.controls) || !checkAllowedKeys(p.controls, new Set(['orbit', 'zoom', 'allowFocus']), `${pPath}.controls`, findings)) return null;
+        controls = {};
+        for (const key of ['orbit', 'zoom', 'allowFocus'] as const) {
+          if (p.controls[key] !== undefined) {
+            if (typeof p.controls[key] !== 'boolean') {
+              findings.push({ code: 'webstage.invalid_block', path: `${pPath}.controls.${key}`, message: `controls.${key} must be boolean.` });
+              return null;
+            }
+            controls[key] = p.controls[key] as boolean;
+          }
+        }
+      }
+
+      // Objects (1..48, unique ids, bounded textures, bounded segments, cycle-checked groups)
+      if (!Array.isArray(p.objects) || p.objects.length === 0 || p.objects.length > MAX_SCENE3D_OBJECTS) {
+        findings.push({ code: 'webstage.invalid_block', path: `${pPath}.objects`, message: `scene-3d.objects must contain 1..${MAX_SCENE3D_OBJECTS} objects.` });
+        return null;
+      }
+      const objects: Scene3DObjectSpec[] = [];
+      const objMap = new Map<string, Scene3DObjectSpec>();
+      let textureCount = 0;
+
+      for (let i = 0; i < p.objects.length; i += 1) {
+        const rawObj = p.objects[i];
+        const oPath = `${pPath}.objects[${i}]`;
+        if (
+          !isPlainObject(rawObj) ||
+          !checkAllowedKeys(
+            rawObj,
+            new Set(['id', 'kind', 'parentId', 'label', 'position', 'rotation', 'scale', 'size', 'points', 'material', 'motion']),
+            oPath,
+            findings,
+          )
+        ) {
+          return null;
+        }
+        const objId = typeof rawObj.id === 'string' ? rawObj.id : '';
+        if (!ID_PATTERN.test(objId) || objMap.has(objId)) {
+          findings.push({ code: 'webstage.invalid_block', path: `${oPath}.id`, message: `scene-3d object id "${objId}" must be unique and match ${ID_PATTERN.source}.` });
+          return null;
+        }
+        const objKind = typeof rawObj.kind === 'string' ? rawObj.kind : '';
+        if (!(SCENE3D_OBJECT_KINDS as readonly string[]).includes(objKind)) {
+          findings.push({ code: 'webstage.invalid_block', path: `${oPath}.kind`, message: `Unknown scene-3d object kind "${objKind}".` });
+          return null;
+        }
+        const obj: Scene3DObjectSpec = { id: objId, kind: objKind as Scene3DObjectKind };
+
+        if (rawObj.parentId !== undefined) {
+          if (typeof rawObj.parentId !== 'string' || !ID_PATTERN.test(rawObj.parentId)) {
+            findings.push({ code: 'webstage.invalid_block', path: `${oPath}.parentId`, message: 'Invalid parentId.' });
+            return null;
+          }
+          obj.parentId = rawObj.parentId;
+        }
+        const lbl = optionalText(rawObj.label, 64);
+        if (!lbl.ok) { findings.push({ code: 'webstage.invalid_block', path: `${oPath}.label`, message: 'Object label exceeds 64 chars.' }); return null; }
+        if (lbl.value) obj.label = lbl.value;
+
+        if (rawObj.position !== undefined) {
+          const pos = parseVec3(rawObj.position, -100, 100);
+          if (!pos) { findings.push({ code: 'webstage.invalid_block', path: `${oPath}.position`, message: 'Object position must be [x,y,z] in -100..100.' }); return null; }
+          obj.position = pos;
+        }
+        if (rawObj.rotation !== undefined) {
+          const rot = parseVec3(rawObj.rotation, -100, 100);
+          if (!rot) { findings.push({ code: 'webstage.invalid_block', path: `${oPath}.rotation`, message: 'Object rotation must be [rx,ry,rz].' }); return null; }
+          obj.rotation = rot;
+        }
+        if (rawObj.scale !== undefined) {
+          const sc = parseVec3(rawObj.scale, 0.02, 20);
+          if (!sc) { findings.push({ code: 'webstage.invalid_block', path: `${oPath}.scale`, message: 'Object scale must be [sx,sy,sz] in 0.02..20.' }); return null; }
+          obj.scale = sc;
+        }
+        if (rawObj.size !== undefined) {
+          if (!isPlainObject(rawObj.size) || !checkAllowedKeys(rawObj.size, new Set(['radius', 'width', 'height', 'depth', 'tube', 'innerRadius', 'outerRadius', 'segments']), `${oPath}.size`, findings)) return null;
+          const size: Scene3DSizeSpec = {};
+          for (const dimKey of ['radius', 'width', 'height', 'depth', 'tube', 'innerRadius', 'outerRadius'] as const) {
+            if (rawObj.size[dimKey] !== undefined) {
+              const v = parseNum(rawObj.size[dimKey], 0.02, 60);
+              if (v === null) { findings.push({ code: 'webstage.invalid_block', path: `${oPath}.size.${dimKey}`, message: `size.${dimKey} must be 0.02..60.` }); return null; }
+              size[dimKey] = v;
+            }
+          }
+          if (rawObj.size.segments !== undefined) {
+            const seg = parseNum(rawObj.size.segments, 4, MAX_SCENE3D_SEGMENTS);
+            if (seg === null || !Number.isInteger(seg)) {
+              findings.push({ code: 'webstage.invalid_block', path: `${oPath}.size.segments`, message: `size.segments must be integer 4..${MAX_SCENE3D_SEGMENTS}.` });
+              return null;
+            }
+            size.segments = seg;
+          }
+          obj.size = size;
+        }
+        if (rawObj.points !== undefined) {
+          if (!Array.isArray(rawObj.points) || rawObj.points.length < 2 || rawObj.points.length > MAX_SCENE3D_POINTS) {
+            findings.push({ code: 'webstage.invalid_block', path: `${oPath}.points`, message: `Object points must contain 2..${MAX_SCENE3D_POINTS} Vec3 entries.` });
+            return null;
+          }
+          const pts: Vec3[] = [];
+          for (let pi = 0; pi < rawObj.points.length; pi += 1) {
+            const pt = parseVec3(rawObj.points[pi], -100, 100);
+            if (!pt) { findings.push({ code: 'webstage.invalid_block', path: `${oPath}.points[${pi}]`, message: 'Point must be [x,y,z].' }); return null; }
+            pts.push(pt);
+          }
+          obj.points = pts;
+        }
+        if ((objKind === 'line' || objKind === 'arrow') && !obj.points) {
+          findings.push({ code: 'webstage.invalid_block', path: `${oPath}.points`, message: `${objKind} object requires at least 2 points.` });
+          return null;
+        }
+        if (rawObj.material !== undefined) {
+          if (!isPlainObject(rawObj.material) || !checkAllowedKeys(rawObj.material, new Set(['color', 'emissive', 'emissiveIntensity', 'roughness', 'metalness', 'opacity', 'wireframe', 'textureSrc']), `${oPath}.material`, findings)) return null;
+          const mat: Scene3DMaterialSpec = {};
+          if (rawObj.material.color !== undefined) {
+            const c = parseHex(rawObj.material.color);
+            if (!c) { findings.push({ code: 'webstage.invalid_block', path: `${oPath}.material.color`, message: 'material.color must be #RRGGBB.' }); return null; }
+            mat.color = c;
+          }
+          if (rawObj.material.emissive !== undefined) {
+            const e = parseHex(rawObj.material.emissive);
+            if (!e) { findings.push({ code: 'webstage.invalid_block', path: `${oPath}.material.emissive`, message: 'material.emissive must be #RRGGBB.' }); return null; }
+            mat.emissive = e;
+          }
+          if (rawObj.material.emissiveIntensity !== undefined) {
+            const ei = parseNum(rawObj.material.emissiveIntensity, 0, 2);
+            if (ei === null) { findings.push({ code: 'webstage.invalid_block', path: `${oPath}.material.emissiveIntensity`, message: 'emissiveIntensity must be 0..2.' }); return null; }
+            mat.emissiveIntensity = ei;
+          }
+          if (rawObj.material.roughness !== undefined) {
+            const rg = parseNum(rawObj.material.roughness, 0, 1);
+            if (rg === null) { findings.push({ code: 'webstage.invalid_block', path: `${oPath}.material.roughness`, message: 'roughness must be 0..1.' }); return null; }
+            mat.roughness = rg;
+          }
+          if (rawObj.material.metalness !== undefined) {
+            const mt = parseNum(rawObj.material.metalness, 0, 1);
+            if (mt === null) { findings.push({ code: 'webstage.invalid_block', path: `${oPath}.material.metalness`, message: 'metalness must be 0..1.' }); return null; }
+            mat.metalness = mt;
+          }
+          if (rawObj.material.opacity !== undefined) {
+            const op = parseNum(rawObj.material.opacity, 0.05, 1);
+            if (op === null) { findings.push({ code: 'webstage.invalid_block', path: `${oPath}.material.opacity`, message: 'opacity must be 0.05..1.' }); return null; }
+            mat.opacity = op;
+          }
+          if (rawObj.material.wireframe !== undefined) {
+            if (typeof rawObj.material.wireframe !== 'boolean') { findings.push({ code: 'webstage.invalid_block', path: `${oPath}.material.wireframe`, message: 'wireframe must be boolean.' }); return null; }
+            mat.wireframe = rawObj.material.wireframe;
+          }
+          if (rawObj.material.textureSrc !== undefined) {
+            const ts = typeof rawObj.material.textureSrc === 'string' ? rawObj.material.textureSrc : '';
+            if (!isSafeWebImagePath(ts)) {
+              findings.push({ code: 'webstage.media_unsafe_src', path: `${oPath}.material.textureSrc`, message: 'textureSrc must be a local raster image path.' });
+              return null;
+            }
+            if (declaredMedia && !declaredMedia.has(ts)) {
+              findings.push({ code: 'webstage.media_undeclared', path: `${oPath}.material.textureSrc`, message: `textureSrc "${ts}" is not declared in production.media.` });
+              return null;
+            }
+            textureCount += 1;
+            if (textureCount > MAX_SCENE3D_TEXTURES) {
+              findings.push({ code: 'webstage.too_large', path: `${oPath}.material.textureSrc`, message: `scene-3d allows at most ${MAX_SCENE3D_TEXTURES} textures.` });
+              return null;
+            }
+            mat.textureSrc = ts;
+          }
+          obj.material = mat;
+        }
+        if (rawObj.motion !== undefined) {
+          if (!isPlainObject(rawObj.motion) || !checkAllowedKeys(rawObj.motion, new Set(['spin', 'orbit', 'bob']), `${oPath}.motion`, findings)) return null;
+          const motion: Scene3DMotionSpec = {};
+          if (rawObj.motion.spin !== undefined) {
+            const sp = parseVec3(rawObj.motion.spin, -6, 6);
+            if (!sp) { findings.push({ code: 'webstage.invalid_block', path: `${oPath}.motion.spin`, message: 'motion.spin must be [rx,ry,rz] in -6..6 rad/s.' }); return null; }
+            motion.spin = sp;
+          }
+          if (rawObj.motion.orbit !== undefined) {
+            if (!isPlainObject(rawObj.motion.orbit) || !checkAllowedKeys(rawObj.motion.orbit, new Set(['radius', 'speed', 'phase', 'tilt', 'center']), `${oPath}.motion.orbit`, findings)) return null;
+            const radius = parseNum(rawObj.motion.orbit.radius, 0.1, 40);
+            const speed = parseNum(rawObj.motion.orbit.speed, -4, 4);
+            if (radius === null || speed === null) {
+              findings.push({ code: 'webstage.invalid_block', path: `${oPath}.motion.orbit`, message: 'motion.orbit requires radius (0.1..40) and speed (-4..4).' });
+              return null;
+            }
+            const phase = rawObj.motion.orbit.phase !== undefined ? parseNum(rawObj.motion.orbit.phase, -100, 100) : undefined;
+            const tilt = rawObj.motion.orbit.tilt !== undefined ? parseNum(rawObj.motion.orbit.tilt, -1.6, 1.6) : undefined;
+            const center = rawObj.motion.orbit.center !== undefined ? parseVec3(rawObj.motion.orbit.center, -50, 50) : undefined;
+            if (phase === null || tilt === null || center === null) {
+              findings.push({ code: 'webstage.invalid_block', path: `${oPath}.motion.orbit`, message: 'Invalid motion.orbit optional parameter.' });
+              return null;
+            }
+            motion.orbit = {
+              radius,
+              speed,
+              ...(phase !== undefined ? { phase } : {}),
+              ...(tilt !== undefined ? { tilt } : {}),
+              ...(center !== undefined ? { center } : {}),
+            };
+          }
+          if (rawObj.motion.bob !== undefined) {
+            if (!isPlainObject(rawObj.motion.bob) || !checkAllowedKeys(rawObj.motion.bob, new Set(['amplitude', 'speed', 'phase']), `${oPath}.motion.bob`, findings)) return null;
+            const amplitude = parseNum(rawObj.motion.bob.amplitude, 0, 5);
+            const speed = parseNum(rawObj.motion.bob.speed, 0, 6);
+            if (amplitude === null || speed === null) {
+              findings.push({ code: 'webstage.invalid_block', path: `${oPath}.motion.bob`, message: 'motion.bob requires amplitude (0..5) and speed (0..6).' });
+              return null;
+            }
+            const phase = rawObj.motion.bob.phase !== undefined ? parseNum(rawObj.motion.bob.phase, -100, 100) : undefined;
+            if (phase === null) { findings.push({ code: 'webstage.invalid_block', path: `${oPath}.motion.bob.phase`, message: 'Invalid motion.bob.phase.' }); return null; }
+            motion.bob = { amplitude, speed, ...(phase !== undefined ? { phase } : {}) };
+          }
+          obj.motion = motion;
+        }
+
+        objMap.set(objId, obj);
+        objects.push(obj);
+      }
+
+      // Validate parentId references, group target kind, cycles & max depth 4
+      for (const obj of objects) {
+        let depth = 0;
+        let cur = obj.parentId;
+        const visited = new Set([obj.id]);
+        while (cur) {
+          const parent = objMap.get(cur);
+          if (!parent || parent.kind !== 'group') {
+            findings.push({ code: 'webstage.invalid_block', path: `${pPath}.objects`, message: `Object "${obj.id}" references invalid or non-group parentId "${cur}".` });
+            return null;
+          }
+          if (visited.has(cur)) {
+            findings.push({ code: 'webstage.invalid_block', path: `${pPath}.objects`, message: `Cyclic parentId detected at "${cur}".` });
+            return null;
+          }
+          visited.add(cur);
+          depth += 1;
+          if (depth > MAX_SCENE3D_GROUP_DEPTH) {
+            findings.push({ code: 'webstage.invalid_block', path: `${pPath}.objects`, message: `Group nesting depth exceeds ${MAX_SCENE3D_GROUP_DEPTH}.` });
+            return null;
+          }
+          cur = parent.parentId;
+        }
+      }
+
+      return {
+        id,
+        kind: 'scene-3d',
+        ...(region ? { region } : {}),
+        props: {
+          title,
+          ...(caption.value ? { caption: caption.value } : {}),
+          illustrative,
+          ...(source.value ? { source: source.value } : {}),
+          ...(aspectRatio ? { aspectRatio } : {}),
+          ...(background ? { background } : {}),
+          camera,
+          ...(lights ? { lights } : {}),
+          ...(axes ? { axes } : {}),
+          ...(grid ? { grid } : {}),
+          ...(animation ? { animation } : {}),
+          ...(controls ? { controls } : {}),
+          objects,
+        },
+      };
+    }
+
     case 'custom-code': {
       // Custom-code props have their own closed allowlist: html/css/js are
       // explicitly scoped ONLY to this isolated sandboxed block kind, while
@@ -1999,6 +2652,10 @@ export function collectBlockMediaPaths(blocks: readonly WebStageBlock[]): string
     } else if (block.kind === 'cards') {
       for (const item of block.props.items) {
         if (item.mediaSrc) paths.add(item.mediaSrc);
+      }
+    } else if (block.kind === 'scene-3d') {
+      for (const obj of block.props.objects) {
+        if (obj.material?.textureSrc) paths.add(obj.material.textureSrc);
       }
     }
   }

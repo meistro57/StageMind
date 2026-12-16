@@ -441,7 +441,7 @@ test('Awakening Minds cartridge serves local WebM video with byte ranges and rou
         assert.equal(installed.ok, true);
         const pf = await h.runtime.preflight('awakening-copy');
         assert.equal(pf.ok, true);
-        assert.equal(pf.production?.webStage?.pages.length, 4);
+        assert.equal(pf.production?.webStage?.pages.length, 5);
         assert.equal(pf.production?.webStage?.brand?.name, 'Awakening Minds');
         assert.ok(pf.production?.webStage?.data?.['rehearsal-readiness']);
         assert.ok(pf.production?.webStage?.templates?.['story-light']);

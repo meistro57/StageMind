@@ -47,7 +47,9 @@ export interface WebStageReconcileStats {
 }
 
 import type { SandboxTelemetry } from './web-stage-sandbox.js';
+import type { Scene3DTelemetry } from './web-stage-3d.js';
 export { getSandboxTelemetry } from './web-stage-sandbox.js';
+export { getScene3DTelemetry } from './web-stage-3d.js';
 
 export interface EmbeddedSvgCanvasTarget {
   element: HTMLElement;
@@ -69,6 +71,7 @@ export interface WebStageRenderer {
   stats(): WebStageReconcileStats;
   mountedBlockIds(): string[];
   sandboxTelemetry(): SandboxTelemetry;
+  scene3DTelemetry(): Scene3DTelemetry;
   activeLiveCanvasTarget(): EmbeddedSvgCanvasTarget | null;
   visualCanvasTargets(): EmbeddedSvgCanvasTarget[];
   hasLiveCanvasInDocument(): boolean;

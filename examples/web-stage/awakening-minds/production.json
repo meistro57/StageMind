@@ -26,6 +26,12 @@
       "title": "Editorial Light Theme & Local Media",
       "body": "Warm ivory editorial mode with structured rich text, local muted video and seamless SVG coexistence.",
       "notes": "DIRECTOR-ONLY: Show how switching to Ivory Atelier transforms the room cleanly and STOP pauses video immediately."
+    },
+    {
+      "id": "spatial",
+      "title": "Spatial Studio — Interactive 3D & Live Sketch",
+      "body": "Locally bundled Three.js orbital, geometric and semantic vector-space models alongside editorial prose and the embedded canonical Live Sketch canvas.",
+      "notes": "DIRECTOR-ONLY: Demonstrate typed 3D scene updates via patch-3d, full-screen 3D focus, and live diagramming beside spatial models."
     }
   ],
   "visuals": [
@@ -56,6 +62,7 @@
     { "name": "Atlas Bento", "action": { "verb": "goto", "sceneId": "atlas" } },
     { "name": "Insights & Chart", "action": { "verb": "goto", "sceneId": "insights" } },
     { "name": "Editorial Studio", "action": { "verb": "goto", "sceneId": "studio" } },
+    { "name": "Spatial 3D Studio", "action": { "verb": "goto", "sceneId": "spatial" } },
     { "name": "Legacy SVG Overlay", "action": { "verb": "canvas-set", "documentId": "awakening-legacy-svg" } },
     { "name": "Clear SVG Overlay", "action": { "verb": "canvas-clear" } },
     { "name": "Discuss Mode", "action": { "verb": "mode", "mode": "discuss" } }
@@ -66,10 +73,11 @@
       { "label": "Atlas", "action": { "verb": "goto", "sceneId": "atlas" }, "order": 1, "group": "pages" },
       { "label": "Insights", "action": { "verb": "goto", "sceneId": "insights" }, "order": 2, "group": "pages" },
       { "label": "Studio", "action": { "verb": "goto", "sceneId": "studio" }, "order": 3, "group": "pages" },
-      { "label": "Previous", "action": { "verb": "previous" }, "order": 4, "group": "nav" },
-      { "label": "Next", "action": { "verb": "next" }, "order": 5, "group": "nav" },
-      { "label": "SVG Overlay", "action": { "verb": "canvas-set", "documentId": "awakening-legacy-svg" }, "order": 6, "group": "visual" },
-      { "label": "Clear SVG", "action": { "verb": "canvas-clear" }, "order": 7, "group": "visual" }
+      { "label": "Spatial", "action": { "verb": "goto", "sceneId": "spatial" }, "order": 4, "group": "pages" },
+      { "label": "Previous", "action": { "verb": "previous" }, "order": 5, "group": "nav" },
+      { "label": "Next", "action": { "verb": "next" }, "order": 6, "group": "nav" },
+      { "label": "SVG Overlay", "action": { "verb": "canvas-set", "documentId": "awakening-legacy-svg" }, "order": 7, "group": "visual" },
+      { "label": "Clear SVG", "action": { "verb": "canvas-clear" }, "order": 8, "group": "visual" }
     ]
   },
   "briefing": "# DIRECTOR-ONLY BRIEFING — Awakening Minds\nThis cartridge showcases Slice 2 (#46) trusted components, semantic themes, keyed reconciliation and local media.",
@@ -518,6 +526,251 @@
                   "tone": "accent"
                 }
               ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "spatial",
+        "sceneId": "spatial",
+        "title": "Spatial",
+        "eyebrow": "05 · SPATIAL STUDIO · LOCAL THREE.JS + LIVE SKETCH",
+        "layout": "spatial-gallery",
+        "theme": {
+          "preset": "awakening-dusk",
+          "accent": "gold",
+          "surface": "glass",
+          "typography": "editorial",
+          "motion": "smooth",
+          "radius": "soft"
+        },
+        "blocks": [
+          {
+            "id": "am-spatial-heading",
+            "kind": "heading",
+            "region": "header",
+            "props": {
+              "eyebrow": "05 · SPATIAL INTELLIGENCE · 100% LOCAL THREE.JS",
+              "text": "Interactive 3D Models Alongside Live Sketch",
+              "level": 2
+            }
+          },
+          {
+            "id": "am-spatial-solar",
+            "kind": "scene-3d",
+            "region": "main",
+            "props": {
+              "title": "Orbital System",
+              "caption": "Illustrative orbital mechanics — not to scale",
+              "illustrative": true,
+              "background": "#050915",
+              "camera": {
+                "position": [0, 7.5, 13.5],
+                "target": [0, 0, 0],
+                "fov": 42,
+                "autoRotate": true,
+                "autoRotateSpeed": 0.14
+              },
+              "animation": { "playing": true, "speed": 1, "maxFps": 45 },
+              "lights": [
+                { "kind": "ambient", "color": "#94a3b8", "intensity": 0.65 },
+                { "kind": "point", "color": "#fbbf24", "intensity": 2.4, "position": [0, 0, 0] },
+                { "kind": "directional", "color": "#dbeafe", "intensity": 0.7, "position": [8, 12, 8] }
+              ],
+              "objects": [
+                {
+                  "id": "sun",
+                  "kind": "sphere",
+                  "label": "Sun",
+                  "size": { "radius": 1.15, "segments": 28 },
+                  "material": { "color": "#f59e0b", "emissive": "#f59e0b", "emissiveIntensity": 0.9, "roughness": 0.3 },
+                  "motion": { "spin": [0, 0.35, 0] }
+                },
+                {
+                  "id": "orbit-inner-ring",
+                  "kind": "ring",
+                  "size": { "innerRadius": 2.35, "outerRadius": 2.42, "segments": 40 },
+                  "material": { "color": "#38bdf8", "opacity": 0.35 }
+                },
+                {
+                  "id": "planet-inner",
+                  "kind": "sphere",
+                  "label": "Inner",
+                  "size": { "radius": 0.34, "segments": 20 },
+                  "material": { "color": "#38bdf8", "roughness": 0.4, "metalness": 0.2 },
+                  "motion": { "orbit": { "radius": 2.38, "speed": 1.1, "phase": 0.4, "tilt": 0.08 }, "spin": [0, 1.2, 0] }
+                },
+                {
+                  "id": "orbit-mid-ring",
+                  "kind": "ring",
+                  "size": { "innerRadius": 3.85, "outerRadius": 3.92, "segments": 44 },
+                  "material": { "color": "#34d399", "opacity": 0.35 }
+                },
+                {
+                  "id": "planet-mid",
+                  "kind": "sphere",
+                  "label": "Terra",
+                  "size": { "radius": 0.48, "segments": 24 },
+                  "material": { "color": "#34d399", "roughness": 0.45, "metalness": 0.15 },
+                  "motion": { "orbit": { "radius": 3.88, "speed": 0.65, "phase": 2.2, "tilt": -0.06 }, "spin": [0, 0.9, 0] }
+                },
+                {
+                  "id": "orbit-outer-ring",
+                  "kind": "ring",
+                  "size": { "innerRadius": 5.35, "outerRadius": 5.42, "segments": 48 },
+                  "material": { "color": "#f6c453", "opacity": 0.32 }
+                },
+                {
+                  "id": "planet-outer",
+                  "kind": "sphere",
+                  "label": "Outer",
+                  "size": { "radius": 0.62, "segments": 24 },
+                  "material": { "color": "#f6c453", "roughness": 0.5, "metalness": 0.15 },
+                  "motion": { "orbit": { "radius": 5.38, "speed": 0.36, "phase": 4.4, "tilt": 0.12 }, "spin": [0, 0.7, 0] }
+                }
+              ]
+            }
+          },
+          {
+            "id": "am-spatial-geo",
+            "kind": "scene-3d",
+            "region": "main",
+            "props": {
+              "title": "Geometric Relationships",
+              "caption": "Nested polyhedra & harmonic symmetry",
+              "illustrative": true,
+              "background": "#070b1a",
+              "camera": {
+                "position": [4.2, 3.2, 5.2],
+                "target": [0, 0, 0],
+                "fov": 44,
+                "autoRotate": true,
+                "autoRotateSpeed": 0.22
+              },
+              "animation": { "playing": true, "speed": 1, "maxFps": 45 },
+              "grid": { "visible": true, "size": 8, "divisions": 8, "color": "#1e293b" },
+              "objects": [
+                {
+                  "id": "geo-group",
+                  "kind": "group",
+                  "motion": { "spin": [0.15, 0.45, 0] }
+                },
+                {
+                  "id": "geo-core",
+                  "kind": "icosahedron",
+                  "parentId": "geo-group",
+                  "label": "Core",
+                  "size": { "radius": 1.05 },
+                  "material": { "color": "#38bdf8", "emissive": "#0284c7", "emissiveIntensity": 0.35, "roughness": 0.25, "metalness": 0.55 }
+                },
+                {
+                  "id": "geo-shell",
+                  "kind": "octahedron",
+                  "parentId": "geo-group",
+                  "label": "Dual Shell",
+                  "size": { "radius": 1.75 },
+                  "material": { "color": "#f6c453", "wireframe": true, "opacity": 0.85 }
+                },
+                {
+                  "id": "geo-torus",
+                  "kind": "torus",
+                  "parentId": "geo-group",
+                  "rotation": [1.1, 0.3, 0],
+                  "size": { "radius": 2.15, "tube": 0.08, "segments": 32 },
+                  "material": { "color": "#a78bfa", "emissive": "#7c3aed", "emissiveIntensity": 0.3, "roughness": 0.3, "metalness": 0.4 }
+                },
+                {
+                  "id": "geo-node-top",
+                  "kind": "sphere",
+                  "parentId": "geo-group",
+                  "position": [0, 2.2, 0],
+                  "size": { "radius": 0.22, "segments": 16 },
+                  "material": { "color": "#34d399", "emissive": "#10b981", "emissiveIntensity": 0.5 }
+                }
+              ]
+            }
+          },
+          {
+            "id": "am-spatial-vectors",
+            "kind": "scene-3d",
+            "region": "main",
+            "props": {
+              "title": "Vector Space",
+              "caption": "Conceptual semantic embeddings — illustrative",
+              "illustrative": true,
+              "background": "#060d18",
+              "camera": {
+                "position": [6.5, 5.2, 7.2],
+                "target": [1.2, 1.2, 1.2],
+                "fov": 44,
+                "autoRotate": true,
+                "autoRotateSpeed": 0.16
+              },
+              "axes": { "visible": true, "size": 4.2, "labels": ["Curiosity", "Structure", "Clarity"] },
+              "grid": { "visible": true, "size": 8, "divisions": 8, "color": "#1e293b" },
+              "animation": { "playing": true, "speed": 1, "maxFps": 45 },
+              "objects": [
+                {
+                  "id": "vec-inquiry",
+                  "kind": "arrow",
+                  "label": "Inquiry",
+                  "points": [[0, 0, 0], [3.2, 1.8, 1.1]],
+                  "material": { "color": "#f6c453" }
+                },
+                {
+                  "id": "vec-governance",
+                  "kind": "arrow",
+                  "label": "Governance",
+                  "points": [[0, 0, 0], [1.2, 3.3, 1.5]],
+                  "material": { "color": "#38bdf8" }
+                },
+                {
+                  "id": "vec-synthesis",
+                  "kind": "arrow",
+                  "label": "Synthesis",
+                  "points": [[0, 0, 0], [2.4, 2.7, 3.1]],
+                  "material": { "color": "#34d399" }
+                },
+                {
+                  "id": "node-synthesis",
+                  "kind": "sphere",
+                  "position": [2.4, 2.7, 3.1],
+                  "size": { "radius": 0.24, "segments": 18 },
+                  "material": { "color": "#34d399", "emissive": "#10b981", "emissiveIntensity": 0.55 },
+                  "motion": { "bob": { "amplitude": 0.12, "speed": 2.0 } }
+                },
+                {
+                  "id": "bridge-line",
+                  "kind": "line",
+                  "points": [[3.2, 1.8, 1.1], [2.4, 2.7, 3.1], [1.2, 3.3, 1.5]],
+                  "material": { "color": "#a78bfa", "opacity": 0.7 }
+                }
+              ]
+            }
+          },
+          {
+            "id": "am-spatial-text",
+            "kind": "text",
+            "region": "aside",
+            "props": {
+              "heading": "Conversational Spatial Reasoning",
+              "body": "Each 3D scene above runs on locally bundled Three.js with typed AI parameter updates (patch-3d) that modify objects, colors, orbits and camera perspective in place — preserving the WebGL context alongside the canonical Live Sketch canvas.",
+              "emphasis": "normal"
+            }
+          },
+          {
+            "id": "am-spatial-sketch",
+            "kind": "svg-canvas",
+            "region": "footer",
+            "props": {
+              "source": "live-sketch",
+              "title": "Companion Live Sketch Canvas",
+              "aspectRatio": "16:9",
+              "fit": "contain",
+              "caption": "Canonical SVG & Live Sketch — single authoritative state",
+              "emptyMessage": "Draw live annotations alongside the 3D spatial models.",
+              "showStatus": true,
+              "illustrative": true
             }
           }
         ]
