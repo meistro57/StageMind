@@ -6,7 +6,7 @@
 
 <p align="center"><strong>Your stage. Your story. Your control.</strong></p>
 
-<p align="center">A local-first presentation and rehearsal system with cinematic visuals, scripted narration, ambient music, a dedicated director console, and a pocket-sized remote.</p>
+<p align="center">A local-first, AI-assisted presentation and rehearsal platform. Combine modular web pages, live SVG drawing, interactive 3D, narration and music with a human-controlled Director console and pocket remote.</p>
 
 <p align="center">
   <a href="https://github.com/meistro57/StageMind/releases"><img alt="Version 0.8.0" src="https://img.shields.io/badge/release-v0.8.0-167a8c" /></a>
@@ -29,7 +29,9 @@
 
 StageMind brings the audience display, the operator's controls and the presentation audio together in one browser-based system. Set the atmosphere before the audience arrives, narrate your slides, move through the deck from your phone, and retain human control over the show.
 
-The presentation and prerecorded audio run locally without an AI service or API key. A separate, experimental GPT-Live voice bench is included as the foundation for future interactive presentations.
+The presentation and prerecorded audio run locally without an AI service or API key. Optional AI authoring lets a conversation shape what appears on stage, within Director-controlled boundaries.
+
+**The presentation becomes part of the conversation.** Rather than preparing every possible slide in advance, build an explanation from trusted components, draw a diagram live, or explore a spatial model alongside the audience.
 
 ## What you can do today
 
@@ -47,6 +49,32 @@ The presentation and prerecorded audio run locally without an AI service or API 
 | **Live AI voice bench** | Experimental microphone bench, separate from the presentation state. Live microphone voice sessions and continuous-voice A-to-B continuity remain unverified. |
 
 **Current release: v0.8.0.** The maintainer has successfully rehearsed the stage, phone remote and local audio on physical hardware. The production Director conversational canvas has bounded real multi-browser rehearsal evidence; physical microphone, speaker, projector and phone verification remains separate.
+
+## Live Web Stage (development preview)
+
+The opt-in Web Stage on `main` extends the existing audience renderer rather than replacing it. Six of seven development slices are implemented and pushed; the [integrated rehearsal and release gate (#51)](https://github.com/meistro57/StageMind/issues/51) remains open.
+
+| Capability | What it enables |
+| --- | --- |
+| Modular HTML pages | Trusted reusable components, editorial layouts, themes, charts and local media |
+| Conversational authoring | Typed page/block transactions, Director-private previews, exact-revision approval, undo and explicit Direct mode |
+| Live Sketch | Progressive canonical SVG drawings embedded alongside page content; inline/fullscreen focus without remounting the drawing |
+| Interactive 3D | Locally bundled Three.js, declarative geometry, lighting, cameras, animation, orbit/zoom and typed scene patches |
+| Offline operation | Local assets and rendering, reduced-motion support and static fallback when WebGL is unavailable |
+| Safety controls | Shared STOP/blackout/Private precedence, revision and generation fencing, bounded resources and explicit disposal |
+
+### Try the development preview
+
+```bash
+npm ci
+WEB_STAGE_ENABLED=1 npm run stage
+```
+
+Use the Director's production workflow with the included [Awakening Minds example](examples/web-stage/awakening-minds/) or [Web Stage demo](examples/web-stage/web-stage-demo/). The Awakening Minds example includes a spatial studio with illustrative orbital, geometric and vector-space scenes alongside an embedded drawing canvas.
+
+Custom executable components remain **disabled by default**. They are experimental and are not required for trusted HTML, SVG or Three.js components. Legacy decks and productions remain supported. See [Web Stage architecture and trust boundaries](docs/WEB-STAGE-ARCHITECTURE.md) for setup, contracts and verification.
+
+**Release boundary:** v0.8.0 remains the current documented release. Web Stage is development-preview functionality on main, not a claim of completed physical venue rehearsal or verified live microphone/provider continuity.
 
 ## Quick start
 
@@ -557,7 +585,7 @@ npm test
 npm run check
 ```
 
-Tests run offline, without a billable provider session. Some audio-pack tests require local fixtures; a clean clone may report a named skip rather than a failure. The suite records 734 passing tests offline (5 named skips: one audio-pack fixture and four opt-in live-bridge tests), with no provider session and no network call.
+Tests run offline, without a billable provider session. Some audio-pack tests require local fixtures; a clean clone may report a named skip rather than a failure. The reported Slice 6 verification baseline was 782 passing tests out of 787 (5 skips, zero failures) and seven passing Chromium browser suites, before subsequent hardening and the integrated Slice 7 rehearsal. These are offline development-host results, not a current CI badge or proof of physical projector performance. Run the checks above for the exact checkout in use.
 
 To exercise the live-canvas pipeline offline without GPT-Live, a microphone or a running server:
 
@@ -623,6 +651,18 @@ Stop the server before updating, then start it again using your usual launch com
 - [ ] Mission 016 bounded colour themes and richer declarative animation
 - [ ] Additional audience interaction and show modes
 
+### Live Web Stage ([epic #44](https://github.com/meistro57/StageMind/issues/44))
+
+- [x] [#45](https://github.com/meistro57/StageMind/issues/45) Versioned modular page/block architecture and compatibility
+- [x] [#46](https://github.com/meistro57/StageMind/issues/46) Trusted component registry, layouts and example cartridge
+- [x] [#47](https://github.com/meistro57/StageMind/issues/47) Conversational page authoring, private drafts and Director approval
+- [x] [#48](https://github.com/meistro57/StageMind/issues/48) Experimental isolated executable components, disabled by default
+- [x] [#49](https://github.com/meistro57/StageMind/issues/49) Embedded canonical SVG and progressive Live Sketch
+- [x] [#50](https://github.com/meistro57/StageMind/issues/50) Locally bundled Three.js and bounded multimedia streaming
+- [ ] [#51](https://github.com/meistro57/StageMind/issues/51) Integrated rehearsal, migration guide and release acceptance
+
+Implementation milestones on main are not equivalent to release acceptance. Physical hardware and live-provider verification remain outstanding.
+
 ### Awakening Minds: portable discovery stage (planned 2026-12-15)
 
 The meetup is a space for exploration, not prescribed answers: **Come curious. Leave with better questions.** StageMind should let the audience see research and demonstrations unfold live, while the operator retains control.
@@ -638,7 +678,8 @@ The meetup is a space for exploration, not prescribed answers: **Come curious. L
 
 **Phase 2 — Integrated stage browser and live demonstrations**
 
-- [ ] Add a browser surface alongside the existing slide and canvas surfaces; switch between them seamlessly within the fullscreen audience stage, without desktop/browser chrome.
+- [x] Implement the opt-in modular Web Stage within the existing fullscreen audience surface, with embedded SVG and 3D components (integrated release gate outstanding).
+- [ ] Complete integration of a separately governed browser surface for approved local applications.
 - [ ] Embed approved local applications, initially VectorView and a source/document viewer. Evaluate same-origin embedding or a dedicated isolated browser surface where framing is unsupported.
 - [ ] Expose bounded, Director-authorized tools to open approved routes, search, inspect/select results, highlight source passages, navigate and return to slides/canvas. Allowlist destinations and actions; no arbitrary shell, unrestricted browsing, credential access or external navigation.
 - [ ] Demonstrate semantic search and vector relationships live using VectorView; label projected/reduced-dimensional visualizations and similarity scores appropriately. Show source provenance and distinguish evidence from interpretation.
@@ -650,7 +691,7 @@ The meetup is a space for exploration, not prescribed answers: **Come curious. L
 - [ ] Test projector, audio, microphone, private operator controls, live browser/canvas switching, local retrieval, API reconnects and emergency STOP on physical hardware.
 - [ ] Simulate internet loss: local slides, audio, browser and manual controls remain usable; show a truthful AI-unavailable state and recover without replaying actions. Keep a hotspot backup and avoid exposing Director controls on public Wi-Fi.
 
-These are planned capabilities, not shipped features. Existing live-voice and physical rehearsal verification gates remain in force.
+The unchecked items are planned capabilities, not shipped features. The modular Web Stage development preview is implemented separately from the planned local research/browser integrations. Existing live-voice and physical rehearsal verification gates remain in force.
 
 ## Documentation and support
 
@@ -663,7 +704,8 @@ These are planned capabilities, not shipped features. Existing live-voice and ph
 - [Spatial inspection and geometry](docs/SPATIAL-INSPECTION.md)
 - [Rehearsal studio](docs/REHEARSAL-STUDIO.md)
 - [Rehearsal checklist](docs/REHEARSAL-CHECKLIST.md)
-- [Development handoff through Mission 015](docs/DEVELOPMENT-HANDOFF.md)
+- [Web Stage architecture and trust boundaries](docs/WEB-STAGE-ARCHITECTURE.md)
+- [Development handoff](docs/DEVELOPMENT-HANDOFF.md)
 - [Report a bug or suggest a feature](https://github.com/meistro57/StageMind/issues)
 - [Release history](https://github.com/meistro57/StageMind/releases)
 
