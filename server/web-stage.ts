@@ -89,6 +89,7 @@ import {
   type MetricsBlockProps,
   type MediaBlockProps,
   type OverlayBlockProps,
+  type SvgCanvasBlockProps,
   type CustomCodeBlockProps,
   type WebStageBlock,
   type WebStageFindingCode,
@@ -160,6 +161,7 @@ export type {
   MetricsBlockProps,
   MediaBlockProps,
   OverlayBlockProps,
+  SvgCanvasBlockProps,
   CustomCodeBlockProps,
   WebStageBlock,
   WebStageFindingCode,
@@ -298,12 +300,14 @@ export interface WebStagePublicSnapshot {
   seq: number;
   scope: WebStagePublicScope;
   activePageId: string | null;
+  focusedBlockId: string | null;
+  hasLiveCanvasBlock: boolean;
   pageCount: number;
   pageOrder: Array<{ id: string; title: string; eyebrow?: string; sceneId?: string }>;
   document: WebStageDocument | null;
   activePage: WebStagePage | null;
   transactionId?: string;
-  reason?: 'activate' | 'deactivate' | 'navigate' | 'stage-sync' | 'transaction' | 'approve' | 'undo' | 'snapshot';
+  reason?: 'activate' | 'deactivate' | 'navigate' | 'stage-sync' | 'transaction' | 'approve' | 'undo' | 'focus' | 'snapshot';
 }
 
 export interface WebStageEventPayload extends WebStagePublicSnapshot {}
@@ -317,6 +321,7 @@ export interface WebStageDirectorState {
   pendingRevision: number | null;
   hasPending: boolean;
   pendingActivePageId: string | null;
+  focusedBlockId: string | null;
   direct: boolean;
   workingDraftInspection: boolean;
   approvedHistoryCount: number;
@@ -392,6 +397,8 @@ export interface WebStageController {
   setSessionGeneration(generation: number): void;
   syncFromStage(stage: { sceneId?: string; stopped: boolean; mode: string }): boolean;
   navigate(pageId: string, safety: WebStageSafety): WebStageMutationResult;
+  /** Expand an embedded svg-canvas block to full-screen focus, or pass null to return to inline layout. */
+  setCanvasFocus(blockId: string | null, safety: WebStageSafety): WebStageMutationResult;
   /** Director direct atomic transaction (publishes immediately and records undo history). */
   applyTransaction(tx: unknown, safety: WebStageSafety, review?: CustomCodeApprovalOptions): WebStageMutationResult;
   /**
@@ -519,7 +526,12 @@ function verifyCustomCodeApproval(
 
 export function validateWebStageDocument(
   payload: unknown,
-  options: { sceneIds?: ReadonlySet<string>; declaredMedia?: ReadonlySet<string>; allowCustomCode?: boolean } = {},
+  options: {
+    sceneIds?: ReadonlySet<string>;
+    declaredMedia?: ReadonlySet<string>;
+    visualIds?: ReadonlySet<string>;
+    allowCustomCode?: boolean;
+  } = {},
 ): WebStageValidationResult {
   const findings: WebStageFinding[] = [];
   if (!isPlainObject(payload)) {
@@ -681,13 +693,26 @@ export function validateWebStageDocument(
       }
 
       let customCodeCount = 0;
+      let liveCanvasCount = 0;
       for (let bIndex = 0; bIndex < entry.blocks.length; bIndex += 1) {
         const block = validateTrustedBlock(entry.blocks[bIndex], `${pagePath}.blocks[${bIndex}]`, findings, {
           declaredMedia: options.declaredMedia,
           datasets: data,
+          visualIds: options.visualIds,
           allowCustomCode: options.allowCustomCode === true,
         });
         if (!block) continue;
+        if (block.kind === 'svg-canvas' && (block.props.source ?? 'live-sketch') === 'live-sketch') {
+          liveCanvasCount += 1;
+          if (liveCanvasCount > 1) {
+            findings.push({
+              code: 'webstage.invalid_block',
+              path: `${pagePath}.blocks[${bIndex}]`,
+              message: `Page "${pageId}" may contain at most one live-sketch svg-canvas block (single drawing-state authority).`,
+            });
+            continue;
+          }
+        }
         if (block.kind === 'custom-code') {
           customCodeCount += 1;
           if (customCodeCount > MAX_CUSTOM_CODE_BLOCKS_PER_PAGE) {
@@ -981,6 +1006,8 @@ export function createWebStageController(options: {
   let activeDoc: WebStageDocument | null = null;
   let lastGoodDoc: WebStageDocument | null = null;
   let activePageId: string | null = null;
+  let lastSyncedSceneId: string | null = null;
+  let focusedBlockId: string | null = null;
   let pendingDoc: WebStageDocument | null = null;
   let pendingRevision: number | null = null;
   let pendingActivePageId: string | null = null;
@@ -1027,6 +1054,23 @@ export function createWebStageController(options: {
     activePageId,
   });
 
+  const sanitizeFocus = () => {
+    if (!focusedBlockId || !activeDoc) {
+      focusedBlockId = null;
+      return;
+    }
+    const page = activeDoc.pages.find((entry) => entry.id === activePageId);
+    const stillValid = page?.blocks.some((b) => b.id === focusedBlockId && b.kind === 'svg-canvas');
+    if (!stillValid) focusedBlockId = null;
+  };
+
+  const docHasLiveCanvas = (doc: WebStageDocument | null): boolean =>
+    Boolean(
+      doc?.pages.some((p) =>
+        p.blocks.some((b) => b.kind === 'svg-canvas' && (b.props.source ?? 'live-sketch') === 'live-sketch'),
+      ),
+    );
+
   const buildSnapshot = (
     reason: WebStagePublicSnapshot['reason'] = 'snapshot',
     transactionId?: string,
@@ -1035,6 +1079,7 @@ export function createWebStageController(options: {
     const page = isActive && activeDoc
       ? activeDoc.pages.find((entry) => entry.id === activePageId) ?? activeDoc.pages[0] ?? null
       : null;
+    sanitizeFocus();
     return {
       enabled: featureEnabled,
       customCodeEnabled: customCodeOptIn,
@@ -1044,6 +1089,8 @@ export function createWebStageController(options: {
       seq,
       scope: publicWebStageScope(currentScope),
       activePageId: page ? page.id : null,
+      focusedBlockId: isActive ? focusedBlockId : null,
+      hasLiveCanvasBlock: isActive ? docHasLiveCanvas(activeDoc) : false,
       pageCount: isActive && activeDoc ? activeDoc.pages.length : 0,
       pageOrder:
         isActive && activeDoc
@@ -1282,6 +1329,7 @@ export function createWebStageController(options: {
       pendingDoc = null;
       pendingRevision = null;
       pendingActivePageId = null;
+      sanitizeFocus();
       pendingHistory.length = 0;
       webRevision += 1;
       lastGoodRevision = webRevision;
@@ -1353,6 +1401,7 @@ export function createWebStageController(options: {
         pendingRevision: isActive ? pendingRevision : null,
         hasPending: isActive && pendingDoc !== null,
         pendingActivePageId: isActive ? pendingActivePageId : null,
+        focusedBlockId: isActive ? focusedBlockId : null,
         direct,
         workingDraftInspection: workingDraftInspect,
         approvedHistoryCount: approvedHistory.length,
@@ -1393,6 +1442,7 @@ export function createWebStageController(options: {
       pendingDoc = null;
       pendingRevision = null;
       pendingActivePageId = null;
+      focusedBlockId = null;
       pendingHistory.length = 0;
       approvedHistory.length = 0;
       workingDraftInspect = false;
@@ -1415,6 +1465,7 @@ export function createWebStageController(options: {
         ? activeDoc.pages.find((page) => page.sceneId === activeSceneId || page.id === activeSceneId)
         : null;
       activePageId = matchedScene?.id ?? activeDoc.initialPageId;
+      lastSyncedSceneId = activeSceneId ?? matchedScene?.sceneId ?? null;
       webRevision += 1;
       lastGoodRevision = webRevision;
       return publish('activate');
@@ -1428,9 +1479,15 @@ export function createWebStageController(options: {
       if (!featureEnabled || !activeDoc) return false;
       if (stage.stopped) return false;
       if (!stage.sceneId) return false;
+      // Only follow genuine scene navigation changes — non-navigation stage
+      // transitions (mode: discuss/explore/eli, mute, canvas cues, clear-emergency)
+      // must NOT pull the presenter off an unbound Web Stage page!
+      if (stage.sceneId === lastSyncedSceneId) return false;
+      lastSyncedSceneId = stage.sceneId;
       const target = activeDoc.pages.find((page) => page.sceneId === stage.sceneId || page.id === stage.sceneId);
       if (!target || target.id === activePageId) return false;
       activePageId = target.id;
+      focusedBlockId = null;
       webRevision += 1;
       lastGoodRevision = webRevision;
       publish('stage-sync');
@@ -1459,6 +1516,7 @@ export function createWebStageController(options: {
         };
       }
       activePageId = target.id;
+      focusedBlockId = null;
       webRevision += 1;
       lastGoodRevision = webRevision;
       const snapshot = publish('navigate');
@@ -1473,6 +1531,53 @@ export function createWebStageController(options: {
         seq,
         activePageId,
         affectedIds: [target.id],
+        snapshot,
+      };
+    },
+
+    setCanvasFocus(blockId, safety) {
+      if (!featureEnabled) return fail('disabled', 'Web Stage is disabled (set WEB_STAGE_ENABLED=1).');
+      if (!activeDoc) return fail('inactive', 'No Web Stage production is active.');
+      if (safety.stopped) return fail('stopped', 'Emergency STOP is latched.');
+      const page = activeDoc.pages.find((entry) => entry.id === activePageId);
+      if (!page) return fail('unknown_page', 'No active Web Stage page.');
+
+      if (blockId !== null) {
+        const block = page.blocks.find((entry) => entry.id === blockId && entry.kind === 'svg-canvas');
+        if (!block) {
+          return fail('unknown_block', `No svg-canvas block "${blockId}" exists on active page "${page.id}".`);
+        }
+      }
+      if (focusedBlockId === blockId) {
+        return {
+          ok: true,
+          changed: false,
+          webRevision,
+          approvedRevision: webRevision,
+          pendingRevision,
+          direct: true,
+          approvalRequired: false,
+          seq,
+          activePageId,
+          affectedIds: blockId ? [blockId] : [],
+          snapshot: buildSnapshot('focus'),
+        };
+      }
+      focusedBlockId = blockId;
+      webRevision += 1;
+      lastGoodRevision = webRevision;
+      const snapshot = publish('focus');
+      return {
+        ok: true,
+        changed: true,
+        webRevision,
+        approvedRevision: webRevision,
+        pendingRevision,
+        direct: true,
+        approvalRequired: false,
+        seq,
+        activePageId,
+        affectedIds: blockId ? [blockId] : [page.id],
         snapshot,
       };
     },
@@ -1507,6 +1612,7 @@ export function createWebStageController(options: {
       pendingDoc = null;
       pendingRevision = null;
       pendingActivePageId = null;
+      sanitizeFocus();
       pendingHistory.length = 0;
       const snapshot = publish('approve');
       return {

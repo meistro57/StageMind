@@ -72,13 +72,21 @@ function wsValidScope(scope) {
   );
 }
 
+function wsCanonicalJson(value) {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return '[' + value.map(wsCanonicalJson).join(',') + ']';
+  const keys = Object.keys(value).sort();
+  return '{' + keys.map((k) => `${JSON.stringify(k)}:${wsCanonicalJson(value[k])}`).join(',') + '}';
+}
+
 /**
  * Deterministic signature for keyed block diffing. Two blocks with identical
- * id, kind, region and props produce the exact same signature so unchanged
- * mounted components keep their DOM node and internal state intact.
+ * id, kind, region and props (regardless of JSON key order) produce the exact
+ * same signature so unchanged mounted components keep their DOM node and
+ * internal state intact.
  */
 export function wsBlockSignature(block) {
-  return JSON.stringify({
+  return wsCanonicalJson({
     id: block?.id ?? '',
     kind: block?.kind ?? '',
     region: block?.region ?? '',
@@ -258,6 +266,8 @@ function wsPickToken(value, fallback, allowSet, defaultValue) {
 export function createWebStageRenderer(container, doc = document) {
   let activePageId = null;
   let activeLayout = null;
+  let focusedBlockId = null;
+  let hasLiveCanvasInDoc = false;
   let shellEl = null;
   let headerEl = null;
   let pageEl = null;
@@ -445,6 +455,8 @@ export function createWebStageRenderer(container, doc = document) {
         unmountAllBlocks();
         activePageId = null;
         activeLayout = null;
+        focusedBlockId = null;
+        hasLiveCanvasInDoc = false;
         shellEl = null;
         headerEl = null;
         pageEl = null;
@@ -453,14 +465,18 @@ export function createWebStageRenderer(container, doc = document) {
         container.hidden = true;
         delete container.dataset.pageId;
         delete container.dataset.webRevision;
+        delete container.dataset.canvasFocused;
         lastStats = { mode: 'unmount', pageId: null, preserved: 0, patched: 0, mounted: 0, removed: 0 };
         return lastStats;
       }
 
       const page = snapshot.activePage;
       const blocks = Array.isArray(page.blocks) ? page.blocks : [];
+      focusedBlockId = typeof snapshot.focusedBlockId === 'string' && snapshot.focusedBlockId ? snapshot.focusedBlockId : null;
+      hasLiveCanvasInDoc = snapshot.hasLiveCanvasBlock === true;
       ensureShell();
       const { layout, animate, theme } = applyThemeTokens(snapshot, reducedMotion);
+      container.dataset.canvasFocused = focusedBlockId ? 'true' : 'false';
       syncChrome(snapshot);
 
       const isSamePage = activePageId === page.id && activeLayout === layout && Boolean(pageEl);
@@ -493,6 +509,7 @@ export function createWebStageRenderer(container, doc = document) {
           if (animate && rec.element?.style) {
             rec.element.style.setProperty?.('--ws-stagger', String(Math.min(index, 6)));
           }
+          rec.instance?.setFocused?.(rec.id === focusedBlockId);
           mountedBlocks.set(block.id, rec);
           mounted += 1;
           if (block.kind === 'overlay') overlayNodes.push(rec.element);
@@ -540,10 +557,22 @@ export function createWebStageRenderer(container, doc = document) {
         if (existing && existing.signature === sig) {
           // Exact match: preserve live DOM element and internal state untouched!
           existing.instance?.syncTheme?.(ctx.theme);
+          existing.instance?.setFocused?.(existing.id === focusedBlockId);
           rec = existing;
           preserved += 1;
+        } else if (existing && existing.kind === block.kind && typeof existing.instance?.update === 'function') {
+          // In-place update hook: mutate component metadata without unmounting
+          // or losing internal state (e.g. embedded SVG / Live Sketch canvas).
+          existing.instance.update(block, ctx);
+          existing.instance?.syncTheme?.(ctx.theme);
+          existing.instance?.setFocused?.(existing.id === focusedBlockId);
+          existing.signature = sig;
+          existing.region = block.region ?? '';
+          if (animate) scheduleClassClear(existing.element, 'ws-block-updated');
+          rec = existing;
+          patched += 1;
         } else if (existing) {
-          // Changed block: unmount old instance and mount replacement cleanly
+          // Changed block without in-place hook: unmount old and mount replacement cleanly
           try {
             existing.instance?.unmount?.();
           } catch {
@@ -551,6 +580,7 @@ export function createWebStageRenderer(container, doc = document) {
           }
           const nextRec = mountBlock(block, ctx);
           if (!nextRec) continue;
+          nextRec.instance?.setFocused?.(nextRec.id === focusedBlockId);
           if (typeof existing.element?.replaceWith === 'function' && existing.kind === block.kind) {
             existing.element.replaceWith(nextRec.element);
           } else if (typeof existing.element?.remove === 'function') {
@@ -563,6 +593,7 @@ export function createWebStageRenderer(container, doc = document) {
         } else {
           const nextRec = mountBlock(block, ctx);
           if (!nextRec) continue;
+          nextRec.instance?.setFocused?.(nextRec.id === focusedBlockId);
           if (animate) scheduleClassClear(nextRec.element, 'ws-block-enter');
           mountedBlocks.set(block.id, nextRec);
           rec = nextRec;
@@ -610,6 +641,25 @@ export function createWebStageRenderer(container, doc = document) {
     stats: () => ({ ...lastStats }),
     mountedBlockIds: () => [...mountedBlocks.keys()],
     sandboxTelemetry: () => getSandboxTelemetry(),
+    activeLiveCanvasTarget() {
+      for (const rec of mountedBlocks.values()) {
+        if (rec.kind === 'svg-canvas' && rec.instance?.source === 'live-sketch') {
+          return rec.instance;
+        }
+      }
+      return null;
+    },
+    visualCanvasTargets() {
+      const out = [];
+      for (const rec of mountedBlocks.values()) {
+        if (rec.kind === 'svg-canvas' && rec.instance?.source === 'visual' && rec.instance?.visualId) {
+          out.push(rec.instance);
+        }
+      }
+      return out;
+    },
+    hasLiveCanvasInDocument: () => hasLiveCanvasInDoc,
+    focusedBlockId: () => focusedBlockId,
   };
 }
 

@@ -541,6 +541,7 @@ export async function preflightProduction(
     const checked = validateWebStageDocument(raw.webStage, {
       sceneIds,
       declaredMedia,
+      visualIds,
       allowCustomCode: options.allowCustomCode === true,
     });
     if (!checked.ok) {

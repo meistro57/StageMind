@@ -5,7 +5,7 @@
 // live. The revision is tracked so a late or out-of-order render is ignored.
 
 import { mayPlayNarration, onPlayResolved, mayMakeSound, shouldDuck, musicGain } from './narration-rules.js';
-import { renderVisual } from './visual.js';
+import { renderVisual, mountVisual } from './visual.js';
 import { createLiveSketchEngine } from './live-sketch.js';
 import { createLiveSpeechPlayer, liveSpeechAllowedState } from './live-speech-player.js';
 import { createWebStageClient, createWebStageRenderer } from './web-stage.js';
@@ -78,6 +78,103 @@ function webStageAllowedBySafety() {
   return mode !== 'blackout' && mode !== 'blank';
 }
 
+function embeddedLiveCanvasTarget() {
+  if (!webStageRenderer || !webStageAllowedBySafety()) return null;
+  if (!webStageClient.state().active) return null;
+  return webStageRenderer.activeLiveCanvasTarget();
+}
+
+function webStageOwnsLiveCanvas() {
+  return webStageClient.state().active && webStageRenderer?.hasLiveCanvasInDocument?.() === true;
+}
+
+let embeddedSyncSeq = 0;
+
+async function syncEmbeddedCanvases() {
+  if (!webStageRenderer || !webStageClient.state().active || !webStageAllowedBySafety()) return;
+  const mySeq = ++embeddedSyncSeq;
+  const reducedMotion = prefersReducedMotion();
+
+  // 1. Hydrate any inline production visual blocks (`source: 'visual'`).
+  const visualTargets = webStageRenderer.visualCanvasTargets();
+  for (const target of visualTargets) {
+    if (!target.visualId) continue;
+    try {
+      const loaded = await loadVisual(target.visualId, null, canvasRenderSeq);
+      if (mySeq !== embeddedSyncSeq) return;
+      const visualDoc = loaded?.document ?? loaded;
+      if (visualDoc) {
+        target.viewport.textContent = '';
+        mountVisual(target.viewport, visualDoc, { reducedMotion });
+        target.setLiveState('visual', true);
+      }
+    } catch {
+      target.clearVisual();
+    }
+  }
+
+  // 2. Hydrate or sync the single authoritative Live Sketch canvas slot.
+  const liveTarget = embeddedLiveCanvasTarget();
+  if (!liveTarget) {
+    // Navigated to a Web Stage page without an embedded live-canvas block:
+    // keep the legacy full-screen overlay hidden when Web Stage owns live-sketch.
+    if (webStageOwnsLiveCanvas() && lastState?.canvas?.documentId === 'live-sketch' && canvasEl) {
+      canvasEl.hidden = true;
+      canvasEl.textContent = '';
+      body.dataset.canvas = 'false';
+    }
+    return;
+  }
+
+  if (canvasEl) {
+    canvasEl.hidden = true;
+    canvasEl.textContent = '';
+  }
+
+  if (liveSketchEngine.hasQueue()) {
+    const frame = liveSketchEngine.currentFrame();
+    if (frame?.document) {
+      renderLiveSketchDocument(frame.document, {
+        final: frame.phase === 'final',
+        label: liveSketchEngine.isPaused() ? 'paused' : frame.phase === 'final' ? 'final' : 'drawing',
+      });
+      return;
+    }
+  }
+
+  // Always read the authoritative approved live-sketch document from server
+  // so navigating away and back (or reconnecting) restores the exact approved drawing.
+  try {
+    const response = await fetch('/api/stage/visual/live-sketch', { cache: 'no-store' });
+    if (mySeq !== embeddedSyncSeq) return;
+    if (!response.ok) {
+      liveTarget.clearVisual();
+      body.dataset.canvas = 'false';
+      return;
+    }
+    const payload = await response.json();
+    if (mySeq !== embeddedSyncSeq) return;
+    if (!payload?.document) {
+      liveTarget.clearVisual();
+      body.dataset.canvas = 'false';
+      return;
+    }
+    if (payload.scope) {
+      liveSketchEngine.setBaseline(payload.document, typeof payload.revision === 'number' ? payload.revision : 0, {
+        scope: payload.scope,
+        liveSketch: payload.liveSketch ?? null,
+      });
+    }
+    if (liveSketchEngine.hasQueue()) return;
+    liveTarget.viewport.textContent = '';
+    mountVisual(liveTarget.viewport, payload.document, { reducedMotion });
+    liveTarget.setLiveState('final', true);
+    body.dataset.canvas = 'embedded';
+  } catch {
+    // Keep last-good visual on transient fetch failure.
+  }
+}
+
 function syncWebStageVisibility() {
   const snap = webStageClient.currentSnapshot();
   const active = Boolean(snap && snap.active && snap.activePage);
@@ -89,10 +186,23 @@ function syncWebStageVisibility() {
     return;
   }
   webStageRenderer.setSuspended(false);
-  if (webStageEl.dataset.pageId !== snap.activePage.id || webStageEl.dataset.webRevision !== String(snap.webRevision)) {
-    webStageRenderer.reconcile(snap, { reducedMotion: prefersReducedMotion() });
+  const needsReconcile =
+    webStageEl.dataset.pageId !== snap.activePage.id ||
+    webStageEl.dataset.webRevision !== String(snap.webRevision);
+  let stats = null;
+  if (needsReconcile) {
+    stats = webStageRenderer.reconcile(snap, { reducedMotion: prefersReducedMotion() });
   } else {
     webStageEl.hidden = false;
+  }
+  // Hydrate embedded canvases on page switches, new mounts, or returning from STOP/suspend
+  // without re-rendering when an unchanged svg-canvas block was preserved in place.
+  const liveTarget = embeddedLiveCanvasTarget();
+  const liveNeedsHydrate = Boolean(liveTarget && liveTarget.viewport.childElementCount === 0);
+  if (stats?.mode === 'page-switch' || (stats && stats.mounted > 0) || liveNeedsHydrate || webStageOwnsLiveCanvas()) {
+    if (stats?.mode === 'page-switch' || liveNeedsHydrate || !liveTarget) {
+      void syncEmbeddedCanvases();
+    }
   }
 }
 
@@ -106,12 +216,14 @@ async function resyncWebStage() {
     const advice = webStageClient.acceptSnapshot(snap);
     if (advice.action === 'render') {
       if (webStageRenderer && webStageAllowedBySafety()) {
-        webStageRenderer.reconcile(advice.snapshot, { reducedMotion: prefersReducedMotion() });
+        const stats = webStageRenderer.reconcile(advice.snapshot, { reducedMotion: prefersReducedMotion() });
+        if (stats.mode === 'page-switch' || stats.mounted > 0) void syncEmbeddedCanvases();
       }
       syncWebStageVisibility();
     } else if (advice.action === 'deactivate') {
       if (webStageRenderer) webStageRenderer.reconcile(null, { reducedMotion: prefersReducedMotion() });
       syncWebStageVisibility();
+      if (lastState) void renderCanvas(lastState);
     }
   } catch {
     // Keep last-good stage on transient fetch failure.
@@ -130,11 +242,13 @@ function handleWebStagePayload(payload) {
   if (advice.action === 'deactivate') {
     if (webStageRenderer) webStageRenderer.reconcile(null, { reducedMotion: prefersReducedMotion() });
     syncWebStageVisibility();
+    if (lastState) void renderCanvas(lastState);
     return;
   }
   if (advice.action === 'render') {
     if (webStageRenderer && webStageAllowedBySafety()) {
-      webStageRenderer.reconcile(advice.snapshot, { reducedMotion: prefersReducedMotion() });
+      const stats = webStageRenderer.reconcile(advice.snapshot, { reducedMotion: prefersReducedMotion() });
+      if (stats.mode === 'page-switch' || stats.mounted > 0) void syncEmbeddedCanvases();
     }
     syncWebStageVisibility();
   }
@@ -196,8 +310,34 @@ function clearLiveSketchTimer() {
 }
 
 function renderLiveSketchDocument(document, options = {}) {
-  if (!canvasEl) return;
   canvasRenderSeq += 1;
+  const embedded = embeddedLiveCanvasTarget();
+  if (embedded) {
+    if (canvasEl) {
+      canvasEl.hidden = true;
+      canvasEl.textContent = '';
+    }
+    if (!document) {
+      embedded.clearVisual();
+      body.dataset.canvas = 'false';
+      return;
+    }
+    const reducedMotion = options.final === true ? prefersReducedMotion() : true;
+    embedded.viewport.textContent = '';
+    mountVisual(embedded.viewport, document, { reducedMotion });
+    embedded.setLiveState(options.label ?? (options.final === true ? 'final' : 'drawing'), true);
+    body.dataset.canvas = 'embedded';
+    return;
+  }
+  if (webStageOwnsLiveCanvas()) {
+    if (canvasEl) {
+      canvasEl.hidden = true;
+      canvasEl.textContent = '';
+    }
+    body.dataset.canvas = 'false';
+    return;
+  }
+  if (!canvasEl) return;
   if (!document) {
     canvasEl.hidden = true;
     canvasEl.textContent = '';
@@ -212,8 +352,9 @@ function renderLiveSketchDocument(document, options = {}) {
 
 function applyLiveSketchFrame(frame) {
   if (!frame) return;
-  renderLiveSketchDocument(frame.document, { final: frame.phase === 'final' });
-  body.dataset.liveSketch = frame.phase === 'final' ? 'final' : 'drawing';
+  const label = frame.phase === 'final' ? 'final' : 'drawing';
+  renderLiveSketchDocument(frame.document, { final: frame.phase === 'final', label });
+  body.dataset.liveSketch = label;
 }
 
 function scheduleLiveSketchFrame() {
@@ -221,6 +362,8 @@ function scheduleLiveSketchFrame() {
   if (!liveSketchEngine.hasQueue()) return;
   if (liveSketchEngine.isPaused()) {
     body.dataset.liveSketch = 'paused';
+    const embedded = embeddedLiveCanvasTarget();
+    if (embedded) embedded.setLiveState('paused', embedded.viewport.childElementCount > 0);
     return;
   }
   const frame = liveSketchEngine.currentFrame();
@@ -243,6 +386,8 @@ function beginLiveSketchAnimation() {
   if (!liveSketchEngine.hasQueue()) return;
   if (liveSketchEngine.isPaused()) {
     body.dataset.liveSketch = 'paused';
+    const embedded = embeddedLiveCanvasTarget();
+    if (embedded) embedded.setLiveState('paused', embedded.viewport.childElementCount > 0);
     return;
   }
   const frame = liveSketchEngine.currentFrame();
@@ -253,17 +398,23 @@ function beginLiveSketchAnimation() {
 
 function stageCanvasVisible() {
   if (!lastState) return false;
+  if (lastState.stopped) return false;
   const mode = lastState.mode ?? 'slides';
+  if (!['slides', 'discuss', 'explore', 'eli'].includes(mode)) return false;
+  if (embeddedLiveCanvasTarget()) return true;
   const id = lastState.canvas?.documentId ?? lastState.visualId;
-  return Boolean(id) && ['slides', 'discuss', 'explore', 'eli'].includes(mode) && !lastState.stopped;
+  return Boolean(id);
 }
 
 function hideStageCanvas() {
-  if (!canvasEl) return;
   canvasRenderSeq += 1;
   clearLiveSketchTimer();
-  canvasEl.hidden = true;
-  canvasEl.textContent = '';
+  if (canvasEl) {
+    canvasEl.hidden = true;
+    canvasEl.textContent = '';
+  }
+  const embedded = webStageRenderer?.activeLiveCanvasTarget?.();
+  if (embedded) embedded.clearVisual();
   body.dataset.canvas = 'false';
 }
 
@@ -280,7 +431,7 @@ function settleLiveSketchDocument(document, label = 'final') {
     body.dataset.liveSketch = 'idle';
     return false;
   }
-  renderLiveSketchDocument(document, { final: true });
+  renderLiveSketchDocument(document, { final: true, label });
   body.dataset.liveSketch = label;
   return true;
 }
@@ -300,17 +451,59 @@ async function renderCanvas(state) {
     documentId: id ?? null,
   });
   if (stageAdvice?.cancel) clearLiveSketchTimer();
-  body.dataset.canvas = String(visible);
   if (!visible) {
     clearLiveSketchTimer();
     canvasEl.hidden = true;
     canvasEl.textContent = '';
+    if (state.stopped || mode === 'blackout' || mode === 'blank') {
+      const embedded = webStageRenderer?.activeLiveCanvasTarget?.();
+      if (embedded) embedded.clearVisual();
+    }
+    body.dataset.canvas = 'false';
     return;
   }
   if (id === 'live-sketch' && liveSketchEngine.hasQueue()) {
-    if (liveSketchEngine.isPaused()) body.dataset.liveSketch = 'paused';
+    if (liveSketchEngine.isPaused()) {
+      body.dataset.liveSketch = 'paused';
+      const embedded = embeddedLiveCanvasTarget();
+      if (embedded) embedded.setLiveState('paused', embedded.viewport.childElementCount > 0);
+    }
     return;
   }
+  // When Web Stage owns live-sketch via an embedded svg-canvas block, route
+  // live-sketch exclusively through the embedded slot (never duplicate overlay).
+  if (id === 'live-sketch' && webStageOwnsLiveCanvas()) {
+    canvasEl.hidden = true;
+    canvasEl.textContent = '';
+    const embedded = embeddedLiveCanvasTarget();
+    if (!embedded) {
+      body.dataset.canvas = 'false';
+      return;
+    }
+    const revision = typeof state.revision === 'number' ? state.revision : null;
+    try {
+      const loaded = await loadVisual(id, revision, seq);
+      if (seq !== canvasRenderSeq) return;
+      const document = loaded?.document ?? loaded;
+      if (loaded?.scope) {
+        liveSketchEngine.setBaseline(document, loaded.revision, {
+          scope: loaded.scope,
+          liveSketch: loaded.liveSketch ?? null,
+        });
+      }
+      if (liveSketchEngine.hasQueue()) return;
+      embedded.viewport.textContent = '';
+      mountVisual(embedded.viewport, document, { reducedMotion: prefersReducedMotion() });
+      embedded.setLiveState('final', true);
+      body.dataset.canvas = 'embedded';
+    } catch {
+      if (seq !== canvasRenderSeq) return;
+      embedded.clearVisual();
+      body.dataset.canvas = 'false';
+    }
+    return;
+  }
+  body.dataset.canvas = String(visible);
   const revision = typeof state.revision === 'number' ? state.revision : null;
   try {
     const loaded = await loadVisual(id, revision, seq);
@@ -375,6 +568,8 @@ function handleLiveSketchControlPayload(payload) {
   if (advice.action === 'pause') {
     clearLiveSketchTimer();
     body.dataset.liveSketch = 'paused';
+    const embedded = embeddedLiveCanvasTarget();
+    if (embedded) embedded.setLiveState('paused', embedded.viewport.childElementCount > 0);
     return;
   }
   if (advice.action === 'resume') {

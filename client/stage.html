@@ -169,6 +169,15 @@
       body[data-mode="paused"] #web-stage,
       body[data-mode="demo"] #web-stage,
       body[data-mode="eli"] #web-stage { opacity: .12; }
+      /* When an embedded Live Sketch canvas is actively presenting in discuss/explore/eli,
+         keep the editorial Web Stage crisp and hide the dimmed mode watermark (matching
+         legacy #canvas overlay behavior while STOP/blackout/Private/blank still dominate). */
+      body[data-canvas="embedded"][data-mode="discuss"] #web-stage,
+      body[data-canvas="embedded"][data-mode="explore"] #web-stage,
+      body[data-canvas="embedded"][data-mode="eli"] #web-stage { opacity: 1; }
+      body[data-canvas="embedded"][data-mode="discuss"] #mode-word,
+      body[data-canvas="embedded"][data-mode="explore"] #mode-word,
+      body[data-canvas="embedded"][data-mode="eli"] #mode-word { opacity: 0; }
 
       #web-stage[data-theme="aurora-studio"] {
         --ws-bg-0: #090817; --ws-bg-1: #181236;
@@ -711,6 +720,84 @@
       .ws-custom-fallback-title { margin: 0; font-size: 14px; font-weight: 700; color: var(--ws-ink); }
       .ws-custom-fallback-detail { margin: 0; font-size: 12.5px; color: var(--ws-ink-soft); max-width: 52ch; }
       .ws-custom-caption { margin: 0; font-size: 11.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--ws-ink-soft); }
+
+      /* Embedded canonical SVG & Live Sketch canvas block (Slice 5 / #49) */
+      .ws-block-svg-canvas {
+        display: flex; flex-direction: column; gap: 10px;
+        padding: 16px; border-radius: var(--ws-radius);
+        background: var(--ws-surface); border: 1px solid var(--ws-border);
+        min-height: 0;
+        transition: border-color 180ms ease, box-shadow 180ms ease;
+      }
+      .ws-svg-canvas-header {
+        display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-shrink: 0;
+      }
+      .ws-svg-canvas-title-group { display: flex; align-items: center; gap: 10px; min-width: 0; }
+      .ws-svg-canvas-badge {
+        font-size: 10.5px; letter-spacing: .16em; text-transform: uppercase; font-weight: 800;
+        padding: 3px 8px; border-radius: 999px;
+        color: var(--ws-accent); border: 1px solid var(--ws-accent); background: var(--ws-accent-soft);
+        white-space: nowrap;
+      }
+      .ws-svg-canvas-title {
+        margin: 0; font-size: 15px; font-weight: 700; color: var(--ws-ink);
+        overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      }
+      .ws-svg-canvas-status {
+        font-size: 11.5px; letter-spacing: .1em; text-transform: uppercase; font-weight: 700;
+        color: var(--ws-ink-soft); white-space: nowrap;
+      }
+      .ws-block-svg-canvas[data-canvas-state="drawing"] .ws-svg-canvas-status { color: var(--ws-accent); }
+      .ws-block-svg-canvas[data-canvas-state="paused"] .ws-svg-canvas-status { color: var(--ws-warn); }
+      .ws-block-svg-canvas[data-canvas-state="final"] .ws-svg-canvas-status { color: var(--ws-ok); }
+      .ws-svg-canvas-frame {
+        position: relative; width: 100%; flex: 1 1 auto; min-height: 220px;
+        display: flex; align-items: center; justify-content: center; overflow: hidden;
+        border-radius: calc(var(--ws-radius) - 4px);
+        background: rgba(8, 12, 24, 0.72); border: 1px solid var(--ws-border);
+      }
+      .ws-block-svg-canvas[data-aspect-ratio="16:9"] .ws-svg-canvas-frame { aspect-ratio: 16 / 9; }
+      .ws-block-svg-canvas[data-aspect-ratio="4:3"] .ws-svg-canvas-frame { aspect-ratio: 4 / 3; }
+      .ws-block-svg-canvas[data-aspect-ratio="3:2"] .ws-svg-canvas-frame { aspect-ratio: 3 / 2; }
+      .ws-block-svg-canvas[data-aspect-ratio="1:1"] .ws-svg-canvas-frame { aspect-ratio: 1 / 1; }
+      .ws-svg-canvas-viewport {
+        width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; padding: 8px; box-sizing: border-box;
+      }
+      .ws-svg-canvas-viewport svg.visual-scene {
+        width: 100%; height: 100%; max-width: 100%; max-height: 100%;
+        object-fit: contain; display: block;
+      }
+      .ws-block-svg-canvas[data-fit="cover"] .ws-svg-canvas-viewport svg.visual-scene { object-fit: cover; }
+      .ws-svg-canvas-empty {
+        position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+        padding: 20px; text-align: center; font-size: 13.5px; color: var(--ws-ink-soft);
+      }
+      .ws-svg-canvas-empty[hidden] { display: none; }
+      .ws-svg-canvas-caption {
+        margin: 0; font-size: 11.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--ws-ink-soft); flex-shrink: 0;
+      }
+
+      /* Full-screen focus mode for embedded svg-canvas (preserves DOM node & drawing state!) */
+      .ws-block-svg-canvas[data-focused="true"] {
+        position: fixed !important;
+        inset: clamp(16px, 2.6vh, 32px) clamp(20px, 2.8vw, 44px) !important;
+        z-index: 12 !important;
+        margin: 0 !important;
+        padding: 20px 24px !important;
+        background: var(--ws-bg, #0a0f1d) !important;
+        border-color: var(--ws-accent) !important;
+        box-shadow: 0 28px 80px rgba(0, 0, 0, 0.72) !important;
+      }
+      .ws-block-svg-canvas[data-focused="true"] .ws-svg-canvas-frame {
+        aspect-ratio: auto !important;
+        flex: 1 1 auto !important;
+        min-height: 0 !important;
+      }
+      #web-stage[data-canvas-focused="true"] .ws-chrome-top,
+      #web-stage[data-canvas-focused="true"] .ws-block:not([data-focused="true"]) {
+        opacity: 0.08;
+        pointer-events: none;
+      }
 
       @media (prefers-reduced-motion: reduce) {
         * { transition: none !important; }

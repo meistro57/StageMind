@@ -327,6 +327,29 @@ export async function handleWebStageRoute(
     return { handled: true };
   }
 
+  if (path === '/api/web-stage/focus') {
+    if (req.method !== 'POST') {
+      json(res, 405, { error: 'POST only.' });
+      return { handled: true };
+    }
+    let payload: unknown;
+    try {
+      payload = await readJson(req, 2048);
+    } catch {
+      json(res, 400, { error: 'A JSON body with blockId (string or null) is required.' });
+      return { handled: true };
+    }
+    const rawBlockId = (payload as { blockId?: unknown } | null)?.blockId;
+    if (rawBlockId !== null && rawBlockId !== undefined && typeof rawBlockId !== 'string') {
+      json(res, 400, { error: 'blockId must be a string or null.' });
+      return { handled: true };
+    }
+    const blockId = typeof rawBlockId === 'string' && rawBlockId.trim().length > 0 ? rawBlockId.trim() : null;
+    const result = webStage.setCanvasFocus(blockId, safety());
+    json(res, result.ok ? 200 : 409, result);
+    return { handled: true };
+  }
+
   if (path === '/api/web-stage/navigate') {
     if (req.method !== 'POST') {
       json(res, 405, { error: 'POST only.' });

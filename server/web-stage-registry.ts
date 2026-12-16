@@ -65,6 +65,7 @@ export const WEB_STAGE_BLOCK_KINDS = [
   'metrics',
   'media',
   'overlay',
+  'svg-canvas',
 ] as const;
 export type WebStageBlockKind = (typeof WEB_STAGE_BLOCK_KINDS)[number];
 
@@ -345,6 +346,18 @@ export interface OverlayBlockProps {
   visible?: boolean;
 }
 
+export interface SvgCanvasBlockProps {
+  source?: 'live-sketch' | 'visual';
+  visualId?: string;
+  title?: string;
+  caption?: string;
+  aspectRatio?: '16:9' | '4:3' | '3:2' | '1:1' | 'auto';
+  fit?: 'contain' | 'cover';
+  emptyMessage?: string;
+  showStatus?: boolean;
+  illustrative?: boolean;
+}
+
 export interface CustomCodeBlockProps {
   title: string;
   description?: string;
@@ -372,6 +385,7 @@ export type WebStageBlock =
   | { id: string; kind: 'metrics'; region?: WebStageRegion; props: MetricsBlockProps }
   | { id: string; kind: 'media'; region?: WebStageRegion; props: MediaBlockProps }
   | { id: string; kind: 'overlay'; region?: WebStageRegion; props: OverlayBlockProps }
+  | { id: string; kind: 'svg-canvas'; region?: WebStageRegion; props: SvgCanvasBlockProps }
   | { id: string; kind: 'custom-code'; region?: WebStageRegion; props: CustomCodeBlockProps };
 
 export type WebStageFindingCode =
@@ -814,6 +828,7 @@ export function validateTrustedBlock(
   options: {
     declaredMedia?: ReadonlySet<string>;
     datasets?: Readonly<Record<string, WebStageDataSet>>;
+    visualIds?: ReadonlySet<string>;
     allowCustomCode?: boolean;
   } = {},
 ): WebStageBlock | null {
@@ -1629,6 +1644,116 @@ export function validateTrustedBlock(
           ...(body.value ? { body: body.value } : {}),
           ...(tone ? { tone } : {}),
           ...(typeof p.visible === 'boolean' ? { visible: p.visible } : {}),
+        },
+      };
+    }
+
+    case 'svg-canvas': {
+      if (
+        !checkAllowedKeys(
+          p,
+          new Set(['source', 'visualId', 'title', 'caption', 'aspectRatio', 'fit', 'emptyMessage', 'showStatus', 'illustrative']),
+          pPath,
+          findings,
+        )
+      ) {
+        return null;
+      }
+      const source = p.source === undefined ? 'live-sketch' : p.source;
+      if (source !== 'live-sketch' && source !== 'visual') {
+        findings.push({
+          code: 'webstage.invalid_block',
+          path: `${pPath}.source`,
+          message: 'svg-canvas.source must be "live-sketch" or "visual".',
+        });
+        return null;
+      }
+      let visualId: string | undefined;
+      if (source === 'visual') {
+        if (typeof p.visualId !== 'string' || !ID_PATTERN.test(p.visualId)) {
+          findings.push({
+            code: 'webstage.invalid_block',
+            path: `${pPath}.visualId`,
+            message: 'svg-canvas with source "visual" requires a valid visualId.',
+          });
+          return null;
+        }
+        if (options.visualIds && !options.visualIds.has(p.visualId)) {
+          findings.push({
+            code: 'webstage.invalid_block',
+            path: `${pPath}.visualId`,
+            message: `svg-canvas visualId "${p.visualId}" is not declared in production visuals.`,
+          });
+          return null;
+        }
+        visualId = p.visualId;
+      } else if (p.visualId !== undefined) {
+        findings.push({
+          code: 'webstage.invalid_block',
+          path: `${pPath}.visualId`,
+          message: 'svg-canvas with source "live-sketch" must not set visualId.',
+        });
+        return null;
+      }
+
+      const title = optionalText(p.title, 140);
+      const caption = optionalText(p.caption, 240);
+      const emptyMessage = optionalText(p.emptyMessage, 180);
+      if (!title.ok || !caption.ok || !emptyMessage.ok) {
+        findings.push({
+          code: 'webstage.invalid_block',
+          path: pPath,
+          message: 'svg-canvas optional text props exceed limits or are invalid.',
+        });
+        return null;
+      }
+
+      let aspectRatio: SvgCanvasBlockProps['aspectRatio'];
+      if (p.aspectRatio !== undefined) {
+        if (!['16:9', '4:3', '3:2', '1:1', 'auto'].includes(String(p.aspectRatio))) {
+          findings.push({
+            code: 'webstage.invalid_block',
+            path: `${pPath}.aspectRatio`,
+            message: 'svg-canvas.aspectRatio must be 16:9, 4:3, 3:2, 1:1, or auto.',
+          });
+          return null;
+        }
+        aspectRatio = p.aspectRatio as SvgCanvasBlockProps['aspectRatio'];
+      }
+      let fit: SvgCanvasBlockProps['fit'];
+      if (p.fit !== undefined) {
+        if (p.fit !== 'contain' && p.fit !== 'cover') {
+          findings.push({
+            code: 'webstage.invalid_block',
+            path: `${pPath}.fit`,
+            message: 'svg-canvas.fit must be contain or cover.',
+          });
+          return null;
+        }
+        fit = p.fit;
+      }
+      if (p.showStatus !== undefined && typeof p.showStatus !== 'boolean') {
+        findings.push({ code: 'webstage.invalid_block', path: `${pPath}.showStatus`, message: 'svg-canvas.showStatus must be a boolean.' });
+        return null;
+      }
+      if (p.illustrative !== undefined && typeof p.illustrative !== 'boolean') {
+        findings.push({ code: 'webstage.invalid_block', path: `${pPath}.illustrative`, message: 'svg-canvas.illustrative must be a boolean.' });
+        return null;
+      }
+      return {
+        id,
+        kind: 'svg-canvas',
+        ...(region ? { region } : {}),
+        props: {
+          source,
+          ...(visualId ? { visualId } : {}),
+          ...(title.value ? { title: title.value } : {}),
+          ...(caption.value ? { caption: caption.value } : {}),
+          ...(aspectRatio ? { aspectRatio } : {}),
+          ...(fit ? { fit } : {}),
+          ...(emptyMessage.value ? { emptyMessage: emptyMessage.value } : {}),
+          ...(typeof p.showStatus === 'boolean' ? { showStatus: p.showStatus } : {}),
+          ...(typeof p.illustrative === 'boolean' ? { illustrative: p.illustrative } : {}),
         },
       };
     }

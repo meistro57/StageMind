@@ -358,5 +358,53 @@ Even with all Slice 4 controls enabled (`WEB_STAGE_CUSTOM_CODE_ENABLED=1`), oper
   ```
   Writes machine-readable verification evidence and screenshots under `.stagemind/web-stage-slice4/`.
 
+---
+
+## 10. Slice 5 (#49) Embedded SVG Canvas & Live Sketch — Ownership & Lifecycle
+
+Slice 5 embeds StageMind's canonical SVG renderer (`client/visual.js`) and Live Sketch engine (`server/live-visual.ts` + `client/live-sketch.js`) directly inside Web Stage pages as a first-class trusted declarative component (`svg-canvas`) — with **one drawing-state authority** and zero duplicated state.
+
+### 10.1 Explicit Single Drawing-State Ownership Decision
+
+- **`server/live-visual.ts` (`liveCanvas`) remains the sole authoritative owner of live drawing state:** pending drafts, exact-revision approval, Live Sketch progressive enable/pause/resume/speed/finish/clear, undo, and generation fencing across session rollover all live in `liveCanvas`.
+- **`server/stage.ts` (`StageState.canvas`) remains the sole authoritative owner of production visual cues (`canvas-set`, `canvas-reveal`, `canvas-clear`).**
+- **Web Stage (`server/web-stage.ts`) stores zero drawing primitives or stroke state.** Its `svg-canvas` block is a declarative viewport descriptor (`source: 'live-sketch' | 'visual'`, optional `visualId`, `title`, `caption`, `aspectRatio`, `fit`, `emptyMessage`, `showStatus`, `illustrative`).
+- **Single live-sketch mount per page:** `validateWebStageDocument` enforces at most one `svg-canvas` block with `source: 'live-sketch'` per page, preventing ambiguous dual live mounts. Multiple pages may reference `'live-sketch'`; they all view the same single authoritative `liveCanvas`.
+
+### 10.2 Audience Rendering Adapter & Legacy Coexistence (`client/stage.js`)
+
+1. **Legacy decks & non-Web-Stage productions (`WEB_STAGE_ENABLED=0` or legacy productions):** `#web-stage` is inactive (`active === false`); `#canvas` and `liveSketchEngine` behave 100% identically to prior releases.
+2. **Web Stage active, page contains an embedded `svg-canvas` (`source: 'live-sketch'`):**
+   - `client/stage.js` routes `renderLiveSketchDocument(...)`, `renderCanvas(...)`, and Live Sketch control updates directly into the embedded `svg-canvas` viewport via `mountVisual(target.viewport, document, { reducedMotion })`, keeping the legacy full-screen `#canvas` overlay hidden (`body.dataset.canvas = 'embedded'`).
+   - `client/web-stage.js` and `client/web-stage-registry.js` continue to contain **zero `innerHTML`**, preserving the single canonical `mountVisual` write boundary.
+   - During `discuss`, `explore`, or `eli` mode with `body[data-canvas="embedded"]`, `#web-stage` stays full opacity (and `#mode-word` fades out) so progressive drawing remains crisp alongside editorial prose — while `STOP`, `blackout`, `blank`, and `Private` still unconditionally hide `#web-stage` and cancel drawing.
+3. **Navigating away from and back to an `svg-canvas` page:**
+   - When `hasLiveCanvasBlock === true` on the active Web Stage document, navigating to a non-canvas page (e.g. `home` or `atlas`) keeps the legacy `#canvas` overlay hidden so no stray overlay covers unrelated pages.
+   - Navigating back to the `svg-canvas` page immediately re-hydrates the exact approved drawing from `GET /api/stage/visual/live-sketch` and `liveSketchEngine` baseline.
+   - `webStage.syncFromStage()` tracks `lastSyncedSceneId` so non-navigation stage transitions (`mode: discuss`, `mute`, `canvas`, `clear-emergency`) never pull the presenter off an unbound Web Stage page.
+4. **Production visual cues (`canvas-set`):** Inline `source: 'visual'` blocks render their declared `visualId` inline; legacy production visual overlay cues (`awakening-legacy-svg`) continue working on `#canvas` when no matching inline block owns them.
+
+### 10.3 In-Place Component Update Hooks & Full-Screen Focus Lifecycle
+
+- **In-place `update(block, ctx)` hook (`client/web-stage.js` + `client/web-stage-registry.js`):**
+  - `wsBlockSignature(block)` uses canonical sorted-key JSON serialization so key order cannot trigger spurious remounts.
+  - When an `svg-canvas` block's own metadata (`title`, `caption`, `aspectRatio`, `fit`, `showStatus`) changes, `createWebStageRenderer` invokes `existing.instance.update(block, ctx)` **in place**, preserving exact DOM node identity (`===`) and the live `<svg class="visual-scene">` inside `viewport`.
+  - Unrelated sibling block updates (e.g. adjacent text or cards) preserve the `svg-canvas` DOM node and active progressive drawing state untouched.
+- **Server-authoritative Full-Screen Focus (`focusedBlockId`):**
+  - Controlled via Director `POST /api/web-stage/focus` (`{ blockId: string | null }`, Director-authenticated + exact `Origin`, `401` for non-loopback Pocket Remote) or AI `request_show_action` (`web-stage-focus-canvas` / `web-stage-exit-focus`).
+  - Toggling focus updates `data-focused="true"|"false"` and `#web-stage[data-canvas-focused]` without remounting the component or resetting drawing state; navigating to another page or switching productions automatically clears focus (`focusedBlockId = null`); `STOP` refuses focus changes.
+
+### 10.4 Safety, Continuity Rollover & Verification
+
+- **Pending isolation:** Pending live-canvas drafts remain Director-private until exact-revision approval; audience `svg-canvas` never displays unapproved sketches.
+- **Session rollover:** Advancing `sessionGeneration` across both `liveCanvas` and `webStage` rejects stale-generation tool calls (`generation.stale`), retains the approved diagram and page context in continuity briefings, and allows continued drawing in the new generation.
+- **STOP & reduced motion:** `STOP` cancels active progressive drawing timers in one revision, hides `#web-stage`, refuses further mutations (`safety.stop`), and never replays canceled strokes after `clear-emergency`. `prefers-reduced-motion: reduce` renders canonical static SVG frames with zero `<animate>` elements.
+- **Run the automated Slice 5 Chromium proof:**
+  ```sh
+  PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/web-stage-slice5-browser-check.ts
+  ```
+  Writes revision traces, checks, and 10 screenshots (720p & 1080p) under `.stagemind/web-stage-slice5/`.
+
+
 
 

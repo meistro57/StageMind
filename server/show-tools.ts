@@ -52,6 +52,8 @@ export const SHOW_ACTION_NAMES = [
   'web-stage-navigate',
   'web-stage-undo',
   'web-stage-pending-undo',
+  'web-stage-focus-canvas',
+  'web-stage-exit-focus',
 ] as const;
 export type ShowActionName = (typeof SHOW_ACTION_NAMES)[number];
 
@@ -222,6 +224,7 @@ export const SHOW_TOOL_DEFINITIONS = [
         action: { type: 'string', enum: [...SHOW_ACTION_NAMES] },
         sceneId: { type: 'string', description: 'Only for action goto-scene; omit otherwise.' },
         pageId: { type: 'string', description: 'Only for action web-stage-navigate; omit otherwise.' },
+        blockId: { type: 'string', description: 'Optional svg-canvas block id for action web-stage-focus-canvas; omit otherwise.' },
         mode: { type: 'string', enum: ['slides', 'discuss', 'demo', 'eli', 'break'], description: 'Only for action mode; omit otherwise.' },
         documentId: { type: 'string', description: 'Only for action canvas-set; omit otherwise.' },
       },
@@ -328,12 +331,14 @@ export function validateShowToolArguments(name: string, argumentsValue: unknown)
   const action = record.action;
   if (typeof action !== 'string' || !(SHOW_ACTION_NAMES as readonly string[]).includes(action))
     return { ok: false, error: 'Unknown show action.' };
-  const extras = Object.keys(record).filter((key) => !['action', 'sceneId', 'pageId', 'mode', 'documentId'].includes(key));
-  if (extras.length > 0) return { ok: false, error: 'Only action, sceneId, pageId, mode and documentId may be supplied.' };
+  const extras = Object.keys(record).filter((key) => !['action', 'sceneId', 'pageId', 'blockId', 'mode', 'documentId'].includes(key));
+  if (extras.length > 0) return { ok: false, error: 'Only action, sceneId, pageId, blockId, mode and documentId may be supplied.' };
   if (record.sceneId !== undefined && (typeof record.sceneId !== 'string' || !record.sceneId || record.sceneId.length > 128))
     return { ok: false, error: 'sceneId must be a non-empty bounded string.' };
   if (record.pageId !== undefined && (typeof record.pageId !== 'string' || !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(record.pageId)))
     return { ok: false, error: 'pageId must be a valid Web Stage page id.' };
+  if (record.blockId !== undefined && (typeof record.blockId !== 'string' || !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(record.blockId)))
+    return { ok: false, error: 'blockId must be a valid Web Stage block id.' };
   if (record.documentId !== undefined && (typeof record.documentId !== 'string' || !record.documentId || record.documentId.length > 128))
     return { ok: false, error: 'documentId must be a non-empty bounded string.' };
   if (record.mode !== undefined && (typeof record.mode !== 'string' || !(SHOW_MODES as readonly string[]).includes(record.mode)))
@@ -522,6 +527,7 @@ export function executeShowTool(name: string, rawArguments: string, deps: ShowTo
         approvedRevision: state.approvedRevision,
         pendingRevision: state.pendingRevision,
         hasPending: state.hasPending,
+        focusedBlockId: state.focusedBlockId,
         direct: state.direct,
         activePageId: source === 'pending' ? state.pendingActivePageId : state.activePageId,
         theme: doc?.theme ?? null,
@@ -799,6 +805,43 @@ export function executeShowTool(name: string, rawArguments: string, deps: ShowTo
           pendingRevision: undone.pendingRevision,
           activePageId: undone.activePageId,
           approvalRequired: undone.approvalRequired,
+        },
+      };
+    }
+    case 'web-stage-focus-canvas': {
+      if (!deps.webStage || !deps.liveSafety) return { ok: false, error: 'Web Stage is not wired.', code: 'webstage.unwired' };
+      const dir = deps.webStage.directorState();
+      const page = dir.document?.pages.find((p) => p.id === dir.activePageId);
+      const targetBlockId =
+        typeof action.blockId === 'string'
+          ? action.blockId
+          : page?.blocks.find((b) => b.kind === 'svg-canvas')?.id;
+      if (!targetBlockId) {
+        return { ok: false, refused: 'No svg-canvas block is mounted on the active Web Stage page.', code: 'webstage.unknown_block' };
+      }
+      const focused = deps.webStage.setCanvasFocus(targetBlockId, deps.liveSafety);
+      if (!focused.ok) return { ok: false, refused: focused.error, code: `webstage.${focused.code}` };
+      return {
+        ok: true,
+        result: {
+          focusedBlockId: focused.snapshot.focusedBlockId,
+          approvedRevision: focused.approvedRevision,
+          activePageId: focused.activePageId,
+          approvalRequired: false,
+        },
+      };
+    }
+    case 'web-stage-exit-focus': {
+      if (!deps.webStage || !deps.liveSafety) return { ok: false, error: 'Web Stage is not wired.', code: 'webstage.unwired' };
+      const cleared = deps.webStage.setCanvasFocus(null, deps.liveSafety);
+      if (!cleared.ok) return { ok: false, refused: cleared.error, code: `webstage.${cleared.code}` };
+      return {
+        ok: true,
+        result: {
+          focusedBlockId: null,
+          approvedRevision: cleared.approvedRevision,
+          activePageId: cleared.activePageId,
+          approvalRequired: false,
         },
       };
     }

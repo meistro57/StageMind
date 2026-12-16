@@ -606,6 +606,123 @@ export const TRUSTED_COMPONENT_REGISTRY = Object.freeze({
       return { element: section };
     },
   },
+
+  'svg-canvas': {
+    kind: 'svg-canvas',
+    mount(doc, block) {
+      const section = wsrSection(doc, block, 'main');
+      const header = wsrEl(doc, 'div', 'ws-svg-canvas-header');
+      const titleGroup = wsrEl(doc, 'div', 'ws-svg-canvas-title-group');
+      const badgeEl = wsrEl(doc, 'span', 'ws-svg-canvas-badge', 'LIVE CANVAS');
+      const titleEl = wsrEl(doc, 'h3', 'ws-svg-canvas-title', '');
+      titleGroup.appendChild(badgeEl);
+      titleGroup.appendChild(titleEl);
+      header.appendChild(titleGroup);
+      const statusEl = wsrEl(doc, 'span', 'ws-svg-canvas-status', 'Ready');
+      header.appendChild(statusEl);
+      section.appendChild(header);
+
+      const frame = wsrEl(doc, 'div', 'ws-svg-canvas-frame');
+      const viewport = wsrEl(doc, 'div', 'ws-svg-canvas-viewport');
+      const emptyEl = wsrEl(doc, 'div', 'ws-svg-canvas-empty', '');
+      frame.appendChild(viewport);
+      frame.appendChild(emptyEl);
+      section.appendChild(frame);
+
+      const captionEl = wsrEl(doc, 'p', 'ws-svg-canvas-caption', '');
+      section.appendChild(captionEl);
+
+      let currentSource = 'live-sketch';
+      let currentVisualId = null;
+      let currentFocused = false;
+      let currentHasSvg = false;
+      let currentLiveLabel = 'empty';
+
+      const applyProps = (nextBlock) => {
+        const p = nextBlock?.props ?? {};
+        currentSource = p.source === 'visual' ? 'visual' : 'live-sketch';
+        currentVisualId = currentSource === 'visual' && typeof p.visualId === 'string' ? p.visualId : null;
+        const aspectRatio = ['16:9', '4:3', '3:2', '1:1', 'auto'].includes(p.aspectRatio) ? p.aspectRatio : '16:9';
+        const fit = p.fit === 'cover' ? 'cover' : 'contain';
+
+        section.dataset.canvasSource = currentSource;
+        section.dataset.visualId = currentVisualId ?? '';
+        section.dataset.aspectRatio = aspectRatio;
+        section.dataset.fit = fit;
+        if (WSR_ALLOWED_REGIONS.has(nextBlock?.region)) {
+          section.dataset.region = nextBlock.region;
+        }
+        badgeEl.textContent = currentSource === 'live-sketch' ? 'LIVE CANVAS' : 'SVG VISUAL';
+        titleEl.textContent = typeof p.title === 'string' && p.title ? p.title : (currentSource === 'live-sketch' ? 'Live Sketch Canvas' : 'Visual Diagram');
+        emptyEl.textContent = typeof p.emptyMessage === 'string' && p.emptyMessage
+          ? p.emptyMessage
+          : 'Ready for live diagram — awaiting approved sketch.';
+        statusEl.hidden = p.showStatus === false;
+
+        const capParts = [];
+        if (p.illustrative) capParts.push('ILLUSTRATIVE');
+        if (typeof p.caption === 'string' && p.caption) capParts.push(p.caption);
+        captionEl.textContent = capParts.join(' · ');
+        captionEl.hidden = capParts.length === 0;
+      };
+
+      const refreshStatusText = () => {
+        const STATUS_MAP = {
+          empty: 'Ready',
+          idle: currentHasSvg ? 'Approved' : 'Ready',
+          drawing: 'Drawing…',
+          paused: 'Paused',
+          final: 'Live',
+          visual: 'Visual',
+        };
+        const base = STATUS_MAP[currentLiveLabel] || 'Ready';
+        statusEl.textContent = currentFocused ? `${base} · Focus` : base;
+        section.dataset.canvasState = currentHasSvg ? currentLiveLabel : 'empty';
+        section.dataset.hasSvg = currentHasSvg ? 'true' : 'false';
+        emptyEl.hidden = currentHasSvg;
+      };
+
+      applyProps(block);
+      section.dataset.focused = 'false';
+      refreshStatusText();
+
+      return {
+        element: section,
+        viewport,
+        blockId: block.id,
+        get source() {
+          return currentSource;
+        },
+        get visualId() {
+          return currentVisualId;
+        },
+        /** In-place update preserves the mounted DOM node and rendered SVG! */
+        update(nextBlock) {
+          applyProps(nextBlock);
+          refreshStatusText();
+        },
+        setFocused(focused) {
+          currentFocused = focused === true;
+          section.dataset.focused = currentFocused ? 'true' : 'false';
+          refreshStatusText();
+        },
+        setLiveState(label, hasSvg) {
+          currentLiveLabel = typeof label === 'string' && label ? label : 'idle';
+          currentHasSvg = hasSvg === true;
+          refreshStatusText();
+        },
+        clearVisual() {
+          viewport.textContent = '';
+          currentHasSvg = false;
+          currentLiveLabel = 'empty';
+          refreshStatusText();
+        },
+        unmount() {
+          viewport.textContent = '';
+        },
+      };
+    },
+  },
 });
 
 export function listTrustedComponentKinds() {

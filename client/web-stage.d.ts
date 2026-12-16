@@ -49,6 +49,19 @@ export interface WebStageReconcileStats {
 import type { SandboxTelemetry } from './web-stage-sandbox.js';
 export { getSandboxTelemetry } from './web-stage-sandbox.js';
 
+export interface EmbeddedSvgCanvasTarget {
+  element: HTMLElement;
+  viewport: HTMLElement;
+  blockId: string;
+  readonly source: 'live-sketch' | 'visual';
+  readonly visualId: string | null;
+  update(nextBlock: unknown): void;
+  setFocused(focused: boolean): void;
+  setLiveState(label: string, hasSvg: boolean): void;
+  clearVisual(): void;
+  unmount(): void;
+}
+
 export interface WebStageRenderer {
   reconcile(snapshot: unknown, options?: { reducedMotion?: boolean }): WebStageReconcileStats;
   setSuspended(suspended: boolean): void;
@@ -56,6 +69,10 @@ export interface WebStageRenderer {
   stats(): WebStageReconcileStats;
   mountedBlockIds(): string[];
   sandboxTelemetry(): SandboxTelemetry;
+  activeLiveCanvasTarget(): EmbeddedSvgCanvasTarget | null;
+  visualCanvasTargets(): EmbeddedSvgCanvasTarget[];
+  hasLiveCanvasInDocument(): boolean;
+  focusedBlockId(): string | null;
 }
 
 export function createWebStageClient(): WebStageClient;
