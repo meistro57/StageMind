@@ -1,12 +1,14 @@
-# Development handoff — through Mission 015
+# Development handoff — through Web Stage Slice 7 (#51)
 
 Baseline: Mission 014 production integration is committed at
 `eb02ef9c7d46012d2f94ca6408c2cdbed2644962`; Mission 015 closeout is committed
-at `ed5035fcf071fce07625e9d9125afa728e72b670`. The Mission 015 Canvas Studio
-UX scope (persistent composer) is implemented as a separate follow-up commit.
-Do not begin Mission 016 from this closeout.
+at `ed5035fcf071fce07625e9d9125afa728e72b670`. Web Stage Slices 1–6 are committed
+through Slice 6 `720eaa221dcf9fc3e5cb04133aa6dbe30fd8577f`; Slice 7 (#51) is
+the local completion commit on `main` (version 0.9.0). The Mission 015 Canvas
+Studio UX scope (persistent composer) is implemented as a separate follow-up
+commit. Do not begin Mission 016 from this closeout.
 
-## Completed functionality through Mission 015
+## Completed functionality through Web Stage Slice 7 (#51)
 
 - Local-first StageMind server, deterministic stage reducer, audience `/stage`,
   Director console, paired Pocket Remote, scripted narration, ambient music,
@@ -70,9 +72,28 @@ Do not begin Mission 016 from this closeout.
   frames, controls, STOP cancellation, fallback/reduced motion, fit, pending
   isolation, draft/session persistence, zero auto provider/audio calls).
 
+- Live Web Stage (epic #44, slices #45–#51): opt-in `WEB_STAGE_ENABLED=1`
+  declarative page/block presentations with a closed trusted component registry,
+  versioned schema and atomic revision/scope/generation-fenced transactions;
+  Preview-by-default conversational authoring with Director exact-revision
+  approval, rejection, pending undo and Direct mode; isolated custom-code
+  sandbox disabled by default; embedded canonical SVG canvas and single-authority
+  Live Sketch component; locally bundled Three.js `scene-3d` component with
+  typed `patch-3d` updates, in-place WebGL preservation, explicit GPU disposal,
+  context-loss recovery and static no-WebGL fallback; bounded streaming of local
+  media assets; unified Director Web Stage panel (pages, focus, direct mode,
+  Director-private pending refresh, approve/reject/undo); Awakening Minds
+  5-page cartridge including the spatial studio; migration/rollback docs and
+  release gates. Slice 7 integrated offline rehearsal passes 10 scenarios plus
+  the 25-transition mount/unmount resource check (0 external requests, 0 page
+  errors, 0 orphaned WebGL canvases, measured DOM/heap/listener deltas, 6
+  screenshots under `.stagemind/web-stage-slice7/`). Full `npm run check` reports
+  typecheck clean and 783 passing, 5 expected skips, 0 failures (with provider
+  env keys unset for the offline baseline); all eight Chromium suites pass.
+
 ## Current application version
 
-**0.8.0** — `package.json` is the single version source; the Director header and
+**0.9.0** — `package.json` is the single version source; the Director header and
 `/healthz` read it from there.
 
 ## Remaining known defects and limits
@@ -101,6 +122,15 @@ Do not begin Mission 016 from this closeout.
 - The offline suite reports 5 named skips: one local audio-pack fixture and four
   opt-in live-bridge tests. They are expected without those local fixtures or
   credentials.
+- Live Web Stage is opt-in (`WEB_STAGE_ENABLED`); custom executable components
+  remain disabled by default (`WEB_STAGE_CUSTOM_CODE_ENABLED`). The Director Web
+  Stage panel refreshes Director-private state once per second only while the
+  panel is visible so pending AI drafts surface without audience SSE exposure;
+  Web Stage pending drafts are in memory like the live canvas.
+- Web Stage browser evidence is offline headless Chromium (SwiftShader WebGL)
+  observation, not a physical laptop/projector GPU benchmark or live-provider
+  execution. Physical projector/phone/audio and bounded real-voice verification
+  remain owner-run checks in `docs/REHEARSAL-CHECKLIST.md`.
 
 ## Physical verification requirements
 
@@ -124,6 +154,11 @@ Before a live show or release claim, Mark should verify on the laptop:
 6. With explicit approval, run one bounded microphone WebRTC voice session and
    continuous-voice A-to-B rollover; record audio gap, cost and any provider
    refusal. Do not claim these from offline mocks.
+7. Run the Live Web Stage physical checklist in `docs/REHEARSAL-CHECKLIST.md`
+   (opt-in flag, Awakening Minds landing/navigation, embedded Live Sketch and
+   3D, focus, Preview privacy, STOP/blackout/clear, offline reload recovery,
+   25-transition resource check, projector/phone/audio and rollback). Keep
+   custom executable components disabled unless explicitly rehearsing them.
 
 ## Laptop setup and launch instructions
 
@@ -171,6 +206,14 @@ node --env-file=.env scripts/mission-014-rehearsal-check.ts
 PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/director-browser-check.ts
 PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/live-sketch-browser-check.ts
 PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/mission-013-browser-check.ts
+# Web Stage slices 1-7 (integrated Slice 7 rehearsal included):
+PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/web-stage-browser-check.ts
+PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/web-stage-slice2-browser-check.ts
+PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/web-stage-slice3-browser-check.ts
+PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/web-stage-slice4-adversarial-check.ts
+PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/web-stage-slice5-browser-check.ts
+PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/web-stage-slice6-browser-check.ts
+PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/web-stage-slice7-rehearsal-check.ts
 ```
 
 ## Mission 016 colour and animation priorities

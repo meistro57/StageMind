@@ -175,6 +175,7 @@ const LANES = {
     'tests/web-stage-sandbox.test.ts',
     'tests/web-stage-svg-canvas.test.ts',
     'tests/web-stage-3d.test.ts',
+    'tests/web-stage-rehearsal.test.ts',
   ],
   'docs': ['docs/', 'README.md'],
   // The guard and its test are infrastructure, not a product lane. Claimed so

@@ -430,13 +430,21 @@ function connect() {
     setStatus(`Could not open the stage stream: ${error?.message ?? 'EventSource unavailable'}.`, true);
     return { close() {} };
   }
-  source.addEventListener('open', () => markStreamLive());
+  source.addEventListener('open', () => {
+    markStreamLive();
+    void loadWebStageDirectorState();
+  });
   source.addEventListener('state', (event) => {
     try {
-      render(JSON.parse(event.data).payload);
+      const next = JSON.parse(event.data).payload;
+      render(next);
+      syncWebStageSafetyUi(next);
     } catch {
       // ignore a malformed frame
     }
+  });
+  source.addEventListener('web-stage', () => {
+    void loadWebStageDirectorState();
   });
   source.addEventListener('audio-state', (event) => {
     try {
@@ -449,6 +457,7 @@ function connect() {
     initializePanel('production-refresh', () => {
       void loadActiveProduction();
       void loadProductions();
+      void loadWebStageDirectorState();
     });
   });
   source.addEventListener('live-speech', (event) => {
@@ -3464,4 +3473,211 @@ initializePanel('workspaces', () => {
   }
   syncProviderSummary();
   updateFirstRunChecklist();
+});
+
+// --- Web Stage unified presenter controls (Slice 7 / #51) -----------------
+//
+// Automatically hidden when WEB_STAGE_ENABLED is off or no Web Stage cartridge
+// is active. Uses safe DOM APIs only (zero innerHTML), enforces exact-revision
+// approval, and respects STOP / blackout / Private safety states.
+
+const wsPanelEl = document.getElementById('web-stage-panel');
+const wsMetaEl = document.getElementById('ws-dir-meta');
+const wsPagesEl = document.getElementById('ws-dir-pages');
+const wsFocusWrapEl = document.getElementById('ws-dir-focus-wrap');
+const wsFocusEl = document.getElementById('ws-dir-focus');
+const wsDirectEl = document.getElementById('ws-dir-direct');
+const wsPendingEl = document.getElementById('ws-dir-pending');
+const wsApproveBtn = document.getElementById('ws-dir-approve');
+const wsRejectBtn = document.getElementById('ws-dir-reject');
+const wsUndoBtn = document.getElementById('ws-dir-undo');
+const wsRefreshBtn = document.getElementById('ws-dir-refresh');
+const wsMsgEl = document.getElementById('ws-dir-message');
+let wsLastState = null;
+let wsStageStopped = false;
+
+function wsSay(text, error = false) {
+  if (!wsMsgEl) return;
+  wsMsgEl.textContent = text;
+  wsMsgEl.style.color = error ? '#ff9d9d' : '';
+}
+
+function syncWebStageSafetyUi(stageState) {
+  wsStageStopped = Boolean(stageState?.stopped);
+  if (wsLastState) renderWebStageDirectorState(wsLastState);
+}
+
+function renderWebStageDirectorState(data) {
+  wsLastState = data;
+  if (!wsPanelEl) return;
+  if (!data || !data.enabled || !data.active || !data.document) {
+    wsPanelEl.hidden = true;
+    return;
+  }
+  wsPanelEl.hidden = false;
+  const doc = data.document;
+  const activePageId = data.activePageId;
+  const activePage = (doc.pages ?? []).find((p) => p.id === activePageId) ?? doc.pages?.[0] ?? null;
+  const stopped = wsStageStopped || Boolean(data.safety?.stopped);
+
+  if (wsMetaEl) {
+    const modeLabel = data.direct ? 'Direct' : 'Preview';
+    const focusNote = data.focusedBlockId ? ` · Focused: ${data.focusedBlockId}` : '';
+    wsMetaEl.textContent =
+      `Page: ${activePage?.title ?? activePageId ?? '—'} · Rev ${data.approvedRevision} · ${modeLabel}${focusNote} · Offline-ready (AI optional)`;
+  }
+
+  if (wsPagesEl) {
+    wsPagesEl.textContent = '';
+    for (const p of doc.pages ?? []) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = p.navLabel || p.title || p.id;
+      btn.dataset.wsPageId = p.id;
+      const isCurrent = p.id === activePageId;
+      btn.setAttribute('aria-pressed', String(isCurrent));
+      if (isCurrent) btn.className = 'primary';
+      btn.disabled = stopped;
+      btn.addEventListener('click', () => {
+        void postWebStageAction('/api/web-stage/navigate', { pageId: p.id }, `Switched to ${p.title || p.id}.`);
+      });
+      wsPagesEl.appendChild(btn);
+    }
+  }
+
+  if (wsFocusWrapEl && wsFocusEl) {
+    const focusable = (activePage?.blocks ?? []).filter((b) => b.kind === 'svg-canvas' || b.kind === 'scene-3d');
+    wsFocusEl.textContent = '';
+    if (focusable.length === 0 && !data.focusedBlockId) {
+      wsFocusWrapEl.hidden = true;
+    } else {
+      wsFocusWrapEl.hidden = false;
+      for (const b of focusable) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        const isFocused = data.focusedBlockId === b.id;
+        const label = b.props?.title || b.id;
+        btn.textContent = isFocused ? `Focused: ${label}` : `Focus ${label}`;
+        btn.dataset.wsFocusBlockId = b.id;
+        btn.setAttribute('aria-pressed', String(isFocused));
+        if (isFocused) btn.className = 'primary';
+        btn.disabled = stopped;
+        btn.addEventListener('click', () => {
+          void postWebStageAction(
+            '/api/web-stage/focus',
+            { blockId: isFocused ? null : b.id },
+            isFocused ? 'Returned to embedded layout.' : `Focused ${label} full-screen.`,
+          );
+        });
+        wsFocusEl.appendChild(btn);
+      }
+      if (data.focusedBlockId) {
+        const exitBtn = document.createElement('button');
+        exitBtn.type = 'button';
+        exitBtn.id = 'ws-dir-exit-focus';
+        exitBtn.textContent = 'Exit focus';
+        exitBtn.disabled = stopped;
+        exitBtn.addEventListener('click', () => {
+          void postWebStageAction('/api/web-stage/focus', { blockId: null }, 'Returned to embedded layout.');
+        });
+        wsFocusEl.appendChild(exitBtn);
+      }
+    }
+  }
+
+  if (wsDirectEl) {
+    wsDirectEl.checked = data.direct === true;
+    wsDirectEl.disabled = stopped;
+  }
+
+  const hasPending = Boolean(data.hasPending && typeof data.pendingRevision === 'number');
+  const needsCustomReview = Array.isArray(data.customCodeReview) && data.customCodeReview.length > 0;
+  if (wsPendingEl) {
+    if (stopped) {
+      wsPendingEl.textContent = 'STOP engaged — clear emergency stop before editing or navigating Web Stage.';
+    } else if (hasPending && needsCustomReview) {
+      wsPendingEl.textContent = `Pending draft rev ${data.pendingRevision} includes custom code — explicit SHA-256 code review required before approval.`;
+    } else if (hasPending) {
+      wsPendingEl.textContent = `Pending draft rev ${data.pendingRevision} ready for Director approval (hidden from audience).`;
+    } else {
+      wsPendingEl.textContent = `Live approved rev ${data.approvedRevision} · no pending draft.`;
+    }
+  }
+
+  if (wsApproveBtn) wsApproveBtn.disabled = stopped || !hasPending || needsCustomReview;
+  if (wsRejectBtn) wsRejectBtn.disabled = stopped || !hasPending;
+  if (wsUndoBtn) wsUndoBtn.disabled = stopped || !(data.approvedHistoryCount > 0);
+}
+
+async function loadWebStageDirectorState() {
+  if (!wsPanelEl) return;
+  try {
+    const res = await fetch('/api/web-stage/state', { cache: 'no-store' });
+    if (!res.ok) return;
+    const data = await res.json();
+    renderWebStageDirectorState(data);
+  } catch {
+    // Keep last-known status if temporarily offline; next SSE reconnect retries.
+  }
+}
+
+async function postWebStageAction(path, payload, okMessage) {
+  try {
+    const res = await fetch(path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload ?? {}),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      wsSay(data.error ?? `Action refused (HTTP ${res.status}).`, true);
+      await loadWebStageDirectorState();
+      return false;
+    }
+    if (data.state) renderWebStageDirectorState(data.state);
+    else await loadWebStageDirectorState();
+    if (okMessage) wsSay(okMessage, false);
+    return true;
+  } catch {
+    wsSay('Could not reach Web Stage service.', true);
+    return false;
+  }
+}
+
+initializePanel('web-stage', () => {
+  wsDirectEl?.addEventListener('change', () => {
+    void postWebStageAction(
+      '/api/web-stage/direct',
+      { enabled: wsDirectEl.checked },
+      wsDirectEl.checked ? 'Direct mode enabled.' : 'Preview mode restored.',
+    );
+  });
+  wsApproveBtn?.addEventListener('click', () => {
+    if (!wsLastState?.hasPending || typeof wsLastState.pendingRevision !== 'number') return;
+    void postWebStageAction(
+      '/api/web-stage/approve',
+      { revision: wsLastState.pendingRevision },
+      `Approved draft rev ${wsLastState.pendingRevision}.`,
+    );
+  });
+  wsRejectBtn?.addEventListener('click', () => {
+    void postWebStageAction('/api/web-stage/reject', {}, 'Rejected pending draft.');
+  });
+  wsUndoBtn?.addEventListener('click', () => {
+    void postWebStageAction('/api/web-stage/undo', {}, 'Reverted last approved change.');
+  });
+  wsRefreshBtn?.addEventListener('click', () => {
+    void loadWebStageDirectorState();
+    wsSay('Refreshed Web Stage status.', false);
+  });
+  void loadWebStageDirectorState();
+  // Lightweight poll while Web Stage is active so Director-private pending AI
+  // drafts (which intentionally never broadcast on the audience SSE stream)
+  // surface automatically for exact-revision approval.
+  if (typeof window !== 'undefined' && typeof window.setInterval === 'function') {
+    const wsPollTimer = window.setInterval(() => {
+      if (wsPanelEl && !wsPanelEl.hidden) void loadWebStageDirectorState();
+    }, 1000);
+    window.addEventListener?.('beforeunload', () => window.clearInterval(wsPollTimer));
+  }
 });

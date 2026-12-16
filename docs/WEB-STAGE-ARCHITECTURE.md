@@ -1,4 +1,4 @@
-# StageMind Live Web Stage — Architecture & Trust Boundaries (Slice 1 / #45)
+# StageMind Live Web Stage — Architecture & Trust Boundaries (Slices 1–7 / #45–#51)
 
 > Parent epic: **#44** (`Epic: Live Web Stage — modular HTML presentations with embedded SVG and 3D`)  
 > Tracking slice: **#45** (`Web Stage 1/7: architecture, versioned page/block contract and compatibility spike`)
@@ -483,5 +483,69 @@ Every `scene-3d` block is strictly schema-validated on cartridge preflight, prod
 
 
 
+---
 
+## 12. Slice 7 (#51) Integrated Rehearsal, Resource Budgets & Release Gate
 
+Slice 7 closes the Web Stage epic with a unified Director control panel, a real-browser end-to-end rehearsal, an extended mount/unmount resource check, a documented rollback/migration path and the release-gate checklist. The default feature flag stays **OFF** and custom executable components (`WEB_STAGE_CUSTOM_CODE_ENABLED`) stay **disabled by default**.
+
+### 12.1 Unified Director Web Stage Panel (`client/director.html` + `client/director.js`)
+
+- A single **Web Stage** panel is automatically hidden when `WEB_STAGE_ENABLED` is off or no Web Stage production is active. It uses safe DOM APIs only (`createElement` / `textContent`, zero `innerHTML`).
+- Controls: page navigation buttons, full-screen focus controls for `svg-canvas` / `scene-3d` blocks (including Exit focus), Direct mode toggle, private pending-draft status, **Approve draft** (exact `pendingRevision`), **Reject draft**, **Undo** (governed by `approvedHistoryCount`), and **Refresh**.
+- Pending AI drafts intentionally never broadcast on the audience SSE stream, so the Director panel performs a lightweight one-second Director-authenticated refresh only while the panel is visible. The Director response uses `document` and `approvedHistoryCount` (not `approvedDocument` / `undoDepth`), and STOP/blackout safety state re-renders immediately from the existing stage SSE `state` frame.
+- The panel disables edit/navigation controls whenever STOP is latched, surfaces custom-code approvals as blocked for browser-side approval (exact SHA-256 review remains the Director API workflow), and never exposes pending or Director material to `/stage`.
+
+### 12.2 Automated Offline Rehearsal Evidence
+
+`scripts/web-stage-slice7-rehearsal-check.ts` runs real headless Chromium against an offline StageMind server (no API keys, no Ollama, no CDN) and `tests/web-stage-rehearsal.test.ts` covers the same lifecycle at the HTTP/controller layer. The browser rehearsal covers:
+
+1. Load the Awakening Minds cartridge and hydrate the unified Director panel.
+2. Navigate editorial, scientific, multimedia (local WebM) and spatial pages.
+3. Apply a typed conversational page addition in Preview, approve the exact revision in Director, navigate, and return to spatial.
+4. Create and approve a Live Sketch diagram while keeping embedded canonical SVG ownership.
+5. Apply a typed `patch-3d` update and confirm the three WebGL canvas elements remain identical (`===`).
+6. Switch embedded <-> full-screen focus for 3D and Live Sketch and return.
+7. Reject a pending draft, test blackout, engage Emergency STOP, and clear STOP without auto-resuming music or Live Sketch animation.
+8. Exercise repeated session rollover (generation 1 -> 2 -> 3), reject a stale-generation tool call (`409 generation.stale`), and apply a fresh generation-3 3D patch.
+9. Simulate network offline/online plus an audience browser reload; confirm the spatial page, 3D patches and approved sketch recover from authoritative server state with no unintended playback.
+10. Confirm zero external network requests and zero browser page errors across the offline run.
+11. Run 25 page transitions (five rounds of home -> atlas -> insights -> studio -> spatial), confirm `0` WebGL canvases remain after navigating off spatial, check DOM/JS-heap/event-listener growth via CDP, and record STOP-latency measurements.
+
+**Evidence-based budgets and observed results (headless Chromium, SwiftShader WebGL, no forced GC):**
+
+| Budget / check | Gate | Observed in reference run |
+| --- | --- | --- |
+| External network requests | `0` | `0` |
+| Browser page errors | `0` | `0` |
+| STOP suspension latency | `< 2000 ms` (fast UI latch; sibling slices observe `2–5 ms`) | `33 ms` integrated; `40 ms` in Slice 6 |
+| Orphaned WebGL canvases after leaving spatial page | `0` | `0` |
+| DOM node growth after 25 transitions | `< +150` nodes | `-1760` nodes (report baseline page DOM was replaced; no leak) |
+| JS heap growth over stress loop | no unbounded growth | `-4.85 MB` (not a GC-forced physical GPU soak) |
+| Custom executable code default | disabled | `webStageCustomCodeEnabled === false` |
+
+**Caveat:** these are offline headless observations, not a physical laptop + projector GPU benchmark. Physical frame pacing, projector contrast, venue audio and physical phone behaviour remain owner-run checks (see `docs/REHEARSAL-CHECKLIST.md`).
+
+**Run the automated proofs:**
+
+```sh
+npm run check
+PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/web-stage-slice7-rehearsal-check.ts
+```
+
+Writes the machine-readable report and 6 screenshots (Director panel, audience spatial 720p/1080p, Director focus, STOP suspended, post-reload recovery) under `.stagemind/web-stage-slice7/`.
+
+### 12.3 Verification Harness Note (Recovered Scenario 9 Failure)
+
+During Slice 7 completion, Scenario 9 failed because the rehearsal server wrapper passed `webStage` but omitted `liveCanvas` when mounting `handleStageRoute`, so the audience endpoint `GET /api/stage/visual/live-sketch` returned `404` after reload even though the controller held the approved drawing. The production server (`server/index.ts`) already passed `liveCanvas`; the rehearsal script and offline test wrapper were corrected, and a direct endpoint assertion was added. No STOP, revision-fencing or pending-isolation behavior was weakened.
+
+### 12.4 Migration, Rollback & Release Gate
+
+- **Enable (opt-in):**
+  ```sh
+  WEB_STAGE_ENABLED=1 PRODUCTIONS_DIR=examples/web-stage npm run stage
+  ```
+  Activate `awakening-minds` (or another Web Stage cartridge) from Director **Productions**. Custom executable components remain off unless `WEB_STAGE_CUSTOM_CODE_ENABLED=1` is explicitly set.
+- **Rollback:** deactivate the Web Stage production or activate a legacy production (activation epoch advances and `#web-stage` unmounts); process rollback is unsetting `WEB_STAGE_ENABLED` and restarting. The original slide/SVG/Live Sketch renderer is intact and no migration rewrites legacy cartridges.
+- **Pre-commit release gates:** `npm run check` (typecheck + offline suite), all eight Chromium verification suites (`director-browser-check.ts`, `web-stage-browser-check.ts`, `web-stage-slice2-browser-check.ts`, `web-stage-slice3-browser-check.ts`, `web-stage-slice4-adversarial-check.ts`, `web-stage-slice5-browser-check.ts`, `web-stage-slice6-browser-check.ts`, `web-stage-slice7-rehearsal-check.ts`), and `node scripts/precommit-check.mjs` on the staged set.
+- **Not claimed:** physical projector/laptop GPU performance, physical Android phone/hotspot rehearsal, speaker audio, live paid GPT-Live tool execution or microphone A-to-B rollover. No paid inference calls are part of these gates.

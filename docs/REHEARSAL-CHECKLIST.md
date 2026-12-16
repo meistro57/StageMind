@@ -256,6 +256,57 @@ Preflighting, backup, no-activation and restart persistence are proven offline.
 The physical laptop rehearsal and any live-provider run remain Mark's separate
 verification.
 
+## Live Web Stage (Slice 7 / #51)
+
+Offline first: `npm run check` and the eight Chromium suites (Director, Web Stage
+slices 1–7; see `docs/WEB-STAGE-ARCHITECTURE.md` §12) cover the integrated
+Awakening Minds lifecycle, preview/approval/reject/undo, embedded Live Sketch and
+local Three.js 3D in-place updates, full-screen focus, blackout/STOP/clear,
+repeated generation rollover, offline plus audience reload recovery, zero
+external requests, and 25 mount/unmount page transitions with WebGL disposal and
+DOM/heap/listener measurements. Evidence lives under `.stagemind/web-stage-slice7/`
+(and each slice directory). Expected offline suite result: typecheck clean,
+783 passing tests, 5 named expected skips, 0 failures. These are offline mock
+results; no paid provider call is required or permitted.
+
+Then verify on the physical laptop with the projector/TV, phone and room audio:
+
+1. Launch with `WEB_STAGE_ENABLED=1 PRODUCTIONS_DIR=examples/web-stage npm run stage`
+   (or copy `awakening-minds` into your usual productions directory and point
+   `PRODUCTIONS_DIR` there). Keep custom executable components disabled (do not
+   set `WEB_STAGE_CUSTOM_CODE_ENABLED` unless explicitly rehearsing the sandbox).
+2. In Director **Productions**, preflight and activate `awakening-minds`. Confirm
+   the unified **Web Stage** panel appears in Director, lists the five pages, and
+   stays hidden when the flag is off or a legacy production is active.
+3. On the projected `/stage` at both 1280×720 and 1920×1080, confirm the polished
+   landing page is legible and fits without horizontal scrolling. Navigate via
+   Director through editorial, scientific, multimedia (local WebM video) and
+   spatial pages; confirm page identity, focus controls and safety strip agree.
+4. With a mocked/offline tool or conversational draft, confirm a Preview edit is
+   pending-only in Director (never shown on `/stage` or the Pocket Remote), then
+   approve the exact revision and confirm the projection updates. Reject a draft
+   and undo an approved change; confirm the audience matches the new revision.
+5. On the spatial page, confirm three local Three.js scenes animate without any
+   CDN request, pause/resume/reset and focus/exit preserve the WebGL canvases,
+   and the embedded Live Sketch draws progressively in Discuss/Explore with
+   pause/resume/speed/finish/exit. Confirm STOP cancels drawing/3D immediately
+   and clearing STOP does not auto-resume animation, music or narration.
+6. Simulate network loss/reconnect and reload the audience browser while on the
+   spatial page; confirm the approved 3D patches and Live Sketch recover from
+   server state with no unintended playback. Confirm the Pocket Remote cannot
+   approve, navigate Web Stage governance routes, or see notes/pending drafts.
+7. Run the 25-transition stress cycle while watching laptop GPU/memory in normal
+   browser tools; confirm no orphaned WebGL canvases remain after leaving the
+   spatial page and no visible memory growth. Record observed frame pacing/GPU
+   behaviour; headless SwiftShader numbers are not a physical GPU benchmark.
+8. Physically confirm speaker audio, projector contrast/latency and phone remote
+   behaviour. With explicit owner approval only, run one bounded real GPT-Live
+   voice/WebRTC session and record audio gap, cost and any provider refusal; do
+   not claim live voice, microphone rollover or paid inference from mocks.
+9. Confirm rollback: deactivate Web Stage or activate a legacy production (e.g.
+   `showcase`); the audience returns cleanly to classic slides/SVG/Live Sketch.
+   Restarting without `WEB_STAGE_ENABLED` preserves legacy operation.
+
 ## Remaining limitations
 
 - Live GPT-Live tool use and session rollover are not verified offline.
@@ -263,3 +314,9 @@ verification.
   owner's drill.
 - A recording/export editor remains a separate milestone; rehearsal reassemble
   installs a validated revision but does not record or edit audio timelines.
+- Live Web Stage is opt-in (`WEB_STAGE_ENABLED`, default off); custom executable
+  components remain disabled by default. The Director Web Stage panel polls
+  Director-private state once per second only while visible so pending AI drafts
+  surface without audience SSE exposure. Web Stage browser evidence is headless
+  Chromium/SwiftShader offline observation, not a physical laptop/projector GPU
+  or real-provider verification.

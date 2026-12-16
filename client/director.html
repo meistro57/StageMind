@@ -219,6 +219,28 @@
                 <div class="pair-ttl">Slide <span id="counter" style="color:var(--dim)"></span></div>
               </div>
 
+              <div class="panel" id="web-stage-panel" hidden>
+                <h2>Web Stage</h2>
+                <div id="ws-dir-meta" class="pair-ttl" aria-live="polite">Checking Web Stage…</div>
+                <div class="pair-ttl" style="margin-top:.55rem">Pages</div>
+                <div id="ws-dir-pages" class="row" role="group" aria-label="Web Stage pages"></div>
+                <div id="ws-dir-focus-wrap" hidden style="margin-top:.55rem">
+                  <div class="pair-ttl">Full-screen focus (canvas &amp; 3D)</div>
+                  <div id="ws-dir-focus" class="row" role="group" aria-label="Focus controls"></div>
+                </div>
+                <div class="row" style="margin-top:.6rem">
+                  <label class="pair-hint" style="margin:0"><input id="ws-dir-direct" type="checkbox"> Direct mode (commit AI edits immediately)</label>
+                </div>
+                <div id="ws-dir-pending" class="update-status" aria-live="polite" style="margin-top:.45rem">No pending draft.</div>
+                <div class="row" style="margin-top:.45rem">
+                  <button id="ws-dir-approve" type="button" class="primary" disabled>Approve draft</button>
+                  <button id="ws-dir-reject" type="button" disabled>Reject draft</button>
+                  <button id="ws-dir-undo" type="button" disabled>Undo</button>
+                  <button id="ws-dir-refresh" type="button">Refresh</button>
+                </div>
+                <div id="ws-dir-message" class="pair-ttl" aria-live="polite" style="margin-top:.4rem"></div>
+              </div>
+
               <div class="panel">
                 <h2>Show</h2>
                 <div class="row">
