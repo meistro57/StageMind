@@ -6,106 +6,152 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>StageMind</title>
     <link rel="icon" href="/logo.png" type="image/png" />
+    <link rel="stylesheet" href="/hive.css" />
     <style>
-      :root { color-scheme: dark; --ink: #f4f4f6; --dim: #9aa0ab; --bg: #0b0d12; }
+      :root { color-scheme: dark; --ink: var(--hive-ink, #f6e9d2); --dim: var(--hive-ink-dim, #b59a77); --bg: var(--hive-bg, #120c07); }
       * { box-sizing: border-box; }
       html, body { height: 100%; margin: 0; }
       body {
         background: var(--bg); color: var(--ink);
-        font: 500 clamp(16px, 1.6vw, 30px)/1.35 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+        font: 500 clamp(16px, 1.55vw, 28px)/1.42 var(--hive-font-body, "Inter", ui-sans-serif, system-ui, sans-serif);
         overflow: hidden;
       }
-      /* --- intro ambience ------------------------------------------------
-         Slide 1 only (the title slide). Everything here is a CSS animation on
-         transforms and opacity, so the compositor does the work and the main
-         thread stays idle -- a projector laptop must not drop frames because of
-         decoration.
+      #hive-bg { opacity: .5; }
+      body[data-intro="true"] #hive-bg { opacity: .96; }
+      [data-hive-contrast="projector"] #hive-bg { opacity: .28; }
+      [data-hive-contrast="projector"] body[data-intro="true"] #hive-bg { opacity: .46; }
+      [data-hive-contrast="projector"] #intro { opacity: .55; }
+      body[data-mode="blank"] #hive-bg { opacity: .22; }
+      body[data-mode="blackout"] #hive-bg,
+      body[data-stopped="true"] #hive-bg,
+      body[data-web-stage="true"] #hive-bg,
+      body[data-canvas="true"] #hive-bg { opacity: 0; transition: none; }
+      body[data-mode="blackout"] #intro,
+      body[data-stopped="true"] #intro { opacity: 0; transition: none; }
+      #hive-vignette { z-index: 0; }
 
-         Projector-safe: the glow is additive but capped well below white, and
-         particles never exceed 0.5 alpha, so nothing blooms into a washed-out
-         smear on a projector with poor contrast. */
+      /* --- Living Hive opening / idle atmosphere -------------------------
+         The faithful QMU hive canvas lives in #hive-bg. The static overlays
+         below add vignette, texture and soft atmospheric light without
+         obscuring slide content. All motion is compositor/CSS-transform only
+         in this layer; the canvas owns its own bounded RAF loop. */
+      #stage-brand {
+        position: fixed; top: clamp(18px, 3vh, 34px); left: clamp(20px, 4vw, 58px);
+        z-index: 1; display: flex; align-items: center; gap: .6rem;
+        font: 500 clamp(10px, .8vw, 13px)/1 var(--hive-font-mono, monospace);
+        letter-spacing: .22em; text-transform: uppercase; color: var(--hive-honey);
+        opacity: 0; transition: opacity .8s ease; pointer-events: none;
+      }
+      #stage-brand::before {
+        content: ''; width: .8rem; height: .9rem; flex: none;
+        clip-path: polygon(25% 3%, 75% 3%, 100% 50%, 75% 97%, 25% 97%, 0 50%);
+        background: linear-gradient(160deg, var(--hive-honey-bright), var(--hive-amber));
+        box-shadow: 0 0 18px rgba(242, 169, 59, .45);
+      }
+      body[data-intro="true"] #stage-brand { opacity: .92; }
       #intro {
         position: fixed; inset: 0; pointer-events: none; overflow: hidden;
         opacity: 0; transition: opacity .9s ease; z-index: 0;
       }
       body[data-intro="true"] #intro { opacity: 1; }
-
-      /* Slow cyan/violet light wave: two oversized radial gradients drifting
-         against each other. Compositor-only, one paint per frame at most. */
-      #intro .wave {
-        position: absolute; width: 140vmax; height: 140vmax; border-radius: 50%;
-        will-change: transform; opacity: .28;
-        background: radial-gradient(circle at 50% 50%, #38e8ff 0%, #7a5cff 38%, transparent 62%);
-        transform: translate3d(-30%, -25%, 0) scale(1);
-        animation: waveDrift 46s ease-in-out infinite alternate;
+      #intro .hive-glow {
+        position: absolute; border-radius: 50%; filter: blur(4px);
+        will-change: transform, opacity;
+        animation: hiveGlowDrift 42s ease-in-out infinite alternate;
       }
-      #intro .wave.b {
-        opacity: .2;
-        background: radial-gradient(circle at 50% 50%, #8a5cff 0%, #38e8ff 42%, transparent 64%);
-        animation-duration: 62s; animation-direction: alternate-reverse;
+      #intro .hive-glow.a {
+        width: 72vmax; height: 72vmax; left: -22vmax; top: -28vmax; opacity: .5;
+        background: radial-gradient(circle at 50% 50%, rgba(255, 210, 122, .22) 0%, rgba(224, 123, 26, .10) 40%, transparent 68%);
       }
-      @keyframes waveDrift {
-        from { transform: translate3d(-30%, -25%, 0) scale(1); }
-        to   { transform: translate3d(-55%, -45%, 0) scale(1.18); }
+      #intro .hive-glow.b {
+        width: 66vmax; height: 66vmax; right: -20vmax; bottom: -24vmax; opacity: .42;
+        background: radial-gradient(circle at 50% 50%, rgba(185, 160, 245, .18) 0%, rgba(155, 123, 234, .08) 42%, transparent 68%);
+        animation-duration: 58s; animation-direction: alternate-reverse;
       }
-
-      /* Particles: six dots with long, prime-ish durations so the pattern does
-         not visibly repeat. Pre-declared elements, not generated at runtime:
-         zero allocation per frame, zero work when the intro is hidden. */
-      #intro .dot {
-        position: absolute; width: 6vmax; height: 6vmax; border-radius: 50%;
-        background: radial-gradient(circle, #b9f4ff 0%, #7a5cff 55%, transparent 72%);
-        opacity: .32; will-change: transform, opacity;
-        animation: floatUp linear infinite;
+      @keyframes hiveGlowDrift {
+        from { transform: translate3d(0, 0, 0) scale(1); }
+        to   { transform: translate3d(4vmax, 3vmax, 0) scale(1.1); }
       }
-      #intro .dot:nth-of-type(1) { left: 8%;  bottom: -10%; animation-duration: 41s; animation-delay: -3s; }
-      #intro .dot:nth-of-type(2) { left: 26%; bottom: -16%; animation-duration: 53s; animation-delay: -17s; }
-      #intro .dot:nth-of-type(3) { left: 44%; bottom: -12%; animation-duration: 47s; animation-delay: -31s; }
-      #intro .dot:nth-of-type(4) { left: 61%; bottom: -18%; animation-duration: 59s; animation-delay: -9s; }
-      #intro .dot:nth-of-type(5) { left: 78%; bottom: -14%; animation-duration: 43s; animation-delay: -23s; }
-      #intro .dot:nth-of-type(6) { left: 91%; bottom: -20%; animation-duration: 61s; animation-delay: -41s; }
-      @keyframes floatUp {
-        0%   { transform: translate3d(0, 0, 0) scale(.8); opacity: 0; }
-        12%  { opacity: .34; }
-        88%  { opacity: .26; }
-        100% { transform: translate3d(6vmax, -118vh, 0) scale(1.12); opacity: 0; }
-      }
-
-      /* Title glow: a soft, slow breathing halo behind the first slide's
-         heading. Only on slide 1, only while it is the active slide. */
       body[data-intro="true"] #title {
         position: relative; z-index: 1;
-        text-shadow: 0 0 1.4vmax rgba(56, 232, 255, .38), 0 0 3.4vmax rgba(122, 92, 255, .3);
-        animation: titleGlow 8.5s ease-in-out infinite alternate;
+        font-family: var(--hive-font-display, "Fraunces", Georgia, serif);
+        font-weight: 600; letter-spacing: -.025em;
+        text-shadow: 0 0 1.4vmax rgba(255, 210, 122, .28), 0 0 3.4vmax rgba(224, 123, 26, .22);
+        animation: titleGlow 9s ease-in-out infinite alternate;
       }
       @keyframes titleGlow {
-        from { text-shadow: 0 0 1.1vmax rgba(56, 232, 255, .3),  0 0 2.6vmax rgba(122, 92, 255, .22); }
-        to   { text-shadow: 0 0 1.9vmax rgba(56, 232, 255, .46), 0 0 4.2vmax rgba(122, 92, 255, .36); }
+        from { text-shadow: 0 0 1.1vmax rgba(255, 210, 122, .2), 0 0 2.6vmax rgba(224, 123, 26, .16); }
+        to   { text-shadow: 0 0 1.9vmax rgba(255, 210, 122, .36), 0 0 4.2vmax rgba(224, 123, 26, .28); }
       }
-
-      /* Reduced motion: the intro keeps its static identity (a still gradient
-         wash so the title slide is not bare) and every animation stops. */
       @media (prefers-reduced-motion: reduce) {
-        #intro .dot { display: none; }
-        #intro .wave { animation: none; opacity: .22; }
+        #intro .hive-glow { animation: none; }
         body[data-intro="true"] #title { animation: none; }
       }
+      [data-hive-motion="static"] #intro .hive-glow,
+      [data-hive-motion="static"] body[data-intro="true"] #title { animation: none; }
       /* The stage fills the screen. No chrome, no cursor, no scrollbars: this is
-         a display, not an application. */
-      #stage { height: 100%; display: flex; flex-direction: column; justify-content: center; padding: 6vw 8vw; }
-      #slide-no { font-size: .5em; letter-spacing: .18em; color: var(--dim); text-transform: uppercase; margin-bottom: 1.2em; }
-      #title { font-size: clamp(28px, 4.6vw, 84px); line-height: 1.08; margin: 0 0 .7em; letter-spacing: -.02em; font-weight: 650; }
-      #body { font-size: clamp(16px, 2.1vw, 38px); line-height: 1.42; color: #d3d7df; white-space: pre-line; max-width: 32ch; }
+         a display, not an application. Decorative layers sit at z-index 0; the
+         slide content is always above them with a soft local scrim. */
+      #stage {
+        position: relative; z-index: 1; height: 100%;
+        display: flex; flex-direction: column; justify-content: center;
+        padding: 7vw 8vw; transition: opacity .35s ease;
+      }
+      #stage::before {
+        content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+        background:
+          radial-gradient(ellipse at 30% 45%, rgba(18, 12, 7, .78) 0%, rgba(18, 12, 7, .46) 44%, transparent 72%),
+          linear-gradient(90deg, rgba(18, 12, 7, .6) 0%, transparent 62%);
+      }
+      body[data-intro="true"] #stage::before {
+        background:
+          radial-gradient(ellipse at 32% 46%, rgba(18, 12, 7, .72) 0%, rgba(18, 12, 7, .34) 46%, transparent 72%),
+          linear-gradient(90deg, rgba(18, 12, 7, .54) 0%, transparent 64%);
+      }
+      #slide-no {
+        font: 500 clamp(11px, .82vw, 15px)/1.2 var(--hive-font-mono, monospace);
+        letter-spacing: .22em; color: var(--hive-honey, #f2a93b);
+        text-transform: uppercase; margin-bottom: 1.3em;
+        display: inline-flex; align-items: center; gap: .65rem;
+      }
+      #slide-no::before {
+        content: ''; width: .55rem; height: .62rem; flex: none;
+        clip-path: polygon(25% 3%, 75% 3%, 100% 50%, 75% 97%, 25% 97%, 0 50%);
+        background: currentColor;
+      }
+      #title {
+        font-family: var(--hive-font-display, "Fraunces", Georgia, serif);
+        font-size: clamp(30px, 4.8vw, 88px); line-height: 1.06; margin: 0 0 .62em;
+        letter-spacing: -.022em; font-weight: 600; color: var(--hive-wax, #f6e9d2);
+        text-wrap: balance;
+      }
+      #body {
+        font-size: clamp(16px, 2vw, 36px); line-height: 1.46;
+        color: var(--hive-ink-soft, #dbc6a6); white-space: pre-line; max-width: 34ch;
+      }
+      [data-hive-contrast="projector"] #stage::before {
+        background: rgba(18, 12, 7, .9);
+      }
+      [data-hive-contrast="projector"] #body { color: var(--hive-ink); }
       /* Modes. Blackout and blank differ on purpose: blackout is silence and
          dark, blank is dark-but-alive so the operator can see it responded. */
       body[data-mode="blackout"] #stage { display: none; }
-      #canvas { position: fixed; inset: 0; display: grid; place-items: center; padding: 3vw; background: var(--bg); z-index: 2; }
+      #canvas { position: fixed; inset: 0; display: grid; place-items: center; padding: 3vw; background: #120c07; z-index: 2; }
       #canvas[hidden] { display: none; }
       #canvas svg { max-width: 100%; max-height: 100%; width: auto; height: auto; }
       body[data-mode="blackout"] #canvas, body[data-mode="blank"] #canvas { display: none; }
       body[data-canvas="true"] #stage { visibility: hidden; }
       body[data-mode="blackout"] { background: #000; }
+      body[data-mode="blackout"] #hive-vignette,
+      body[data-mode="blackout"] #hive-texture,
+      body[data-stopped="true"] #hive-vignette,
+      body[data-stopped="true"] #hive-texture,
+      body[data-web-stage="true"] #hive-vignette,
+      body[data-web-stage="true"] #hive-texture,
+      body[data-canvas="true"] #hive-vignette,
+      body[data-canvas="true"] #hive-texture { opacity: 0; visibility: hidden; }
       body[data-mode="blank"] #stage { opacity: 0; }
+      body[data-mode="blank"] #stage-brand { opacity: 0; }
       /* Conversational modes. Discuss/explore/break are off-slides states the
          operator enters on purpose: the slide text dims and a single word says
          what the room is doing, so the audience can see the stage responded
@@ -114,24 +160,49 @@
       body[data-mode="discuss"] #stage, body[data-mode="explore"] #stage, body[data-mode="break"] #stage, body[data-mode="paused"] #stage, body[data-mode="demo"] #stage, body[data-mode="eli"] #stage { opacity: .12; }
       body[data-mode="discuss"] #mode-word, body[data-mode="explore"] #mode-word, body[data-mode="break"] #mode-word, body[data-mode="paused"] #mode-word, body[data-mode="demo"] #mode-word, body[data-mode="eli"] #mode-word { opacity: 1; }
       #mode-word {
-        position: fixed; inset: 0; display: grid; place-items: center;
-        font-size: clamp(32px, 6vw, 120px); font-weight: 700; letter-spacing: .22em;
-        text-transform: uppercase; color: #5b8cff; opacity: 0; transition: opacity .3s;
-        pointer-events: none;
+        position: fixed; inset: 0; z-index: 1; display: grid; place-items: center;
+        font-family: var(--hive-font-display, "Fraunces", Georgia, serif);
+        font-size: clamp(32px, 6vw, 120px); font-weight: 600; letter-spacing: .14em;
+        text-transform: uppercase; color: var(--hive-honey-bright, #ffd27a); opacity: 0; transition: opacity .3s;
+        pointer-events: none; text-shadow: 0 0 3.2vmax rgba(224, 123, 26, .35);
       }
       /* A muted stage says so, but only in the corner, where the audience will
          not read it as content. */
       #badge {
-        position: fixed; right: 1.2vw; bottom: 1.2vh; font-size: 12px; letter-spacing: .14em;
-        text-transform: uppercase; color: #ffb4a2; opacity: 0; transition: opacity .25s;
+        position: fixed; right: 1.2vw; bottom: 1.2vh; z-index: 2;
+        font: 500 12px/1 var(--hive-font-mono, monospace); letter-spacing: .16em;
+        text-transform: uppercase; color: var(--hive-honey-bright, #ffd27a);
+        opacity: 0; transition: opacity .25s;
       }
-      body[data-muted="true"] #badge, body[data-stopped="true"] #badge { opacity: .85; }
+      body[data-muted="true"] #badge, body[data-stopped="true"] #badge { opacity: .9; }
       /* Connection loss is visible: a frozen slide that looks live is worse than
-         an honest warning. */
+         an honest warning. Idle screen uses the Living Hive resin panel. */
       #offline {
-        position: fixed; inset: 0; display: none; place-items: center; background: #0b0d12f2;
-        text-align: center; padding: 2rem; font-size: 1.1rem; color: #ffd8a8;
+        position: fixed; inset: 0; z-index: 5; display: none; place-items: center;
+        background:
+          radial-gradient(ellipse at 50% 45%, rgba(43, 27, 13, .9) 0%, rgba(18, 12, 7, .97) 62%, #0b0704 100%);
+        text-align: center; padding: 2rem; color: var(--hive-wax, #f6e9d2);
       }
+      #offline::before {
+        content: ''; width: 2.8rem; height: 3.1rem; margin-bottom: 1.2rem; display: block;
+        clip-path: polygon(25% 3%, 75% 3%, 100% 50%, 75% 97%, 25% 97%, 0 50%);
+        background: linear-gradient(160deg, var(--hive-honey-bright, #ffd27a), var(--hive-amber, #e07b1a));
+        box-shadow: 0 0 36px rgba(242, 169, 59, .42);
+        animation: idleBreathe 3.8s ease-in-out infinite;
+      }
+      #offline::after {
+        content: 'Waiting for the stage…'; display: block; margin-top: .8rem;
+        font: 500 clamp(13px, 1vw, 17px)/1.5 var(--hive-font-mono, monospace);
+        letter-spacing: .16em; text-transform: uppercase; color: var(--hive-honey, #f2a93b);
+      }
+      @keyframes idleBreathe {
+        0%, 100% { opacity: .62; transform: scale(.96); }
+        50% { opacity: 1; transform: scale(1.02); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #offline::before { animation: none; }
+      }
+      [data-hive-motion="static"] #offline::before { animation: none; }
       body[data-link="lost"] #offline { display: grid; }
       /* --- Live Web Stage (opt-in Slice 1 / #45) ---------------------------
          Scoped strictly to #web-stage so legacy slide/SVG stages remain
@@ -915,15 +986,13 @@
     </style>
   </head>
   <body data-mode="slides" data-muted="false" data-stopped="false" data-link="live" data-intro="true">
+    <canvas id="hive-bg" class="hive-canvas" aria-hidden="true"></canvas>
+    <div id="hive-vignette" class="hive-vignette" aria-hidden="true"></div>
+    <div id="hive-texture" class="hive-texture" aria-hidden="true"></div>
+    <div id="stage-brand" aria-hidden="true">Quantum Minds United</div>
     <div id="intro" aria-hidden="true">
-      <div class="wave"></div>
-      <div class="wave b"></div>
-      <div class="dot"></div>
-      <div class="dot"></div>
-      <div class="dot"></div>
-      <div class="dot"></div>
-      <div class="dot"></div>
-      <div class="dot"></div>
+      <div class="hive-glow a"></div>
+      <div class="hive-glow b"></div>
     </div>
     <div id="canvas" hidden aria-hidden="true"></div>
     <div id="web-stage" hidden></div>
@@ -934,7 +1003,8 @@
     </main>
     <div id="mode-word" aria-hidden="true"></div>
     <div id="badge">Muted</div>
-    <div id="offline">Waiting for the stage…</div>
+    <div id="offline" aria-live="polite">Entering the Hive</div>
+    <script type="module" src="/hive.js"></script>
     <script type="module" src="/stage.js"></script>
   </body>
 </html>
