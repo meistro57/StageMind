@@ -257,6 +257,13 @@ async function readJson(req: IncomingMessage, limit: number): Promise<unknown> {
 
 const DIRECTORS = ['/director', '/director.html'];
 const AUDIENCE = ['/stage', '/stage.html'];
+// Locally bundled OFL fonts for the Living Hive design system. Exact names only:
+// no directory walk, no user-supplied path segment.
+const HIVE_FONT_FILES = new Set([
+  '/fonts/fraunces-latin-var.woff2',
+  '/fonts/inter-latin-var.woff2',
+  '/fonts/jetbrains-mono-latin-var.woff2',
+]);
 
 /**
  * Serve the Phase 2 routes. Returns { handled: false } for anything it does not
@@ -1179,6 +1186,27 @@ export async function handleStageRoute(
     const js = await readFile(resolve(root, 'client/visual.js'), 'utf8');
     res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' });
     res.end(js);
+    return { handled: true };
+  }
+  if (req.method === 'GET' && (path === '/hive.css' || path === '/hive.js')) {
+    const isCss = path === '/hive.css';
+    const body = await readFile(resolve(root, 'client', isCss ? 'hive.css' : 'hive.js'), 'utf8');
+    res.writeHead(200, {
+      'content-type': isCss ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8',
+      'cache-control': 'no-store',
+      'x-content-type-options': 'nosniff',
+    });
+    res.end(body);
+    return { handled: true };
+  }
+  if (req.method === 'GET' && HIVE_FONT_FILES.has(path)) {
+    const font = await readFile(resolve(root, 'client', path.slice(1)));
+    res.writeHead(200, {
+      'content-type': 'font/woff2',
+      'cache-control': 'public, max-age=3600',
+      'x-content-type-options': 'nosniff',
+    });
+    res.end(font);
     return { handled: true };
   }
   if (req.method === 'GET' && path === '/live-sketch.js') {
