@@ -455,3 +455,146 @@ test('Awakening Minds cartridge serves local WebM video with byte ranges and rou
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('Living Worlds scenes expose catalog, pending preview approval, STOP fencing and cartridge roundtrip', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'stagemind-lw-http-'));
+  try {
+    await cp(resolve('examples/web-stage/living-worlds'), join(dir, 'living-worlds'), { recursive: true });
+    const h = await startHarness({ webStageEnabled: true, productionsDir: dir });
+    const post = async (path: string, body: unknown, origin = h.origin) =>
+      fetch(`${h.origin}${path}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin },
+        body: JSON.stringify(body),
+      });
+    try {
+      const act = await post('/api/production/activate', { id: 'living-worlds' });
+      assert.equal(act.status, 200);
+
+      const jsRes = await fetch(`${h.origin}/living-scenes.js`);
+      assert.equal(jsRes.status, 200);
+      assert.match(jsRes.headers.get('content-type') ?? '', /text\/javascript/);
+      assert.match(await jsRes.text(), /mountLivingSceneBlock/);
+
+      const catalogRes = await fetch(`${h.origin}/api/web-stage/living-scenes`);
+      assert.equal(catalogRes.status, 200);
+      const catalog = await catalogRes.json() as { registryVersion: number; scenes: Array<{ id: string; parameters: Array<{ key: string }>; presets: unknown[] }> };
+      assert.equal(catalog.registryVersion, 1);
+      assert.deepEqual(catalog.scenes.map((scene) => scene.id).sort(), ['cosmic-gravity', 'emergent-network', 'resonance-field']);
+      assert.ok(catalog.scenes.find((scene) => scene.id === 'cosmic-gravity')?.parameters.some((param) => param.key === 'gravity'));
+      assert.doesNotMatch(JSON.stringify(catalog), /DIRECTOR-ONLY/);
+
+      const audienceBefore = await (await fetch(`${h.origin}/api/stage/web/state`)).json() as {
+        active: boolean;
+        activePageId: string;
+        activePage: { blocks: Array<{ id: string; kind: string; props: Record<string, unknown> }> };
+      };
+      assert.equal(audienceBefore.active, true);
+      assert.equal(audienceBefore.activePageId, 'cosmos');
+      const livingBefore = audienceBefore.activePage.blocks.filter((block) => block.kind === 'living-scene');
+      assert.equal(livingBefore.length, 1);
+      assert.equal(livingBefore[0]!.props.sceneId, 'cosmic-gravity');
+      assert.doesNotMatch(JSON.stringify(audienceBefore), /DIRECTOR-ONLY/);
+
+      const badOrigin = await post(
+        '/api/web-stage/living-scenes/preview',
+        { sceneId: 'cosmic-gravity', pageId: 'cosmos' },
+        'http://evil.example',
+      );
+      assert.equal(badOrigin.status, 403);
+
+      const invalid = await post('/api/web-stage/living-scenes/preview', {
+        sceneId: 'cosmic-gravity',
+        pageId: 'cosmos',
+        params: { density: 999 },
+      });
+      assert.equal(invalid.status, 400);
+      const invalidBody = await invalid.json() as { findings?: Array<{ code: string }> };
+      assert.ok(invalidBody.findings?.some((finding) => finding.code === 'webstage.invalid_scene_params'));
+
+      const previewRes = await post('/api/web-stage/living-scenes/preview', {
+        sceneId: 'emergent-network',
+        presetId: 'violet-mesh',
+        pageId: 'cosmos',
+        title: 'Violet Mesh Preview',
+        params: { density: 55, linkRadius: 0.26, colorA: 'cyan', colorB: 'violet' },
+        playback: { playing: false, maxFps: 24, seed: 5 },
+        transition: { style: 'dissolve', durationMs: 250 },
+      });
+      assert.equal(previewRes.status, 200);
+      const previewBody = await previewRes.json() as {
+        ok: boolean;
+        preview: { pendingRevision: number; approvalRequired: boolean; direct: boolean; blockId: string };
+      };
+      assert.equal(previewBody.ok, true);
+      assert.equal(previewBody.preview.approvalRequired, true);
+      assert.equal(previewBody.preview.direct, false);
+      assert.equal(typeof previewBody.preview.pendingRevision, 'number');
+      assert.doesNotMatch(JSON.stringify(previewBody), /DIRECTOR-ONLY/);
+
+      // Preview is a private pending draft: the audience view is unchanged.
+      const audiencePending = await (await fetch(`${h.origin}/api/stage/web/state`)).json() as typeof audienceBefore;
+      const livingPending = audiencePending.activePage.blocks.filter((block) => block.kind === 'living-scene');
+      assert.equal(livingPending.length, 1);
+      assert.equal(livingPending[0]!.props.sceneId, 'cosmic-gravity');
+
+      const wrongRevision = await post('/api/web-stage/approve', { revision: previewBody.preview.pendingRevision + 1 });
+      assert.equal(wrongRevision.status, 409);
+
+      const approvedRes = await post('/api/web-stage/approve', { revision: previewBody.preview.pendingRevision });
+      assert.equal(approvedRes.status, 200);
+      const approvedBody = await approvedRes.json() as { ok: boolean; pendingRevision: number | null; approvedRevision: number };
+      assert.equal(approvedBody.ok, true);
+      assert.equal(approvedBody.pendingRevision, null);
+      assert.equal(typeof approvedBody.approvedRevision, 'number');
+
+      const audienceAfter = await (await fetch(`${h.origin}/api/stage/web/state`)).json() as typeof audienceBefore;
+      const livingAfter = audienceAfter.activePage.blocks.filter((block) => block.kind === 'living-scene');
+      assert.equal(livingAfter.length, 2, 'approved preview adds one living-scene block to the page');
+      const added = livingAfter.find((block) => block.id === previewBody.preview.blockId);
+      assert.ok(added, 'approved living-scene preview must publish on the audience stage');
+      assert.equal(added!.props.sceneId, 'emergent-network');
+      assert.equal(added!.props.preset, 'violet-mesh');
+      assert.equal((added!.props.params as Record<string, unknown>).density, 55);
+      assert.equal((added!.props.params as Record<string, unknown>).colorA, 'cyan');
+      assert.equal((added!.props.playback as Record<string, unknown>).maxFps, 24);
+      assert.doesNotMatch(JSON.stringify(audienceAfter), /DIRECTOR-ONLY/);
+
+      // STOP blocks preview and approval until cleared.
+      const stopRes = await post('/api/stage/command', { type: 'emergency-stop' });
+      assert.equal(stopRes.status, 200);
+      const previewStopped = await post('/api/web-stage/living-scenes/preview', {
+        sceneId: 'resonance-field',
+        pageId: 'cosmos',
+      });
+      assert.equal(previewStopped.status, 409);
+      assert.equal((await previewStopped.json() as { code: string }).code, 'stopped');
+      const clearRes = await post('/api/stage/command', { type: 'clear-emergency' });
+      assert.equal(clearRes.status, 200);
+
+      // Cartridge roundtrip preserves the Living Worlds production and its blocks.
+      const cartridge = createCartridgeService({ productionsDir: dir, runtime: h.runtime });
+      const exported = await cartridge.exportProduction('living-worlds', false);
+      assert.equal(exported.ok, true);
+      if (!exported.ok) return;
+      try {
+        const preview = await cartridge.previewBuffer(await readFile(exported.path));
+        assert.equal(preview.ok, true, `Living Worlds preview failed: ${JSON.stringify(preview)}`);
+        if (!preview.ok) return;
+        const installed = await cartridge.install(preview.preview.previewId, { conflict: 'new-id', newId: 'living-worlds-copy' });
+        assert.equal(installed.ok, true);
+        const pf = await h.runtime.preflight('living-worlds-copy');
+        assert.equal(pf.ok, true);
+        assert.equal(pf.production?.webStage?.pages.length, 4);
+        const livingBlocks = pf.production!.webStage!.pages.flatMap((page) => page.blocks.filter((block) => block.kind === 'living-scene'));
+        assert.equal(livingBlocks.length, 5);
+      } finally {
+        await exported.cleanup();
+      }
+    } finally {
+      await h.close();
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

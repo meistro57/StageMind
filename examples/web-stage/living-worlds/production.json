@@ -1,0 +1,395 @@
+{
+  "id": "living-worlds",
+  "revision": 1,
+  "title": "Living Worlds — Trusted Scene Registry Showcase",
+  "scenes": [
+    {
+      "id": "cosmos",
+      "title": "Cosmic Gravity",
+      "body": "An illustrative orbital particle field rendered locally by the Living Worlds trusted-scene registry.",
+      "notes": "DIRECTOR-ONLY: Living Worlds slice 1. Open on Cosmic Gravity, point out the bounded particle pool and explanatory provenance caption."
+    },
+    {
+      "id": "network",
+      "title": "Emergent Network",
+      "body": "Illustrative particle nodes that draw nearby links as the field drifts.",
+      "notes": "DIRECTOR-ONLY: Show how the same living-scene block renders a different trusted world with preset parameters."
+    },
+    {
+      "id": "resonance",
+      "title": "Resonance Field",
+      "body": "An illustrative two-source interference field with bounded wave rings.",
+      "notes": "DIRECTOR-ONLY: Illustrative visual frequency only; never present it as a measured physical value."
+    },
+    {
+      "id": "duet",
+      "title": "Living Worlds in Duet",
+      "body": "Two independent living-scene instances reuse the same trusted component without copying implementation.",
+      "notes": "DIRECTOR-ONLY: Two cues reuse the exact same component and registry; STOP pauses all of them together."
+    }
+  ],
+  "visuals": [],
+  "cues": [
+    { "name": "Cosmic Gravity", "action": { "verb": "goto", "sceneId": "cosmos" } },
+    { "name": "Emergent Network", "action": { "verb": "goto", "sceneId": "network" } },
+    { "name": "Resonance Field", "action": { "verb": "goto", "sceneId": "resonance" } },
+    { "name": "Living Duet", "action": { "verb": "goto", "sceneId": "duet" } },
+    { "name": "Back to Cosmos", "action": { "verb": "goto", "sceneId": "cosmos" } }
+  ],
+  "remoteLayout": {
+    "buttons": [
+      { "label": "Cosmos", "action": { "verb": "goto", "sceneId": "cosmos" }, "order": 0, "group": "worlds" },
+      { "label": "Network", "action": { "verb": "goto", "sceneId": "network" }, "order": 1, "group": "worlds" },
+      { "label": "Resonance", "action": { "verb": "goto", "sceneId": "resonance" }, "order": 2, "group": "worlds" },
+      { "label": "Duet", "action": { "verb": "goto", "sceneId": "duet" }, "order": 3, "group": "worlds" },
+      { "label": "Previous", "action": { "verb": "previous" }, "order": 4, "group": "nav" },
+      { "label": "Next", "action": { "verb": "next" }, "order": 5, "group": "nav" }
+    ]
+  },
+  "briefing": "# DIRECTOR-ONLY BRIEFING — Living Worlds\nSlice 1 of the Living Worlds trusted-scene registry. Three declarative Canvas 2D scenes share one bounded particle engine and are reused across four cues.",
+  "directorNotes": "DIRECTOR-ONLY NOTES: All physics and biology scenes are illustrative. Use the Living Worlds picker in Web Stage to stage a private pending preview, then approve the exact revision.",
+  "media": [],
+  "references": [],
+  "webStage": {
+    "version": 1,
+    "brand": {
+      "mark": "LW",
+      "name": "Living Worlds",
+      "tagline": "Trusted Scenes · Local Fields · One Authority"
+    },
+    "theme": {
+      "preset": "awakening-dusk",
+      "accent": "gold",
+      "density": "comfortable",
+      "surface": "glass",
+      "typography": "editorial",
+      "motion": "smooth",
+      "radius": "soft"
+    },
+    "templates": {
+      "world-split": {
+        "layout": "split-feature",
+        "theme": { "preset": "awakening-dusk", "accent": "gold", "surface": "glass", "typography": "editorial", "motion": "smooth", "radius": "soft" }
+      },
+      "world-grid": {
+        "layout": "editorial-grid",
+        "theme": { "preset": "midnight-prism", "accent": "cyan", "surface": "glass", "typography": "geometric", "motion": "smooth", "radius": "soft" }
+      },
+      "world-story": {
+        "layout": "magazine-story",
+        "theme": { "preset": "aurora-studio", "accent": "violet", "surface": "elevated", "typography": "editorial", "motion": "smooth", "radius": "soft" }
+      },
+      "world-bento": {
+        "layout": "showcase-bento",
+        "theme": { "preset": "awakening-dusk", "accent": "gold", "surface": "glass", "typography": "editorial", "motion": "smooth", "radius": "soft" }
+      }
+    },
+    "initialPageId": "cosmos",
+    "pages": [
+      {
+        "id": "cosmos",
+        "sceneId": "cosmos",
+        "template": "world-split",
+        "eyebrow": "LIVING WORLDS · 01",
+        "title": "Cosmic Gravity",
+        "subtitle": "A bounded illustrative orbital field rendered locally",
+        "blocks": [
+          {
+            "id": "cosmos-heading",
+            "kind": "heading",
+            "region": "header",
+            "props": {
+              "eyebrow": "LIVING WORLDS · COSMIC / GRAVITY",
+              "text": "Everything moves.",
+              "level": 1,
+              "subtitle": "An illustrative particle field with soft orbital drift and a single bounded pool."
+            }
+          },
+          {
+            "id": "cosmos-world",
+            "kind": "living-scene",
+            "region": "main",
+            "props": {
+              "sceneId": "cosmic-gravity",
+              "preset": "deep-orbit",
+              "title": "Cosmic Gravity",
+              "caption": "Illustrative orbital drift, not a measured physical simulation",
+              "illustrative": true,
+              "aspectRatio": "16:9",
+              "background": "#0b0704",
+              "params": {
+                "density": 65,
+                "intensity": 75,
+                "gravity": 0.95,
+                "orbital": 0.65,
+                "trail": 45,
+                "colorA": "violet",
+                "colorB": "honey"
+              },
+              "playback": { "playing": true, "speed": 1, "maxFps": 30, "seed": 7 },
+              "transition": { "style": "fade", "durationMs": 320 }
+            }
+          },
+          {
+            "id": "cosmos-notes",
+            "kind": "rich-text",
+            "region": "aside",
+            "props": {
+              "eyebrow": "FIELD NOTES",
+              "heading": "Why a registry?",
+              "blocks": [
+                {
+                  "kind": "lead",
+                  "text": "One declarative scene manifest, one trusted renderer and one authoritative Web Stage document."
+                },
+                {
+                  "kind": "paragraph",
+                  "runs": [
+                    { "text": "Living Worlds scenes declare ", "tone": "normal" },
+                    { "text": "bounded parameters", "tone": "accent" },
+                    { "text": ", presets, provenance, render budgets, transitions, static fallback and lifecycle hooks.", "tone": "normal" }
+                  ]
+                },
+                {
+                  "kind": "quote",
+                  "text": "Visual completion never advances a cue. The Director chooses, previews, approves and cues explicitly.",
+                  "attribution": "Living Worlds contract"
+                }
+              ]
+            }
+          },
+          {
+            "id": "cosmos-callout",
+            "kind": "callout",
+            "region": "footer",
+            "props": {
+              "label": "ILLUSTRATIVE",
+              "title": "Local, bounded and interruptible",
+              "body": "STOP, blackout and Private pause and hide the scene immediately. Reduced motion holds a deterministic still frame.",
+              "tone": "accent"
+            }
+          }
+        ]
+      },
+      {
+        "id": "network",
+        "sceneId": "network",
+        "template": "world-grid",
+        "eyebrow": "LIVING WORLDS · 02",
+        "title": "Emergent Network",
+        "subtitle": "Illustrative nodes and bounded neighbour links",
+        "blocks": [
+          {
+            "id": "network-heading",
+            "kind": "heading",
+            "region": "header",
+            "props": {
+              "eyebrow": "LIVING WORLDS · EMERGENCE / NETWORK",
+              "text": "Follow the connections.",
+              "level": 1,
+              "subtitle": "Nodes drift and draw nearby links, capped by a render budget."
+            }
+          },
+          {
+            "id": "network-world",
+            "kind": "living-scene",
+            "region": "main",
+            "props": {
+              "sceneId": "emergent-network",
+              "preset": "violet-mesh",
+              "title": "Emergent Network",
+              "caption": "Illustrative connected-node field",
+              "illustrative": true,
+              "aspectRatio": "16:9",
+              "background": "#0b0704",
+              "params": {
+                "density": 70,
+                "intensity": 78,
+                "linkRadius": 0.24,
+                "drift": 0.7,
+                "nodeSize": 1.1,
+                "glow": 70,
+                "colorA": "violet",
+                "colorB": "lavender"
+              },
+              "playback": { "playing": true, "speed": 0.9, "maxFps": 30, "seed": 11 },
+              "transition": { "style": "crossfade", "durationMs": 280 }
+            }
+          },
+          {
+            "id": "network-text",
+            "kind": "text",
+            "region": "aside",
+            "props": {
+              "heading": "Same component, new world",
+              "body": "The living-scene block identifies its world by stable scene ID. Presets and bounded parameter overrides change the visual without adding executable script or a second state authority.",
+              "emphasis": "lead"
+            }
+          },
+          {
+            "id": "network-callout",
+            "kind": "callout",
+            "region": "footer",
+            "props": {
+              "label": "BUDGETED",
+              "title": "A bounded particle pool",
+              "body": "Node density, link radius and frame rate are validated against the registry budget before any draft can be approved.",
+              "tone": "ok"
+            }
+          }
+        ]
+      },
+      {
+        "id": "resonance",
+        "sceneId": "resonance",
+        "template": "world-story",
+        "eyebrow": "LIVING WORLDS · 03",
+        "title": "Resonance Field",
+        "subtitle": "Illustrative two-source interference",
+        "blocks": [
+          {
+            "id": "resonance-heading",
+            "kind": "heading",
+            "region": "header",
+            "props": {
+              "eyebrow": "LIVING WORLDS · RESONANCE / INTERFERENCE",
+              "text": "A small shift changes the field.",
+              "level": 1,
+              "subtitle": "Two illustrative sources drive a bounded wave field. The frequency is a visual parameter, not a measured value."
+            }
+          },
+          {
+            "id": "resonance-world",
+            "kind": "living-scene",
+            "region": "main",
+            "props": {
+              "sceneId": "resonance-field",
+              "preset": "interference-bloom",
+              "title": "Resonance Field",
+              "caption": "Illustrative interference pattern; frequency is visual only",
+              "illustrative": true,
+              "aspectRatio": "16:9",
+              "background": "#0b0704",
+              "params": {
+                "density": 60,
+                "intensity": 75,
+                "frequency": 1.6,
+                "damping": 0.4,
+                "separation": 0.32,
+                "waveAmp": 0.16,
+                "colorA": "honey",
+                "colorB": "lavender"
+              },
+              "playback": { "playing": true, "speed": 1, "maxFps": 30, "seed": 23 },
+              "transition": { "style": "dissolve", "durationMs": 360 }
+            }
+          },
+          {
+            "id": "resonance-text",
+            "kind": "text",
+            "region": "aside",
+            "props": {
+              "heading": "Illustrative, not measured",
+              "body": "Every Living Worlds scene carries provenance and an illustrative default. Future validated packs can supply a source and opt out of the illustrative label.",
+              "emphasis": "normal"
+            }
+          },
+          {
+            "id": "resonance-callout",
+            "kind": "callout",
+            "region": "footer",
+            "props": {
+              "label": "PAUSE / HOLD / REPLAY",
+              "title": "Playback is declarative state",
+              "body": "playback.playing, speed, maxFps and seed are validated, revision-fenced props. Updating them still requires exact-revision approval.",
+              "tone": "info"
+            }
+          }
+        ]
+      },
+      {
+        "id": "duet",
+        "sceneId": "duet",
+        "template": "world-bento",
+        "eyebrow": "LIVING WORLDS · 04",
+        "title": "Living Worlds in Duet",
+        "subtitle": "Two cues reuse the exact same trusted component",
+        "blocks": [
+          {
+            "id": "duet-heading",
+            "kind": "heading",
+            "region": "header",
+            "props": {
+              "eyebrow": "LIVING WORLDS · REUSE",
+              "text": "One library, many cues.",
+              "level": 1,
+              "subtitle": "The same living-scene block renders two independent worlds on one page with separate bounded pools."
+            }
+          },
+          {
+            "id": "duet-cosmos",
+            "kind": "living-scene",
+            "region": "main",
+            "props": {
+              "sceneId": "cosmic-gravity",
+              "preset": "quiet-nebula",
+              "title": "Quiet Nebula",
+              "caption": "Illustrative restrained orbital field",
+              "illustrative": true,
+              "aspectRatio": "4:3",
+              "background": "#0b0704",
+              "params": {
+                "density": 40,
+                "intensity": 55,
+                "gravity": 0.5,
+                "orbital": 0.25,
+                "trail": 25,
+                "colorA": "lavender",
+                "colorB": "violet"
+              },
+              "playback": { "playing": true, "speed": 0.8, "maxFps": 30, "seed": 31 },
+              "transition": { "style": "fade", "durationMs": 260 }
+            }
+          },
+          {
+            "id": "duet-network",
+            "kind": "living-scene",
+            "region": "aside",
+            "props": {
+              "sceneId": "emergent-network",
+              "preset": "golden-web",
+              "title": "Golden Web",
+              "caption": "Illustrative warm connected-node field",
+              "illustrative": true,
+              "aspectRatio": "4:3",
+              "background": "#0b0704",
+              "params": {
+                "density": 60,
+                "intensity": 75,
+                "linkRadius": 0.3,
+                "drift": 0.7,
+                "nodeSize": 1.2,
+                "glow": 65,
+                "colorA": "honey",
+                "colorB": "violet"
+              },
+              "playback": { "playing": true, "speed": 0.8, "maxFps": 30, "seed": 37 },
+              "transition": { "style": "fade", "durationMs": 260 }
+            }
+          },
+          {
+            "id": "duet-callout",
+            "kind": "callout",
+            "region": "footer",
+            "props": {
+              "label": "REUSABLE",
+              "title": "No copied implementation",
+              "body": "Both worlds mount through the same registry entry and renderer; switching either scene reuses the bounded particle pool and canvas.",
+              "tone": "accent"
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

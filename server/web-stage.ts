@@ -104,6 +104,15 @@ import {
   type WebStageFindingCode,
   type WebStageFinding,
 } from './web-stage-registry.ts';
+import {
+  LIVING_SCENE_KIND,
+  MAX_LIVING_SCENE_BLOCKS_PER_PAGE,
+  LIVING_SCENES_PACK_ID,
+  LIVING_SCENE_REGISTRY_VERSION,
+  livingSceneCatalog,
+  listLivingScenes,
+  type LivingSceneBlockProps,
+} from './living-scenes.ts';
 
 export {
   WEB_STAGE_LAYOUTS,
@@ -132,6 +141,12 @@ export {
   isSafeWebVideoPath,
   isSafeWebMediaPath,
   computeCustomCodeDigest,
+  LIVING_SCENE_KIND,
+  MAX_LIVING_SCENE_BLOCKS_PER_PAGE,
+  LIVING_SCENES_PACK_ID,
+  LIVING_SCENE_REGISTRY_VERSION,
+  livingSceneCatalog,
+  listLivingScenes,
 };
 
 export type {
@@ -180,6 +195,7 @@ export type {
   Scene3DAxesSpec,
   Scene3DGridSpec,
   Scene3DObjectKind,
+  LivingSceneBlockProps,
   CustomCodeBlockProps,
   WebStageBlock,
   WebStageFindingCode,
@@ -274,6 +290,21 @@ export type WebStageOp =
       grid?: Partial<Scene3DGridSpec>;
       upsertObjects?: Array<Record<string, unknown>>;
       removeObjectIds?: string[];
+    }
+  | {
+      op: 'patch-scene';
+      pageId: string;
+      blockId: string;
+      preset?: string;
+      title?: string;
+      caption?: string;
+      illustrative?: boolean;
+      source?: string;
+      aspectRatio?: '16:9' | '4:3' | '3:2' | '1:1' | 'auto';
+      background?: string;
+      params?: Record<string, unknown>;
+      playback?: Record<string, unknown>;
+      transition?: Record<string, unknown>;
     };
 
 export interface WebStageTransaction {
@@ -437,6 +468,11 @@ export interface WebStageController {
    *   custom-code blocks are ALWAYS refused in Direct mode.
    */
   applyAuthoringPatch(tx: unknown, safety: WebStageSafety): WebStageMutationResult;
+  /**
+   * Deterministic Director preview transaction: always stages in the private
+   * pending draft for exact-revision approval, even if Direct mode is enabled.
+   */
+  applyPreviewTransaction(tx: unknown, safety: WebStageSafety): WebStageMutationResult;
   approve(expectedRevision: number, safety: WebStageSafety, review?: CustomCodeApprovalOptions): WebStageMutationResult;
   reject(): { ok: true; cleared: boolean; approvedRevision: number; pendingRevision: null };
   undo(safety: WebStageSafety): WebStageMutationResult;
@@ -724,6 +760,7 @@ export function validateWebStageDocument(
       let customCodeCount = 0;
       let liveCanvasCount = 0;
       let scene3dCount = 0;
+      let livingSceneCount = 0;
       for (let bIndex = 0; bIndex < entry.blocks.length; bIndex += 1) {
         const block = validateTrustedBlock(entry.blocks[bIndex], `${pagePath}.blocks[${bIndex}]`, findings, {
           declaredMedia: options.declaredMedia,
@@ -750,6 +787,17 @@ export function validateWebStageDocument(
               code: 'webstage.too_large',
               path: `${pagePath}.blocks[${bIndex}]`,
               message: `Page "${pageId}" exceeds maximum of ${MAX_SCENE3D_BLOCKS_PER_PAGE} scene-3d blocks per page.`,
+            });
+            continue;
+          }
+        }
+        if (block.kind === 'living-scene') {
+          livingSceneCount += 1;
+          if (livingSceneCount > MAX_LIVING_SCENE_BLOCKS_PER_PAGE) {
+            findings.push({
+              code: 'webstage.scene_budget',
+              path: `${pagePath}.blocks[${bIndex}]`,
+              message: `Page "${pageId}" exceeds maximum of ${MAX_LIVING_SCENE_BLOCKS_PER_PAGE} living-scene blocks per page.`,
             });
             continue;
           }
@@ -1039,6 +1087,63 @@ function parseTransaction(raw: unknown): { ok: true; tx: WebStageTransaction } |
         });
         break;
       }
+      case 'patch-scene': {
+        if (typeof entry.pageId !== 'string' || !ID_PATTERN.test(entry.pageId)) {
+          return { ok: false, error: `ops[${i}].pageId must be a valid page id.` };
+        }
+        if (typeof entry.blockId !== 'string' || !ID_PATTERN.test(entry.blockId)) {
+          return { ok: false, error: `ops[${i}].blockId must be a valid block id.` };
+        }
+        if (entry.preset !== undefined && (typeof entry.preset !== 'string' || !ID_PATTERN.test(entry.preset))) {
+          return { ok: false, error: `ops[${i}].preset must be a valid preset id.` };
+        }
+        if (entry.params !== undefined && !isPlainObject(entry.params)) {
+          return { ok: false, error: `ops[${i}].params must be an object.` };
+        }
+        if (entry.playback !== undefined && !isPlainObject(entry.playback)) {
+          return { ok: false, error: `ops[${i}].playback must be an object.` };
+        }
+        if (entry.transition !== undefined && !isPlainObject(entry.transition)) {
+          return { ok: false, error: `ops[${i}].transition must be an object.` };
+        }
+        if (entry.title !== undefined && typeof entry.title !== 'string') {
+          return { ok: false, error: `ops[${i}].title must be a string.` };
+        }
+        if (entry.caption !== undefined && typeof entry.caption !== 'string') {
+          return { ok: false, error: `ops[${i}].caption must be a string.` };
+        }
+        if (entry.illustrative !== undefined && typeof entry.illustrative !== 'boolean') {
+          return { ok: false, error: `ops[${i}].illustrative must be a boolean.` };
+        }
+        if (entry.source !== undefined && typeof entry.source !== 'string') {
+          return { ok: false, error: `ops[${i}].source must be a string.` };
+        }
+        if (
+          entry.aspectRatio !== undefined &&
+          (typeof entry.aspectRatio !== 'string' || !['16:9', '4:3', '3:2', '1:1', 'auto'].includes(entry.aspectRatio))
+        ) {
+          return { ok: false, error: `ops[${i}].aspectRatio is invalid.` };
+        }
+        if (entry.background !== undefined && typeof entry.background !== 'string') {
+          return { ok: false, error: `ops[${i}].background must be a string.` };
+        }
+        ops.push({
+          op: 'patch-scene',
+          pageId: entry.pageId,
+          blockId: entry.blockId,
+          ...(typeof entry.preset === 'string' ? { preset: entry.preset } : {}),
+          ...(typeof entry.title === 'string' ? { title: entry.title } : {}),
+          ...(typeof entry.caption === 'string' ? { caption: entry.caption } : {}),
+          ...(typeof entry.illustrative === 'boolean' ? { illustrative: entry.illustrative } : {}),
+          ...(typeof entry.source === 'string' ? { source: entry.source } : {}),
+          ...(typeof entry.aspectRatio === 'string' ? { aspectRatio: entry.aspectRatio as '16:9' | '4:3' | '3:2' | '1:1' | 'auto' } : {}),
+          ...(typeof entry.background === 'string' ? { background: entry.background } : {}),
+          ...(isPlainObject(entry.params) ? { params: entry.params } : {}),
+          ...(isPlainObject(entry.playback) ? { playback: entry.playback } : {}),
+          ...(isPlainObject(entry.transition) ? { transition: entry.transition } : {}),
+        });
+        break;
+      }
       default:
         return { ok: false, error: `ops[${i}].op "${entry.op}" is not supported.` };
     }
@@ -1136,7 +1241,7 @@ export function createWebStageController(options: {
     activePageId,
   });
 
-  const isFocusableBlock = (b: WebStageBlock) => b.kind === 'svg-canvas' || b.kind === 'scene-3d';
+  const isFocusableBlock = (b: WebStageBlock) => b.kind === 'svg-canvas' || b.kind === 'scene-3d' || b.kind === 'living-scene';
 
   const sanitizeFocus = () => {
     if (!focusedBlockId || !activeDoc) {
@@ -1320,6 +1425,34 @@ export function createWebStageController(options: {
           }
           break;
         }
+        case 'patch-scene': {
+          const page = draft.pages.find((entry) => entry.id === op.pageId);
+          if (!page) return { ok: false, code: 'unknown_page', error: `ops[${i}]: unknown page "${op.pageId}".` };
+          const block = page.blocks.find((entry) => entry.id === op.blockId);
+          if (!block || block.kind !== 'living-scene') {
+            return { ok: false, code: 'unknown_block', error: `ops[${i}]: unknown living-scene block "${op.blockId}" on page "${op.pageId}".` };
+          }
+          if (op.preset !== undefined) block.props.preset = op.preset;
+          if (op.title !== undefined) block.props.title = op.title;
+          if (op.caption !== undefined) block.props.caption = op.caption;
+          if (op.illustrative !== undefined) block.props.illustrative = op.illustrative;
+          if (op.source !== undefined) block.props.source = op.source;
+          if (op.aspectRatio !== undefined) block.props.aspectRatio = op.aspectRatio;
+          if (op.background !== undefined) block.props.background = op.background;
+          if (op.params) {
+            if (op.preset !== undefined) block.props.params = clone(op.params) as Record<string, number | boolean | string>;
+            else block.props.params = { ...block.props.params, ...clone(op.params) } as Record<string, number | boolean | string>;
+          } else if (op.preset !== undefined) {
+            // A preset change without explicit params resets to the preset defaults.
+            delete (block.props as unknown as Record<string, unknown>).params;
+          }
+          if (op.playback) block.props.playback = { ...block.props.playback, ...clone(op.playback) } as typeof block.props.playback;
+          if (op.transition) {
+            block.props.transition = { ...block.props.transition, ...clone(op.transition) } as typeof block.props.transition;
+          }
+          affected.push(block.id);
+          break;
+        }
         case 'patch-3d': {
           const page = draft.pages.find((entry) => entry.id === op.pageId);
           if (!page) return { ok: false, code: 'unknown_page', error: `ops[${i}]: unknown page "${op.pageId}".` };
@@ -1406,7 +1539,7 @@ export function createWebStageController(options: {
   const runTransaction = (
     raw: unknown,
     safety: WebStageSafety,
-    mode: 'direct' | 'authoring',
+    mode: 'direct' | 'authoring' | 'preview',
     review?: CustomCodeApprovalOptions,
   ): WebStageMutationResult => {
     if (!featureEnabled) return fail('disabled', 'Web Stage is disabled (set WEB_STAGE_ENABLED=1).');
@@ -1424,7 +1557,7 @@ export function createWebStageController(options: {
       return fail('duplicate_transaction', `Transaction "${tx.transactionId}" was already applied.`);
     }
 
-    const commitDirect = mode === 'direct' || direct;
+    const commitDirect = mode === 'direct' || (mode === 'authoring' && direct);
     const expectedBase = !commitDirect && pendingDoc !== null && pendingRevision !== null ? pendingRevision : webRevision;
     if (tx.baseRevision !== expectedBase) {
       return fail('stale_revision', `Expected baseRevision ${expectedBase}, got ${tx.baseRevision}.`);
@@ -1686,7 +1819,7 @@ export function createWebStageController(options: {
       if (blockId !== null) {
         const block = page.blocks.find((entry) => entry.id === blockId && isFocusableBlock(entry));
         if (!block) {
-          return fail('unknown_block', `No focusable svg-canvas or scene-3d block "${blockId}" exists on active page "${page.id}".`);
+          return fail('unknown_block', `No focusable svg-canvas, scene-3d or living-scene block "${blockId}" exists on active page "${page.id}".`);
         }
       }
       if (focusedBlockId === blockId) {
@@ -1725,6 +1858,7 @@ export function createWebStageController(options: {
 
     applyTransaction: (raw, safety, review) => runTransaction(raw, safety, 'direct', review),
     applyAuthoringPatch: (raw, safety) => runTransaction(raw, safety, 'authoring'),
+    applyPreviewTransaction: (raw, safety) => runTransaction(raw, safety, 'preview'),
 
     approve(expectedRevision, safety, review) {
       if (!featureEnabled) return fail('disabled', 'Web Stage is disabled.');

@@ -547,5 +547,32 @@ During Slice 7 completion, Scenario 9 failed because the rehearsal server wrappe
   ```
   Activate `awakening-minds` (or another Web Stage cartridge) from Director **Productions**. Custom executable components remain off unless `WEB_STAGE_CUSTOM_CODE_ENABLED=1` is explicitly set.
 - **Rollback:** deactivate the Web Stage production or activate a legacy production (activation epoch advances and `#web-stage` unmounts); process rollback is unsetting `WEB_STAGE_ENABLED` and restarting. The original slide/SVG/Live Sketch renderer is intact and no migration rewrites legacy cartridges.
-- **Pre-commit release gates:** `npm run check` (typecheck + offline suite), the sixteen offline Chromium verification suites (`director-browser-check.ts`, `live-sketch-browser-check.ts`, `mission-013-browser-check.ts`, `conversation-browser-check.ts`, `visual-memory-browser-check.ts`, `context-reconciliation-browser-check.ts`, `stage-audio-browser-check.ts`, `spatial-browser-check.ts`, `animation-browser-check.ts`, `web-stage-browser-check.ts`, `web-stage-slice2-browser-check.ts`, `web-stage-slice3-browser-check.ts`, `web-stage-slice4-adversarial-check.ts`, `web-stage-slice5-browser-check.ts`, `web-stage-slice6-browser-check.ts`, `web-stage-slice7-rehearsal-check.ts`), `node scripts/mission-014-portability-check.ts`, and `node scripts/precommit-check.mjs` on the staged set.
+- **Pre-commit release gates:** `npm run check` (typecheck + offline suite), the seventeen offline Chromium verification suites (`director-browser-check.ts`, `live-sketch-browser-check.ts`, `mission-013-browser-check.ts`, `conversation-browser-check.ts`, `visual-memory-browser-check.ts`, `context-reconciliation-browser-check.ts`, `stage-audio-browser-check.ts`, `spatial-browser-check.ts`, `animation-browser-check.ts`, `web-stage-browser-check.ts`, `web-stage-slice2-browser-check.ts`, `web-stage-slice3-browser-check.ts`, `web-stage-slice4-adversarial-check.ts`, `web-stage-slice5-browser-check.ts`, `web-stage-slice6-browser-check.ts`, `web-stage-slice7-rehearsal-check.ts`, `living-worlds-browser-check.ts`), `node scripts/mission-014-portability-check.ts`, and `node scripts/precommit-check.mjs` on the staged set.
 - **Not claimed:** physical projector/laptop GPU performance, physical Android phone/hotspot rehearsal, speaker audio, live paid GPT-Live tool execution or microphone A-to-B rollover. No paid inference calls are part of these gates.
+
+---
+
+## 13. Living Worlds Trusted-Scene Registry (#57, Slice 1)
+
+Issue #57 begins with a versioned, closed registry of locally rendered scenes
+(`server/living-scenes.ts`, registry version 1) and the declarative
+`living-scene` Web Stage block rendered by `client/living-scenes.js`. The first
+pack ships three illustrative Canvas 2D scenes (`cosmic-gravity`,
+`emergent-network`, `resonance-field`) sharing one bounded particle pool
+implementation, presets, bounded parameters, provenance, transition policy,
+static fallback and lifecycle hooks.
+
+- **Controls preserved:** `patch-scene` authoring, exact-revision approval,
+  private preview drafts, STOP/blackout/Private precedence, bounded undo and
+  revision/scope/generation fencing reuse the existing Web Stage reducer.
+- **#54 / #55 coordination:** Director picker catalog and compact typed AI
+  discovery (`read_web_stage` capabilities plus `patch-scene`) extend the
+  existing routes and show-tool contract without new tool names or Direct-mode
+  relaxations; the compact AI catalog stays under the existing 6 KiB output
+  budget.
+- **Offline evidence:** `tests/living-scenes.test.ts`,
+  `tests/web-stage-http.test.ts` (catalog, preview, approval, STOP, cartridge
+  roundtrip) and `scripts/living-worlds-browser-check.ts` (13 screenshots under
+  `.stagemind/living-worlds/`), with review captures committed under
+  `docs/assets/living-worlds/`. See [Living Worlds](LIVING-WORLDS.md) for the
+  full contract, example cartridge and extension guide.

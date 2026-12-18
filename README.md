@@ -88,6 +88,7 @@ The opt-in Web Stage on `main` extends the existing audience renderer rather tha
 | Conversational authoring | Typed page/block transactions, Director-private previews, exact-revision approval, undo and explicit Direct mode |
 | Live Sketch | Progressive canonical SVG drawings embedded alongside page content; inline/fullscreen focus without remounting the drawing |
 | Interactive 3D | Locally bundled Three.js, declarative geometry, lighting, cameras, animation, orbit/zoom and typed scene patches |
+| Living Worlds trust registry | Versioned declarative scene pack, bounded `living-scene` Canvas 2D block, Director preview picker and typed AI `patch-scene` discovery |
 | Offline operation | Local assets and rendering, reduced-motion support and static fallback when WebGL is unavailable |
 | Safety controls | Shared STOP/blackout/Private precedence, revision and generation fencing, bounded resources and explicit disposal |
 
@@ -102,7 +103,7 @@ Open `/director`, go to **Productions**, preflight and activate `awakening-minds
 
 A unified **Web Stage** panel appears in Director for page navigation, 3D/SVG full-screen focus, Direct mode, private pending-draft approval/rejection and undo. Pending AI drafts stay Director-only until exact-revision approval; STOP/blackout still govern the whole stage and clearing STOP never auto-resumes drawing, animation, music or narration. Disable the flag or activate a legacy production to roll back immediately; the original slide/SVG/Live Sketch renderer is unchanged.
 
-Custom executable components remain **disabled by default**. They are experimental and are not required for trusted HTML, SVG or Three.js components. Legacy decks and productions remain supported. See [Web Stage architecture and trust boundaries](docs/WEB-STAGE-ARCHITECTURE.md) for setup, contracts, budgets and verification.
+Custom executable components remain **disabled by default**. They are experimental and are not required for trusted HTML, SVG, Three.js or Living Worlds components. Legacy decks and productions remain supported. See [Web Stage architecture and trust boundaries](docs/WEB-STAGE-ARCHITECTURE.md) and [Living Worlds trusted-scene registry](docs/LIVING-WORLDS.md) for setup, contracts, budgets and verification.
 
 **Release boundary:** v0.9.0 is the current documented release with the opt-in Web Stage included. Web Stage does not claim completed physical venue rehearsal or verified live microphone/provider continuity.
 
@@ -740,6 +741,7 @@ The unchecked items are planned capabilities, not shipped features. The modular 
 - [Rehearsal studio](docs/REHEARSAL-STUDIO.md)
 - [Rehearsal checklist](docs/REHEARSAL-CHECKLIST.md)
 - [Web Stage architecture, trust boundaries and release gate](docs/WEB-STAGE-ARCHITECTURE.md)
+- [Living Worlds trusted-scene registry](docs/LIVING-WORLDS.md)
 - [Development handoff through Web Stage Slice 7](docs/DEVELOPMENT-HANDOFF.md)
 - [Report a bug or suggest a feature](https://github.com/meistro57/StageMind/issues)
 - [Release history](https://github.com/meistro57/StageMind/releases)

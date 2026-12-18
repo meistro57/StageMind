@@ -726,5 +726,5 @@ export const TRUSTED_COMPONENT_REGISTRY = Object.freeze({
 });
 
 export function listTrustedComponentKinds() {
-  return [...Object.keys(TRUSTED_COMPONENT_REGISTRY), 'scene-3d'];
+  return [...Object.keys(TRUSTED_COMPONENT_REGISTRY), 'scene-3d', 'living-scene'];
 }

@@ -28,6 +28,10 @@ import {
   mountScene3DBlock,
   getScene3DTelemetry,
 } from './web-stage-3d.js';
+import {
+  mountLivingSceneBlock,
+  getLivingSceneTelemetry,
+} from './living-scenes.js';
 
 export {
   TRUSTED_COMPONENT_REGISTRY,
@@ -38,6 +42,7 @@ export {
   listTrustedComponentKinds,
   getSandboxTelemetry,
   getScene3DTelemetry,
+  getLivingSceneTelemetry,
 };
 
 const WS_ALLOWED_THEMES = new Set([
@@ -448,6 +453,18 @@ export function createWebStageRenderer(container, doc = document) {
         descriptor: null,
       };
     }
+    if (block.kind === 'living-scene') {
+      const instance = mountLivingSceneBlock(doc, block, ctx);
+      return {
+        id: block.id,
+        kind: block.kind,
+        region: block.region ?? '',
+        signature: wsBlockSignature(block),
+        element: instance.element,
+        instance,
+        descriptor: null,
+      };
+    }
     const descriptor = TRUSTED_COMPONENT_REGISTRY[block.kind];
     if (!descriptor) return null;
     const instance = descriptor.mount(doc, block, ctx);
@@ -660,6 +677,7 @@ export function createWebStageRenderer(container, doc = document) {
     mountedBlockIds: () => [...mountedBlocks.keys()],
     sandboxTelemetry: () => getSandboxTelemetry(),
     scene3DTelemetry: () => getScene3DTelemetry(),
+    livingSceneTelemetry: () => getLivingSceneTelemetry(),
     activeLiveCanvasTarget() {
       for (const rec of mountedBlocks.values()) {
         if (rec.kind === 'svg-canvas' && rec.instance?.source === 'live-sketch') {

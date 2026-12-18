@@ -472,8 +472,8 @@ test('client/web-stage.js and client/web-stage-registry.js never use innerHTML, 
   }
 });
 
-test('Slice 2+ trusted component registry validates all 15 kinds, templates, datasets, video media and theme tokens', async () => {
-  assert.equal(listTrustedComponentKinds().length, 15);
+test('Slice 2+ trusted component registry validates all 16 kinds, templates, datasets, video media and theme tokens', async () => {
+  assert.equal(listTrustedComponentKinds().length, 16);
   for (const kind of ['hero', 'heading', 'text', 'rich-text', 'bullets', 'cards', 'grid', 'timeline', 'chart', 'callout', 'metrics', 'media', 'overlay']) {
     assert.ok(TRUSTED_COMPONENT_REGISTRY[kind], `trusted client registry must expose ${kind}`);
   }

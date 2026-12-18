@@ -480,6 +480,42 @@
       [data-hive-contrast="projector"] .pair-hint,
       [data-hive-contrast="projector"] .pair-ttl { color: var(--hive-ink-soft); }
 
+      .web-stage-worlds {
+        margin-top: .7rem; padding-top: .6rem; border-top: 1px solid var(--hive-line-soft);
+        font-size: .82rem; color: var(--hive-ink-dim);
+      }
+      .web-stage-worlds summary { cursor: pointer; color: var(--hive-wax); font-weight: 600; }
+      .ws-scene-list { display: grid; gap: .4rem; margin-top: .5rem; max-height: 220px; overflow: auto; }
+      .ws-scene-card {
+        display: flex; flex-direction: column; gap: .15rem; text-align: left; width: 100%;
+        padding: .5rem .6rem; border-radius: 10px;
+        border: 1px solid var(--hive-line-soft);
+        background: rgba(18, 12, 7, 0.45); color: var(--hive-ink-soft);
+      }
+      .ws-scene-card:hover:not(:disabled) { border-color: var(--hive-line-strong); }
+      .ws-scene-card[aria-pressed="true"] {
+        border-color: var(--hive-line-strong); color: var(--hive-wax);
+        background: linear-gradient(100deg, rgba(242, 169, 59, 0.16), rgba(155, 123, 234, 0.08));
+        box-shadow: inset 3px 0 0 var(--hive-violet-soft);
+      }
+      .ws-scene-card-title { font-weight: 600; color: inherit; }
+      .ws-scene-card-desc { font-size: .72rem; color: var(--hive-ink-dim); white-space: normal; }
+      .ws-scene-card-meta {
+        font-family: var(--hive-font-mono); font-size: .62rem; letter-spacing: .05em;
+        color: var(--hive-honey); text-transform: uppercase;
+      }
+      .ws-scene-params {
+        display: grid; gap: .45rem; margin-top: .5rem;
+        grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+      }
+      .ws-scene-param { display: flex; flex-direction: column; gap: .15rem; font-size: .74rem; color: var(--hive-ink-soft); }
+      .ws-scene-param input[type="range"] { width: 100%; accent-color: var(--hive-honey); }
+      .ws-scene-param input[type="checkbox"] { accent-color: var(--hive-honey); }
+      .ws-scene-param output { font-family: var(--hive-font-mono); font-size: .68rem; color: var(--hive-honey-bright); }
+      #ws-dir-scene-selected {
+        margin-top: .55rem; font-family: var(--hive-font-display); font-size: 1rem; color: var(--hive-wax);
+      }
+
       @media (max-width: 1040px) {
         .workspace-nav { top: 4.2rem; }
         .nav-desc { display: none; }
@@ -662,6 +698,29 @@
                   <button id="ws-dir-refresh" type="button">Refresh</button>
                 </div>
                 <div id="ws-dir-message" class="pair-ttl" aria-live="polite" style="margin-top:.4rem"></div>
+                <details id="ws-dir-worlds" class="web-stage-worlds">
+                  <summary>Living Worlds scene picker (Director only)</summary>
+                  <p class="pair-ttl" style="margin-top:.35rem">
+                    Search trusted local scenes and presets, tune bounded parameters, then stage a
+                    private pending preview. Approve the exact revision before it cues on the audience
+                    stage. STOP, blackout and Private always win.
+                  </p>
+                  <div class="row" style="margin-top:.45rem">
+                    <input id="ws-dir-scene-search" type="search" maxlength="80" placeholder="Search scenes, tags or descriptions…" aria-label="Search Living Worlds scenes">
+                    <button id="ws-dir-scenes-refresh" type="button">Refresh scenes</button>
+                  </div>
+                  <div id="ws-dir-scene-list" class="ws-scene-list" role="list" aria-label="Trusted Living Worlds scenes"></div>
+                  <div id="ws-dir-scene-detail" hidden>
+                    <div id="ws-dir-scene-selected" class="pair-ttl"></div>
+                    <label class="pair-hint" for="ws-dir-scene-preset">Preset</label>
+                    <select id="ws-dir-scene-preset"></select>
+                    <div id="ws-dir-scene-params" class="ws-scene-params"></div>
+                    <div class="row" style="margin-top:.5rem">
+                      <button id="ws-dir-scene-preview" type="button" class="primary">Stage pending preview</button>
+                    </div>
+                  </div>
+                  <div id="ws-dir-scene-status" class="pair-ttl" aria-live="polite" style="margin-top:.4rem">Living Worlds catalog loads when Web Stage is active.</div>
+                </details>
               </div>
 
               <div class="panel">
