@@ -6,6 +6,10 @@ reload, restart a session, clear a draft or send a show/provider/audio command.
 
 Screenshots below were captured from the shipped Director in headless Chromium
 against the offline test fixture, via `scripts/director-browser-check.ts`.
+Mission 017's Living Hive identity (amber resin panels, icons, workspace headers,
+atmosphere controls and pending/live badges) is shown in the
+[Living Hive screenshots](LIVING-HIVE.md) and `assets/living-hive/`; the older
+`assets/director-ux/` images remain for the workspace contract history.
 
 ## 1. Setup
 
@@ -32,8 +36,14 @@ In **Setup**:
    playback to the stage.
 3. **Audience seat** — admit the laptop plugged into the PA.
 4. **Pair a phone** — mint a one-time code for the Pocket Remote.
+5. **Atmosphere & accessibility** — adjust Living Hive background intensity,
+   choose a static frame, or enable projector contrast. Settings are local to
+   this origin and propagate to the audience stage; the operating system's
+   reduced-motion preference always wins.
 
 ![Director Setup workspace](assets/director-ux/02-setup.png)
+
+![Living Hive Setup and atmosphere controls](assets/living-hive/director-workspace-setup-1366x768.jpg)
 
 ## 2. Productions
 
@@ -63,6 +73,11 @@ Open **Conversation** for the production typed GPT-Live canvas:
   Preview remains the default. STOP, blackout/Private and production/mode
   changes cancel animation and never auto-restart it on clear.
 - Approval never starts playback. Pending edits stay director-only until approved.
+- Pending versus live is explicit: the canvas badge reads **Pending rN · Director
+  only** with a dashed violet panel outline while approval is pending, and
+  **Live rN** once approved. Colour is never the only signal.
+
+![Pending approval interface in Living Hive](assets/living-hive/director-pending-approval-1366x768.jpg)
 
 ### Canvas workspace
 
@@ -119,10 +134,13 @@ clears STOP.
 Workspace URLs are safe hash links such as `/director#setup` or
 `/director#conversation` (panel ids such as `/director#provider` also open their
 owning workspace). No credential ever enters a URL. At 1366×768, 1024×768 and
-760×720 the navigation collapses to a compact wrapping bar and essential
-controls remain on screen without horizontal scrolling.
+760×720 the navigation collapses to a compact wrapping bar with icons, labels
+and a textual **Active** indicator; essential controls remain on screen without
+horizontal scrolling.
 
 ![Director narrow viewport](assets/director-ux/06-narrow.png)
+
+![Living Hive Director narrow viewport](assets/living-hive/director-landing-760x720.jpg)
 
 ## Offline browser verification
 
@@ -135,8 +153,11 @@ and private-content flows:
 
 ```sh
 PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/director-browser-check.ts
+PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/living-hive-browser-check.ts
 ```
 
-It writes evidence under `.stagemind/mission-010/` (gitignored runtime
-evidence). `npm run check` covers the offline typecheck and regression suite.
-Mark's physical laptop/laptop-display rehearsal remains the owner-run check.
+The Director audit writes evidence under `.stagemind/mission-010/`; the Living
+Hive audit writes screenshots and evidence under `.stagemind/mission-017/`
+(both gitignored runtime evidence). `npm run check` covers the offline typecheck
+and regression suite. Mark's physical laptop/laptop-display rehearsal remains
+the owner-run check.

@@ -1,4 +1,4 @@
-# Development handoff — through Web Stage Slice 7 (#51)
+# Development handoff — through Mission 017 Living Hive (#52)
 
 Baseline: Mission 014 production integration is committed at
 `eb02ef9c7d46012d2f94ca6408c2cdbed2644962`; Mission 015 closeout is committed
@@ -6,7 +6,10 @@ at `ed5035fcf071fce07625e9d9125afa728e72b670`. Web Stage Slices 1–6 are commit
 through Slice 6 `720eaa221dcf9fc3e5cb04133aa6dbe30fd8577f`; Slice 7 (#51) is
 the local completion commit on `main` (version 0.9.0). The Mission 015 Canvas
 Studio UX scope (persistent composer) is implemented as a separate follow-up
-commit. Do not begin Mission 016 from this closeout.
+commit. Mission 017 (Living Hive visual re-theme and accessible Director
+navigation, issue #52) was implemented on branch `mission-017/living-hive`
+from baseline `c8c4990`; owner visual review remains the merge gate. Do not
+begin Mission 016 from this closeout.
 
 ## Completed functionality through Web Stage Slice 7 (#51)
 
@@ -92,6 +95,49 @@ commit. Do not begin Mission 016 from this closeout.
   env keys unset for the offline baseline); all sixteen offline Chromium suites
   (including the Live Sketch regression) and the portability check pass.
 
+## Mission 017 — Living Hive visual system (review branch, issue #52)
+
+- **Baseline:** `c8c4990` on `main`; **branch:** `mission-017/living-hive`.
+- **Locally bundled design system:** `client/hive.css` (palette tokens, Fraunces
+  / Inter / JetBrains Mono `@font-face`, resin/glass utility classes, projector
+  contrast and static/reduced-motion hooks), `client/hive.js` (extracted QMU
+  `hive-bg` Canvas 2D engine: radius 34, DPR cap 2, pre-rendered grid, lit cells,
+  bee/firefly particles, deterministic static frame, bounded RAF lifecycle,
+  teardown, storage-synced preferences and URL overrides), and `client/fonts/`
+  with local WOFF2 files plus their OFL licence texts. `server/stage-http.ts`
+  serves `/hive.css`, `/hive.js` and the three font paths by exact name only.
+- **Audience:** opening and idle screens use the hive background with local
+  scrims so content stays legible; STOP/blackout/canvas/Web Stage immediately
+  hide and pause the background; the pre-show audio gesture and all narration,
+  music, Web Stage, SVG, Live Sketch and Three.js behaviour are preserved.
+- **Director:** same six workspaces and control IDs, now with distinct icons,
+  labels, per-workspace headers, icons for navigation, textual Active marker,
+  resin/glass panels, visible focus ring and skip link; persistent STOP/mute/
+  blackout unchanged; Setup → Atmosphere & accessibility controls intensity,
+  static mode and projector contrast, shared with `/stage` through local storage;
+  `prefers-reduced-motion` wins; Setup/Conversation/Web Stage show explicit
+  pending-versus-live badges and dashed pending outlines.
+- **Canvas Studio:** uses the shared hive tokens, fonts and background through
+  local routes while preserving its layout, controller and loopback-only rules.
+- **Future compatibility (#54/#55):** no separate laboratory/engine features
+  implemented. Extension points documented in `docs/LIVING-HIVE.md`: reusable
+  hive background controller, theme custom properties, untouched Web Stage
+  themes/SVG/3D and `data-workspace` Director sections.
+- **Verification:** `npm run check` with provider env keys unset reports
+  typecheck clean and 793 tests, 788 passing, 5 expected skips, 0 failures.
+  New `scripts/living-hive-browser-check.ts` passes 8/8 checks (audience
+  1080p/720p, reduced motion, all Director workspaces at 1920/1366/1280/1024/760,
+  atmosphere sync, pending/live interface, STOP precedence, Canvas Studio,
+  unchanged Live Web Stage, zero external requests/errors). All sixteen
+  documented offline Chromium suites exited 0 (director 12/12, live-sketch 3/3,
+  stage-audio 3/3, Web Stage slices 1–7 including the 25-transition Slice 7
+  rehearsal) and the portability check passed 44/44 checks.
+- **Screenshots:** before/after PNGs under `.stagemind/mission-017/before/` and
+  `.stagemind/mission-017/after/` (gitignored); selected review JPEGs under
+  `docs/assets/living-hive/` and `docs/assets/living-hive/before/`.
+- **Gate:** do not merge to `main` or claim visual approval until Mark reviews
+  the visual results on the physical laptop/projector (issue #52).
+
 ## Current application version
 
 **0.9.0** — `package.json` is the single version source; the Director header and
@@ -132,6 +178,10 @@ commit. Do not begin Mission 016 from this closeout.
   observation, not a physical laptop/projector GPU benchmark or live-provider
   execution. Physical projector/phone/audio and bounded real-voice verification
   remain owner-run checks in `docs/REHEARSAL-CHECKLIST.md`.
+- Mission 017 Living Hive is verified by offline headless Chromium at the
+  requested viewports and by unit tests, not by Mark's physical projector.
+  Owner visual approval remains required before merge; the visual gate is open
+  on branch `mission-017/living-hive`.
 
 ## Physical verification requirements
 
@@ -205,6 +255,7 @@ node scripts/mission-014-portability-check.ts
 node --env-file=.env scripts/mission-014-rehearsal-check.ts
 # Other offline Chromium checks:
 PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/director-browser-check.ts
+PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/living-hive-browser-check.ts
 PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/live-sketch-browser-check.ts
 PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/mission-013-browser-check.ts
 PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/conversation-browser-check.ts

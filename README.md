@@ -37,9 +37,9 @@ The presentation and prerecorded audio run locally without an AI service or API 
 
 | Feature | Availability |
 | --- | --- |
-| **Animated opening** | Cinematic title glow and cyan/violet ambience on the opening slide, with a reduced-motion fallback. |
+| **Animated opening** | Living Hive honeycomb background with soft amber/violet illumination, drifting bee/firefly particles, local Fraunces/Inter/JetBrains Mono typography, adjustable intensity, static/reduced-motion mode and projector contrast. |
 | **Audience stage** | Dedicated clean, fullscreen projection view. |
-| **Director console** | Slide navigation, speaker notes, show state and audio controls. |
+| **Director console** | Task-based workspaces with recognisable icons, persistent emergency strip, pending-versus-live badges, readable hive identity and atmosphere controls. |
 | **Pocket remote** | Pair an Android phone over your trusted local network. Fifteen presentation controls; some modes are reserved for future integration. |
 | **Scripted narration** | Optional local per-slide recordings, with play, pause, stop and non-overlapping slide transitions. |
 | **Ambient music** | Optional looping track, independent volume and automatic ducking under narration. |
@@ -50,6 +50,33 @@ The presentation and prerecorded audio run locally without an AI service or API 
 | **Live AI voice bench** | Experimental microphone bench, separate from the presentation state. Live microphone voice sessions and continuous-voice A-to-B continuity remain unverified. |
 
 **Current release: v0.9.0.** The maintainer has successfully rehearsed the stage, phone remote and local audio on physical hardware. The production Director conversational canvas and opt-in Live Web Stage have bounded offline multi-browser rehearsal evidence; physical microphone, speaker, projector, phone and live-provider verification remains separate.
+
+## Living Hive visual system (#52)
+
+StageMind's audience, Director and Canvas Studio surfaces share the locally
+bundled **Living Hive** identity derived from Quantum Minds United's actual
+`hive-bg` Canvas 2D implementation (radius 34, DPR capped at 2, pre-rendered
+hex grid, illuminated cells and drifting bee/firefly particles). The palette is
+deep honey `#120c07`/`#1b120a` with honey `#f2a93b`/`#ffd27a`, amber `#e07b1a`,
+wax `#f6e9d2` and violet `#9b7bea`/`#b9a0f5`; fonts are bundled locally with
+their OFL licences and no external request is made at runtime.
+
+- Audience opening and idle screens use the hive background with local scrims
+  so decoration never obscures presentation text. STOP hides the background and
+  pauses its animation loop immediately.
+- Director keeps the same six workspaces and control IDs with distinct icons,
+  labels, workspace headers, resin/glass panels, visible focus rings, persistent
+  STOP/mute/blackout and explicit **Live** versus **Pending (Director only)**
+  badges. Setup → **Atmosphere & accessibility** adjusts background intensity,
+  static mode and projector contrast for this origin, propagating to the
+  audience stage through local storage. `prefers-reduced-motion` always wins.
+- Live Web Stage pages and all existing presentation, audio, approval and
+  revision boundaries are preserved. See [Living Hive visual system](docs/LIVING-HIVE.md)
+  for design tokens, assets, extension points for #54/#55 and verification.
+
+**Visual review gate:** the Mission 017 Living Hive redesign is on its review
+branch; owner visual approval on the physical laptop/projector remains before
+merge to `main`.
 
 ## Live Web Stage (opt-in)
 
@@ -651,6 +678,8 @@ Stop the server before updating, then start it again using your usual launch com
 - [x] Live Web Stage opt-in architecture, trusted component registry, Preview/approve/reject/undo authoring and Director panel
 - [x] Embedded canonical SVG/Live Sketch and locally bundled Three.js 3D with bounded media streaming (custom code disabled by default)
 - [x] Integrated offline Awakening Minds rehearsal, 25-transition resource check, rollback guide and release gates
+- [x] Living Hive visual re-theme (#52): locally bundled honeycomb background, palette, fonts, reduced-motion/static/contrast controls and accessible Director workspace identities
+- [ ] Owner visual review of the Living Hive redesign (#52) before merge to main
 - [ ] Verified live microphone voice session and real-provider A-to-B continuity
 - [ ] Physical laptop/projector/speaker/phone rehearsal of the conversational canvas and Live Web Stage
 - [ ] Physical laptop/phone continuity drill with the real provider (owner approval required)
