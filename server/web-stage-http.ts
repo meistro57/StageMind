@@ -14,6 +14,7 @@
 import { createReadStream } from 'node:fs';
 import { realpath, stat } from 'node:fs/promises';
 import { extname, sep } from 'node:path';
+import { randomBytes } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { authorizeDirector, isLoopback } from './auth.ts';
 import type { Settings } from './config.ts';
@@ -25,6 +26,30 @@ import {
   type WebStageController,
   type WebStageSafety,
 } from './web-stage.ts';
+import {
+  getLivingScene,
+  livingSceneCatalog,
+  validateLivingSceneBlockProps,
+} from './living-scenes.ts';
+
+const WEB_STAGE_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+const WEB_STAGE_REGION_VALUES = new Set(['main', 'header', 'aside', 'footer', 'overlay']);
+const LIVING_SCENE_PREVIEW_KEYS = new Set([
+  'sceneId',
+  'presetId',
+  'blockId',
+  'pageId',
+  'region',
+  'title',
+  'caption',
+  'illustrative',
+  'source',
+  'aspectRatio',
+  'background',
+  'params',
+  'playback',
+  'transition',
+]);
 
 export interface WebStageRouteDeps {
   webStage: WebStageController;
@@ -256,6 +281,184 @@ export async function handleWebStageRoute(
       return { handled: true };
     }
     json(res, 200, { ...webStage.directorState(), safety: safety() });
+    return { handled: true };
+  }
+
+  if (path === '/api/web-stage/living-scenes') {
+    if (req.method !== 'GET') {
+      json(res, 405, { error: 'GET only.' });
+      return { handled: true };
+    }
+    json(res, 200, livingSceneCatalog());
+    return { handled: true };
+  }
+
+  if (path === '/api/web-stage/living-scenes/preview') {
+    if (req.method !== 'POST') {
+      json(res, 405, { error: 'POST only.' });
+      return { handled: true };
+    }
+    let payload: unknown;
+    try {
+      payload = await readJson(req, 8192);
+    } catch (error) {
+      json(res, error instanceof BodyTooLarge ? 413 : 400, {
+        error: error instanceof BodyTooLarge ? 'Preview request exceeds 8 KiB.' : 'A JSON body is required.',
+      });
+      return { handled: true };
+    }
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      json(res, 400, { error: 'A JSON object is required.' });
+      return { handled: true };
+    }
+    const body = payload as Record<string, unknown>;
+    for (const key of Object.keys(body)) {
+      if (!LIVING_SCENE_PREVIEW_KEYS.has(key)) {
+        json(res, 400, { error: `Unknown field "${key}".` });
+        return { handled: true };
+      }
+    }
+    const sceneId = typeof body.sceneId === 'string' ? body.sceneId.trim() : '';
+    if (!WEB_STAGE_ID_PATTERN.test(sceneId)) {
+      json(res, 400, { error: 'sceneId is required and must be a valid Living Worlds scene id.' });
+      return { handled: true };
+    }
+    const scene = getLivingScene(sceneId);
+    if (!scene) {
+      json(res, 400, { ok: false, error: `Unknown Living Worlds scene "${sceneId}".`, findings: [{ code: 'webstage.unknown_living_scene', message: `Unknown Living Worlds scene "${sceneId}".` }] });
+      return { handled: true };
+    }
+    const rawProps: Record<string, unknown> = {
+      sceneId,
+      illustrative: true,
+      ...(typeof body.presetId === 'string' && body.presetId ? { preset: body.presetId } : {}),
+      ...(typeof body.title === 'string' ? { title: body.title } : {}),
+      ...(typeof body.caption === 'string' ? { caption: body.caption } : {}),
+      ...(typeof body.illustrative === 'boolean' ? { illustrative: body.illustrative } : {}),
+      ...(typeof body.source === 'string' ? { source: body.source } : {}),
+      ...(typeof body.aspectRatio === 'string' ? { aspectRatio: body.aspectRatio } : {}),
+      ...(typeof body.background === 'string' ? { background: body.background } : {}),
+      ...(body.params !== undefined ? { params: body.params } : {}),
+      ...(body.playback !== undefined ? { playback: body.playback } : {}),
+      ...(body.transition !== undefined ? { transition: body.transition } : {}),
+    };
+    const checked = validateLivingSceneBlockProps(rawProps, 'livingScenes.preview');
+    if (!checked.ok) {
+      json(res, 400, {
+        ok: false,
+        error: checked.findings.map((finding) => finding.message).join('; '),
+        findings: checked.findings,
+      });
+      return { handled: true };
+    }
+    const currentSafety = safety();
+    if (!webStage.enabled()) {
+      json(res, 409, { ok: false, code: 'disabled', error: 'Web Stage is disabled (set WEB_STAGE_ENABLED=1).' });
+      return { handled: true };
+    }
+    if (!webStage.active()) {
+      json(res, 409, { ok: false, code: 'inactive', error: 'No Web Stage production is active.' });
+      return { handled: true };
+    }
+    if (currentSafety.stopped) {
+      json(res, 409, { ok: false, code: 'stopped', error: 'Emergency STOP is latched.' });
+      return { handled: true };
+    }
+    const state = webStage.directorState();
+    const sourceDoc = state.pendingDocument ?? state.document;
+    if (!sourceDoc) {
+      json(res, 409, { ok: false, code: 'inactive', error: 'No Web Stage document is active.' });
+      return { handled: true };
+    }
+    const requestedPageId = typeof body.pageId === 'string' && body.pageId ? body.pageId : '';
+    if (requestedPageId && !WEB_STAGE_ID_PATTERN.test(requestedPageId)) {
+      json(res, 400, { error: 'pageId must be a valid page id.' });
+      return { handled: true };
+    }
+    const fallbackPageId = state.pendingDocument ? state.pendingActivePageId : state.activePageId;
+    const pageId = requestedPageId || fallbackPageId || sourceDoc.initialPageId;
+    const page = sourceDoc.pages.find((entry) => entry.id === pageId);
+    if (!page) {
+      json(res, 409, { ok: false, code: 'unknown_page', error: `Unknown Web Stage page "${pageId}".` });
+      return { handled: true };
+    }
+    const requestedBlockId = typeof body.blockId === 'string' && body.blockId ? body.blockId : '';
+    if (requestedBlockId && !WEB_STAGE_ID_PATTERN.test(requestedBlockId)) {
+      json(res, 400, { error: 'blockId must be a valid block id.' });
+      return { handled: true };
+    }
+    if (body.region !== undefined && (typeof body.region !== 'string' || !WEB_STAGE_REGION_VALUES.has(body.region))) {
+      json(res, 400, { error: 'region must be main, header, aside, footer or overlay.' });
+      return { handled: true };
+    }
+    const existingBlock = requestedBlockId ? page.blocks.find((entry) => entry.id === requestedBlockId) : null;
+    if (requestedBlockId && (!existingBlock || existingBlock.kind !== 'living-scene')) {
+      json(res, 409, { ok: false, code: 'unknown_block', error: `No living-scene block "${requestedBlockId}" exists on page "${pageId}".` });
+      return { handled: true };
+    }
+    const allBlockIds = new Set(sourceDoc.pages.flatMap((entry) => entry.blocks.map((block) => block.id)));
+    let blockId = requestedBlockId;
+    if (!blockId) {
+      const base = `scene-${sceneId}`.slice(0, 56);
+      blockId = base;
+      let suffix = 2;
+      while (allBlockIds.has(blockId) && suffix <= 99) {
+        blockId = `${base}-${suffix}`;
+        suffix += 1;
+      }
+      if (allBlockIds.has(blockId)) {
+        json(res, 409, { ok: false, code: 'validation_failed', error: 'No unique block id is available for this scene preview.' });
+        return { handled: true };
+      }
+    }
+    const blockProps = {
+      ...checked.props,
+      ...(checked.props.title ? {} : { title: (existingBlock && existingBlock.kind === 'living-scene' ? existingBlock.props.title : undefined) ?? scene.label }),
+    };
+    const ops = existingBlock
+      ? [{ op: 'update-block', pageId, blockId, props: blockProps as unknown as Record<string, unknown> }]
+      : [
+          {
+            op: 'add-block',
+            pageId,
+            block: {
+              id: blockId,
+              kind: 'living-scene',
+              region: typeof body.region === 'string' ? body.region : 'main',
+              props: blockProps,
+            },
+          },
+        ];
+    const baseRevision =
+      state.pendingDocument && state.pendingRevision !== null ? state.pendingRevision : state.approvedRevision;
+    const result = webStage.applyPreviewTransaction(
+      {
+        transactionId: `director-preview-${randomBytes(8).toString('hex')}`,
+        baseRevision,
+        scope: webStage.scope(),
+        ops,
+      },
+      currentSafety,
+    );
+    if (!result.ok) {
+      json(res, 409, result);
+      return { handled: true };
+    }
+    json(res, 200, {
+      ok: true,
+      preview: {
+        sceneId,
+        presetId: typeof body.presetId === 'string' ? body.presetId : null,
+        pageId,
+        blockId,
+        blockAction: existingBlock ? 'update' : 'add',
+        pendingRevision: result.pendingRevision,
+        approvalRequired: true,
+        direct: false,
+      },
+      result,
+      state: { ...webStage.directorState(), safety: safety() },
+    });
     return { handled: true };
   }
 

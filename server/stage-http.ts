@@ -1239,6 +1239,16 @@ export async function handleStageRoute(
     res.end(js);
     return { handled: true };
   }
+  if (req.method === 'GET' && path === '/living-scenes.js') {
+    const js = await readFile(resolve(root, 'client/living-scenes.js'), 'utf8');
+    res.writeHead(200, {
+      'content-type': 'text/javascript; charset=utf-8',
+      'cache-control': 'no-store',
+      'x-content-type-options': 'nosniff',
+    });
+    res.end(js);
+    return { handled: true };
+  }
   if (req.method === 'GET' && path === '/vendor/three/three.module.min.js') {
     const js = await readFile(resolve(root, 'node_modules/three/build/three.module.min.js'), 'utf8');
     res.writeHead(200, {

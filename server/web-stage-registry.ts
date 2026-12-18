@@ -7,6 +7,11 @@
 
 import { createHash } from 'node:crypto';
 import { extname } from 'node:path';
+import {
+  LIVING_SCENE_BLOCK_PROP_KEYS,
+  validateLivingSceneBlockProps,
+  type LivingSceneBlockProps,
+} from './living-scenes.ts';
 
 export const WEB_STAGE_LAYOUTS = [
   'hero-landing',
@@ -68,6 +73,7 @@ export const WEB_STAGE_BLOCK_KINDS = [
   'overlay',
   'svg-canvas',
   'scene-3d',
+  'living-scene',
 ] as const;
 export type WebStageBlockKind = (typeof WEB_STAGE_BLOCK_KINDS)[number];
 
@@ -526,6 +532,7 @@ export type WebStageBlock =
   | { id: string; kind: 'overlay'; region?: WebStageRegion; props: OverlayBlockProps }
   | { id: string; kind: 'svg-canvas'; region?: WebStageRegion; props: SvgCanvasBlockProps }
   | { id: string; kind: 'scene-3d'; region?: WebStageRegion; props: Scene3DBlockProps }
+  | { id: string; kind: 'living-scene'; region?: WebStageRegion; props: LivingSceneBlockProps }
   | { id: string; kind: 'custom-code'; region?: WebStageRegion; props: CustomCodeBlockProps };
 
 export type WebStageFindingCode =
@@ -551,6 +558,9 @@ export type WebStageFindingCode =
   | 'webstage.media_unsafe_src'
   | 'webstage.media_undeclared'
   | 'webstage.metrics_missing_source'
+  | 'webstage.unknown_living_scene'
+  | 'webstage.invalid_scene_params'
+  | 'webstage.scene_budget'
   | 'webstage.custom_code_disabled'
   | 'webstage.custom_code_invalid';
 
@@ -2408,6 +2418,27 @@ export function validateTrustedBlock(
           ...(controls ? { controls } : {}),
           objects,
         },
+      };
+    }
+
+    case 'living-scene': {
+      if (!checkAllowedKeys(p, LIVING_SCENE_BLOCK_PROP_KEYS, pPath, findings)) return null;
+      const parsed = validateLivingSceneBlockProps(p, pPath);
+      if (!parsed.ok) {
+        for (const finding of parsed.findings) {
+          findings.push({
+            code: finding.code as WebStageFindingCode,
+            ...(finding.path ? { path: finding.path } : {}),
+            message: finding.message,
+          });
+        }
+        return null;
+      }
+      return {
+        id,
+        kind: 'living-scene',
+        ...(region ? { region } : {}),
+        props: parsed.props,
       };
     }
 
