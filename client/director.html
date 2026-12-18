@@ -6,6 +6,7 @@
     <meta name="robots" content="noindex, nofollow" />
     <title>StageMind — director</title>
     <link rel="icon" href="/logo.png" type="image/png" />
+    <link rel="stylesheet" href="/hive.css" />
     <style>
       :root { color-scheme: dark; --ink:#f4f4f6; --dim:#9aa0ab; --bg:#0e1016; --panel:#171a22; --line:#2a2f3a; --accent:#5b8cff; --danger:#e5484d; --ok:#2f9e44; --warn:#e8b03a; }
       * { box-sizing: border-box; }
@@ -145,10 +146,395 @@
         #preview { font-size:1.3rem; }
       }
     </style>
+    <style id="living-hive-overrides">
+      :root {
+        --ink: var(--hive-ink); --dim: var(--hive-ink-dim); --bg: var(--hive-bg);
+        --panel: rgba(35, 22, 11, 0.82); --line: var(--hive-line);
+        --accent: var(--hive-honey); --danger: #ef5350; --ok: #8fd6a4; --warn: var(--hive-honey-bright);
+        --ws-show: var(--hive-honey);
+        --ws-conversation: var(--hive-violet-soft);
+        --ws-productions: var(--hive-honey-bright);
+        --ws-rehearsal: #d9b8a0;
+        --ws-setup: var(--hive-amber);
+        --ws-diagnostics: #c7b3f7;
+      }
+      html { background: var(--hive-bg); }
+      body {
+        background:
+          radial-gradient(ellipse at 84% 4%, rgba(155, 123, 234, 0.12) 0%, transparent 40%),
+          radial-gradient(ellipse at 6% 94%, rgba(224, 123, 26, 0.12) 0%, transparent 44%),
+          var(--hive-bg);
+        color: var(--hive-ink);
+        font: 14px/1.5 var(--hive-font-body);
+      }
+      #hive-bg { opacity: 0.28; }
+      [data-hive-contrast="projector"] #hive-bg { opacity: 0.14; }
+      body[data-stopped="true"] #hive-bg { opacity: 0.18; }
+      .hive-skip-link { position: fixed; }
+      a { color: var(--hive-honey-bright); text-decoration-color: rgba(255, 210, 122, 0.4); text-underline-offset: 3px; }
+      a:hover { color: var(--hive-wax); }
+      :focus-visible { outline: 2px solid var(--hive-focus); outline-offset: 2px; }
+      code { font-family: var(--hive-font-mono); color: var(--hive-honey-bright); font-size: .9em; }
+
+      header.topbar {
+        position: relative; z-index: 2;
+        padding: .65rem 1.1rem;
+        background: linear-gradient(180deg, rgba(43, 27, 13, 0.94), rgba(18, 12, 7, 0.9));
+        border-bottom: 1px solid var(--hive-line);
+        box-shadow: 0 10px 30px rgba(0, 0, 0, 0.22);
+        backdrop-filter: blur(16px);
+        -webkit-backdrop-filter: blur(16px);
+      }
+      .brand-lockup { display: flex; align-items: center; gap: .7rem; min-width: 0; }
+      .brand-hex {
+        width: 2rem; height: 2.2rem; flex: none; position: relative;
+        clip-path: polygon(25% 3%, 75% 3%, 100% 50%, 75% 97%, 25% 97%, 0 50%);
+        background: linear-gradient(160deg, var(--hive-honey-bright), var(--hive-amber));
+        box-shadow: 0 0 22px rgba(242, 169, 59, 0.34);
+      }
+      .brand-hex::after {
+        content: ''; position: absolute; inset: 5px;
+        clip-path: polygon(25% 3%, 75% 3%, 100% 50%, 75% 97%, 25% 97%, 0 50%);
+        background: #1b120a;
+      }
+      .brand-text { display: flex; flex-direction: column; line-height: 1.15; min-width: 0; }
+      header.topbar h1 {
+        font-family: var(--hive-font-display); font-size: 1.12rem; font-weight: 600;
+        letter-spacing: .005em; color: var(--hive-wax); margin: 0;
+      }
+      .brand-sub {
+        font: 500 0.62rem/1.35 var(--hive-font-mono); letter-spacing: .18em;
+        text-transform: uppercase; color: var(--hive-honey);
+      }
+      .provider-summary {
+        display: inline-flex; align-items: center; gap: .4rem;
+        font-family: var(--hive-font-mono); font-size: .7rem; letter-spacing: .04em;
+        padding: .28rem .65rem; border-radius: 999px;
+        border: 1px solid var(--hive-line); background: rgba(18, 12, 7, 0.64); color: var(--hive-ink-soft);
+      }
+      .provider-summary::before {
+        content: ''; width: .45rem; height: .45rem; border-radius: 50%; background: currentColor; flex: none;
+      }
+      .provider-summary[data-state="verified"] { color: var(--hive-ok); border-color: rgba(143, 214, 164, .55); }
+      .provider-summary[data-state="live"] { color: var(--hive-honey-bright); border-color: var(--hive-line-strong); background: rgba(242, 169, 59, 0.12); }
+      .provider-summary[data-state="missing"] { color: var(--hive-warn); border-color: var(--hive-line-strong); }
+      .provider-summary[data-state="failed"] { color: #ffb3a8; border-color: rgba(239, 83, 80, .6); }
+      #app-version, #issues-link {
+        font-family: var(--hive-font-mono); color: var(--hive-ink-dim);
+        border: 1px solid var(--hive-line); border-radius: 999px; background: rgba(18, 12, 7, 0.5);
+        padding: .2rem .55rem;
+      }
+      #issues-link:hover, #issues-link:focus-visible { color: var(--hive-honey-bright); border-color: var(--hive-line-strong); }
+
+      .persistent-strip {
+        background: linear-gradient(180deg, rgba(27, 18, 10, 0.97), rgba(23, 15, 9, 0.94));
+        border-bottom: 1px solid var(--hive-line);
+        box-shadow: 0 8px 26px rgba(0, 0, 0, 0.34);
+        backdrop-filter: blur(16px);
+        -webkit-backdrop-filter: blur(16px);
+        padding: .55rem 1.1rem;
+      }
+      .strip-context { color: var(--hive-ink-dim); font-family: var(--hive-font-mono); font-size: .72rem; letter-spacing: .02em; }
+      .strip-context strong { color: var(--hive-wax); font-family: var(--hive-font-body); font-weight: 600; }
+      #strip-mode { color: var(--hive-honey-bright); }
+      #link { display: inline-flex; align-items: center; gap: .35rem; color: var(--hive-ink-dim); }
+      #link::before { content: ''; width: .45rem; height: .45rem; border-radius: 50%; background: currentColor; box-shadow: 0 0 8px currentColor; }
+      #link[data-live="true"] { color: var(--hive-ok); }
+      #link[data-live="false"] { color: var(--hive-warn); }
+
+      button {
+        background: linear-gradient(180deg, rgba(52, 33, 17, 0.86), rgba(36, 23, 13, 0.86));
+        border: 1px solid var(--hive-line);
+        color: var(--hive-ink);
+        border-radius: 9px;
+        padding: .42rem .78rem;
+        transition: border-color var(--hive-motion-fast) var(--hive-ease), background-color var(--hive-motion-fast) var(--hive-ease), color var(--hive-motion-fast) var(--hive-ease), box-shadow var(--hive-motion-fast) var(--hive-ease);
+      }
+      button:hover:not(:disabled) { border-color: var(--hive-line-strong); background: linear-gradient(180deg, rgba(65, 41, 20, 0.92), rgba(43, 27, 13, 0.92)); }
+      button.primary {
+        background: linear-gradient(180deg, var(--hive-honey-bright), var(--hive-honey));
+        border-color: var(--hive-honey-bright); color: #211409; font-weight: 700;
+        box-shadow: 0 6px 20px rgba(242, 169, 59, 0.18);
+      }
+      button.primary:hover:not(:disabled) { background: linear-gradient(180deg, #ffe1a0, var(--hive-honey-bright)); border-color: #ffe9b8; }
+      button.danger { background: transparent; border-color: var(--hive-danger); color: #ffb3a8; }
+      button.danger:hover:not(:disabled) { border-color: #ff8b84; background: rgba(239, 83, 80, 0.14); }
+      button.danger[data-armed="true"] {
+        background: linear-gradient(180deg, #f06460, var(--hive-danger));
+        border-color: #ff8b84; color: #fff; font-weight: 700;
+        box-shadow: 0 0 0 1px rgba(239, 83, 80, .35), 0 6px 18px rgba(239, 83, 80, .25);
+      }
+      #stop { letter-spacing: .02em; }
+      button[aria-pressed="true"] {
+        border-color: var(--hive-line-strong);
+        background: linear-gradient(180deg, rgba(242, 169, 59, 0.24), rgba(224, 123, 26, 0.18));
+        color: var(--hive-honey-bright); box-shadow: inset 0 0 0 1px rgba(255, 210, 122, .2);
+      }
+      button[aria-pressed="true"]::after { content: ' ✓'; font-size: .82em; }
+      #stop[aria-pressed="true"]::after { content: ''; }
+      #mute[aria-pressed="true"]::after { content: ''; }
+      button:disabled { opacity: .42; }
+      .nav-item[aria-pressed="true"]::after { content: ''; }
+
+      .shell { position: relative; z-index: 1; grid-template-columns: 12.6rem minmax(0, 1fr); }
+      .workspace-nav {
+        top: 4.4rem; gap: .3rem; padding: .8rem .55rem;
+        border-right: 1px solid var(--hive-line);
+        background: linear-gradient(180deg, rgba(27, 18, 10, 0.55), rgba(18, 12, 7, 0.2));
+      }
+      .workspace-nav::before {
+        content: 'Workspaces'; padding: .1rem .5rem .35rem;
+        font: 500 .6rem/1.2 var(--hive-font-mono); letter-spacing: .18em;
+        text-transform: uppercase; color: var(--hive-ink-dim);
+      }
+      .nav-item {
+        display: grid; grid-template-columns: 1.55rem minmax(0, 1fr); column-gap: .55rem;
+        align-items: center; text-align: left; width: 100%;
+        padding: .5rem .55rem; border-radius: 11px; border: 1px solid transparent;
+        background: transparent; color: var(--hive-ink-soft); font-weight: 500;
+        position: relative;
+      }
+      .nav-item:hover { color: var(--hive-wax); border-color: var(--hive-line); background: rgba(242, 169, 59, 0.06); }
+      .nav-icon {
+        width: 1.55rem; height: 1.55rem; display: grid; place-items: center;
+        border-radius: 8px; border: 1px solid var(--hive-line);
+        background: rgba(18, 12, 7, 0.55); color: var(--hive-honey);
+        grid-row: 1 / span 2;
+      }
+      .nav-icon svg { width: 15px; height: 15px; display: block; }
+      .nav-label { font-size: .84rem; line-height: 1.15; }
+      .nav-desc { font-size: .64rem; line-height: 1.25; color: var(--hive-ink-dim); grid-column: 2; }
+      .nav-active-label {
+        display: none; position: absolute; right: .45rem; top: .5rem;
+        font: 500 .55rem/1 var(--hive-font-mono); letter-spacing: .08em;
+        text-transform: uppercase; color: var(--hive-honey-bright);
+      }
+      .nav-item[aria-current="page"] {
+        color: var(--hive-wax);
+        background: linear-gradient(100deg, rgba(242, 169, 59, 0.18), rgba(242, 169, 59, 0.04));
+        border-color: var(--hive-line-strong);
+        box-shadow: inset 3px 0 0 var(--ws-tone, var(--hive-honey));
+        font-weight: 600;
+      }
+      .nav-item[aria-current="page"] .nav-icon { color: var(--ws-tone, var(--hive-honey-bright)); border-color: var(--hive-line-strong); background: rgba(242, 169, 59, 0.14); }
+      .nav-item[aria-current="page"] .nav-active-label { display: inline; }
+      .workspace-nav .nav-item:nth-child(1) { --ws-tone: var(--ws-show); }
+      .workspace-nav .nav-item:nth-child(2) { --ws-tone: var(--ws-conversation); }
+      .workspace-nav .nav-item:nth-child(3) { --ws-tone: var(--ws-productions); }
+      .workspace-nav .nav-item:nth-child(4) { --ws-tone: var(--ws-rehearsal); }
+      .workspace-nav .nav-item:nth-child(5) { --ws-tone: var(--ws-setup); }
+      .workspace-nav .nav-item:nth-child(6) { --ws-tone: var(--ws-diagnostics); }
+
+      main.workspaces { padding: 1.1rem 1.25rem 2rem; }
+      .workspace { animation: hiveWorkspaceIn 220ms var(--hive-ease); }
+      @keyframes hiveWorkspaceIn {
+        from { opacity: 0; transform: translateY(4px); }
+        to { opacity: 1; transform: translateY(0); }
+      }
+      [data-hive-motion="static"] .workspace { animation: none; }
+      @media (prefers-reduced-motion: reduce) { .workspace { animation: none; } }
+      .workspace-header {
+        display: flex; align-items: flex-start; gap: .85rem;
+        margin: 0 0 1rem; padding: .85rem 1rem;
+        border: 1px solid var(--hive-line); border-radius: var(--hive-radius);
+        background:
+          radial-gradient(ellipse at 0% 0%, rgba(255, 210, 122, 0.09), transparent 52%),
+          linear-gradient(120deg, rgba(43, 27, 13, 0.82), rgba(27, 18, 10, 0.62));
+        box-shadow: var(--hive-shadow), var(--hive-inset);
+        backdrop-filter: blur(12px);
+        -webkit-backdrop-filter: blur(12px);
+      }
+      .workspace-icon {
+        width: 2.5rem; height: 2.75rem; flex: none; display: grid; place-items: center;
+        clip-path: polygon(25% 3%, 75% 3%, 100% 50%, 75% 97%, 25% 97%, 0 50%);
+        background: linear-gradient(160deg, rgba(255, 210, 122, 0.22), rgba(224, 123, 26, 0.14));
+        color: var(--hive-honey-bright);
+        box-shadow: inset 0 0 0 1px rgba(255, 210, 122, 0.18);
+      }
+      .workspace-icon svg { width: 20px; height: 20px; display: block; }
+      .workspace[data-workspace="conversation"] .workspace-icon { color: var(--hive-violet-soft); background: linear-gradient(160deg, rgba(185, 160, 245, 0.22), rgba(155, 123, 234, 0.12)); }
+      .workspace[data-workspace="setup"] .workspace-icon { color: var(--hive-honey-bright); }
+      .workspace[data-workspace="diagnostics"] .workspace-icon { color: #d9c8ff; background: linear-gradient(160deg, rgba(185, 160, 245, 0.18), rgba(27, 18, 10, 0.12)); }
+      .workspace-eyebrow {
+        margin: 0 0 .15rem; font: 500 .62rem/1.2 var(--hive-font-mono);
+        letter-spacing: .16em; text-transform: uppercase; color: var(--hive-honey);
+      }
+      .workspace-title {
+        font-family: var(--hive-font-display); font-size: 1.5rem; line-height: 1.12;
+        letter-spacing: -.01em; font-weight: 600; margin: 0; color: var(--hive-wax);
+      }
+      .workspace-subtitle { margin: .25rem 0 0; font-size: .82rem; color: var(--hive-ink-dim); max-width: 68ch; }
+
+      .panel {
+        background:
+          radial-gradient(ellipse at 10% 0%, rgba(255, 210, 122, 0.06) 0%, transparent 56%),
+          linear-gradient(155deg, rgba(43, 27, 13, 0.88), rgba(27, 18, 10, 0.84));
+        border: 1px solid var(--hive-line);
+        border-radius: var(--hive-radius);
+        box-shadow: var(--hive-shadow), var(--hive-inset);
+        backdrop-filter: blur(14px) saturate(1.06);
+        -webkit-backdrop-filter: blur(14px) saturate(1.06);
+      }
+      .panel .panel { background: rgba(18, 12, 7, 0.58); box-shadow: none; border-color: var(--hive-line-soft); }
+      .panel h3 {
+        font-family: var(--hive-font-mono); font-size: .68rem; letter-spacing: .14em;
+        color: var(--hive-honey); margin: .85rem 0 .45rem;
+      }
+      h2 {
+        display: flex; align-items: center; gap: .5rem; flex-wrap: wrap;
+        font-family: var(--hive-font-mono); font-size: .7rem; letter-spacing: .15em;
+        color: var(--hive-ink-dim); margin: 0 0 .65rem; font-weight: 500;
+      }
+      h2::before {
+        content: ''; width: .52rem; height: .58rem; flex: none;
+        clip-path: polygon(25% 3%, 75% 3%, 100% 50%, 75% 97%, 25% 97%, 0 50%);
+        background: var(--hive-honey);
+      }
+      .canvas-head h2 { margin: 0; }
+      .state-badge {
+        display: inline-flex; align-items: center; gap: .32rem;
+        padding: .14rem .5rem; border-radius: 999px;
+        font: 500 .62rem/1.3 var(--hive-font-mono); letter-spacing: .06em; text-transform: uppercase;
+        border: 1px solid var(--hive-line); background: rgba(18, 12, 7, 0.65); color: var(--hive-ink-dim);
+      }
+      .state-badge::before { content: ''; width: .42rem; height: .42rem; border-radius: 50%; background: currentColor; flex: none; }
+      .state-badge[data-state="live"] { color: var(--hive-honey-bright); border-color: var(--hive-line-strong); }
+      .state-badge[data-state="pending"] { color: var(--hive-violet-soft); border-color: var(--hive-line-violet); border-style: dashed; }
+      .state-badge[data-state="live"]::before { border-radius: 0; clip-path: polygon(25% 3%, 75% 3%, 100% 50%, 75% 97%, 25% 97%, 0 50%); }
+      #live-canvas-panel[data-pending="true"], #web-stage-panel[data-pending="true"] {
+        border-color: var(--hive-line-violet); border-style: dashed;
+        box-shadow: var(--hive-glow-violet), var(--hive-inset);
+      }
+      #preview { font-family: var(--hive-font-display); font-size: 1.85rem; font-weight: 600; line-height: 1.12; letter-spacing: -.01em; color: var(--hive-wax); margin: .25rem 0 .45rem; }
+      #preview-body { color: var(--hive-ink-soft); white-space: pre-line; font-size: .95rem; }
+      #notes { color: var(--hive-honey-bright); white-space: pre-line; font-size: .92rem; }
+      #notes:empty::before { color: var(--hive-ink-dim); }
+      #status { color: var(--hive-ink-soft); font-size: .82rem; }
+      #status[data-error="true"] { color: #ffb3a8; }
+      .pair-hint { color: var(--hive-ink-dim); font-size: .8rem; }
+      .pair-ttl { color: var(--hive-ink-dim); font-family: var(--hive-font-mono); font-size: .72rem; }
+      .update-status {
+        background: rgba(18, 12, 7, 0.62); border: 1px solid var(--hive-line);
+        border-radius: 10px; color: var(--hive-ink-soft); font-size: .86rem;
+      }
+      .update-status.is-final { border-color: rgba(143, 214, 164, .55); }
+      .update-status.is-bad { border-color: rgba(239, 83, 80, .65); }
+      .update-note { color: var(--hive-ink-dim); }
+      .update-note.is-warn { color: var(--hive-honey-bright); }
+      details.help { color: var(--hive-ink-dim); }
+      details.help summary { color: var(--hive-ink-soft); }
+      details.help summary:hover { color: var(--hive-honey-bright); }
+      kbd {
+        font-family: var(--hive-font-mono); font-size: .74rem; color: var(--hive-wax);
+        background: rgba(18, 12, 7, 0.7); border: 1px solid var(--hive-line);
+      }
+      input, select, textarea {
+        color: var(--hive-ink); background: rgba(18, 12, 7, 0.72);
+        border: 1px solid var(--hive-line); border-radius: 9px;
+      }
+      input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--hive-focus); outline-offset: 1px; border-color: var(--hive-line-violet); }
+      input::placeholder, textarea::placeholder { color: var(--hive-ink-dim); opacity: .8; }
+      input[type="range"] { accent-color: var(--hive-honey); }
+      .canvas-viewport, .conversation-messages, .memory-thumb { background: rgba(12, 8, 5, 0.72); border-color: var(--hive-line); }
+      .canvas-preview { color: var(--hive-ink-dim); }
+      .conversation-divider::before { background: var(--hive-line); }
+      .conversation-divider:hover::before, .conversation-divider[data-dragging="true"]::before, .conversation-divider:focus-visible::before { background: var(--hive-violet-soft); }
+      .composer { background: linear-gradient(180deg, rgba(27, 18, 10, 0.9), rgba(27, 18, 10, 0.98)); border-top: 1px solid var(--hive-line); }
+      .pair-code {
+        font-family: var(--hive-font-mono); letter-spacing: .3em; color: var(--hive-honey-bright);
+        background: rgba(12, 8, 5, 0.78); border-color: var(--hive-line-strong);
+        box-shadow: var(--hive-glow);
+      }
+      .music-volume { color: var(--hive-ink-dim); }
+      .checklist-list li { padding: .15rem 0; border-bottom: 1px solid var(--hive-line-soft); }
+      .checklist-list li:last-child { border-bottom: 0; }
+      .check-state { font-family: var(--hive-font-mono); color: var(--hive-ink-dim); }
+      .checklist-list li[data-done="true"] .check-state { color: var(--hive-ok); border-color: rgba(143, 214, 164, .5); }
+      .checklist-list li[data-done="true"] .check-state::before { content: '✓ '; }
+      .first-run { border-color: var(--hive-line-strong); box-shadow: var(--hive-glow), var(--hive-shadow); }
+      .bench-link { color: var(--hive-ink-dim); }
+      .bench-link a { color: var(--hive-honey-bright); }
+      .audience-row { border-top-color: var(--hive-line-soft); }
+      .audience-row .who { color: var(--hive-wax); }
+      .audience-row .when { color: var(--hive-ink-dim); }
+      #provider-details { font-family: var(--hive-font-mono); font-size: .74rem; color: var(--hive-ink-soft); }
+      #provider-diag[data-error="true"] { color: #ffb3a8; }
+      #stopped-banner {
+        position: relative; z-index: 42; text-align: center; letter-spacing: .06em;
+        background: linear-gradient(180deg, #ef5350, #c93434); color: #fff;
+      }
+      .atmosphere-controls { display: grid; gap: .65rem; margin-top: .55rem; }
+      .atmosphere-row { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; }
+      .atmosphere-row label { font-size: .82rem; color: var(--hive-ink-soft); }
+      .atmosphere-row input[type="range"] { flex: 1 1 8rem; min-width: 6rem; }
+      #hive-intensity-value { min-width: 2.8rem; text-align: right; color: var(--hive-honey-bright); font-family: var(--hive-font-mono); font-size: .74rem; }
+      .atmosphere-check { display: flex; align-items: flex-start; gap: .45rem; font-size: .82rem; color: var(--hive-ink-soft); }
+      .atmosphere-check input { margin-top: .2rem; accent-color: var(--hive-honey); }
+      .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+
+      [data-hive-contrast="projector"] .panel,
+      [data-hive-contrast="projector"] .workspace-header {
+        background: rgba(27, 18, 10, 0.97); backdrop-filter: none; -webkit-backdrop-filter: none;
+      }
+      [data-hive-contrast="projector"] #preview-body,
+      [data-hive-contrast="projector"] .pair-hint,
+      [data-hive-contrast="projector"] .pair-ttl { color: var(--hive-ink-soft); }
+
+      @media (max-width: 1040px) {
+        .workspace-nav { top: 4.2rem; }
+        .nav-desc { display: none; }
+        .nav-item { grid-template-columns: 1.5rem minmax(0, 1fr); }
+      }
+      @media (max-width: 860px) {
+        .shell { grid-template-columns: 1fr; }
+        .workspace-nav {
+          position: static; flex-direction: row; flex-wrap: wrap; align-items: stretch;
+          border-right: 0; border-bottom: 1px solid var(--hive-line);
+          padding: .45rem .55rem; background: rgba(27, 18, 10, 0.5);
+        }
+        .workspace-nav::before { display: none; }
+        .nav-item { width: auto; flex: 1 1 9.5rem; padding: .45rem .5rem; }
+        .nav-desc { display: none; }
+        .persistent-strip { position: sticky; top: 0; }
+        main.workspaces { padding: .75rem; }
+        .strip-controls { justify-content: flex-start; }
+        .workspace-header { padding: .7rem .8rem; }
+        .workspace-title { font-size: 1.28rem; }
+      }
+      @media (max-width: 640px) {
+        .brand-sub { display: none; }
+        .nav-item { flex: 1 1 7.3rem; }
+        .workspace-icon { width: 2.1rem; height: 2.35rem; }
+        .workspace-header { gap: .6rem; }
+      }
+      @media (max-width: 720px) {
+        header.topbar { gap: .45rem; }
+        .persistent-strip { padding: .45rem .65rem; }
+        .strip-context { flex-basis: 100%; }
+        .strip-controls { width: 100%; }
+        .strip-controls button { padding: .4rem .6rem; }
+        .pair-code { font-size: 1.3rem; letter-spacing: .22em; }
+        #preview { font-size: 1.4rem; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after { transition: none !important; }
+      }
+      [data-hive-motion="static"] *, [data-hive-motion="static"] *::before, [data-hive-motion="static"] *::after { transition: none !important; }
+    </style>
   </head>
   <body data-stopped="false">
+    <a class="hive-skip-link" href="#director-main">Skip to workspace</a>
+    <canvas id="hive-bg" class="hive-canvas" aria-hidden="true"></canvas>
+    <div id="hive-vignette" class="hive-vignette" aria-hidden="true"></div>
+    <div id="hive-texture" class="hive-texture" aria-hidden="true"></div>
     <header class="topbar">
-      <h1>StageMind · director</h1>
+      <div class="brand-lockup">
+        <span class="brand-hex" aria-hidden="true"></span>
+        <div class="brand-text">
+          <h1>StageMind · Director</h1>
+          <span class="brand-sub">Quantum Minds United · Living Hive</span>
+        </div>
+      </div>
       <button id="provider-summary" type="button" class="provider-summary" data-state="unknown" data-go-workspace="setup" data-go-target="provider" title="Open provider settings">Provider unchecked</button>
       <!-- operator-chrome -->
     </header>
@@ -172,16 +558,53 @@
     <div id="stopped-banner">EMERGENCY STOP ENGAGED — the room sees blackout and hears nothing.</div>
     <div class="shell">
       <nav id="workspace-nav" class="workspace-nav" aria-label="Director workspaces">
-        <button type="button" class="nav-item" data-workspace-link="show" aria-current="page">Show</button>
-        <button type="button" class="nav-item" data-workspace-link="conversation">Conversation</button>
-        <button type="button" class="nav-item" data-workspace-link="productions">Productions</button>
-        <button type="button" class="nav-item" data-workspace-link="rehearsal">Rehearsal Studio</button>
-        <button type="button" class="nav-item" data-workspace-link="setup">Setup</button>
-        <button type="button" class="nav-item" data-workspace-link="diagnostics">Diagnostics</button>
+        <button type="button" class="nav-item" data-workspace-link="show" aria-current="page">
+          <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M8 21h8M12 17v4"/><path d="M10 8.5l4 2.5-4 2.5z"/></svg></span>
+          <span class="nav-label">Show</span>
+          <span class="nav-desc">Scene, modes &amp; audio</span>
+          <span class="nav-active-label">Active</span>
+        </button>
+        <button type="button" class="nav-item" data-workspace-link="conversation">
+          <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-8 8H5l-2 1 1.4-4.2A8 8 0 1 1 21 12z"/><path d="M8 11h.01M12 11h.01M16 11h.01"/></svg></span>
+          <span class="nav-label">Conversation</span>
+          <span class="nav-desc">Typed canvas &amp; drafts</span>
+          <span class="nav-active-label">Active</span>
+        </button>
+        <button type="button" class="nav-item" data-workspace-link="productions">
+          <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5 21 7l-9 4.5L3 7z"/><path d="M3 12l9 4.5 9-4.5"/><path d="M3 17l9 4.5 9-4.5"/></svg></span>
+          <span class="nav-label">Productions</span>
+          <span class="nav-desc">Activate &amp; cartridges</span>
+          <span class="nav-active-label">Active</span>
+        </button>
+        <button type="button" class="nav-item" data-workspace-link="rehearsal">
+          <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v14H4z"/><path d="M4 9h16M8 5v4M16 5v4"/><path d="M9 13l6 3-6 3z"/></svg></span>
+          <span class="nav-label">Rehearsal Studio</span>
+          <span class="nav-desc">Notes &amp; reassemble</span>
+          <span class="nav-active-label">Active</span>
+        </button>
+        <button type="button" class="nav-item" data-workspace-link="setup">
+          <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="8" cy="18" r="2"/></svg></span>
+          <span class="nav-label">Setup</span>
+          <span class="nav-desc">Provider, audio &amp; phone</span>
+          <span class="nav-active-label">Active</span>
+        </button>
+        <button type="button" class="nav-item" data-workspace-link="diagnostics">
+          <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2.5-6 4 12 2.5-6H21"/></svg></span>
+          <span class="nav-label">Diagnostics</span>
+          <span class="nav-desc">Connection &amp; updates</span>
+          <span class="nav-active-label">Active</span>
+        </button>
       </nav>
       <main id="director-main" class="workspaces">
         <section class="workspace" data-workspace="show" aria-labelledby="workspace-show-title">
-          <h2 id="workspace-show-title" class="workspace-title" tabindex="-1">Show</h2>
+          <header class="workspace-header">
+            <span class="workspace-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M8 21h8M12 17v4"/><path d="M10 8.5l4 2.5-4 2.5z"/></svg></span>
+            <div>
+              <p class="workspace-eyebrow">Workspace 01 · Show control</p>
+              <h2 id="workspace-show-title" class="workspace-title" tabindex="-1">Show</h2>
+              <p class="workspace-subtitle">Current scene, show modes, narration and ambient score. Safety controls stay in the persistent strip above.</p>
+            </div>
+          </header>
           <div id="first-run" class="panel first-run" hidden>
             <div class="row first-run-head">
               <strong>First-run checklist</strong>
@@ -220,7 +643,7 @@
               </div>
 
               <div class="panel" id="web-stage-panel" hidden>
-                <h2>Web Stage</h2>
+                <h2>Web Stage <span id="ws-dir-state-badge" class="state-badge" data-state="empty">Idle</span></h2>
                 <div id="ws-dir-meta" class="pair-ttl" aria-live="polite">Checking Web Stage…</div>
                 <div class="pair-ttl" style="margin-top:.55rem">Pages</div>
                 <div id="ws-dir-pages" class="row" role="group" aria-label="Web Stage pages"></div>
@@ -322,7 +745,14 @@
         </section>
 
         <section class="workspace" data-workspace="conversation" aria-labelledby="workspace-conversation-title" hidden>
-          <h2 id="workspace-conversation-title" class="workspace-title" tabindex="-1">Conversation</h2>
+          <header class="workspace-header">
+            <span class="workspace-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-8 8H5l-2 1 1.4-4.2A8 8 0 1 1 21 12z"/><path d="M8 11h.01M12 11h.01M16 11h.01"/></svg></span>
+            <div>
+              <p class="workspace-eyebrow">Workspace 02 · Conversational canvas</p>
+              <h2 id="workspace-conversation-title" class="workspace-title" tabindex="-1">Conversation</h2>
+              <p class="workspace-subtitle">Typed GPT-Live session, persistent composer, Director-private pending drafts and the approved audience canvas.</p>
+            </div>
+          </header>
           <p class="bench-link">
             Production canvas conversation uses the typed, microphone-free GPT-Live session below.
             The separate experimental microphone bench is still at
@@ -385,7 +815,7 @@
             <div id="conversation-canvas-column" class="stack conversation-canvas-column">
               <div class="panel" id="live-canvas-panel">
                 <div class="canvas-head">
-                  <h2>Live canvas</h2>
+                  <h2>Live canvas <span id="live-canvas-state-badge" class="state-badge" data-state="empty">No drawing</span></h2>
                   <button id="live-canvas-expand" type="button" aria-pressed="false" title="Expand or exit the canvas workspace">Expand canvas</button>
                 </div>
                 <details class="help">
@@ -403,7 +833,7 @@
                   <label class="pair-hint"><input id="live-direct" type="checkbox"> Direct mode (commit without approval)</label>
                   <label class="pair-hint"><input id="live-draft-inspection" type="checkbox"> Authorize working-draft inspection</label>
                 </div>
-                <div class="panel" id="live-sketch-controls" style="margin-top:.6rem;background:#0b0d12;padding:.65rem">
+                <div class="panel" id="live-sketch-controls" style="margin-top:.6rem;padding:.65rem">
                   <h3>Live sketch mode</h3>
                   <p class="pair-hint" style="margin:0 0 .45rem">
                     Opt-in progressive drawing on the audience stage for committed Direct patches.
@@ -543,7 +973,14 @@
         </section>
 
         <section class="workspace" data-workspace="productions" aria-labelledby="workspace-productions-title" hidden>
-          <h2 id="workspace-productions-title" class="workspace-title" tabindex="-1">Productions</h2>
+          <header class="workspace-header">
+            <span class="workspace-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5 21 7l-9 4.5L3 7z"/><path d="M3 12l9 4.5 9-4.5"/><path d="M3 17l9 4.5 9-4.5"/></svg></span>
+            <div>
+              <p class="workspace-eyebrow">Workspace 03 · Productions</p>
+              <h2 id="workspace-productions-title" class="workspace-title" tabindex="-1">Productions</h2>
+              <p class="workspace-subtitle">Select, preflight and activate a validated cartridge, or import/export a portable .stagemind archive.</p>
+            </div>
+          </header>
           <div class="two-col">
             <div class="panel" id="production-panel">
               <h2>Production</h2>
@@ -601,7 +1038,7 @@
                 <input id="cartridge-confirm-replace" type="checkbox">
                 I confirm replacing the inactive production after backup.
               </label>
-              <div class="panel" style="margin-top:.8rem;background:#0b0d12">
+              <div class="panel" style="margin-top:.8rem">
                 <h3>Export</h3>
                 <label class="pair-hint" for="cartridge-export-select">Production</label>
                 <select id="cartridge-export-select" style="width:100%"></select>
@@ -617,7 +1054,14 @@
         </section>
 
         <section class="workspace" data-workspace="rehearsal" aria-labelledby="workspace-rehearsal-title" hidden>
-          <h2 id="workspace-rehearsal-title" class="workspace-title" tabindex="-1">Rehearsal Studio</h2>
+          <header class="workspace-header">
+            <span class="workspace-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v14H4z"/><path d="M4 9h16M8 5v4M16 5v4"/><path d="M9 13l6 3-6 3z"/></svg></span>
+            <div>
+              <p class="workspace-eyebrow">Workspace 04 · Rehearsal Studio</p>
+              <h2 id="workspace-rehearsal-title" class="workspace-title" tabindex="-1">Rehearsal Studio</h2>
+              <p class="workspace-subtitle">Capture corrections, approved visuals and narration changes, then Reassemble a new staged revision with backup.</p>
+            </div>
+          </header>
           <div class="panel" id="rehearsal-panel">
             <h2>Rehearsal studio</h2>
             <details class="help">
@@ -640,7 +1084,7 @@
             <div id="rehearsal-status" class="update-status" aria-live="polite" style="margin-top:.5rem">No rehearsal open.</div>
 
             <div class="two-col" style="margin-top:.8rem">
-              <div class="panel" style="background:#0b0d12">
+              <div class="panel">
                 <h3>Notes</h3>
                 <label class="pair-hint" for="rehearsal-note-scene">Scene</label>
                 <select id="rehearsal-note-scene" style="width:100%"></select>
@@ -649,7 +1093,7 @@
                 <div id="rehearsal-notes" class="audience-list" style="max-height:220px;overflow:auto"></div>
               </div>
 
-              <div class="panel" style="background:#0b0d12">
+              <div class="panel">
                 <h3>Corrections</h3>
                 <label class="pair-hint" for="rehearsal-correction-kind">Kind</label>
                 <select id="rehearsal-correction-kind">
@@ -678,7 +1122,7 @@
               </div>
             </div>
 
-            <div class="panel" style="margin-top:.6rem;background:#0b0d12">
+            <div class="panel" style="margin-top:.6rem">
               <h3>Reassemble</h3>
               <label class="pair-hint" for="rehearsal-new-id">New production id (required when the source is active)</label>
               <input id="rehearsal-new-id" type="text" placeholder="alpha-rehearsed" style="width:100%">
@@ -699,7 +1143,14 @@
         </section>
 
         <section class="workspace" data-workspace="setup" aria-labelledby="workspace-setup-title" hidden>
-          <h2 id="workspace-setup-title" class="workspace-title" tabindex="-1">Setup</h2>
+          <header class="workspace-header">
+            <span class="workspace-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="8" cy="18" r="2"/></svg></span>
+            <div>
+              <p class="workspace-eyebrow">Workspace 05 · Setup</p>
+              <h2 id="workspace-setup-title" class="workspace-title" tabindex="-1">Setup</h2>
+              <p class="workspace-subtitle">Provider key handling, audience audio, admission, phone pairing and Living Hive atmosphere preferences.</p>
+            </div>
+          </header>
           <div class="two-col">
             <div class="panel" id="provider">
               <h2>Provider / API settings</h2>
@@ -780,12 +1231,48 @@
                 <div id="pair-code" class="pair-code" hidden aria-live="polite"></div>
                 <div id="pair-ttl" class="pair-ttl"></div>
               </div>
+
+              <div class="panel" id="atmosphere-panel">
+                <h2>Atmosphere &amp; accessibility</h2>
+                <details class="help">
+                  <summary>Living Hive background and motion</summary>
+                  <p>
+                    Tunes the locally rendered honeycomb background for this Director and the
+                    audience stage on the same origin. Nothing is sent to a network service.
+                    The operating system's reduced-motion preference always wins.
+                  </p>
+                </details>
+                <div class="atmosphere-controls">
+                  <div class="atmosphere-row">
+                    <label for="hive-intensity">Background intensity</label>
+                    <input id="hive-intensity" type="range" min="0" max="100" step="5" value="100" aria-describedby="hive-intensity-value">
+                    <output id="hive-intensity-value" for="hive-intensity">100%</output>
+                  </div>
+                  <label class="atmosphere-check">
+                    <input id="hive-static-motion" type="checkbox">
+                    <span>Static mode — stop background animation and hold a calm still frame</span>
+                  </label>
+                  <label class="atmosphere-check">
+                    <input id="hive-projector-contrast" type="checkbox">
+                    <span>Projector contrast — stronger text, calmer background and opaque panels</span>
+                  </label>
+                </div>
+                <div id="atmosphere-status" class="update-status" aria-live="polite">Animation on · intensity 100% · standard contrast</div>
+                <div id="atmosphere-reduced-note" class="pair-ttl">Reduced-motion preference from the operating system always enables static mode.</div>
+              </div>
             </div>
           </div>
         </section>
 
         <section class="workspace" data-workspace="diagnostics" aria-labelledby="workspace-diagnostics-title" hidden>
-          <h2 id="workspace-diagnostics-title" class="workspace-title" tabindex="-1">Diagnostics</h2>
+          <header class="workspace-header">
+            <span class="workspace-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2.5-6 4 12 2.5-6H21"/></svg></span>
+            <div>
+              <p class="workspace-eyebrow">Workspace 06 · Diagnostics</p>
+              <h2 id="workspace-diagnostics-title" class="workspace-title" tabindex="-1">Diagnostics</h2>
+              <p class="workspace-subtitle">Connection state, latest command result and the deliberate operator-controlled update manager.</p>
+            </div>
+          </header>
           <div class="two-col">
             <div class="panel">
               <h2>Connection and director status</h2>
@@ -821,6 +1308,7 @@
         </section>
       </main>
     </div>
+    <script type="module" src="/hive.js"></script>
     <script type="module" src="/director.js"></script>
   </body>
 </html>

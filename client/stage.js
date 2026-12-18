@@ -18,6 +18,10 @@ const badge = document.getElementById('badge');
 const modeWord = document.getElementById('mode-word');
 const canvasEl = document.getElementById('canvas');
 const webStageEl = document.getElementById('web-stage');
+const hiveBackground = globalThis.StageMindHive?.attachHiveBackground?.({
+  canvas: document.getElementById('hive-bg'),
+  interactive: true,
+}) ?? null;
 
 let lastRevision = -1;
 let lastState = null;
@@ -27,6 +31,15 @@ const webStageClient = createWebStageClient();
 const webStageRenderer = webStageEl ? createWebStageRenderer(webStageEl, document) : null;
 let webStageResyncInFlight = false;
 let liveSketchTimer = null;
+
+function syncHiveActivity() {
+  if (!hiveBackground) return;
+  const stopped = lastState?.stopped === true;
+  const mode = lastState?.mode ?? 'slides';
+  const webStageActive = webStageClient.state().active;
+  const canvasOverlay = body.dataset.canvas === 'true';
+  hiveBackground.setActive(!(stopped || mode === 'blackout' || webStageActive || canvasOverlay));
+}
 
 function render(state) {
   if (typeof state.revision === 'number') {
@@ -59,6 +72,7 @@ function render(state) {
 
   syncLiveSpeechGate();
   syncWebStageVisibility();
+  syncHiveActivity();
   void renderCanvas(state);
   applyNarrationState(state);
   // Music is re-derived from the same authoritative state, in the same render,
@@ -183,6 +197,7 @@ function syncWebStageVisibility() {
   const snap = webStageClient.currentSnapshot();
   const active = Boolean(snap && snap.active && snap.activePage);
   body.dataset.webStage = String(active);
+  syncHiveActivity();
   if (!webStageEl || !webStageRenderer) return;
   const allowed = webStageAllowedBySafety();
   if (!active || !allowed) {
@@ -352,6 +367,7 @@ function renderLiveSketchDocument(document, options = {}) {
   canvasEl.innerHTML = renderVisual(document, { reducedMotion });
   canvasEl.hidden = false;
   body.dataset.canvas = 'true';
+  syncHiveActivity();
 }
 
 function applyLiveSketchFrame(frame) {
@@ -420,6 +436,7 @@ function hideStageCanvas() {
   const embedded = webStageRenderer?.activeLiveCanvasTarget?.();
   if (embedded) embedded.clearVisual();
   body.dataset.canvas = 'false';
+  syncHiveActivity();
 }
 
 function settleLiveSketchDocument(document, label = 'final') {
@@ -464,6 +481,7 @@ async function renderCanvas(state) {
       if (embedded) embedded.clearVisual();
     }
     body.dataset.canvas = 'false';
+    syncHiveActivity();
     return;
   }
   if (id === 'live-sketch' && liveSketchEngine.hasQueue()) {
@@ -508,6 +526,7 @@ async function renderCanvas(state) {
     return;
   }
   body.dataset.canvas = String(visible);
+  syncHiveActivity();
   const revision = typeof state.revision === 'number' ? state.revision : null;
   try {
     const loaded = await loadVisual(id, revision, seq);
@@ -1005,10 +1024,13 @@ function ensureAudioPrep() {
   strip.setAttribute('role', 'status');
   strip.textContent = 'Click once to prepare audio for this screen.';
   Object.assign(strip.style, {
-    position: 'fixed', left: '50%', bottom: '1.2rem', transform: 'translateX(-50%)',
-    padding: '.55rem .9rem', font: '500 14px/1.2 ui-sans-serif, system-ui, sans-serif',
-    color: '#d9e2ff', background: '#101827cc', border: '1px solid #5b8cff66',
-    borderRadius: '.5rem', zIndex: '10', pointerEvents: 'none',
+    position: 'fixed', left: '50%', bottom: '1.6rem', transform: 'translateX(-50%)',
+    padding: '.6rem 1rem',
+    font: '500 14px/1.3 Inter, ui-sans-serif, system-ui, sans-serif',
+    color: '#f6e9d2', background: 'rgba(35, 22, 11, 0.88)',
+    border: '1px solid rgba(242, 169, 59, 0.55)',
+    borderRadius: '999px', zIndex: '10', pointerEvents: 'none',
+    boxShadow: '0 10px 30px rgba(0, 0, 0, 0.35), 0 0 22px rgba(242, 169, 59, 0.16)',
   });
   document.body.appendChild(strip);
   const unlock = () => {

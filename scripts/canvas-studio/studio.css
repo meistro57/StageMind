@@ -696,3 +696,102 @@ h3 { margin: 0 0 7px; font-size: 11px; text-transform: uppercase; letter-spacing
 .chat-panel.live-mode .chat-examples-block { display: none; }
 
 .live-tool-activity { overflow: auto; display: flex; flex-direction: column; gap: 4px; padding-right: 3px; max-height: 190px; }
+
+/* --- Living Hive visual identity ------------------------------------------ */
+:root {
+  --bg: #120c07;
+  --panel: rgba(35, 22, 11, 0.82);
+  --panel-2: rgba(43, 27, 13, 0.86);
+  --panel-3: #2a1a0d;
+  --line: rgba(242, 169, 59, 0.24);
+  --line-soft: rgba(242, 169, 59, 0.12);
+  --text: #f6e9d2;
+  --muted: #dbc6a6;
+  --faint: #b59a77;
+  --accent: #f2a93b;
+  --accent-2: #b9a0f5;
+  --ok: #8fd6a4;
+  --warn: #ffd27a;
+  --bad: #ef5350;
+  --mono: var(--hive-font-mono);
+  --sans: var(--hive-font-body);
+}
+html, body { background: var(--hive-bg); }
+body {
+  background:
+    radial-gradient(ellipse at 82% 4%, rgba(155, 123, 234, 0.12), transparent 40%),
+    radial-gradient(ellipse at 8% 96%, rgba(224, 123, 26, 0.12), transparent 44%),
+    var(--hive-bg);
+  color: var(--hive-ink);
+  font-family: var(--hive-font-body);
+}
+#hive-bg { opacity: 0.22; }
+[data-hive-contrast="projector"] #hive-bg { opacity: 0.1; }
+.studio-shell { position: relative; z-index: 1; }
+.topbar {
+  background: linear-gradient(180deg, rgba(43, 27, 13, 0.94), rgba(18, 12, 7, 0.9));
+  border-color: var(--hive-line);
+  box-shadow: var(--hive-shadow), var(--hive-inset);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+.brand-mark {
+  border-radius: 0;
+  clip-path: polygon(25% 3%, 75% 3%, 100% 50%, 75% 97%, 25% 97%, 0 50%);
+  background: linear-gradient(160deg, var(--hive-honey-bright), var(--hive-amber));
+  box-shadow: 0 0 22px rgba(242, 169, 59, 0.35);
+}
+.brand h1 { font-family: var(--hive-font-display); font-weight: 600; color: var(--hive-wax); }
+.brand p { color: var(--hive-ink-dim); }
+.pill {
+  background: rgba(18, 12, 7, 0.62);
+  border-color: var(--hive-line);
+  color: var(--hive-ink-dim);
+  font-family: var(--hive-font-mono);
+}
+.pill.dev-only { color: var(--hive-violet-soft); border-color: var(--hive-line-violet); }
+.panel {
+  background:
+    radial-gradient(ellipse at 10% 0%, rgba(255, 210, 122, 0.06), transparent 56%),
+    linear-gradient(155deg, rgba(43, 27, 13, 0.9), rgba(27, 18, 10, 0.86));
+  border-color: var(--hive-line);
+  border-radius: var(--hive-radius);
+  box-shadow: var(--hive-shadow), var(--hive-inset);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+.panel-head h2, .panel h2 { font-family: var(--hive-font-display); color: var(--hive-wax); }
+.panel h3 { color: var(--hive-honey); font-family: var(--hive-font-mono); letter-spacing: 0.1em; }
+button, .btn {
+  background: linear-gradient(180deg, rgba(52, 33, 17, 0.86), rgba(36, 23, 13, 0.86));
+  border-color: var(--hive-line);
+  color: var(--hive-ink);
+  border-radius: 9px;
+}
+button:hover:not(:disabled), .btn:hover:not(:disabled) { border-color: var(--hive-line-strong); }
+.btn.primary {
+  background: linear-gradient(180deg, var(--hive-honey-bright), var(--hive-honey));
+  border-color: var(--hive-honey-bright);
+  color: #211409;
+  font-weight: 700;
+}
+.btn.active, .scenario-card.active {
+  border-color: var(--hive-line-strong);
+  background: linear-gradient(135deg, rgba(242, 169, 59, 0.2), rgba(155, 123, 234, 0.12));
+  color: var(--hive-wax);
+}
+input, textarea, select {
+  background: rgba(18, 12, 7, 0.72);
+  border-color: var(--hive-line);
+  color: var(--hive-ink);
+}
+input:focus-visible, textarea:focus-visible, select:focus-visible, button:focus-visible, .btn:focus-visible {
+  outline: 2px solid var(--hive-focus);
+  outline-offset: 2px;
+}
+.json-editor:focus, .number-input:focus { border-color: var(--hive-line-violet); box-shadow: 0 0 0 2px rgba(185, 160, 245, 0.18); }
+.tree-item.selected { border-color: var(--hive-line-strong); background: rgba(242, 169, 59, 0.16); }
+.finding-item.info { border-left-color: var(--hive-violet-soft); color: var(--hive-ink-soft); }
+.message[data-tone="ok"] { color: var(--hive-ok); }
+.center-canvas, .canvas-host, .preview-stage { background-color: rgba(12, 8, 5, 0.7); }
+.chat-panel, .composer, .chat-composer { border-color: var(--hive-line); }

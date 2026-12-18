@@ -118,6 +118,81 @@ function initializePanel(name, fn) {
   }
 }
 
+// --- Living Hive atmosphere controls ---------------------------------------
+// Locally persisted preferences; the same origin's audience stage reads them.
+// Reduced-motion from the OS always wins and is reflected in the status text.
+
+const atmosphereRefs = {
+  intensity: document.getElementById('hive-intensity'),
+  intensityValue: document.getElementById('hive-intensity-value'),
+  staticMode: document.getElementById('hive-static-motion'),
+  projector: document.getElementById('hive-projector-contrast'),
+  status: document.getElementById('atmosphere-status'),
+  reducedNote: document.getElementById('atmosphere-reduced-note'),
+};
+
+function syncAtmosphereUi(config) {
+  const next = config ?? { intensity: 100, static: false, contrast: 'standard', reducedMotion: false };
+  const intensity = Number.isFinite(Number(next.intensity)) ? Math.max(0, Math.min(100, Number(next.intensity))) : 100;
+  if (atmosphereRefs.intensity && typeof atmosphereRefs.intensity.value === 'string') {
+    if (document.activeElement !== atmosphereRefs.intensity) atmosphereRefs.intensity.value = String(intensity);
+  }
+  if (atmosphereRefs.intensityValue) atmosphereRefs.intensityValue.textContent = `${intensity}%`;
+  if (atmosphereRefs.staticMode) atmosphereRefs.staticMode.checked = Boolean(next.static);
+  if (atmosphereRefs.projector) atmosphereRefs.projector.checked = next.contrast === 'projector';
+  if (atmosphereRefs.status) {
+    const motionText = next.reducedMotion
+      ? 'Reduced motion: static frame'
+      : next.static
+        ? 'Static mode'
+        : 'Animation on';
+    const contrastText = next.contrast === 'projector' ? 'projector contrast' : 'standard contrast';
+    atmosphereRefs.status.textContent = `${motionText} · intensity ${intensity}% · ${contrastText}`;
+    atmosphereRefs.status.dataset.state = next.static ? 'static' : 'animated';
+  }
+  if (atmosphereRefs.reducedNote) {
+    atmosphereRefs.reducedNote.textContent = next.reducedMotion
+      ? 'Reduced-motion preference detected — the background is holding a still frame.'
+      : 'Reduced-motion preference from the operating system always enables static mode.';
+  }
+}
+
+initializePanel('atmosphere', () => {
+  const api = globalThis.StageMindHive;
+  let hiveHandle = null;
+  if (api && typeof api.attachHiveBackground === 'function') {
+    hiveHandle = api.attachHiveBackground({
+      canvas: document.getElementById('hive-bg'),
+      interactive: false,
+      onChange: (config) => syncAtmosphereUi(config),
+    });
+  }
+  let fallbackPrefs = { intensity: 100, static: false, contrast: 'standard' };
+  if (hiveHandle?.getPreferences) fallbackPrefs = hiveHandle.getPreferences();
+  const update = (partial) => {
+    if (hiveHandle?.setPreferences) {
+      hiveHandle.setPreferences(partial);
+      return;
+    }
+    fallbackPrefs = { ...fallbackPrefs, ...partial };
+    syncAtmosphereUi({ ...fallbackPrefs, reducedMotion: false });
+  };
+  const onIntensity = () => {
+    const value = Number(atmosphereRefs.intensity?.value);
+    if (Number.isFinite(value)) update({ intensity: value });
+  };
+  atmosphereRefs.intensity?.addEventListener('input', onIntensity);
+  atmosphereRefs.intensity?.addEventListener('change', onIntensity);
+  atmosphereRefs.staticMode?.addEventListener('change', () => {
+    update({ static: Boolean(atmosphereRefs.staticMode?.checked) });
+  });
+  atmosphereRefs.projector?.addEventListener('change', () => {
+    update({ contrast: atmosphereRefs.projector?.checked ? 'projector' : 'standard' });
+  });
+  if (hiveHandle?.getConfig) syncAtmosphereUi(hiveHandle.getConfig());
+  else syncAtmosphereUi({ ...fallbackPrefs, reducedMotion: false });
+});
+
 function setStatus(text, error = false) {
   if (!statusEl) {
     if (error) reportDirectorProblem(text);
@@ -1947,6 +2022,8 @@ cartConflictEl?.addEventListener('change', () => {
 // exact-revision and is revalidated against the current scope and safety state.
 
 const lcStatusEl = document.getElementById('live-canvas-status');
+const lcPanelEl = document.getElementById('live-canvas-panel');
+const lcBadgeEl = document.getElementById('live-canvas-state-badge');
 const lcAuthoringEl = document.getElementById('live-authoring');
 const lcDirectEl = document.getElementById('live-direct');
 const lcSummaryEl = document.getElementById('live-canvas-summary');
@@ -2233,6 +2310,15 @@ function renderLiveCanvas(state) {
   if (lcRejectBtn) lcRejectBtn.disabled = state.pendingRevision === null;
   if (lcUndoBtn) lcUndoBtn.disabled = safety.stopped === true || state.historyLength === 0;
   const liveDocument = state.pending ?? state.approved;
+  if (lcPanelEl) lcPanelEl.dataset.pending = String(Boolean(state.pending));
+  if (lcBadgeEl) {
+    lcBadgeEl.textContent = state.pending
+      ? `Pending r${state.pendingRevision} · Director only`
+      : state.approved
+        ? `Live r${state.approvedRevision}`
+        : 'No drawing';
+    lcBadgeEl.dataset.state = state.pending ? 'pending' : state.approved ? 'live' : 'empty';
+  }
   if (lcSummaryEl) {
     lcSummaryEl.textContent = state.pending
       ? `Pending revision ${state.pendingRevision} (director-only; not published).`
@@ -3488,6 +3574,7 @@ const wsFocusWrapEl = document.getElementById('ws-dir-focus-wrap');
 const wsFocusEl = document.getElementById('ws-dir-focus');
 const wsDirectEl = document.getElementById('ws-dir-direct');
 const wsPendingEl = document.getElementById('ws-dir-pending');
+const wsBadgeEl = document.getElementById('ws-dir-state-badge');
 const wsApproveBtn = document.getElementById('ws-dir-approve');
 const wsRejectBtn = document.getElementById('ws-dir-reject');
 const wsUndoBtn = document.getElementById('ws-dir-undo');
@@ -3592,6 +3679,13 @@ function renderWebStageDirectorState(data) {
 
   const hasPending = Boolean(data.hasPending && typeof data.pendingRevision === 'number');
   const needsCustomReview = Array.isArray(data.customCodeReview) && data.customCodeReview.length > 0;
+  if (wsPanelEl) wsPanelEl.dataset.pending = String(hasPending);
+  if (wsBadgeEl) {
+    wsBadgeEl.textContent = hasPending
+      ? `Pending r${data.pendingRevision} · Director only`
+      : `Live r${data.approvedRevision}`;
+    wsBadgeEl.dataset.state = hasPending ? 'pending' : 'live';
+  }
   if (wsPendingEl) {
     if (stopped) {
       wsPendingEl.textContent = 'STOP engaged — clear emergency stop before editing or navigating Web Stage.';

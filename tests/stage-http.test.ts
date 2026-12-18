@@ -82,6 +82,50 @@ test('the stage index serves both views without a key', async () => {
   }
 });
 
+test('the Living Hive design system is bundled locally and served by exact path', async () => {
+  const app = await start();
+  try {
+    const css = await fetch(app.base + '/hive.css');
+    assert.equal(css.status, 200);
+    assert.match(css.headers.get('content-type') ?? '', /text\/css/);
+    const cssText = await css.text();
+    assert.match(cssText, /--hive-honey:\s*#f2a93b/);
+    assert.doesNotMatch(cssText, /url\(\s*['"]?https?:\/\/|@import/, 'no external CSS requests');
+
+    const js = await fetch(app.base + '/hive.js');
+    assert.equal(js.status, 200);
+    assert.match(js.headers.get('content-type') ?? '', /text\/javascript/);
+    assert.match(await js.text(), /createHiveBackground/);
+
+    for (const path of [
+      '/fonts/fraunces-latin-var.woff2',
+      '/fonts/inter-latin-var.woff2',
+      '/fonts/jetbrains-mono-latin-var.woff2',
+    ]) {
+      const font = await fetch(app.base + path);
+      assert.equal(font.status, 200, `${path} must be served`);
+      assert.equal(font.headers.get('content-type'), 'font/woff2');
+      assert.ok((await font.arrayBuffer()).byteLength > 1000, `${path} must be a real font bundle`);
+    }
+
+    for (const path of ['/fonts/unknown.woff2', '/fonts/../package.json', '/hive-fonts/evil.woff2']) {
+      const res = await fetch(app.base + path);
+      assert.notEqual(res.status, 200, `${path} must not be served`);
+    }
+
+    const stageHtml = await (await fetch(app.base + '/stage')).text();
+    assert.match(stageHtml, /href="\/hive\.css"/);
+    assert.match(stageHtml, /src="\/hive\.js"/);
+    assert.match(stageHtml, /id="hive-bg"/);
+    const directorHtml = await (await fetch(app.base + '/director')).text();
+    assert.match(directorHtml, /href="\/hive\.css"/);
+    assert.match(directorHtml, /src="\/hive\.js"/);
+    assert.match(directorHtml, /id="atmosphere-panel"/);
+  } finally {
+    await app.close();
+  }
+});
+
 test('the director header shows the version from package.json, not a hardcoded label', async () => {
   const { version } = JSON.parse(readFileSync(resolve('package.json'), 'utf8')) as { version: string };
   const app = await start();

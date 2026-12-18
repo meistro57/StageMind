@@ -1,0 +1,194 @@
+/* Living Hive design system — local-first visual language for StageMind.
+   Palette and canon follow Quantum Minds United's living hive reference.
+   No external requests: fonts are bundled under /fonts with OFL licences. */
+
+@font-face {
+  font-family: 'Fraunces';
+  src: url('/fonts/fraunces-latin-var.woff2') format('woff2');
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Inter';
+  src: url('/fonts/inter-latin-var.woff2') format('woff2');
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  src: url('/fonts/jetbrains-mono-latin-var.woff2') format('woff2');
+  font-weight: 400 600;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: dark;
+  --hive-bg: #120c07;
+  --hive-bg-2: #1b120a;
+  --hive-bg-3: #24170d;
+  --hive-honey: #f2a93b;
+  --hive-honey-bright: #ffd27a;
+  --hive-amber: #e07b1a;
+  --hive-wax: #f6e9d2;
+  --hive-violet: #9b7bea;
+  --hive-violet-soft: #b9a0f5;
+
+  --hive-ink: var(--hive-wax);
+  --hive-ink-soft: #dbc6a6;
+  --hive-ink-dim: #b59a77;
+  --hive-line: rgba(242, 169, 59, 0.22);
+  --hive-line-soft: rgba(242, 169, 59, 0.12);
+  --hive-line-strong: rgba(242, 169, 59, 0.48);
+  --hive-line-violet: rgba(185, 160, 245, 0.42);
+  --hive-surface: rgba(35, 22, 11, 0.68);
+  --hive-surface-strong: rgba(43, 27, 13, 0.88);
+  --hive-surface-solid: #1b120a;
+  --hive-surface-raise: #24170d;
+  --hive-glow: 0 0 28px rgba(242, 169, 59, 0.13);
+  --hive-glow-violet: 0 0 32px rgba(155, 123, 234, 0.16);
+  --hive-shadow: 0 18px 44px rgba(0, 0, 0, 0.36);
+  --hive-inset: inset 0 1px 0 rgba(255, 210, 122, 0.08);
+  --hive-radius: 16px;
+  --hive-radius-sm: 10px;
+  --hive-radius-lg: 22px;
+
+  --hive-font-display: 'Fraunces', Georgia, 'Times New Roman', serif;
+  --hive-font-body: 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --hive-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --hive-focus: var(--hive-violet-soft);
+  --hive-danger: #ef5350;
+  --hive-danger-bg: #3b1212;
+  --hive-ok: #8fd6a4;
+  --hive-warn: var(--hive-honey-bright);
+  --hive-ease: cubic-bezier(0.22, 0.7, 0.25, 1);
+  --hive-motion-fast: 160ms;
+  --hive-motion: 260ms;
+  --hive-canvas-opacity: 0.55;
+}
+
+/* Projector contrast: calmer background, stronger borders, opaque panels,
+   higher-contrast ink. Colour is never the only state signal on its own. */
+[data-hive-contrast="projector"] {
+  --hive-ink: #fff8ec;
+  --hive-ink-soft: #f3e5ca;
+  --hive-ink-dim: #d9c29c;
+  --hive-line: rgba(255, 210, 122, 0.46);
+  --hive-line-strong: rgba(255, 210, 122, 0.72);
+  --hive-line-violet: rgba(205, 188, 255, 0.64);
+  --hive-surface: rgba(27, 18, 10, 0.94);
+  --hive-surface-strong: rgba(27, 18, 10, 0.98);
+  --hive-canvas-opacity: 0.3;
+}
+
+.hive-canvas {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  transition: opacity 700ms var(--hive-ease);
+}
+
+.hive-vignette {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse at 50% 42%, transparent 34%, rgba(9, 5, 2, 0.62) 100%),
+    radial-gradient(ellipse at 78% 8%, rgba(155, 123, 234, 0.11) 0%, transparent 42%),
+    radial-gradient(ellipse at 12% 90%, rgba(224, 123, 26, 0.12) 0%, transparent 48%);
+}
+
+.hive-texture {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  opacity: 0.16;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='104' viewBox='0 0 120 104'%3E%3Cg fill='none' stroke='%23b98237' stroke-opacity='.36'%3E%3Cpath d='M0 26L15 0H45L60 26 45 52H15ZM60 26L75 0H105L120 26 105 52H75ZM30 78L45 52H75L90 78 75 104H45ZM-30 78L-15 52H15L30 78 15 104H-15ZM90 78L105 52H135L150 78 135 104H105Z'/%3E%3C/g%3E%3C/svg%3E");
+  mask-image: linear-gradient(#000, transparent 95%);
+  -webkit-mask-image: linear-gradient(#000, transparent 95%);
+}
+
+.hive-glass {
+  background:
+    radial-gradient(ellipse at 12% 0%, rgba(255, 210, 122, 0.09) 0%, transparent 58%),
+    linear-gradient(155deg, rgba(43, 27, 13, 0.86), rgba(27, 18, 10, 0.82));
+  border: 1px solid var(--hive-line);
+  border-radius: var(--hive-radius);
+  box-shadow: var(--hive-shadow), var(--hive-inset);
+  backdrop-filter: blur(14px) saturate(1.08);
+  -webkit-backdrop-filter: blur(14px) saturate(1.08);
+}
+
+.hive-glass-violet {
+  border-color: var(--hive-line-violet);
+  box-shadow: var(--hive-glow-violet), var(--hive-inset);
+}
+
+.hive-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.18rem 0.55rem;
+  border-radius: 999px;
+  border: 1px solid var(--hive-line);
+  background: rgba(18, 12, 7, 0.62);
+  color: var(--hive-ink-soft);
+  font-family: var(--hive-font-mono);
+  font-size: 0.68rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.hive-badge::before {
+  content: '';
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+}
+.hive-badge[data-tone="live"] { color: var(--hive-honey-bright); border-color: var(--hive-line-strong); }
+.hive-badge[data-tone="pending"] { color: var(--hive-violet-soft); border-color: var(--hive-line-violet); }
+.hive-badge[data-tone="danger"] { color: var(--hive-danger); border-color: var(--hive-danger); }
+.hive-badge[data-tone="ok"] { color: var(--hive-ok); }
+
+.hive-skip-link {
+  position: absolute;
+  left: 0.75rem;
+  top: -4rem;
+  z-index: 100;
+  padding: 0.55rem 0.85rem;
+  border-radius: var(--hive-radius-sm);
+  background: var(--hive-surface-solid);
+  color: var(--hive-ink);
+  border: 1px solid var(--hive-line-strong);
+  font: 600 0.82rem/1.2 var(--hive-font-body);
+  text-decoration: none;
+}
+.hive-skip-link:focus {
+  top: 0.75rem;
+  outline: 2px solid var(--hive-focus);
+  outline-offset: 2px;
+}
+
+[data-hive-contrast="projector"] .hive-glass {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hive-canvas { opacity: var(--hive-canvas-opacity); }
+}
+[data-hive-motion="static"] .hive-animated-only {
+  animation: none !important;
+  transition: none !important;
+}
