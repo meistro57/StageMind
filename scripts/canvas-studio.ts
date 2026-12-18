@@ -70,6 +70,13 @@ const MAX_FINDINGS = 200;
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const STUDIO_DIR = resolve(SCRIPT_DIR, 'canvas-studio');
 const VISUAL_JS_PATH = resolve(SCRIPT_DIR, '..', 'client', 'visual.js');
+const HIVE_CSS_PATH = resolve(SCRIPT_DIR, '..', 'client', 'hive.css');
+const HIVE_JS_PATH = resolve(SCRIPT_DIR, '..', 'client', 'hive.js');
+const HIVE_FONT_FILES: Record<string, string> = {
+  '/fonts/fraunces-latin-var.woff2': resolve(SCRIPT_DIR, '..', 'client', 'fonts', 'fraunces-latin-var.woff2'),
+  '/fonts/inter-latin-var.woff2': resolve(SCRIPT_DIR, '..', 'client', 'fonts', 'inter-latin-var.woff2'),
+  '/fonts/jetbrains-mono-latin-var.woff2': resolve(SCRIPT_DIR, '..', 'client', 'fonts', 'jetbrains-mono-latin-var.woff2'),
+};
 const SPATIAL_JS_PATH = resolve(STUDIO_DIR, 'spatial.js');
 const CORRECTIONS_JS_PATH = resolve(STUDIO_DIR, 'corrections.js');
 const INTENT_JS_PATH = resolve(STUDIO_DIR, 'intent.js');
@@ -1513,6 +1520,18 @@ export async function handleStudioRequest(
     }
     if (url.pathname === '/studio.js') {
       await serveAsset(res, join(STUDIO_DIR, 'studio.js'), 'text/javascript; charset=utf-8');
+      return;
+    }
+    if (url.pathname === '/hive.css') {
+      await serveAsset(res, HIVE_CSS_PATH, 'text/css; charset=utf-8');
+      return;
+    }
+    if (url.pathname === '/hive.js') {
+      await serveAsset(res, HIVE_JS_PATH, 'text/javascript; charset=utf-8');
+      return;
+    }
+    if (HIVE_FONT_FILES[url.pathname]) {
+      await serveAsset(res, HIVE_FONT_FILES[url.pathname]!, 'font/woff2');
       return;
     }
     if (url.pathname === '/studio/visual.js') {

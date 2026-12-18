@@ -5,9 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>StageMind Canvas Studio</title>
 <link rel="icon" href="data:,">
+<link rel="stylesheet" href="/hive.css">
 <link rel="stylesheet" href="/studio.css">
 </head>
 <body>
+<canvas id="hive-bg" class="hive-canvas" aria-hidden="true"></canvas>
+<div id="hive-vignette" class="hive-vignette" aria-hidden="true"></div>
+<div id="hive-texture" class="hive-texture" aria-hidden="true"></div>
 <div class="studio-shell">
   <header class="topbar">
     <div class="brand">
@@ -350,6 +354,13 @@
     </div>
   </section>
 </div>
+<script type="module" src="/hive.js"></script>
+<script type="module">
+  globalThis.StageMindHive?.attachHiveBackground?.({
+    canvas: document.getElementById('hive-bg'),
+    interactive: false,
+  });
+</script>
 <script type="module" src="/studio.js"></script>
 </body>
 </html>
