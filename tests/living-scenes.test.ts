@@ -449,6 +449,92 @@ test('typed AI capabilities discover the scene catalog and patch bounded paramet
   assert.equal(wrongKind.ok, false);
 });
 
+test('cosmos-to-consciousness demonstration cartridge preflights with eleven cinematic worlds and director-only notes', async () => {
+  const root = resolve('examples/web-stage/cosmos-to-consciousness');
+  const raw = JSON.parse(await readFile(join(root, 'production.json'), 'utf8')) as {
+    id: string;
+    title: string;
+    scenes: Array<{ id: string; title: string; notes: string }>;
+    cues: Array<{ name: string; action: { verb: string; sceneId: string } }>;
+    briefing: string;
+    directorNotes: string;
+    media: string[];
+    references: string[];
+  };
+  assert.equal(raw.id, 'cosmos-to-consciousness');
+  assert.equal(raw.title, 'From Cosmos to Consciousness');
+  assert.equal(raw.scenes.length, 11);
+  assert.equal(raw.cues.length, 11);
+  assert.deepEqual(raw.media, []);
+  assert.deepEqual(raw.references, []);
+  assert.match(raw.briefing, /DIRECTOR-ONLY/);
+  assert.match(raw.briefing, /exploratory metaphors/i);
+  assert.match(raw.directorNotes, /discussion prompt/i);
+  assert.match(raw.directorNotes, /not a calibrated|illustrative|exploratory/i);
+  for (const scene of raw.scenes) assert.match(scene.notes, /DIRECTOR-ONLY/);
+  const expectedTitles = [
+    'The Quiet Universe',
+    'Gravity and Formation',
+    'Emergent Connections',
+    'Resonance',
+    'The Living Network',
+    'Mycelium',
+    'The Cellular Boundary',
+    'Microscopic Life',
+    'The Emergence of Questions',
+    'CURIOSITY',
+    'Return to the Cosmos',
+  ];
+  assert.deepEqual(raw.scenes.map((scene) => scene.title.replace(/^\d+ · /, '')), expectedTitles);
+  const result = await preflightProduction(raw, root, {
+    exists: async (file) => {
+      const target = resolveProductionAsset(root, file);
+      if (!target) return false;
+      try {
+        return (await stat(target)).isFile();
+      } catch {
+        return false;
+      }
+    },
+  });
+  assert.equal(result.ok, true, JSON.stringify(result.findings));
+  const doc = result.production!.webStage!;
+  assert.equal(doc.pages.length, 11);
+  assert.equal(doc.initialPageId, 'quiet-universe');
+  const presentations = doc.pages.map((page) => page.presentation?.mode ?? 'showcase');
+  assert.ok(presentations.includes('cinematic'));
+  assert.ok(presentations.includes('overlay'));
+  assert.equal(presentations[0], 'cinematic');
+  assert.equal(presentations[10], 'cinematic');
+  for (const page of doc.pages) {
+    const living = page.blocks.filter((block) => block.kind === 'living-scene');
+    assert.equal(living.length, 1, `${page.id} must carry one reusable living-scene component`);
+    const props = living[0]!.props as LivingSceneBlockProps;
+    assert.equal(props.illustrative, true);
+    assert.ok(props.transition.durationMs >= 1200, `${page.id} should use a cinematic transition duration`);
+    assert.ok(['ease', 'attract', 'gather', 'expand', 'vortex', 'converge', 'dissolve', 'fade'].includes(props.transition.style));
+    assert.ok(getLivingScene(props.sceneId));
+    assert.equal(props.control, undefined, 'cartridge must not ship transient playback control commands');
+  }
+  // The journey reuses the same trusted scene IDs as the legacy showcase cartridge.
+  const usedIds = new Set(
+    doc.pages.flatMap((page) =>
+      page.blocks
+        .filter((block) => block.kind === 'living-scene')
+        .map((block) => (block.props as LivingSceneBlockProps).sceneId),
+    ),
+  );
+  for (const id of ['cosmic-gravity', 'emergent-network', 'resonance-field', 'mycelium', 'cellular-membrane', 'microbial-world', 'particle-typography']) {
+    assert.ok(usedIds.has(id), `journey must reuse trusted scene ${id}`);
+  }
+  // Speaker notes and director briefing never enter the declarative Web Stage document.
+  assert.doesNotMatch(JSON.stringify(doc), /DIRECTOR-ONLY|discussion prompt/i);
+  // No automatic narration, microphone or provider configuration is present
+  // in the webStage plan; the briefing explicitly notes none is configured.
+  assert.doesNotMatch(JSON.stringify(doc), /narration|microphone|openai|api_key/i);
+  assert.match(raw.briefing, /no automatic narration/i);
+});
+
 test('Living Worlds example cartridge passes preflight and reuses the same component in multiple cues', async () => {
   const root = resolve('examples/web-stage/living-worlds');
   const raw = JSON.parse(await readFile(join(root, 'production.json'), 'utf8')) as unknown;

@@ -1,0 +1,910 @@
+{
+  "id": "cosmos-to-consciousness",
+  "revision": 1,
+  "title": "From Cosmos to Consciousness",
+  "scenes": [
+    {
+      "id": "quiet-universe",
+      "title": "01 · The Quiet Universe",
+      "body": "A quiet illustrative particle field — a place to begin with curiosity before explanation.",
+      "notes": "DIRECTOR-ONLY: Open in cinematic mode on the quiet nebula preset. Let the room breathe for a few seconds before speaking. Presenter note: these are illustrative educational models, not calibrated scientific simulations. Optional discussion prompt: What do you notice before you try to name it?"
+    },
+    {
+      "id": "gravity",
+      "title": "02 · Gravity and Formation",
+      "body": "Particles gather and orbit in an illustrative gravity field.",
+      "notes": "DIRECTOR-ONLY: Discuss gathering as a visual metaphor for structure forming from simple rules. Avoid claiming this is an accurate astrophysical simulation. Optional discussion prompt: Where else do simple rules create form?"
+    },
+    {
+      "id": "emergent-connections",
+      "title": "03 · Emergent Connections",
+      "body": "The same particle population reorganises into a connected node field.",
+      "notes": "DIRECTOR-ONLY: Point out that the particles keep their identity as the targets change. Connect this to the idea of emergence without asserting a specific scientific mechanism. Optional discussion prompt: What is the difference between many things and a network?"
+    },
+    {
+      "id": "resonance",
+      "title": "04 · Resonance",
+      "body": "Two illustrative sources create a bounded interference pattern.",
+      "notes": "DIRECTOR-ONLY: Emphasize that the displayed frequency is an illustrative visual parameter, not a measured physical value. Optional discussion prompt: How does a pattern appear when two influences meet?"
+    },
+    {
+      "id": "living-network",
+      "title": "05 · The Living Network",
+      "body": "A denser connected field invites the room to look for relationships.",
+      "notes": "DIRECTOR-ONLY: Use the overlay prompt for a short discussion pause. Keep the interpretation exploratory. Optional discussion prompt: What connections would you follow first?"
+    },
+    {
+      "id": "mycelium",
+      "title": "06 · Mycelium",
+      "body": "Illustrative branching filaments grow with travelling nutrient-like pulses.",
+      "notes": "DIRECTOR-ONLY: Describe mycelium as a biological inspiration for branching networks. The growth and pulses are teaching illustrations, not a quantitative biological model. Optional discussion prompt: How is a branching network different from a web of links?"
+    },
+    {
+      "id": "cellular-boundary",
+      "title": "07 · The Cellular Boundary",
+      "body": "An illustrative flexible membrane with interior particles and selective transport.",
+      "notes": "DIRECTOR-ONLY: Point out the boundary, interior particles and channel-like transport moments. These are illustrative educational models; permeability is a visual control. Optional discussion prompt: What does a boundary make possible?"
+    },
+    {
+      "id": "microbial-life",
+      "title": "08 · Microscopic Life",
+      "body": "Independent illustrative organisms drift, swim and divide within bounded populations.",
+      "notes": "DIRECTOR-ONLY: Keep the focus on motion, attraction, avoidance and bounded division. These organisms are stylised, not a calibrated microbiology simulation. Optional discussion prompt: What makes a crowd feel alive?"
+    },
+    {
+      "id": "emergence-of-questions",
+      "title": "09 · The Emergence of Questions",
+      "body": "The same particles form an approved word, inviting reflection.",
+      "notes": "DIRECTOR-ONLY: This page begins with the approved word EMERGENCE. Invite the room to hold a question rather than settle an answer. Treat consciousness relationships as exploratory metaphors only; do not present speculative claims as established fact. Optional discussion prompt: What question is worth carrying forward?"
+    },
+    {
+      "id": "curiosity",
+      "title": "10 · CURIOSITY",
+      "body": "The approved word CURIOSITY formed from the persistent particle population.",
+      "notes": "DIRECTOR-ONLY: Hold on CURIOSITY for the room. You can use the Living Worlds picker to lower formation toward dissolution or change dispersion. No automatic narration or speech is triggered. Optional discussion prompt: What are you curious about now?"
+    },
+    {
+      "id": "return-cosmos",
+      "title": "11 · Return to the Cosmos",
+      "body": "The particles expand back into a quiet cosmos, closing the journey.",
+      "notes": "DIRECTOR-ONLY: Return to the quiet field and leave space for conversation. Remind the room that the entire journey used local illustrative models with no external service. STOP, blackout and Private remain available throughout."
+    }
+  ],
+  "visuals": [],
+  "cues": [
+    {
+      "name": "01 The Quiet Universe",
+      "action": {
+        "verb": "goto",
+        "sceneId": "quiet-universe"
+      }
+    },
+    {
+      "name": "02 Gravity and Formation",
+      "action": {
+        "verb": "goto",
+        "sceneId": "gravity"
+      }
+    },
+    {
+      "name": "03 Emergent Connections",
+      "action": {
+        "verb": "goto",
+        "sceneId": "emergent-connections"
+      }
+    },
+    {
+      "name": "04 Resonance",
+      "action": {
+        "verb": "goto",
+        "sceneId": "resonance"
+      }
+    },
+    {
+      "name": "05 The Living Network",
+      "action": {
+        "verb": "goto",
+        "sceneId": "living-network"
+      }
+    },
+    {
+      "name": "06 Mycelium",
+      "action": {
+        "verb": "goto",
+        "sceneId": "mycelium"
+      }
+    },
+    {
+      "name": "07 The Cellular Boundary",
+      "action": {
+        "verb": "goto",
+        "sceneId": "cellular-boundary"
+      }
+    },
+    {
+      "name": "08 Microscopic Life",
+      "action": {
+        "verb": "goto",
+        "sceneId": "microbial-life"
+      }
+    },
+    {
+      "name": "09 The Emergence of Questions",
+      "action": {
+        "verb": "goto",
+        "sceneId": "emergence-of-questions"
+      }
+    },
+    {
+      "name": "10 CURIOSITY",
+      "action": {
+        "verb": "goto",
+        "sceneId": "curiosity"
+      }
+    },
+    {
+      "name": "11 Return to the Cosmos",
+      "action": {
+        "verb": "goto",
+        "sceneId": "return-cosmos"
+      }
+    }
+  ],
+  "remoteLayout": {
+    "buttons": [
+      {
+        "label": "01 Quiet",
+        "action": {
+          "verb": "goto",
+          "sceneId": "quiet-universe"
+        },
+        "order": 0,
+        "group": "journey"
+      },
+      {
+        "label": "02 Gravity",
+        "action": {
+          "verb": "goto",
+          "sceneId": "gravity"
+        },
+        "order": 1,
+        "group": "journey"
+      },
+      {
+        "label": "03 Connections",
+        "action": {
+          "verb": "goto",
+          "sceneId": "emergent-connections"
+        },
+        "order": 2,
+        "group": "journey"
+      },
+      {
+        "label": "04 Resonance",
+        "action": {
+          "verb": "goto",
+          "sceneId": "resonance"
+        },
+        "order": 3,
+        "group": "journey"
+      },
+      {
+        "label": "05 Living Net",
+        "action": {
+          "verb": "goto",
+          "sceneId": "living-network"
+        },
+        "order": 4,
+        "group": "journey"
+      },
+      {
+        "label": "06 Mycelium",
+        "action": {
+          "verb": "goto",
+          "sceneId": "mycelium"
+        },
+        "order": 5,
+        "group": "journey"
+      },
+      {
+        "label": "07 Membrane",
+        "action": {
+          "verb": "goto",
+          "sceneId": "cellular-boundary"
+        },
+        "order": 6,
+        "group": "journey"
+      },
+      {
+        "label": "08 Microbes",
+        "action": {
+          "verb": "goto",
+          "sceneId": "microbial-life"
+        },
+        "order": 7,
+        "group": "journey"
+      },
+      {
+        "label": "09 Questions",
+        "action": {
+          "verb": "goto",
+          "sceneId": "emergence-of-questions"
+        },
+        "order": 8,
+        "group": "journey"
+      },
+      {
+        "label": "10 Curiosity",
+        "action": {
+          "verb": "goto",
+          "sceneId": "curiosity"
+        },
+        "order": 9,
+        "group": "journey"
+      },
+      {
+        "label": "11 Cosmos",
+        "action": {
+          "verb": "goto",
+          "sceneId": "return-cosmos"
+        },
+        "order": 10,
+        "group": "journey"
+      },
+      {
+        "label": "Previous",
+        "action": {
+          "verb": "previous"
+        },
+        "order": 20,
+        "group": "nav"
+      },
+      {
+        "label": "Next",
+        "action": {
+          "verb": "next"
+        },
+        "order": 21,
+        "group": "nav"
+      }
+    ]
+  },
+  "briefing": "# DIRECTOR-ONLY BRIEFING — From Cosmos to Consciousness\nAn illustrative, manually navigable cinematic journey across cosmic, network, resonant, mycelial, cellular, microbial and typographic particle worlds. Use Next/Previous or the cue buttons; hold, pause, replay or discuss at any world. Consciousness relationships are exploratory metaphors only and must not be presented as established scientific fact. No automatic narration, microphone activation or provider use is configured.",
+  "directorNotes": "DIRECTOR-ONLY NOTES: All scenes are illustrative educational models rendered locally with bounded populations. Presenter notes and optional discussion prompts per scene:\n01. The Quiet Universe: DIRECTOR-ONLY: Open in cinematic mode on the quiet nebula preset. Let the room breathe for a few seconds before speaking. Presenter note: these are illustrative educational models, not calibrated scientific simulations. Optional discussion prompt: What do you notice before you try to name it?\n02. Gravity and Formation: DIRECTOR-ONLY: Discuss gathering as a visual metaphor for structure forming from simple rules. Avoid claiming this is an accurate astrophysical simulation. Optional discussion prompt: Where else do simple rules create form?\n03. Emergent Connections: DIRECTOR-ONLY: Point out that the particles keep their identity as the targets change. Connect this to the idea of emergence without asserting a specific scientific mechanism. Optional discussion prompt: What is the difference between many things and a network?\n04. Resonance: DIRECTOR-ONLY: Emphasize that the displayed frequency is an illustrative visual parameter, not a measured physical value. Optional discussion prompt: How does a pattern appear when two influences meet?\n05. The Living Network: DIRECTOR-ONLY: Use the overlay prompt for a short discussion pause. Keep the interpretation exploratory. Optional discussion prompt: What connections would you follow first?\n06. Mycelium: DIRECTOR-ONLY: Describe mycelium as a biological inspiration for branching networks. The growth and pulses are teaching illustrations, not a quantitative biological model. Optional discussion prompt: How is a branching network different from a web of links?\n07. The Cellular Boundary: DIRECTOR-ONLY: Point out the boundary, interior particles and channel-like transport moments. These are illustrative educational models; permeability is a visual control. Optional discussion prompt: What does a boundary make possible?\n08. Microscopic Life: DIRECTOR-ONLY: Keep the focus on motion, attraction, avoidance and bounded division. These organisms are stylised, not a calibrated microbiology simulation. Optional discussion prompt: What makes a crowd feel alive?\n09. The Emergence of Questions: DIRECTOR-ONLY: This page begins with the approved word EMERGENCE. Invite the room to hold a question rather than settle an answer. Treat consciousness relationships as exploratory metaphors only; do not present speculative claims as established fact. Optional discussion prompt: What question is worth carrying forward?\n10. CURIOSITY: DIRECTOR-ONLY: Hold on CURIOSITY for the room. You can use the Living Worlds picker to lower formation toward dissolution or change dispersion. No automatic narration or speech is triggered. Optional discussion prompt: What are you curious about now?\n11. Return to the Cosmos: DIRECTOR-ONLY: Return to the quiet field and leave space for conversation. Remind the room that the entire journey used local illustrative models with no external service. STOP, blackout and Private remain available throughout.",
+  "media": [],
+  "references": [],
+  "webStage": {
+    "version": 1,
+    "brand": {
+      "mark": "C2C",
+      "name": "From Cosmos to Consciousness",
+      "tagline": "Illustrative Living Worlds · Exploratory Metaphors"
+    },
+    "theme": {
+      "preset": "awakening-dusk",
+      "accent": "gold",
+      "density": "comfortable",
+      "surface": "glass",
+      "typography": "editorial",
+      "motion": "smooth",
+      "radius": "soft"
+    },
+    "initialPageId": "quiet-universe",
+    "pages": [
+      {
+        "id": "quiet-universe",
+        "sceneId": "quiet-universe",
+        "eyebrow": "COSMOS TO CONSCIOUSNESS · 01",
+        "title": "The Quiet Universe",
+        "subtitle": "A quiet illustrative field of particles and orbit.",
+        "layout": "focus-stage",
+        "presentation": {
+          "mode": "cinematic",
+          "title": "The Quiet Universe",
+          "subtitle": "A quiet illustrative field of particles and orbit.",
+          "caption": "Illustrative educational model",
+          "appearance": "fade",
+          "durationMs": 0,
+          "fadeMs": 1400,
+          "dismissible": true
+        },
+        "blocks": [
+          {
+            "id": "world-01",
+            "kind": "living-scene",
+            "region": "main",
+            "props": {
+              "sceneId": "cosmic-gravity",
+              "preset": "quiet-nebula",
+              "title": "The Quiet Universe",
+              "caption": "Illustrative orbital drift, not a measured physical simulation",
+              "illustrative": true,
+              "aspectRatio": "16:9",
+              "background": "#05060c",
+              "params": {
+                "density": 40,
+                "intensity": 55,
+                "gravity": 0.5,
+                "orbital": 0.25,
+                "trail": 25,
+                "colorA": "lavender",
+                "colorB": "violet"
+              },
+              "playback": {
+                "playing": true,
+                "speed": 0.8,
+                "maxFps": 30,
+                "seed": 3
+              },
+              "transition": {
+                "style": "fade",
+                "durationMs": 1200
+              }
+            }
+          }
+        ]
+      },
+      {
+        "id": "gravity",
+        "sceneId": "gravity",
+        "eyebrow": "COSMOS TO CONSCIOUSNESS · 02",
+        "title": "Gravity and Formation",
+        "subtitle": "Gathering, orbit and the slow shape of structure.",
+        "layout": "focus-stage",
+        "presentation": {
+          "mode": "cinematic",
+          "title": "Gravity and Formation",
+          "subtitle": "Gathering, orbit and the slow shape of structure.",
+          "caption": "Illustrative gravity model",
+          "appearance": "rise",
+          "durationMs": 0,
+          "fadeMs": 900,
+          "dismissible": true
+        },
+        "blocks": [
+          {
+            "id": "world-02",
+            "kind": "living-scene",
+            "region": "main",
+            "props": {
+              "sceneId": "cosmic-gravity",
+              "preset": "amber-accretion",
+              "title": "Gravity and Formation",
+              "caption": "Illustrative gathering and orbital drift",
+              "illustrative": true,
+              "aspectRatio": "16:9",
+              "background": "#05060c",
+              "params": {
+                "density": 80,
+                "intensity": 82,
+                "gravity": 1.2,
+                "orbital": 0.85,
+                "trail": 55,
+                "colorA": "amber",
+                "colorB": "wax"
+              },
+              "playback": {
+                "playing": true,
+                "speed": 0.85,
+                "maxFps": 30,
+                "seed": 5
+              },
+              "transition": {
+                "style": "gather",
+                "durationMs": 4500
+              }
+            }
+          }
+        ]
+      },
+      {
+        "id": "emergent-connections",
+        "sceneId": "emergent-connections",
+        "eyebrow": "COSMOS TO CONSCIOUSNESS · 03",
+        "title": "Emergent Connections",
+        "subtitle": "Local relationships become a visible network.",
+        "layout": "focus-stage",
+        "presentation": {
+          "mode": "cinematic",
+          "title": "Emergent Connections",
+          "subtitle": "Local relationships become a visible network.",
+          "caption": "Illustrative connected-node field",
+          "appearance": "fade",
+          "durationMs": 0,
+          "fadeMs": 900,
+          "dismissible": true
+        },
+        "blocks": [
+          {
+            "id": "world-03",
+            "kind": "living-scene",
+            "region": "main",
+            "props": {
+              "sceneId": "emergent-network",
+              "preset": "golden-web",
+              "title": "Emergent Connections",
+              "caption": "Illustrative connected-node field",
+              "illustrative": true,
+              "aspectRatio": "16:9",
+              "background": "#05060c",
+              "params": {
+                "density": 60,
+                "intensity": 75,
+                "linkRadius": 0.3,
+                "drift": 0.7,
+                "nodeSize": 1.2,
+                "glow": 65,
+                "colorA": "honey",
+                "colorB": "violet"
+              },
+              "playback": {
+                "playing": true,
+                "speed": 0.9,
+                "maxFps": 30,
+                "seed": 7
+              },
+              "transition": {
+                "style": "attract",
+                "durationMs": 3800
+              }
+            }
+          }
+        ]
+      },
+      {
+        "id": "resonance",
+        "sceneId": "resonance",
+        "eyebrow": "COSMOS TO CONSCIOUSNESS · 04",
+        "title": "Resonance",
+        "subtitle": "Patterns appear when signals meet.",
+        "layout": "focus-stage",
+        "presentation": {
+          "mode": "cinematic",
+          "title": "Resonance",
+          "subtitle": "Patterns appear when signals meet.",
+          "caption": "Illustrative interference field; frequency is visual only",
+          "appearance": "fade",
+          "durationMs": 0,
+          "fadeMs": 900,
+          "dismissible": true
+        },
+        "blocks": [
+          {
+            "id": "world-04",
+            "kind": "living-scene",
+            "region": "main",
+            "props": {
+              "sceneId": "resonance-field",
+              "preset": "interference-bloom",
+              "title": "Resonance",
+              "caption": "Illustrative two-source interference; frequency is not measured",
+              "illustrative": true,
+              "aspectRatio": "16:9",
+              "background": "#05060c",
+              "params": {
+                "density": 60,
+                "intensity": 75,
+                "frequency": 1.6,
+                "damping": 0.4,
+                "separation": 0.32,
+                "waveAmp": 0.16,
+                "colorA": "honey",
+                "colorB": "lavender"
+              },
+              "playback": {
+                "playing": true,
+                "speed": 0.85,
+                "maxFps": 30,
+                "seed": 9
+              },
+              "transition": {
+                "style": "ease",
+                "durationMs": 3200
+              }
+            }
+          }
+        ]
+      },
+      {
+        "id": "living-network",
+        "sceneId": "living-network",
+        "eyebrow": "COSMOS TO CONSCIOUSNESS · 05",
+        "title": "The Living Network",
+        "subtitle": "Follow a connection and notice where it leads.",
+        "layout": "focus-stage",
+        "presentation": {
+          "mode": "overlay",
+          "title": "The Living Network",
+          "subtitle": "Follow a connection and notice where it leads.",
+          "caption": "Illustrative network; exploratory metaphor",
+          "appearance": "rise",
+          "durationMs": 7000,
+          "fadeMs": 800,
+          "dismissible": true
+        },
+        "blocks": [
+          {
+            "id": "world-05",
+            "kind": "living-scene",
+            "region": "main",
+            "props": {
+              "sceneId": "emergent-network",
+              "preset": "violet-mesh",
+              "title": "The Living Network",
+              "caption": "Illustrative connected-node field",
+              "illustrative": true,
+              "aspectRatio": "16:9",
+              "background": "#05060c",
+              "params": {
+                "density": 70,
+                "intensity": 78,
+                "linkRadius": 0.24,
+                "drift": 0.7,
+                "nodeSize": 1.1,
+                "glow": 70,
+                "colorA": "violet",
+                "colorB": "lavender"
+              },
+              "playback": {
+                "playing": true,
+                "speed": 0.8,
+                "maxFps": 30,
+                "seed": 11
+              },
+              "transition": {
+                "style": "converge",
+                "durationMs": 4200
+              }
+            }
+          },
+          {
+            "id": "overlay-05",
+            "kind": "heading",
+            "region": "overlay",
+            "props": {
+              "eyebrow": "PAUSE & NOTICE",
+              "text": "What connections would you follow first?",
+              "level": 2,
+              "subtitle": "Exploratory metaphor, not a scientific claim."
+            }
+          }
+        ]
+      },
+      {
+        "id": "mycelium",
+        "sceneId": "mycelium",
+        "eyebrow": "COSMOS TO CONSCIOUSNESS · 06",
+        "title": "Mycelium",
+        "subtitle": "Branching growth, convergence and travelling pulses.",
+        "layout": "focus-stage",
+        "presentation": {
+          "mode": "cinematic",
+          "title": "Mycelium",
+          "subtitle": "Branching growth, convergence and travelling pulses.",
+          "caption": "Illustrative biological model",
+          "appearance": "fade",
+          "durationMs": 0,
+          "fadeMs": 900,
+          "dismissible": true
+        },
+        "blocks": [
+          {
+            "id": "world-06",
+            "kind": "living-scene",
+            "region": "main",
+            "props": {
+              "sceneId": "mycelium",
+              "preset": "bioluminescent-web",
+              "title": "Mycelium",
+              "caption": "Illustrative mycelial growth; not a calibrated biological simulation",
+              "illustrative": true,
+              "aspectRatio": "16:9",
+              "background": "#05060c",
+              "params": {
+                "density": 78,
+                "intensity": 86,
+                "growthRate": 1.5,
+                "connection": 70,
+                "attraction": 55,
+                "dispersion": 25,
+                "colorA": "cyan",
+                "colorB": "emerald"
+              },
+              "playback": {
+                "playing": true,
+                "speed": 0.85,
+                "maxFps": 30,
+                "seed": 13
+              },
+              "transition": {
+                "style": "expand",
+                "durationMs": 4600
+              }
+            }
+          }
+        ]
+      },
+      {
+        "id": "cellular-boundary",
+        "sceneId": "cellular-boundary",
+        "eyebrow": "COSMOS TO CONSCIOUSNESS · 07",
+        "title": "The Cellular Boundary",
+        "subtitle": "A flexible boundary with illustrative selective transport.",
+        "layout": "focus-stage",
+        "presentation": {
+          "mode": "cinematic",
+          "title": "The Cellular Boundary",
+          "subtitle": "A flexible boundary with illustrative selective transport.",
+          "caption": "Illustrative membrane model",
+          "appearance": "rise",
+          "durationMs": 0,
+          "fadeMs": 900,
+          "dismissible": true
+        },
+        "blocks": [
+          {
+            "id": "world-07",
+            "kind": "living-scene",
+            "region": "main",
+            "props": {
+              "sceneId": "cellular-membrane",
+              "preset": "active-transport",
+              "title": "The Cellular Boundary",
+              "caption": "Illustrative flexible membrane and selective transport",
+              "illustrative": true,
+              "aspectRatio": "16:9",
+              "background": "#05060c",
+              "params": {
+                "density": 72,
+                "intensity": 80,
+                "permeability": 62,
+                "fluidity": 65,
+                "transport": 78,
+                "zoom": 1.1,
+                "colorA": "emerald",
+                "colorB": "cyan"
+              },
+              "playback": {
+                "playing": true,
+                "speed": 0.85,
+                "maxFps": 30,
+                "seed": 15
+              },
+              "transition": {
+                "style": "gather",
+                "durationMs": 4800
+              }
+            }
+          }
+        ]
+      },
+      {
+        "id": "microbial-life",
+        "sceneId": "microbial-life",
+        "eyebrow": "COSMOS TO CONSCIOUSNESS · 08",
+        "title": "Microscopic Life",
+        "subtitle": "Movement, attraction, avoidance and bounded division.",
+        "layout": "focus-stage",
+        "presentation": {
+          "mode": "cinematic",
+          "title": "Microscopic Life",
+          "subtitle": "Movement, attraction, avoidance and bounded division.",
+          "caption": "Illustrative microbial model",
+          "appearance": "fade",
+          "durationMs": 0,
+          "fadeMs": 900,
+          "dismissible": true
+        },
+        "blocks": [
+          {
+            "id": "world-08",
+            "kind": "living-scene",
+            "region": "main",
+            "props": {
+              "sceneId": "microbial-world",
+              "preset": "active-culture",
+              "title": "Microscopic Life",
+              "caption": "Illustrative microbial motion and bounded division",
+              "illustrative": true,
+              "aspectRatio": "16:9",
+              "background": "#05060c",
+              "params": {
+                "density": 75,
+                "intensity": 82,
+                "swimSpeed": 1.25,
+                "attraction": 55,
+                "dispersion": 60,
+                "division": 65,
+                "depth": 55,
+                "zoom": 1.08,
+                "colorA": "emerald",
+                "colorB": "cyan"
+              },
+              "playback": {
+                "playing": true,
+                "speed": 0.85,
+                "maxFps": 30,
+                "seed": 17
+              },
+              "transition": {
+                "style": "dissolve",
+                "durationMs": 4200
+              }
+            }
+          }
+        ]
+      },
+      {
+        "id": "emergence-of-questions",
+        "sceneId": "emergence-of-questions",
+        "eyebrow": "COSMOS TO CONSCIOUSNESS · 09",
+        "title": "The Emergence of Questions",
+        "subtitle": "Particles form a word, then can dissolve back into space.",
+        "layout": "focus-stage",
+        "presentation": {
+          "mode": "overlay",
+          "title": "The Emergence of Questions",
+          "subtitle": "Particles form a word, then can dissolve back into space.",
+          "caption": "Exploratory metaphor — not established scientific fact",
+          "appearance": "fade",
+          "durationMs": 0,
+          "fadeMs": 1100,
+          "dismissible": true
+        },
+        "blocks": [
+          {
+            "id": "world-09",
+            "kind": "living-scene",
+            "region": "main",
+            "props": {
+              "sceneId": "particle-typography",
+              "title": "The Emergence of Questions",
+              "caption": "Illustrative particle typography with locally bundled fonts",
+              "illustrative": true,
+              "aspectRatio": "16:9",
+              "background": "#05060c",
+              "params": {
+                "density": 84,
+                "intensity": 84,
+                "phrase": "EMERGENCE",
+                "formation": 90,
+                "dispersion": 20,
+                "zoom": 1,
+                "colorA": "wax",
+                "colorB": "honey"
+              },
+              "playback": {
+                "playing": true,
+                "speed": 0.8,
+                "maxFps": 30,
+                "seed": 19
+              },
+              "transition": {
+                "style": "vortex",
+                "durationMs": 5000
+              }
+            }
+          },
+          {
+            "id": "overlay-09",
+            "kind": "callout",
+            "region": "overlay",
+            "props": {
+              "label": "DISCUSSION",
+              "title": "What question is worth carrying forward?",
+              "body": "Consciousness relationships in this journey are exploratory metaphors, not established scientific claims.",
+              "tone": "accent"
+            }
+          }
+        ]
+      },
+      {
+        "id": "curiosity",
+        "sceneId": "curiosity",
+        "eyebrow": "COSMOS TO CONSCIOUSNESS · 10",
+        "title": "CURIOSITY",
+        "subtitle": "Stay curious. Leave with better questions.",
+        "layout": "focus-stage",
+        "presentation": {
+          "mode": "overlay",
+          "title": "CURIOSITY",
+          "subtitle": "Stay curious. Leave with better questions.",
+          "caption": "Illustrative particle typography · locally bundled fonts",
+          "appearance": "rise",
+          "durationMs": 8000,
+          "fadeMs": 900,
+          "dismissible": true
+        },
+        "blocks": [
+          {
+            "id": "world-10",
+            "kind": "living-scene",
+            "region": "main",
+            "props": {
+              "sceneId": "particle-typography",
+              "preset": "curiosity",
+              "title": "CURIOSITY",
+              "caption": "Illustrative particle typography using locally bundled fonts",
+              "illustrative": true,
+              "aspectRatio": "16:9",
+              "background": "#05060c",
+              "params": {
+                "density": 88,
+                "intensity": 88,
+                "phrase": "CURIOSITY",
+                "formation": 94,
+                "dispersion": 16,
+                "zoom": 1,
+                "colorA": "wax",
+                "colorB": "honey"
+              },
+              "playback": {
+                "playing": true,
+                "speed": 0.8,
+                "maxFps": 30,
+                "seed": 21
+              },
+              "transition": {
+                "style": "converge",
+                "durationMs": 5200
+              }
+            }
+          }
+        ]
+      },
+      {
+        "id": "return-cosmos",
+        "sceneId": "return-cosmos",
+        "eyebrow": "COSMOS TO CONSCIOUSNESS · 11",
+        "title": "Return to the Cosmos",
+        "subtitle": "From cosmic motion to living questions — and back to the quiet field.",
+        "layout": "focus-stage",
+        "presentation": {
+          "mode": "cinematic",
+          "title": "Return to the Cosmos",
+          "subtitle": "From cosmic motion to living questions — and back to the quiet field.",
+          "caption": "Exploratory journey · Illustrative educational models",
+          "appearance": "fade",
+          "durationMs": 0,
+          "fadeMs": 1200,
+          "dismissible": true
+        },
+        "blocks": [
+          {
+            "id": "world-11",
+            "kind": "living-scene",
+            "region": "main",
+            "props": {
+              "sceneId": "cosmic-gravity",
+              "preset": "deep-orbit",
+              "title": "Return to the Cosmos",
+              "caption": "Illustrative orbital drift, not a measured physical simulation",
+              "illustrative": true,
+              "aspectRatio": "16:9",
+              "background": "#05060c",
+              "params": {
+                "density": 65,
+                "intensity": 75,
+                "gravity": 0.95,
+                "orbital": 0.65,
+                "trail": 45,
+                "colorA": "violet",
+                "colorB": "honey"
+              },
+              "playback": {
+                "playing": true,
+                "speed": 0.85,
+                "maxFps": 30,
+                "seed": 23
+              },
+              "transition": {
+                "style": "expand",
+                "durationMs": 5000
+              }
+            }
+          }
+        ]
+      }
+    ]
+  }
+}
