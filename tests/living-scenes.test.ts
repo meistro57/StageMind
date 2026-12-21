@@ -1,0 +1,711 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { readFile, stat } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import {
+  LIVING_SCENE_KIND,
+  LIVING_SCENE_LIFECYCLE_HOOKS,
+  LIVING_SCENE_REGISTRY_VERSION,
+  LIVING_SCENES_PACK_ID,
+  MAX_LIVING_SCENE_BLOCKS_PER_PAGE,
+  getLivingScene,
+  listLivingScenes,
+  livingSceneCatalog,
+  resolveLivingScenePreset,
+  validateLivingSceneBlockProps,
+} from '../server/living-scenes.ts';
+import {
+  WEB_STAGE_SCHEMA_VERSION,
+  createWebStageController,
+  validateWebStageDocument,
+  type LivingSceneBlockProps,
+  type WebStageDocument,
+} from '../server/web-stage.ts';
+import { preflightProduction, resolveProductionAsset } from '../server/production.ts';
+import { createShowControl, createShowToolRegistry } from '../server/show-tools.ts';
+import {
+  getLivingSceneTelemetry,
+  listLivingSceneRendererIds,
+  mountLivingSceneBlock,
+  resetLivingSceneTelemetryForTests,
+} from '../client/living-scenes.js';
+
+const BASE_SCOPE = {
+  productionId: 'living-worlds',
+  productionRevision: 1,
+  activationEpoch: 1,
+  sessionGeneration: 1,
+};
+const SAFE = { stopped: false, muted: false, mode: 'slides' };
+
+function livingProps(overrides: Record<string, unknown> = {}): LivingSceneBlockProps {
+  const result = validateLivingSceneBlockProps(
+    {
+      sceneId: 'cosmic-gravity',
+      title: 'Cosmic Gravity',
+      illustrative: true,
+      params: { density: 60, intensity: 75, gravity: 0.9, orbital: 0.55, trail: 40, colorA: 'violet', colorB: 'honey' },
+      playback: { playing: true, speed: 1, maxFps: 30, seed: 7 },
+      transition: { style: 'fade', durationMs: 280 },
+      ...overrides,
+    },
+    'props',
+  );
+  assert.equal(result.ok, true, result.ok ? '' : JSON.stringify(result.findings));
+  if (!result.ok) throw new Error('fixture invalid');
+  return result.props;
+}
+
+function docWithLivingScene(overrides: Partial<LivingSceneBlockProps> = {}): WebStageDocument {
+  return {
+    version: WEB_STAGE_SCHEMA_VERSION,
+    theme: { preset: 'awakening-dusk', accent: 'gold' },
+    initialPageId: 'cosmos',
+    pages: [
+      {
+        id: 'cosmos',
+        sceneId: 'cosmos',
+        title: 'Cosmos',
+        layout: 'split-feature',
+        blocks: [
+          {
+            id: 'world-1',
+            kind: 'living-scene',
+            region: 'main',
+            props: livingProps(overrides),
+          },
+        ],
+      },
+    ],
+  };
+}
+
+test('Living Worlds registry is versioned, complete, portable and matches trusted client renderers', () => {
+  assert.equal(LIVING_SCENE_REGISTRY_VERSION, 1);
+  assert.equal(LIVING_SCENE_KIND, 'living-scene');
+  const scenes = listLivingScenes();
+  assert.ok(scenes.length >= 3);
+  assert.deepEqual(
+    scenes.map((scene) => scene.id).sort(),
+    listLivingSceneRendererIds().sort(),
+    'server manifests and trusted client implementations must expose identical stable IDs',
+  );
+  for (const scene of scenes) {
+    assert.equal(scene.registryVersion, 1);
+    assert.equal(scene.pack, LIVING_SCENES_PACK_ID);
+    assert.ok(scene.label.length > 0);
+    assert.ok(scene.description.length > 0);
+    assert.equal(scene.provenance.illustrative, true);
+    assert.match(scene.provenance.upstreamCommit ?? '', /^93020bb/);
+    assert.ok(scene.provenance.license.length > 0);
+    assert.ok(scene.provenance.note.length > 0);
+    assert.deepEqual([...scene.assets], []);
+    assert.equal(scene.staticFallback.mode, 'static-frame');
+    assert.equal(scene.staticFallback.reducedMotionInstant, true);
+    for (const hook of LIVING_SCENE_LIFECYCLE_HOOKS) {
+      assert.ok((scene.lifecycleHooks as readonly string[]).includes(hook), `${scene.id} must declare lifecycle hook ${hook}`);
+    }
+    assert.ok(scene.budgets.maxParticles > 0 && scene.budgets.maxParticles <= 900);
+    assert.ok(scene.budgets.maxFps >= 15 && scene.budgets.maxFps <= 60);
+    assert.equal(scene.budgets.maxBlocksPerPage, MAX_LIVING_SCENE_BLOCKS_PER_PAGE);
+    assert.ok((scene.transitions.supported as readonly string[]).includes(scene.transitions.defaultStyle));
+    for (const param of scene.parameters) {
+      if (param.type === 'number') {
+        assert.equal(typeof param.default, 'number');
+        assert.ok(Number.isFinite(param.default as number));
+        assert.ok((param.default as number) >= (param.min ?? -Infinity));
+        assert.ok((param.default as number) <= (param.max ?? Infinity));
+      } else if (param.type === 'boolean') {
+        assert.equal(typeof param.default, 'boolean');
+      } else {
+        assert.ok((param.values ?? []).includes(String(param.default)));
+      }
+    }
+    assert.ok(scene.presets.length >= 2);
+    for (const preset of scene.presets) {
+      const keys = new Set(scene.parameters.map((param) => param.key));
+      for (const key of Object.keys(preset.params)) assert.ok(keys.has(key), `${scene.id}/${preset.id} unknown param ${key}`);
+      const resolved = resolveLivingScenePreset(scene.id, preset.id);
+      assert.ok(resolved, `${scene.id}/${preset.id} must resolve`);
+    }
+  }
+  const catalog = livingSceneCatalog();
+  assert.equal(catalog.registryVersion, 1);
+  assert.equal(catalog.scenes.length, scenes.length);
+  // Catalog copies are isolated from registry mutations.
+  catalog.scenes[0].parameters[0].default = 999;
+  assert.notEqual(getLivingScene('cosmic-gravity')!.parameters[0]!.default, 999);
+});
+
+test('living-scene parameter validation rejects unknown scenes, bounds, nonfinite values and injection', () => {
+  const valid = validateLivingSceneBlockProps({ sceneId: 'emergent-network', preset: 'violet-mesh' }, 'props');
+  assert.equal(valid.ok, true);
+  if (valid.ok) {
+    assert.equal(valid.props.sceneId, 'emergent-network');
+    assert.equal(valid.props.preset, 'violet-mesh');
+    assert.equal(valid.props.params.colorA, 'violet');
+    assert.equal(valid.props.params.linkRadius, 0.24);
+    assert.equal(valid.props.illustrative, true);
+    assert.equal(valid.props.playback.playing, true);
+  }
+
+  const cases: Array<[Record<string, unknown>, string]> = [
+    [{ sceneId: 'not-a-scene' }, 'webstage.unknown_living_scene'],
+    [{ sceneId: 'cosmic-gravity', params: { density: 101 } }, 'webstage.invalid_scene_params'],
+    [{ sceneId: 'cosmic-gravity', params: { density: -1 } }, 'webstage.invalid_scene_params'],
+    [{ sceneId: 'cosmic-gravity', params: { density: Number.NaN } }, 'webstage.invalid_scene_params'],
+    [{ sceneId: 'cosmic-gravity', params: { density: Number.POSITIVE_INFINITY } }, 'webstage.invalid_scene_params'],
+    [{ sceneId: 'cosmic-gravity', params: { density: '50' } }, 'webstage.invalid_scene_params'],
+    [{ sceneId: 'cosmic-gravity', params: { gravity: 9 } }, 'webstage.invalid_scene_params'],
+    [{ sceneId: 'cosmic-gravity', params: { unknown: 1 } }, 'webstage.invalid_scene_params'],
+    [{ sceneId: 'cosmic-gravity', params: { colorA: '<script>alert(1)</script>' } }, 'webstage.invalid_scene_params'],
+    [{ sceneId: 'cosmic-gravity', params: { colorA: 'https://evil.example/x' } }, 'webstage.invalid_scene_params'],
+    [{ sceneId: 'cosmic-gravity', params: [] }, 'webstage.invalid_scene_params'],
+    [{ sceneId: 'cosmic-gravity', preset: 'missing-preset' }, 'webstage.invalid_scene_params'],
+    [{ sceneId: 'cosmic-gravity', playback: { speed: 10 } }, 'webstage.invalid_scene_params'],
+    [{ sceneId: 'cosmic-gravity', playback: { maxFps: 60 } }, 'webstage.scene_budget'],
+    [{ sceneId: 'cosmic-gravity', playback: { seed: -1 } }, 'webstage.invalid_scene_params'],
+    [{ sceneId: 'cosmic-gravity', playback: { unknown: 1 } }, 'webstage.invalid_scene_params'],
+    [{ sceneId: 'cosmic-gravity', transition: { style: 'explode' } }, 'webstage.invalid_scene_params'],
+    [{ sceneId: 'cosmic-gravity', transition: { durationMs: 9999 } }, 'webstage.invalid_scene_params'],
+    [{ sceneId: 'cosmic-gravity', background: 'url(https://evil.example/a.png)' }, 'webstage.invalid_scene_params'],
+    [{ sceneId: 'cosmic-gravity', illustrative: false }, 'webstage.metrics_missing_source'],
+  ];
+  for (const [input, expectedCode] of cases) {
+    const result = validateLivingSceneBlockProps(input, 'props');
+    assert.equal(result.ok, false, `expected rejection for ${JSON.stringify(input)}`);
+    if (!result.ok) {
+      assert.ok(result.findings.some((finding) => finding.code === expectedCode), `${JSON.stringify(input)} -> ${JSON.stringify(result.findings)}`);
+    }
+  }
+  const sourced = validateLivingSceneBlockProps(
+    { sceneId: 'cosmic-gravity', illustrative: false, source: 'Original illustrative concept' },
+    'props',
+  );
+  assert.equal(sourced.ok, true);
+});
+
+test('document validation enforces living-scene budget, registry membership and forbidden fields', () => {
+  assert.equal(validateWebStageDocument(docWithLivingScene()).ok, true);
+
+  // Forbidden keys and unknown fields remain fail-closed.
+  for (const key of ['html', 'innerHTML', 'notes', 'onload', 'style']) {
+    const doc = docWithLivingScene() as unknown as { pages: Array<{ blocks: Array<{ props: Record<string, unknown> }> }> };
+    doc.pages[0]!.blocks[0]!.props[key] = 'injected';
+    const result = validateWebStageDocument(doc);
+    assert.equal(result.ok, false, `forbidden prop ${key} must be refused`);
+  }
+  const unknownScene = docWithLivingScene() as unknown as { pages: Array<{ blocks: Array<{ props: Record<string, unknown> }> }> };
+  unknownScene.pages[0]!.blocks[0]!.props.sceneId = 'evil-scene';
+  const rejected = validateWebStageDocument(unknownScene);
+  assert.equal(rejected.ok, false);
+  if (!rejected.ok) assert.ok(rejected.findings.some((finding) => finding.code === 'webstage.unknown_living_scene'));
+
+  // Per-page living-scene block budget.
+  const over = docWithLivingScene();
+  for (let i = 2; i <= MAX_LIVING_SCENE_BLOCKS_PER_PAGE + 1; i += 1) {
+    over.pages[0]!.blocks.push({ id: `world-${i}`, kind: 'living-scene', region: 'main', props: livingProps() });
+  }
+  const tooMany = validateWebStageDocument(over);
+  assert.equal(tooMany.ok, false);
+  if (!tooMany.ok) assert.ok(tooMany.findings.some((finding) => finding.code === 'webstage.scene_budget'));
+
+  // Same static-validation rule covers client-facing three.js and SVG fields: remote URLs still rejected.
+  const unsafe = docWithLivingScene() as unknown as { pages: Array<{ blocks: Array<{ props: Record<string, unknown> }> }> };
+  unsafe.pages[0]!.blocks[0]!.props.params = { density: 50, colorA: 'data:image/png;base64,AAAA' };
+  assert.equal(validateWebStageDocument(unsafe).ok, false);
+});
+
+test('transactions patch-scene, preview approval, undo, STOP and stale-generation fencing preserve authority', () => {
+  const events: Array<{ reason?: string }> = [];
+  const ctrl = createWebStageController({
+    enabled: true,
+    initialScope: BASE_SCOPE,
+    onPublish: (event) => events.push({ reason: event.reason }),
+  });
+  ctrl.loadProduction({ scope: BASE_SCOPE, document: docWithLivingScene() });
+  const initialRev = ctrl.publicState().webRevision;
+
+  // Preview is default: private pending draft, audience unchanged.
+  const staged = ctrl.applyAuthoringPatch(
+    {
+      transactionId: 'scene-patch-1',
+      baseRevision: initialRev,
+      scope: BASE_SCOPE,
+      ops: [
+        {
+          op: 'patch-scene',
+          pageId: 'cosmos',
+          blockId: 'world-1',
+          params: { gravity: 1.25, density: 70 },
+          playback: { playing: false, seed: 9 },
+          transition: { style: 'dissolve', durationMs: 400 },
+        },
+      ],
+    },
+    SAFE,
+  );
+  assert.equal(staged.ok, true, JSON.stringify(staged));
+  assert.equal(ctrl.directorState().hasPending, true);
+  assert.equal(ctrl.publicState().activePage!.blocks[0]!.kind, 'living-scene');
+  const publicBefore = ctrl.publicState().activePage!.blocks[0]!.props as LivingSceneBlockProps;
+  assert.equal(publicBefore.params.gravity, 0.9);
+  assert.equal(publicBefore.playback.playing, true);
+
+  // Invalid update leaves pending revision untouched (atomic rejection).
+  const pendingRev = ctrl.directorState().pendingRevision!;
+  const bad = ctrl.applyAuthoringPatch(
+    {
+      transactionId: 'scene-patch-bad',
+      baseRevision: pendingRev,
+      scope: BASE_SCOPE,
+      ops: [{ op: 'patch-scene', pageId: 'cosmos', blockId: 'world-1', params: { gravity: 99 } }],
+    },
+    SAFE,
+  );
+  assert.equal(bad.ok, false);
+  if (!bad.ok) assert.ok((bad.findings ?? []).some((finding) => finding.code === 'webstage.invalid_scene_params'));
+  assert.equal(ctrl.directorState().pendingRevision, pendingRev);
+
+  // Preset change resets unspecified params to preset defaults.
+  const presetStaged = ctrl.applyAuthoringPatch(
+    {
+      transactionId: 'scene-patch-preset',
+      baseRevision: pendingRev,
+      scope: BASE_SCOPE,
+      ops: [{ op: 'patch-scene', pageId: 'cosmos', blockId: 'world-1', preset: 'amber-accretion' }],
+    },
+    SAFE,
+  );
+  assert.equal(presetStaged.ok, true, JSON.stringify(presetStaged));
+  const pendingProps = ctrl.directorState().pendingDocument!.pages[0]!.blocks[0]!.props as LivingSceneBlockProps;
+  assert.equal(pendingProps.preset, 'amber-accretion');
+  assert.equal(pendingProps.params.gravity, 1.2);
+  assert.equal(pendingProps.params.colorA, 'amber');
+
+  // Exact revision approval publishes; stale revision is refused.
+  const wrongRev = ctrl.approve(pendingRev, SAFE);
+  assert.equal(wrongRev.ok, false);
+  const approved = ctrl.approve(ctrl.directorState().pendingRevision!, SAFE);
+  assert.equal(approved.ok, true);
+  assert.equal(ctrl.directorState().hasPending, false);
+  const pub = ctrl.publicState().activePage!.blocks[0]!.props as LivingSceneBlockProps;
+  assert.equal(pub.params.gravity, 1.2);
+  assert.equal(pub.params.colorA, 'amber');
+
+  // Direct preview method always stages pending even when Direct mode is enabled.
+  ctrl.setDirectMode(true);
+  const previewRev = ctrl.directorState().approvedRevision;
+  const preview = ctrl.applyPreviewTransaction(
+    {
+      transactionId: 'director-preview-1',
+      baseRevision: previewRev,
+      scope: BASE_SCOPE,
+      ops: [{ op: 'patch-scene', pageId: 'cosmos', blockId: 'world-1', params: { density: 45 } }],
+    },
+    SAFE,
+  );
+  assert.equal(preview.ok, true, JSON.stringify(preview));
+  assert.equal(ctrl.directorState().hasPending, true, 'Director preview must remain pending even in Direct mode');
+  assert.equal((ctrl.publicState().activePage!.blocks[0]!.props as LivingSceneBlockProps).params.density, 80);
+  assert.equal(ctrl.reject().cleared, true);
+  ctrl.setDirectMode(false);
+
+  // STOP blocks mutations and approval until clear.
+  ctrl.applyAuthoringPatch(
+    { transactionId: 'scene-stop-draft', baseRevision: ctrl.publicState().webRevision, scope: BASE_SCOPE, ops: [{ op: 'patch-scene', pageId: 'cosmos', blockId: 'world-1', params: { density: 30 } }] },
+    SAFE,
+  );
+  const stop = { stopped: true, muted: true, mode: 'blackout' };
+  assert.equal(ctrl.applyAuthoringPatch({ transactionId: 'scene-stop-test', baseRevision: ctrl.directorState().pendingRevision, scope: BASE_SCOPE, ops: [{ op: 'navigate', pageId: 'cosmos' }] }, stop).ok, false);
+  assert.equal(ctrl.approve(ctrl.directorState().pendingRevision!, stop).ok, false);
+  ctrl.reject();
+
+  // Session generation fence rejects stale scopes.
+  const staleScope = { ...BASE_SCOPE, sessionGeneration: 99 };
+  const stale = ctrl.applyAuthoringPatch(
+    { transactionId: 'scene-stale', baseRevision: ctrl.publicState().webRevision, scope: staleScope, ops: [{ op: 'navigate', pageId: 'cosmos' }] },
+    SAFE,
+  );
+  assert.equal(stale.ok, false);
+  if (!stale.ok) assert.equal(stale.code, 'stale_scope');
+
+  // Undo restores the earlier approved scene parameters.
+  assert.equal(ctrl.undo(SAFE).ok, true);
+  assert.equal((ctrl.publicState().activePage!.blocks[0]!.props as LivingSceneBlockProps).params.gravity, 0.9);
+});
+
+test('typed AI capabilities discover the scene catalog and patch bounded parameters with governance', () => {
+  const ctrl = createWebStageController({ enabled: true, initialScope: BASE_SCOPE });
+  ctrl.loadProduction({ scope: BASE_SCOPE, document: docWithLivingScene() });
+  const registry = createShowToolRegistry();
+  const grant = registry.issueGrant({
+    sessionGeneration: BASE_SCOPE.sessionGeneration,
+    productionId: BASE_SCOPE.productionId,
+    productionRevision: BASE_SCOPE.productionRevision,
+    activationEpoch: BASE_SCOPE.activationEpoch,
+  });
+  const deps = {
+    enabled: true,
+    state: { slide: 0, total: 1, title: 'T', body: 'B', mode: 'slides' as const, muted: false, stopped: false, revision: 1, canvas: null },
+    deck: { slides: [{ title: 'T', body: 'B' }] },
+    visuals: [],
+    apply: () => ({ ok: true, status: 200, body: {} }),
+    webStage: ctrl,
+    liveSafety: SAFE,
+  };
+
+  const read = registry.dispatch({ grantId: grant.id, callId: 'disc-1', tool: 'read_web_stage', arguments: '{}', deps });
+  assert.equal(read.ok, true);
+  const caps = (read.result as { capabilities: Record<string, any> }).capabilities;
+  assert.ok(caps.blockKinds.includes('living-scene'));
+  assert.equal(caps.livingScenes.registryVersion, 1);
+  const cosmic = caps.livingScenes.scenes.find((scene: { id: string }) => scene.id === 'cosmic-gravity');
+  assert.ok(cosmic);
+  assert.deepEqual(cosmic.parameters.gravity, [0.9, 0.2, 1.8]);
+  assert.deepEqual(cosmic.parameters.colorA, ['violet', 'colors']);
+  assert.ok(cosmic.presets.length >= 2);
+  assert.equal(cosmic.provenance.illustrative, true);
+  assert.doesNotMatch(JSON.stringify(read.result), /DIRECTOR-ONLY/);
+
+  const patched = registry.dispatch({
+    grantId: grant.id,
+    callId: 'scene-ai-1',
+    tool: 'web_stage_patch',
+    arguments: JSON.stringify({
+      baseRevision: ctrl.publicState().webRevision,
+      requestId: 'req-living-1',
+      ops: [
+        {
+          op: 'patch-scene',
+          pageId: 'cosmos',
+          blockId: 'world-1',
+          params: { orbital: 0.8, density: 55 },
+          playback: { speed: 1.4, maxFps: 24 },
+          transition: { style: 'crossfade', durationMs: 300 },
+        },
+      ],
+    }),
+    deps,
+  });
+  assert.equal(patched.ok, true, JSON.stringify(patched));
+  assert.equal((patched.result as { approvalRequired: boolean }).approvalRequired, true);
+  assert.equal(ctrl.directorState().hasPending, true);
+
+  // Reject hostile/out-of-range/injection attempts before any pending change.
+  const before = ctrl.directorState().pendingRevision;
+  for (const badParams of [
+    { density: 1000 },
+    { density: Number.MAX_VALUE },
+    { density: '55; <script>alert(1)</script>' },
+    { colorA: 'javascript:alert(1)' },
+    { gravity: 1e309 },
+  ]) {
+    const refused = registry.dispatch({
+      grantId: grant.id,
+      callId: `scene-ai-bad-${JSON.stringify(badParams)}`,
+      tool: 'web_stage_patch',
+      arguments: JSON.stringify({
+        baseRevision: ctrl.directorState().pendingRevision,
+        requestId: `req-bad-${Math.random().toString(36).slice(2)}`,
+        ops: [{ op: 'patch-scene', pageId: 'cosmos', blockId: 'world-1', params: badParams }],
+      }),
+      deps,
+    });
+    assert.equal(refused.ok, false, `hostile params must be refused: ${JSON.stringify(badParams)}`);
+  }
+  assert.equal(ctrl.directorState().pendingRevision, before, 'rejected AI patches must not mutate pending draft');
+
+  // Unknown block / wrong kind refused by patch-scene.
+  const wrongKind = registry.dispatch({
+    grantId: grant.id,
+    callId: 'scene-ai-wrong-kind',
+    tool: 'web_stage_patch',
+    arguments: JSON.stringify({
+      baseRevision: ctrl.directorState().pendingRevision,
+      requestId: 'req-wrong-kind',
+      ops: [{ op: 'patch-scene', pageId: 'cosmos', blockId: 'not-a-block', params: { density: 50 } }],
+    }),
+    deps,
+  });
+  assert.equal(wrongKind.ok, false);
+});
+
+test('Living Worlds example cartridge passes preflight and reuses the same component in multiple cues', async () => {
+  const root = resolve('examples/web-stage/living-worlds');
+  const raw = JSON.parse(await readFile(join(root, 'production.json'), 'utf8')) as unknown;
+  const result = await preflightProduction(raw, root, {
+    exists: async (file) => {
+      const target = resolveProductionAsset(root, file);
+      if (!target) return false;
+      try {
+        return (await stat(target)).isFile();
+      } catch {
+        return false;
+      }
+    },
+  });
+  assert.equal(result.ok, true, JSON.stringify(result.findings));
+  const doc = result.production!.webStage!;
+  assert.equal(doc.pages.length, 4);
+  const livingBlocks = doc.pages.flatMap((page) => page.blocks.filter((block) => block.kind === 'living-scene'));
+  assert.equal(livingBlocks.length, 5);
+  const sceneIds = livingBlocks.map((block) => (block.kind === 'living-scene' ? block.props.sceneId : ''));
+  assert.ok(sceneIds.includes('cosmic-gravity'));
+  assert.ok(sceneIds.includes('emergent-network'));
+  assert.ok(sceneIds.includes('resonance-field'));
+  // Same scene ID is used by two different cues with different presets.
+  const cosmicBlocks = livingBlocks.filter((block) => block.kind === 'living-scene' && block.props.sceneId === 'cosmic-gravity');
+  assert.equal(cosmicBlocks.length, 2);
+  assert.notEqual(
+    cosmicBlocks[0]!.kind === 'living-scene' ? cosmicBlocks[0]!.props.preset : '',
+    cosmicBlocks[1]!.kind === 'living-scene' ? cosmicBlocks[1]!.props.preset : '',
+  );
+  // Two cues (network and duet) reuse the same library component in one cartridge.
+  const networkPages = doc.pages.filter((page) => page.blocks.some((block) => block.kind === 'living-scene' && block.props.sceneId === 'emergent-network'));
+  assert.equal(networkPages.length, 2);
+  // No private director material in the validated webStage document.
+  assert.doesNotMatch(JSON.stringify(doc), /DIRECTOR-ONLY/);
+});
+
+function makeFakeDom(options: { canvasContext?: boolean } = {}) {
+  const listeners = new Map<string, Set<unknown>>();
+  const rafQueue = new Map<number, (now: number) => void>();
+  let rafId = 1;
+  const timers = new Set<ReturnType<typeof setTimeout>>();
+  const ctx = {
+    fillStyle: '',
+    strokeStyle: '',
+    lineWidth: 1,
+    globalCompositeOperation: 'source-over',
+    globalAlpha: 1,
+    clearRect() {},
+    fillRect() {},
+    beginPath() {},
+    moveTo() {},
+    lineTo() {},
+    arc() {},
+    stroke() {},
+    fill() {},
+    save() {},
+    restore() {},
+    createRadialGradient() {
+      return { addColorStop() {} };
+    },
+  };
+  const makeNode = (tag: string): Record<string, unknown> => {
+    const node: any = {
+      tagName: String(tag).toUpperCase(),
+      className: '',
+      textContent: '',
+      hidden: false,
+      dataset: {},
+      style: { setProperty() {} },
+      children: [],
+      parentNode: null,
+      clientWidth: 640,
+      clientHeight: 360,
+      width: 0,
+      height: 0,
+      classList: {
+        set: new Set<string>(),
+        add(...names: string[]) {
+          for (const name of names) this.set.add(name);
+        },
+        remove(...names: string[]) {
+          for (const name of names) this.set.delete(name);
+        },
+        contains(name: string) {
+          return this.set.has(name);
+        },
+      },
+      appendChild(child: Record<string, unknown>) {
+        node.children.push(child);
+        child.parentNode = node;
+        return child;
+      },
+      remove() {
+        const parent = node.parentNode as Record<string, unknown> | null;
+        if (parent && Array.isArray(parent.children)) {
+          parent.children = parent.children.filter((entry) => entry !== node);
+        }
+        node.parentNode = null;
+      },
+      setAttribute(key: string, value: unknown) {
+        (node.attrs ??= {}) as Record<string, unknown>;
+        (node.attrs as Record<string, unknown>)[key] = String(value);
+      },
+      getAttribute(key: string) {
+        return (node.attrs as Record<string, unknown> | undefined)?.[key] ?? null;
+      },
+      addEventListener(type: string, fn: unknown) {
+        if (!listeners.has(`${tag}:${type}`)) listeners.set(`${tag}:${type}`, new Set());
+        listeners.get(`${tag}:${type}`)!.add(fn);
+      },
+      removeEventListener(type: string, fn: unknown) {
+        listeners.get(`${tag}:${type}`)?.delete(fn);
+      },
+      getBoundingClientRect() {
+        return { width: 640, height: 360, left: 0, top: 0 };
+      },
+      removeEventListener2() {},
+    };
+    if (String(tag).toLowerCase() === 'canvas') {
+      node.getContext = () => (options.canvasContext === false ? null : ctx);
+      node.toDataURL = () => 'data:image/png;base64,AAAA';
+    }
+    return node;
+  };
+  const docListeners = new Map<string, Set<unknown>>();
+  const fakeDoc: Record<string, unknown> = {
+    hidden: false,
+    defaultView: null as Record<string, unknown> | null,
+    createElement: (tag: string) => makeNode(tag),
+    addEventListener(type: string, fn: unknown) {
+      if (!docListeners.has(type)) docListeners.set(type, new Set());
+      docListeners.get(type)!.add(fn);
+    },
+    removeEventListener(type: string, fn: unknown) {
+      docListeners.get(type)?.delete(fn);
+    },
+  };
+  const win: Record<string, unknown> = {
+    devicePixelRatio: 2,
+    requestAnimationFrame(fn: (now: number) => void) {
+      const id = rafId++;
+      rafQueue.set(id, fn);
+      return id;
+    },
+    cancelAnimationFrame(id: number) {
+      rafQueue.delete(id);
+    },
+    addEventListener(type: string, fn: unknown) {
+      if (!listeners.has(`window:${type}`)) listeners.set(`window:${type}`, new Set());
+      listeners.get(`window:${type}`)!.add(fn);
+    },
+    removeEventListener(type: string, fn: unknown) {
+      listeners.get(`window:${type}`)?.delete(fn);
+    },
+    setTimeout(fn: () => void, ms: number) {
+      const timer = setTimeout(fn, ms);
+      timers.add(timer);
+      return timer;
+    },
+    clearTimeout(timer: ReturnType<typeof setTimeout>) {
+      timers.delete(timer);
+      clearTimeout(timer);
+    },
+  };
+  (fakeDoc as Record<string, unknown>).defaultView = win;
+  return {
+    doc: fakeDoc,
+    makeNode,
+    listeners,
+    docListeners,
+    rafQueue,
+    timers,
+    stepRaf(now: number) {
+      const pending = [...rafQueue.entries()];
+      rafQueue.clear();
+      for (const [, fn] of pending) fn(now);
+    },
+  };
+}
+
+function blockForRender(props: LivingSceneBlockProps, id = 'world-1') {
+  return { id, kind: 'living-scene' as const, region: 'main' as const, props };
+}
+
+test('client living-scene renderer reuses canvas and bounded pool, supports lifecycle and cleans up', () => {
+  resetLivingSceneTelemetryForTests();
+  const fake = makeFakeDom();
+  const props = livingProps({ params: { density: 60, intensity: 75, gravity: 0.9, orbital: 0.55, trail: 40, colorA: 'violet', colorB: 'honey' } });
+  const inst = mountLivingSceneBlock(fake.doc, blockForRender(props), { reducedMotion: false, suspended: false });
+  assert.equal(inst.element.dataset.sceneId, 'cosmic-gravity');
+  assert.equal(inst.element.dataset.blockKind, 'living-scene');
+  const canvas = inst.element.children[1].children[0];
+  assert.ok(canvas);
+  assert.ok(Number(canvas.width) > 0 && Number(canvas.width) <= 1920);
+  assert.ok(Number(canvas.height) > 0 && Number(canvas.height) <= 1080);
+  let state = inst.state();
+  assert.equal(state.particles, 540, 'density 60% of 900 max particles');
+  assert.equal(state.running, true);
+  assert.equal(getLivingSceneTelemetry().createdRenderers, 1);
+  assert.equal(getLivingSceneTelemetry().activeRenderers, 1);
+
+  const framesBefore = inst.state().frames;
+  fake.stepRaf(1000);
+  assert.ok(inst.state().frames > framesBefore);
+  assert.equal(fake.rafQueue.size, 1, 'one RAF loop');
+
+  // Same scene update preserves the exact canvas node and particle pool, and supports pause/resume.
+  const updatedProps = livingProps({ params: { density: 60, intensity: 80, gravity: 1.1, orbital: 0.55, trail: 40, colorA: 'amber', colorB: 'wax' } });
+  inst.update(blockForRender(updatedProps), { reducedMotion: false, suspended: false });
+  assert.equal(inst.element.children[1].children[0], canvas, 'canvas node preserved across in-place updates');
+  assert.ok(getLivingSceneTelemetry().inPlaceUpdates >= 1);
+  inst.pause();
+  assert.equal(inst.state().running, false);
+  assert.equal(fake.rafQueue.size, 0);
+  inst.resume({ reducedMotion: false, suspended: false });
+  assert.equal(inst.state().running, true);
+
+  // Reduced motion / static hold renders a deterministic frame and schedules no RAF loop.
+  const staticProps = livingProps({ playback: { playing: false, speed: 1, maxFps: 30, seed: 7 } });
+  inst.update(blockForRender(staticProps), { reducedMotion: true, suspended: false });
+  state = inst.state();
+  assert.equal(state.static, true);
+  assert.equal(state.running, false);
+  assert.equal(fake.rafQueue.size, 0);
+  const staticFrameCount = state.frames;
+  fake.stepRaf(2000);
+  assert.equal(inst.state().frames, staticFrameCount);
+
+  // Step and replay hooks are deterministic and bounded.
+  inst.step(1 / 30);
+  assert.ok(inst.state().frames > staticFrameCount);
+  inst.replay();
+  assert.equal(inst.state().time, 0);
+
+  // Compatible scene switch reuses the canvas and pool; transition class is bounded/teardown-safe.
+  const networkProps = livingProps({
+    sceneId: 'emergent-network',
+    title: 'Emergent Network',
+    preset: 'violet-mesh',
+    params: { density: 50, intensity: 70, linkRadius: 0.28, drift: 0.65, nodeSize: 1.2, glow: 60, colorA: 'honey', colorB: 'violet' },
+  });
+  inst.update(blockForRender(networkProps), { reducedMotion: false, suspended: false });
+  assert.equal(inst.element.children[1].children[0], canvas, 'canvas reused across compatible worlds');
+  assert.equal(inst.element.dataset.sceneId, 'emergent-network', 'in-place update refreshes the scene identity');
+  assert.equal(inst.state().sceneId, 'emergent-network');
+  assert.ok(inst.state().particles > 0);
+  assert.ok(getLivingSceneTelemetry().preservedPools >= 1);
+  inst.unmount();
+  assert.equal(getLivingSceneTelemetry().activeRenderers, 0);
+  assert.equal(getLivingSceneTelemetry().disposedRenderers, 1);
+  assert.equal(fake.rafQueue.size, 0);
+  assert.equal(canvas.width, 0);
+  assert.equal(fake.docListeners.get('visibilitychange')?.size ?? 0, 0);
+  for (const timer of fake.timers) clearTimeout(timer);
+});
+
+test('client living-scene renderer degrades safely when Canvas 2D is unavailable', () => {
+  resetLivingSceneTelemetryForTests();
+  const fake = makeFakeDom({ canvasContext: false });
+  const inst = mountLivingSceneBlock(fake.doc, blockForRender(livingProps()), { reducedMotion: false });
+  const frame = inst.element.children[1];
+  assert.ok(frame.children.some((child: Record<string, unknown>) => child.className === 'ws-living-fallback'));
+  assert.equal(inst.element.dataset.sceneState, 'fallback');
+  assert.equal(getLivingSceneTelemetry().fallbackMounts, 1);
+  inst.unmount();
+  assert.equal(getLivingSceneTelemetry().activeRenderers, 0);
+});
+
+test('client/living-scenes.js stays offline and free of executable injection primitives', () => {
+  const src = readFileSync(resolve('client/living-scenes.js'), 'utf8');
+  for (const banned of ['innerHTML', 'outerHTML', 'insertAdjacentHTML', 'eval(', 'new Function', 'fetch(', 'XMLHttpRequest', 'WebSocket']) {
+    assert.equal(src.includes(banned), false, `client/living-scenes.js must not contain ${banned}`);
+  }
+  const httpMatches = (src.match(/https?:\/\/[^\s'"`]+/g) ?? []).filter((u) => u === 'http://www.w3.org/2000/svg');
+  assert.deepEqual(httpMatches, [], 'no external URLs');
+});

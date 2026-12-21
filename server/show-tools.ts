@@ -19,6 +19,7 @@ import {
   WEB_STAGE_TYPOGRAPHIES,
   type WebStageController,
 } from './web-stage.ts';
+import { livingSceneToolCatalog } from './living-scenes.ts';
 
 export const SHOW_TOOL_NAMES = [
   'read_show_state',
@@ -174,7 +175,7 @@ export const SHOW_TOOL_DEFINITIONS = [
     type: 'function' as const,
     name: 'web_stage_patch',
     strict: true,
-    description: 'Submit an atomic, typed Web Stage patch (1-20 ops: add-page, update-page, remove-page, reorder-page, set-layout, navigate, add-block, update-block, remove-block, reorder-block, set-theme, patch-3d). Writes to a private pending draft by default unless Direct mode is explicitly enabled by the Director. Only trusted declarative component kinds are allowed; arbitrary HTML/CSS/JS is refused. Non-illustrative charts/metrics/3D scenes must declare a source.',
+    description: 'Submit an atomic, typed Web Stage patch (1-20 ops: add-page, update-page, remove-page, reorder-page, set-layout, navigate, add-block, update-block, remove-block, reorder-block, set-theme, patch-3d, patch-scene). Writes to a private pending draft by default unless Direct mode is explicitly enabled by the Director. Only trusted declarative component kinds (including bounded living-scene worlds) are allowed; arbitrary HTML/CSS/JS is refused. Non-illustrative charts/metrics/3D scenes must declare a source.',
     parameters: {
       type: 'object',
       properties: {
@@ -188,7 +189,7 @@ export const SHOW_TOOL_DEFINITIONS = [
             properties: {
               op: {
                 type: 'string',
-                enum: ['navigate', 'add-page', 'update-page', 'remove-page', 'reorder-page', 'set-layout', 'add-block', 'update-block', 'remove-block', 'reorder-block', 'set-theme', 'patch-3d'],
+                enum: ['navigate', 'add-page', 'update-page', 'remove-page', 'reorder-page', 'set-layout', 'add-block', 'update-block', 'remove-block', 'reorder-block', 'set-theme', 'patch-3d', 'patch-scene'],
               },
               pageId: { type: 'string' },
               blockId: { type: 'string' },
@@ -208,6 +209,15 @@ export const SHOW_TOOL_DEFINITIONS = [
               grid: { type: 'object' },
               upsertObjects: { type: 'array', items: { type: 'object' } },
               removeObjectIds: { type: 'array', items: { type: 'string' } },
+              preset: { type: 'string', description: 'For patch-scene: named Living Worlds preset id.' },
+              caption: { type: 'string' },
+              illustrative: { type: 'boolean' },
+              source: { type: 'string' },
+              aspectRatio: { type: 'string' },
+              background: { type: 'string' },
+              params: { type: 'object', description: 'For patch-scene: bounded scene parameter overrides validated against the trusted scene registry.' },
+              playback: { type: 'object', description: 'For patch-scene: playing, speed, maxFps and seed bounds.' },
+              transition: { type: 'object', description: 'For patch-scene: supported transition style and durationMs.' },
               index: { type: 'number' },
               toIndex: { type: 'number' },
             },
@@ -579,6 +589,7 @@ export function executeShowTool(name: string, rawArguments: string, deps: ShowTo
           typographies: [...WEB_STAGE_TYPOGRAPHIES],
           motions: [...WEB_STAGE_MOTIONS],
           radii: [...WEB_STAGE_RADII],
+          livingScenes: livingSceneToolCatalog(),
         },
       },
     };
@@ -821,9 +832,9 @@ export function executeShowTool(name: string, rawArguments: string, deps: ShowTo
       const targetBlockId =
         typeof action.blockId === 'string'
           ? action.blockId
-          : page?.blocks.find((b) => b.kind === 'svg-canvas' || b.kind === 'scene-3d')?.id;
+          : page?.blocks.find((b) => b.kind === 'svg-canvas' || b.kind === 'scene-3d' || b.kind === 'living-scene')?.id;
       if (!targetBlockId) {
-        return { ok: false, refused: 'No focusable svg-canvas or scene-3d block is mounted on the active Web Stage page.', code: 'webstage.unknown_block' };
+        return { ok: false, refused: 'No focusable svg-canvas, scene-3d or living-scene block is mounted on the active Web Stage page.', code: 'webstage.unknown_block' };
       }
       const focused = deps.webStage.setCanvasFocus(targetBlockId, deps.liveSafety);
       if (!focused.ok) return { ok: false, refused: focused.error, code: `webstage.${focused.code}` };

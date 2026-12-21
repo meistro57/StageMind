@@ -3580,13 +3580,208 @@ const wsRejectBtn = document.getElementById('ws-dir-reject');
 const wsUndoBtn = document.getElementById('ws-dir-undo');
 const wsRefreshBtn = document.getElementById('ws-dir-refresh');
 const wsMsgEl = document.getElementById('ws-dir-message');
+const wsSceneSearchEl = document.getElementById('ws-dir-scene-search');
+const wsScenesRefreshBtn = document.getElementById('ws-dir-scenes-refresh');
+const wsSceneListEl = document.getElementById('ws-dir-scene-list');
+const wsSceneDetailEl = document.getElementById('ws-dir-scene-detail');
+const wsSceneSelectedEl = document.getElementById('ws-dir-scene-selected');
+const wsScenePresetEl = document.getElementById('ws-dir-scene-preset');
+const wsSceneParamsEl = document.getElementById('ws-dir-scene-params');
+const wsScenePreviewBtn = document.getElementById('ws-dir-scene-preview');
+const wsSceneStatusEl = document.getElementById('ws-dir-scene-status');
 let wsLastState = null;
 let wsStageStopped = false;
+let wsLivingCatalog = null;
+let wsCatalogLoading = false;
+let wsSelectedSceneId = null;
+let wsSelectedPresetId = '';
+let wsSceneParamValues = {};
 
 function wsSay(text, error = false) {
   if (!wsMsgEl) return;
   wsMsgEl.textContent = text;
   wsMsgEl.style.color = error ? '#ff9d9d' : '';
+}
+
+function wsSceneStatus(text, error = false) {
+  if (!wsSceneStatusEl) return;
+  wsSceneStatusEl.textContent = text;
+  wsSceneStatusEl.dataset.error = String(error);
+}
+
+function wsSceneDefaults(scene, presetId = '') {
+  const values = {};
+  for (const param of scene.parameters ?? []) values[param.key] = param.default;
+  const preset = (scene.presets ?? []).find((entry) => entry.id === presetId);
+  if (preset) {
+    for (const [key, value] of Object.entries(preset.params ?? {})) values[key] = value;
+  }
+  return values;
+}
+
+function renderSceneDetail(scene) {
+  if (!scene || !wsSceneDetailEl) return;
+  wsSceneDetailEl.hidden = false;
+  if (wsSceneSelectedEl) {
+    wsSceneSelectedEl.textContent = `${scene.label} · ${scene.provenance?.pack ?? 'living-worlds'} v${scene.packVersion ?? 1} · ${scene.provenance?.illustrative === false ? 'sourced' : 'illustrative'}`;
+  }
+  if (wsScenePresetEl) {
+    wsScenePresetEl.textContent = '';
+    const defaultOption = document.createElement('option');
+    defaultOption.value = '';
+    defaultOption.textContent = 'Default preset';
+    wsScenePresetEl.appendChild(defaultOption);
+    for (const preset of scene.presets ?? []) {
+      const option = document.createElement('option');
+      option.value = preset.id;
+      option.textContent = preset.label;
+      wsScenePresetEl.appendChild(option);
+    }
+    wsScenePresetEl.value = wsSelectedPresetId;
+  }
+  if (wsSceneParamsEl) {
+    wsSceneParamsEl.textContent = '';
+    for (const param of scene.parameters ?? []) {
+      const row = document.createElement('label');
+      row.className = 'ws-scene-param';
+      const labelText = document.createElement('span');
+      labelText.textContent = param.label;
+      row.appendChild(labelText);
+      const current = wsSceneParamValues[param.key] ?? param.default;
+      if (param.type === 'number') {
+        const controlRow = document.createElement('div');
+        controlRow.className = 'row';
+        controlRow.style.flexWrap = 'nowrap';
+        const input = document.createElement('input');
+        input.type = 'range';
+        input.min = String(param.min ?? 0);
+        input.max = String(param.max ?? 100);
+        input.step = String(param.step ?? 1);
+        input.value = String(current);
+        input.dataset.sceneParam = param.key;
+        input.setAttribute('aria-label', `${scene.label} ${param.label}`);
+        if (param.description) input.title = param.description;
+        const output = document.createElement('output');
+        output.textContent = String(current);
+        input.addEventListener('input', () => {
+          const next = Number(input.value);
+          if (Number.isFinite(next)) {
+            wsSceneParamValues[param.key] = next;
+            output.textContent = String(next);
+          }
+        });
+        controlRow.appendChild(input);
+        controlRow.appendChild(output);
+        row.appendChild(controlRow);
+      } else if (param.type === 'boolean') {
+        const input = document.createElement('input');
+        input.type = 'checkbox';
+        input.checked = current === true;
+        input.dataset.sceneParam = param.key;
+        input.addEventListener('change', () => {
+          wsSceneParamValues[param.key] = input.checked === true;
+        });
+        row.appendChild(input);
+      } else {
+        const select = document.createElement('select');
+        select.dataset.sceneParam = param.key;
+        select.setAttribute('aria-label', `${scene.label} ${param.label}`);
+        for (const value of param.values ?? []) {
+          const option = document.createElement('option');
+          option.value = value;
+          option.textContent = value;
+          select.appendChild(option);
+        }
+        select.value = String(current);
+        select.addEventListener('change', () => {
+          wsSceneParamValues[param.key] = select.value;
+        });
+        row.appendChild(select);
+      }
+      wsSceneParamsEl.appendChild(row);
+    }
+  }
+  if (wsScenePreviewBtn) {
+    wsScenePreviewBtn.disabled = Boolean(wsStageStopped || wsLastState?.safety?.stopped);
+  }
+}
+
+function renderSceneList() {
+  if (!wsSceneListEl) return;
+  wsSceneListEl.textContent = '';
+  if (!wsLivingCatalog) return;
+  const query = String(wsSceneSearchEl?.value ?? '').trim().toLowerCase();
+  const scenes = (wsLivingCatalog.scenes ?? []).filter((scene) => {
+    if (!query) return true;
+    const haystack = [scene.id, scene.label, scene.description, ...(scene.tags ?? [])].join(' ').toLowerCase();
+    return haystack.includes(query);
+  });
+  if (scenes.length === 0) {
+    const empty = document.createElement('p');
+    empty.className = 'pair-ttl';
+    empty.textContent = 'No trusted scenes match this search.';
+    wsSceneListEl.appendChild(empty);
+    return;
+  }
+  for (const scene of scenes) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'ws-scene-card';
+    button.dataset.wsSceneId = scene.id;
+    button.setAttribute('role', 'listitem');
+    button.setAttribute('aria-pressed', String(scene.id === wsSelectedSceneId));
+    const title = document.createElement('span');
+    title.className = 'ws-scene-card-title';
+    title.textContent = scene.label;
+    const desc = document.createElement('span');
+    desc.className = 'ws-scene-card-desc';
+    desc.textContent = scene.description;
+    const meta = document.createElement('span');
+    meta.className = 'ws-scene-card-meta';
+    meta.textContent = `${scene.id} · ${scene.budgets?.maxParticles ?? '?'} particles max · ${(scene.presets ?? []).length} presets`;
+    button.appendChild(title);
+    button.appendChild(desc);
+    button.appendChild(meta);
+    button.addEventListener('click', () => selectLivingScene(scene.id));
+    wsSceneListEl.appendChild(button);
+  }
+}
+
+function selectLivingScene(sceneId, options = {}) {
+  if (!wsLivingCatalog) return;
+  const scene = (wsLivingCatalog.scenes ?? []).find((entry) => entry.id === sceneId);
+  if (!scene) return;
+  wsSelectedSceneId = scene.id;
+  wsSelectedPresetId = typeof options.presetId === 'string' ? options.presetId : wsSelectedPresetId;
+  if (!(scene.presets ?? []).some((preset) => preset.id === wsSelectedPresetId)) wsSelectedPresetId = '';
+  wsSceneParamValues = wsSceneDefaults(scene, wsSelectedPresetId);
+  renderSceneDetail(scene);
+  renderSceneList();
+  wsSceneStatus(`Selected ${scene.label}. Preview stages a Director-only pending draft.`);
+}
+
+async function loadLivingSceneCatalog() {
+  if (wsCatalogLoading) return;
+  wsCatalogLoading = true;
+  wsSceneStatus('Loading Living Worlds catalog…');
+  try {
+    const response = await fetch('/api/web-stage/living-scenes', { cache: 'no-store' });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const data = await response.json();
+    wsLivingCatalog = data;
+    const scenes = data.scenes ?? [];
+    wsSceneStatus(`${scenes.length} trusted scene${scenes.length === 1 ? '' : 's'} · registry v${data.registryVersion ?? 1} · offline`);
+    renderSceneList();
+    if (wsSelectedSceneId) {
+      const existing = scenes.find((scene) => scene.id === wsSelectedSceneId);
+      if (existing) selectLivingScene(existing.id, { presetId: wsSelectedPresetId });
+      else wsSelectedSceneId = null;
+    }
+  } catch {
+    wsSceneStatus('Could not load Living Worlds catalog.', true);
+  } finally {
+    wsCatalogLoading = false;
+  }
 }
 
 function syncWebStageSafetyUi(stageState) {
@@ -3602,6 +3797,7 @@ function renderWebStageDirectorState(data) {
     return;
   }
   wsPanelEl.hidden = false;
+  if (!wsLivingCatalog && !wsCatalogLoading) void loadLivingSceneCatalog();
   const doc = data.document;
   const activePageId = data.activePageId;
   const activePage = (doc.pages ?? []).find((p) => p.id === activePageId) ?? doc.pages?.[0] ?? null;
@@ -3633,7 +3829,7 @@ function renderWebStageDirectorState(data) {
   }
 
   if (wsFocusWrapEl && wsFocusEl) {
-    const focusable = (activePage?.blocks ?? []).filter((b) => b.kind === 'svg-canvas' || b.kind === 'scene-3d');
+    const focusable = (activePage?.blocks ?? []).filter((b) => b.kind === 'svg-canvas' || b.kind === 'scene-3d' || b.kind === 'living-scene');
     wsFocusEl.textContent = '';
     if (focusable.length === 0 && !data.focusedBlockId) {
       wsFocusWrapEl.hidden = true;
@@ -3701,6 +3897,7 @@ function renderWebStageDirectorState(data) {
   if (wsApproveBtn) wsApproveBtn.disabled = stopped || !hasPending || needsCustomReview;
   if (wsRejectBtn) wsRejectBtn.disabled = stopped || !hasPending;
   if (wsUndoBtn) wsUndoBtn.disabled = stopped || !(data.approvedHistoryCount > 0);
+  if (wsScenePreviewBtn) wsScenePreviewBtn.disabled = stopped || !wsSelectedSceneId;
 }
 
 async function loadWebStageDirectorState() {
@@ -3762,7 +3959,47 @@ initializePanel('web-stage', () => {
   });
   wsRefreshBtn?.addEventListener('click', () => {
     void loadWebStageDirectorState();
+    void loadLivingSceneCatalog();
     wsSay('Refreshed Web Stage status.', false);
+  });
+  wsSceneSearchEl?.addEventListener('input', () => renderSceneList());
+  wsScenesRefreshBtn?.addEventListener('click', () => {
+    wsLivingCatalog = null;
+    void loadLivingSceneCatalog();
+  });
+  wsScenePresetEl?.addEventListener('change', () => {
+    if (!wsLivingCatalog || !wsSelectedSceneId) return;
+    const scene = (wsLivingCatalog.scenes ?? []).find((entry) => entry.id === wsSelectedSceneId);
+    if (!scene) return;
+    wsSelectedPresetId = wsScenePresetEl.value ?? '';
+    wsSceneParamValues = wsSceneDefaults(scene, wsSelectedPresetId);
+    renderSceneDetail(scene);
+  });
+  wsScenePreviewBtn?.addEventListener('click', () => {
+    if (!wsLivingCatalog || !wsSelectedSceneId) return;
+    const scene = (wsLivingCatalog.scenes ?? []).find((entry) => entry.id === wsSelectedSceneId);
+    if (!scene) return;
+    const activePageId = wsLastState?.activePageId;
+    const activePage = (wsLastState?.document?.pages ?? []).find((page) => page.id === activePageId);
+    const existingLivingBlock = (activePage?.blocks ?? []).find((block) => block.kind === 'living-scene');
+    const payload = {
+      sceneId: scene.id,
+      ...(wsSelectedPresetId ? { presetId: wsSelectedPresetId } : {}),
+      ...(activePageId ? { pageId: activePageId } : {}),
+      ...(existingLivingBlock ? { blockId: existingLivingBlock.id } : {}),
+      title: scene.label,
+      caption: scene.description,
+      params: { ...wsSceneParamValues },
+      playback: { playing: true, speed: 1, seed: 1 },
+      transition: { style: scene.transitions?.defaultStyle ?? 'fade', durationMs: scene.transitions?.defaultDurationMs ?? 280 },
+    };
+    void postWebStageAction(
+      '/api/web-stage/living-scenes/preview',
+      payload,
+      `Staged private pending preview for ${scene.label}. Approve the exact revision to cue it.`,
+    ).then((ok) => {
+      if (ok) wsSceneStatus(`Pending preview staged for ${scene.label}. Approve exact revision to publish.`);
+    });
   });
   void loadWebStageDirectorState();
   // Lightweight poll while Web Stage is active so Director-private pending AI
