@@ -392,7 +392,12 @@ microphone permission is requested.
 
 - Select `GPT-Live (typed WebSocket)` in the provider selector, then
   **Connect**. Connecting rolls the Studio session generation and issues a new
-  session-scoped show-tool grant.
+  session-scoped show-tool grant. The default live model is `gpt-live-1.2`
+  (`OPENAI_LIVE_MODEL=gpt-live-1.1` is the explicit rollback); optional bounded
+  `OPENAI_LIVE_SPEECH_EAGERNESS=low|medium|high` is sent on 1.2 only and shown
+  in session status/metadata. Backend `gpt-5.4-mini`, show-tool permissions,
+  pauses/rollover and the microphone-free typed path are unchanged. See
+  [GPT-LIVE-1.2-AUDIO.md](GPT-LIVE-1.2-AUDIO.md).
 - Typed input uses `response.item.create` (user message) plus `response.create`.
   Genuine provider-generated `response.output_item.done` function calls are
   dispatched synchronously through the same authoritative `show-tools` registry
