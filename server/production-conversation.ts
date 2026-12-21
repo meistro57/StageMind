@@ -22,6 +22,7 @@ import {
 } from './live-speech.ts';
 import type { LiveSafety, LiveScope } from './live-visual.ts';
 import type { ShowToolDeps, ShowToolRegistry } from './show-tools.ts';
+import type { SpeechEagerness } from './protocol.ts';
 
 export interface ProductionConversationContext {
   deps: ShowToolDeps;
@@ -70,6 +71,7 @@ export interface ProductionConversationOptions {
   liveModel?: string;
   backendModel?: string;
   voice?: string;
+  speechEagerness?: SpeechEagerness;
   registry: ShowToolRegistry;
   showControl: { enabled(): boolean };
   bus: Bus;
@@ -120,8 +122,10 @@ export function createProductionConversation(options: ProductionConversationOpti
     safety: options.liveSafety,
     now,
   });
+  const speechEagerness = options.speechEagerness ?? options.gptLive?.speechEagerness;
   const session = createGptLiveSession({
     ...(options.gptLive ?? {}),
+    ...(speechEagerness === undefined ? {} : { speechEagerness }),
     apiKey: options.apiKey,
     liveModel: options.liveModel ?? DEFAULT_GPT_LIVE_MODEL,
     backendModel: options.backendModel ?? DEFAULT_GPT_LIVE_BACKEND_MODEL,

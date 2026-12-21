@@ -5,9 +5,42 @@
 //   https://developers.openai.com/api/docs/guides/live-delegation.md
 //   https://developers.openai.com/api/docs/guides/voice-webrtc.md
 //   https://github.com/openai/openai-live-console (server/protocol.ts, server/openai.ts)
+// GPT-Live 1.2 and speech_eagerness verified 2026-12-21 against:
+//   https://developers.openai.com/api/docs/models/gpt-live-1.2.md
+//   https://developers.openai.com/api/docs/guides/live-migration.md
+//   https://developers.openai.com/api/docs/guides/live-conversations.md
 //
 // StageMind phase 1 uses client delegation: the browser owns audio, our server
 // owns the backend (Phase 2 will add one allowlisted read-only HiveMind tool).
+
+export const GPT_LIVE_MODELS = ['gpt-live-1.1', 'gpt-live-1.2'] as const;
+export type GptLiveModel = (typeof GPT_LIVE_MODELS)[number];
+/** Default model from 2026-12-21; set OPENAI_LIVE_MODEL=gpt-live-1.1 to roll back. */
+export const DEFAULT_GPT_LIVE_MODEL: GptLiveModel = 'gpt-live-1.2';
+export const ROLLBACK_GPT_LIVE_MODEL: GptLiveModel = 'gpt-live-1.1';
+
+export type SpeechEagerness = 'low' | 'medium' | 'high';
+export const SPEECH_EAGERNESS_VALUES: readonly SpeechEagerness[] = ['low', 'medium', 'high'];
+
+export function isSupportedGptLiveModel(value: unknown): value is GptLiveModel {
+  return typeof value === 'string' && (GPT_LIVE_MODELS as readonly string[]).includes(value);
+}
+
+export function isSpeechEagerness(value: unknown): value is SpeechEagerness {
+  return typeof value === 'string' && (SPEECH_EAGERNESS_VALUES as readonly string[]).includes(value);
+}
+
+/**
+ * speech_eagerness was introduced with GPT-Live 1.2 in the migration guide.
+ * Omit it for the explicit 1.1 rollback so the old wire payload stays unchanged.
+ */
+export function modelSupportsSpeechEagerness(model: string): boolean {
+  return model === 'gpt-live-1.2';
+}
+
+export function effectiveSpeechEagerness(model: string, requested: SpeechEagerness | undefined): SpeechEagerness | undefined {
+  return requested !== undefined && modelSupportsSpeechEagerness(model) ? requested : undefined;
+}
 
 export const SPOKEN_INSTRUCTIONS = `You are the StageMind voice guide for a live presentation.
 Keep spoken replies short: one or two sentences.
@@ -102,6 +135,12 @@ export interface SessionConfigOptions {
    * Mark's Phase 1 pick. Still a built-in voice, not Eli's cloned voice.
    */
   voice?: string;
+  /**
+   * session.speech_eagerness -- bounded low/medium/high reply timing for
+   * GPT-Live 1.2. Omitted entirely when unset (provider default medium) and
+   * omitted on the explicit 1.1 rollback so old sessions keep their payload.
+   */
+  speechEagerness?: SpeechEagerness;
   /** 'client' keeps the backend in our process; 'responses' lets OpenAI run it. */
   delegation?: 'client' | 'responses';
   /** Spoken persona: 'guide' (default, Phase 1 bench) or 'eli' (private conversation). */
@@ -124,8 +163,10 @@ export interface SessionConfigOptions {
 export const IDLE_TIMEOUT_BOUNDS = { min: 5, max: 60 } as const;
 
 export function sessionConfiguration(options: SessionConfigOptions) {
-  const { liveModel, voice = 'halo', delegation = 'client', backendModel, tools, idleTimeoutSeconds, mode, contextMode = false } = options;
+  const { liveModel, voice = 'halo', delegation = 'client', backendModel, tools, idleTimeoutSeconds, mode, contextMode = false, speechEagerness } = options;
   if (!liveModel) throw new Error('A live model ID is required.');
+  if (speechEagerness !== undefined && !isSpeechEagerness(speechEagerness))
+    throw new Error("speechEagerness must be 'low', 'medium', or 'high'.");
   if (idleTimeoutSeconds !== undefined) {
     const { min, max } = IDLE_TIMEOUT_BOUNDS;
     if (!Number.isInteger(idleTimeoutSeconds) || idleTimeoutSeconds < min || idleTimeoutSeconds > max)
@@ -139,6 +180,8 @@ export function sessionConfiguration(options: SessionConfigOptions) {
     instructions: instructionsFor(mode, contextMode && mode === 'eli'),
     audio: { output: { voice } },
   };
+  const resolvedEagerness = effectiveSpeechEagerness(liveModel, speechEagerness);
+  if (resolvedEagerness !== undefined) base.speech_eagerness = resolvedEagerness;
   if (idleTimeoutSeconds !== undefined) base.idle_timeout_s = idleTimeoutSeconds;
 
   if (delegation === 'responses') {

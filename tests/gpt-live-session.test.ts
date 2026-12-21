@@ -374,6 +374,8 @@ test('typed GPT-Live rollover preserves approved continuity, clears pending draf
   const controller = new CanvasStudioController({
     gptLive: {
       apiKey: 'sk-rollover-test',
+      liveModel: 'gpt-live-1.2',
+      speechEagerness: 'low',
       createSocket: (url, init) => {
         const socket = new FakeSocket(url, init);
         sockets.push(socket);
@@ -412,11 +414,16 @@ test('typed GPT-Live rollover preserves approved continuity, clears pending draf
   const firstSocket = sockets[0]!;
   firstSocket.open();
   await waitFor(() => firstSocket.sent.some((payload) => payload.type === 'session.start'), 'first session.start');
+  const firstStart = firstSocket.sent.find((payload) => payload.type === 'session.start') as any;
+  assert.equal(firstStart.session.model, 'gpt-live-1.2');
+  assert.equal(firstStart.session.speech_eagerness, 'low');
+  assert.equal(firstStart.session.delegation.responses.model, 'gpt-5.4-mini');
   firstSocket.sessionStarted('sess-rollover-1');
   const firstConnected = await firstConnectPromise;
   assert.equal(firstConnected.ok, true);
   assert.equal(firstConnected.state.snapshot.scope.sessionGeneration, 2);
   assert.equal(firstConnected.state.snapshot.approvedRevision, 1);
+  assert.equal(firstConnected.state.live.speechEagerness, 'low');
 
   const draftPromise = controller.liveMessage({ message: 'Add a pending draft element.' });
   await waitFor(() => firstSocket.sent.some((payload) => payload.type === 'response.create'), 'first draft response.create');
@@ -453,6 +460,10 @@ test('typed GPT-Live rollover preserves approved continuity, clears pending draf
   const secondSocket = sockets[1]!;
   secondSocket.open();
   await waitFor(() => secondSocket.sent.some((payload) => payload.type === 'session.start'), 'second session.start');
+  const secondStart = secondSocket.sent.find((payload) => payload.type === 'session.start') as any;
+  assert.equal(secondStart.session.model, 'gpt-live-1.2');
+  assert.equal(secondStart.session.speech_eagerness, 'low');
+  assert.equal(secondStart.session.delegation.responses.model, 'gpt-5.4-mini');
   secondSocket.sessionStarted('sess-rollover-2');
   const secondConnected = await secondConnectPromise;
   assert.equal(secondConnected.ok, true);

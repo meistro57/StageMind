@@ -3,8 +3,13 @@ import {
   EVENTS,
   SHOW_TOOLS_BACKEND_INSTRUCTIONS,
   responseCreateEvent,
+  DEFAULT_GPT_LIVE_MODEL,
+  effectiveSpeechEagerness,
+  isSpeechEagerness,
   type LiveAssistantEvent,
+  type SpeechEagerness,
 } from './protocol.ts';
+export { DEFAULT_GPT_LIVE_MODEL };
 import {
   SHOW_TOOL_DEFINITIONS,
   SHOW_TOOL_NAMES,
@@ -20,13 +25,14 @@ import {
 import type { LiveSafety, LiveScope } from './live-visual.ts';
 
 export const GPT_LIVE_WS_URL = 'wss://api.openai.com/v1/live/sessions';
-export const DEFAULT_GPT_LIVE_MODEL = 'gpt-live-1.1';
 export const DEFAULT_GPT_LIVE_BACKEND_MODEL = 'gpt-5.4-mini';
 export const DEFAULT_GPT_LIVE_VOICE = 'halo';
 export const GPT_LIVE_AUDIO_FORMAT = { type: 'audio/pcm', rate: 24000 } as const;
 export const GPT_LIVE_PRICING = {
   source: 'https://developers.openai.com/api/docs/pricing.md',
   liveActiveUsdPerMinute: 0.05,
+  // Video is documented for Slice B/planning only; Slice A never transmits it.
+  liveVideoUsdPerMinute: 0.07,
   liveStandbyUsdPerMinute: 0.02,
   backend: { inputUsdPerMillion: 0.75, cachedInputUsdPerMillion: 0.075, outputUsdPerMillion: 4.5 },
 } as const;
@@ -112,6 +118,7 @@ export interface GptLiveState {
   model: string;
   backendModel: string;
   voice: string;
+  speechEagerness: SpeechEagerness | null;
   sessionId: string | null;
   configured: boolean;
   generation: number | null;
@@ -194,6 +201,7 @@ export interface GptLiveSessionOptions {
   liveModel?: string;
   backendModel?: string;
   voice?: string;
+  speechEagerness?: SpeechEagerness;
   registry: ShowToolRegistry;
   resolveContext: () => GptLiveContext;
   beforeConnect?: () => void | Promise<void>;
@@ -363,6 +371,10 @@ export function createGptLiveSession(options: GptLiveSessionOptions): GptLiveSes
   const liveModel = options.liveModel ?? DEFAULT_GPT_LIVE_MODEL;
   const backendModel = options.backendModel ?? DEFAULT_GPT_LIVE_BACKEND_MODEL;
   const voice = options.voice ?? DEFAULT_GPT_LIVE_VOICE;
+  if (options.speechEagerness !== undefined && !isSpeechEagerness(options.speechEagerness))
+    throw new Error("speechEagerness must be 'low', 'medium', or 'high'.");
+  const configuredSpeechEagerness = effectiveSpeechEagerness(liveModel, options.speechEagerness) ?? null;
+  let activeSpeechEagerness: SpeechEagerness | null = configuredSpeechEagerness;
   const connectTimeoutMs = options.connectTimeoutMs ?? 20_000;
   const messageTimeoutMs = options.messageTimeoutMs ?? 60_000;
   const audioTimeoutMs = options.audioTimeoutMs ?? 20_000;
@@ -527,6 +539,7 @@ export function createGptLiveSession(options: GptLiveSessionOptions): GptLiveSes
       model: liveModel,
       backendModel,
       voice,
+      speechEagerness: activeSpeechEagerness,
       sessionId,
       configured: Boolean(apiKey()),
       generation,
@@ -984,6 +997,9 @@ export function createGptLiveSession(options: GptLiveSessionOptions): GptLiveSes
     if (type === 'session.started') {
       const session = isRecord(parsed.session) ? parsed.session : null;
       sessionId = session && typeof session.id === 'string' ? session.id : null;
+      activeSpeechEagerness = session && isSpeechEagerness(session.speech_eagerness)
+        ? session.speech_eagerness
+        : configuredSpeechEagerness;
       status = 'connected';
       connectedAt = now();
       sessionWallStart = connectedAt;
@@ -1156,6 +1172,7 @@ export function createGptLiveSession(options: GptLiveSessionOptions): GptLiveSes
       event_id: nextEventId('session_start'),
       session: {
         model: liveModel,
+        ...(activeSpeechEagerness ? { speech_eagerness: activeSpeechEagerness } : {}),
         instructions: 'You are a concise StageMind guide. When the caller asks about the drawing or show, delegate to the StageMind backend. Keep spoken replies short.',
         audio: { format: { ...GPT_LIVE_AUDIO_FORMAT }, output: { voice } },
         delegation: {
@@ -1194,6 +1211,7 @@ export function createGptLiveSession(options: GptLiveSessionOptions): GptLiveSes
         return { ok: false, error: lastError, state: state() };
       }
       status = 'connecting';
+      activeSpeechEagerness = configuredSpeechEagerness;
       lastError = null;
       closeReason = null;
       closeUsage = null;

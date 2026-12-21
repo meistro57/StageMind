@@ -5,13 +5,13 @@ import { performance } from 'node:perf_hooks';
 import { CanvasStudioController } from './canvas-studio.ts';
 import { renderVisual } from '../client/visual.js';
 import { inspectDrawing } from '../server/drawing-inspection.ts';
-import { GPT_LIVE_PRICING } from '../server/gpt-live-session.ts';
+import { DEFAULT_GPT_LIVE_MODEL, GPT_LIVE_PRICING } from '../server/gpt-live-session.ts';
 import type { VisualDocument } from '../server/visual.ts';
 
 const EVIDENCE_DIR = resolve('.stagemind/mission-013');
 const EVIDENCE_PATH = join(EVIDENCE_DIR, 'live-e2e-evidence.json');
 const VISUAL_MEMORY_DIR = join(EVIDENCE_DIR, 'visual-memory');
-const LIVE_MODEL = process.env.OPENAI_LIVE_MODEL?.trim() || 'gpt-live-1.1';
+const LIVE_MODEL = process.env.OPENAI_LIVE_MODEL?.trim() || DEFAULT_GPT_LIVE_MODEL;
 const BACKEND_MODEL = process.env.OPENAI_BACKEND_MODEL?.trim() || 'gpt-5.4-mini';
 
 interface RecordedStep {
