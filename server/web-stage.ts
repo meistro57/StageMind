@@ -27,6 +27,8 @@ import {
   WEB_STAGE_MOTIONS,
   WEB_STAGE_RADII,
   WEB_STAGE_REGIONS,
+  WEB_STAGE_PRESENTATION_MODES,
+  WEB_STAGE_PRESENTATION_APPEARANCES,
   WEB_STAGE_BLOCK_KINDS,
   WEB_STAGE_CUSTOM_CODE_KIND,
   WEB_STAGE_SANDBOX_LIBRARIES,
@@ -50,6 +52,7 @@ import {
   computeCustomCodeDigest,
   validateThemeSpec,
   validateBrandSpec,
+  validatePresentationSpec,
   validateTemplatesMap,
   validateDatasetsMap,
   validateTrustedBlock,
@@ -63,6 +66,9 @@ import {
   type WebStageMotionRole,
   type WebStageRadiusRole,
   type WebStageRegion,
+  type WebStagePresentationMode,
+  type WebStagePresentationAppearance,
+  type WebStagePresentationSpec,
   type WebStageBlockKind,
   type WebStageSandboxLibrary,
   type WebStageThemeSpec,
@@ -124,6 +130,8 @@ export {
   WEB_STAGE_MOTIONS,
   WEB_STAGE_RADII,
   WEB_STAGE_REGIONS,
+  WEB_STAGE_PRESENTATION_MODES,
+  WEB_STAGE_PRESENTATION_APPEARANCES,
   WEB_STAGE_BLOCK_KINDS,
   WEB_STAGE_CUSTOM_CODE_KIND,
   WEB_STAGE_SANDBOX_LIBRARIES,
@@ -159,6 +167,9 @@ export type {
   WebStageMotionRole,
   WebStageRadiusRole,
   WebStageRegion,
+  WebStagePresentationMode,
+  WebStagePresentationAppearance,
+  WebStagePresentationSpec,
   WebStageBlockKind,
   WebStageSandboxLibrary,
   WebStageThemeSpec,
@@ -241,6 +252,7 @@ export interface WebStagePage {
   subtitle?: string;
   eyebrow?: string;
   layout: WebStageLayoutRole;
+  presentation?: WebStagePresentationSpec;
   theme?: WebStageThemeSpec;
   blocks: WebStageBlock[];
 }
@@ -271,10 +283,12 @@ export type WebStageOp =
       layout?: WebStageLayoutRole;
       template?: string;
       theme?: WebStageThemeSpec;
+      presentation?: WebStagePresentationSpec;
     }
   | { op: 'remove-page'; pageId: string }
   | { op: 'reorder-page'; pageId: string; toIndex: number }
   | { op: 'set-layout'; pageId: string; layout: WebStageLayoutRole }
+  | { op: 'set-presentation'; pageId: string; presentation: WebStagePresentationSpec }
   | { op: 'add-block'; pageId: string; block: WebStageBlock; index?: number }
   | { op: 'update-block'; pageId: string; blockId: string; props: Record<string, unknown>; region?: WebStageRegion }
   | { op: 'remove-block'; pageId: string; blockId: string }
@@ -675,7 +689,7 @@ export function validateWebStageDocument(
       }
       checkAllowedKeys(
         entry,
-        new Set(['id', 'sceneId', 'template', 'title', 'subtitle', 'eyebrow', 'layout', 'theme', 'blocks']),
+        new Set(['id', 'sceneId', 'template', 'title', 'subtitle', 'eyebrow', 'layout', 'presentation', 'theme', 'blocks']),
         pagePath,
         findings,
       );
@@ -743,6 +757,12 @@ export function validateWebStageDocument(
           message: `Page "${pageId}" layout "${layout}" must be one of: ${WEB_STAGE_LAYOUTS.join(', ')}.`,
         });
         continue;
+      }
+
+      let pagePresentation: WebStagePresentationSpec | undefined;
+      if (entry.presentation !== undefined) {
+        const parsedPresentation = validatePresentationSpec(entry.presentation, `${pagePath}.presentation`, findings);
+        if (parsedPresentation) pagePresentation = parsedPresentation;
       }
 
       let pageTheme: WebStageThemeSpec | undefined = templateDef?.theme ? { ...templateDef.theme } : undefined;
@@ -833,6 +853,7 @@ export function validateWebStageDocument(
         ...(subtitle.value ? { subtitle: subtitle.value } : {}),
         ...(eyebrow.value ? { eyebrow: eyebrow.value } : {}),
         layout: layout as WebStageLayoutRole,
+        ...(pagePresentation ? { presentation: pagePresentation } : {}),
         ...(pageTheme ? { theme: pageTheme } : {}),
         blocks,
       });
@@ -936,6 +957,13 @@ function parseTransaction(raw: unknown): { ok: true; tx: WebStageTransaction } |
         if (typeof entry.pageId !== 'string' || !ID_PATTERN.test(entry.pageId)) {
           return { ok: false, error: `ops[${i}].pageId must be a valid page id.` };
         }
+        let pagePresentation: WebStagePresentationSpec | undefined;
+        if (entry.presentation !== undefined) {
+          const presentationFindings: WebStageFinding[] = [];
+          const parsedPresentation = validatePresentationSpec(entry.presentation, `ops[${i}].presentation`, presentationFindings);
+          if (!parsedPresentation) return { ok: false, error: presentationFindings.map((f) => f.message).join('; ') };
+          pagePresentation = parsedPresentation;
+        }
         ops.push({
           op: 'update-page',
           pageId: entry.pageId,
@@ -945,6 +973,7 @@ function parseTransaction(raw: unknown): { ok: true; tx: WebStageTransaction } |
           ...(typeof entry.layout === 'string' ? { layout: entry.layout as WebStageLayoutRole } : {}),
           ...(typeof entry.template === 'string' ? { template: entry.template } : {}),
           ...(isPlainObject(entry.theme) ? { theme: entry.theme as unknown as WebStageThemeSpec } : {}),
+          ...(pagePresentation ? { presentation: pagePresentation } : {}),
         });
         break;
       case 'remove-page':
@@ -971,6 +1000,16 @@ function parseTransaction(raw: unknown): { ok: true; tx: WebStageTransaction } |
         }
         ops.push({ op: 'set-layout', pageId: entry.pageId, layout: entry.layout as WebStageLayoutRole });
         break;
+      case 'set-presentation': {
+        if (typeof entry.pageId !== 'string' || !ID_PATTERN.test(entry.pageId)) {
+          return { ok: false, error: `ops[${i}].pageId must be a valid page id.` };
+        }
+        const presentationFindings: WebStageFinding[] = [];
+        const parsedPresentation = validatePresentationSpec(entry.presentation, `ops[${i}].presentation`, presentationFindings);
+        if (!parsedPresentation) return { ok: false, error: presentationFindings.map((f) => f.message).join('; ') };
+        ops.push({ op: 'set-presentation', pageId: entry.pageId, presentation: parsedPresentation });
+        break;
+      }
       case 'add-block':
         if (typeof entry.pageId !== 'string' || !ID_PATTERN.test(entry.pageId)) {
           return { ok: false, error: `ops[${i}].pageId must be a valid page id.` };
@@ -1341,6 +1380,7 @@ export function createWebStageController(options: {
           if (op.template !== undefined) page.template = op.template;
           if (op.layout !== undefined) page.layout = op.layout;
           if (op.theme !== undefined) page.theme = clone(op.theme);
+          if (op.presentation !== undefined) page.presentation = clone(op.presentation);
           affected.push(page.id);
           break;
         }
@@ -1371,6 +1411,13 @@ export function createWebStageController(options: {
           const page = draft.pages.find((entry) => entry.id === op.pageId);
           if (!page) return { ok: false, code: 'unknown_page', error: `ops[${i}]: unknown page "${op.pageId}".` };
           page.layout = op.layout;
+          affected.push(page.id);
+          break;
+        }
+        case 'set-presentation': {
+          const page = draft.pages.find((entry) => entry.id === op.pageId);
+          if (!page) return { ok: false, code: 'unknown_page', error: `ops[${i}]: unknown page "${op.pageId}".` };
+          page.presentation = clone(op.presentation);
           affected.push(page.id);
           break;
         }

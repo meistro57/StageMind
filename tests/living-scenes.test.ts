@@ -14,9 +14,11 @@ import {
   livingSceneCatalog,
   resolveLivingScenePreset,
   validateLivingSceneBlockProps,
+  LIVING_SCENE_TRANSITIONS,
 } from '../server/living-scenes.ts';
 import {
   WEB_STAGE_SCHEMA_VERSION,
+  WEB_STAGE_PRESENTATION_MODES,
   createWebStageController,
   validateWebStageDocument,
   type LivingSceneBlockProps,
@@ -469,6 +471,99 @@ test('Living Worlds example cartridge passes preflight and reuses the same compo
   assert.doesNotMatch(JSON.stringify(doc), /DIRECTOR-ONLY/);
 });
 
+
+test('slice 2 cinematic transition styles and bounded slow durations validate', () => {
+  for (const style of ['ease', 'attract', 'gather', 'expand', 'vortex', 'converge', 'dissolve']) {
+    assert.ok((LIVING_SCENE_TRANSITIONS as readonly string[]).includes(style), `transition ${style} must be supported`);
+    const checked = validateLivingSceneBlockProps(
+      { sceneId: 'cosmic-gravity', transition: { style, durationMs: 4200 } },
+      'props',
+    );
+    assert.equal(checked.ok, true, `${style}: ${checked.ok ? '' : JSON.stringify(checked.findings)}`);
+    if (checked.ok) assert.deepEqual(checked.props.transition, { style, durationMs: 4200 });
+  }
+  const tooLong = validateLivingSceneBlockProps({ sceneId: 'cosmic-gravity', transition: { durationMs: 8001 } }, 'props');
+  assert.equal(tooLong.ok, false);
+  const legacyDefault = validateLivingSceneBlockProps({ sceneId: 'cosmic-gravity' }, 'props');
+  assert.equal(legacyDefault.ok, true);
+  if (legacyDefault.ok) assert.deepEqual(legacyDefault.props.transition, { style: 'fade', durationMs: 280 });
+});
+
+test('cinematic presentation page spec validates, stages via pending approval and rejects injection', () => {
+  assert.deepEqual([...WEB_STAGE_PRESENTATION_MODES], ['showcase', 'cinematic', 'overlay']);
+  const withPresentation = () => {
+    const doc = docWithLivingScene();
+    doc.pages[0]!.presentation = {
+      mode: 'cinematic',
+      title: 'The Quiet Universe',
+      subtitle: 'An illustrative particle field',
+      caption: 'Illustrative simulation',
+      appearance: 'rise',
+      durationMs: 4000,
+      fadeMs: 800,
+      dismissible: true,
+    };
+    return doc;
+  };
+  const valid = validateWebStageDocument(withPresentation());
+  assert.equal(valid.ok, true, valid.ok ? '' : JSON.stringify(valid.findings));
+  if (valid.ok) {
+    assert.equal(valid.document.pages[0]!.presentation?.mode, 'cinematic');
+    assert.equal(valid.document.pages[0]!.presentation?.durationMs, 4000);
+    assert.equal(valid.document.pages[0]!.presentation?.dismissible, true);
+  }
+  for (const bad of [
+    { mode: 'fullscreen-blur' },
+    { mode: 'cinematic', title: 'x'.repeat(121) },
+    { mode: 'cinematic', durationMs: -1 },
+    { mode: 'cinematic', fadeMs: 9999 },
+    { mode: 'cinematic', appearance: 'explode' },
+    { mode: 'cinematic', style: 'injected' },
+    { mode: 'cinematic', html: '<b>x</b>' },
+    { mode: 'cinematic', dismissible: 'yes' },
+  ]) {
+    const doc = docWithLivingScene();
+    (doc.pages[0] as unknown as { presentation: unknown }).presentation = bad;
+    const rejected = validateWebStageDocument(doc);
+    assert.equal(rejected.ok, false, `expected rejection for ${JSON.stringify(bad)}`);
+  }
+
+  const ctrl = createWebStageController({ enabled: true, initialScope: BASE_SCOPE });
+  ctrl.loadProduction({ scope: BASE_SCOPE, document: docWithLivingScene() });
+  const staged = ctrl.applyAuthoringPatch(
+    {
+      transactionId: 'presentation-stage-1',
+      baseRevision: ctrl.publicState().webRevision,
+      scope: BASE_SCOPE,
+      ops: [
+        {
+          op: 'set-presentation',
+          pageId: 'cosmos',
+          presentation: { mode: 'cinematic', title: 'Cosmos', subtitle: 'Cinematic', durationMs: 5000, dismissible: true },
+        },
+      ],
+    },
+    SAFE,
+  );
+  assert.equal(staged.ok, true, JSON.stringify(staged));
+  assert.equal(ctrl.publicState().activePage!.presentation, undefined, 'pending presentation must not leak to audience');
+  assert.equal(ctrl.directorState().pendingDocument!.pages[0]!.presentation?.mode, 'cinematic');
+  const approved = ctrl.approve(ctrl.directorState().pendingRevision!, SAFE);
+  assert.equal(approved.ok, true);
+  assert.equal(ctrl.publicState().activePage!.presentation?.mode, 'cinematic');
+
+  const refused = ctrl.applyAuthoringPatch(
+    {
+      transactionId: 'presentation-bad-1',
+      baseRevision: ctrl.directorState().approvedRevision,
+      scope: BASE_SCOPE,
+      ops: [{ op: 'set-presentation', pageId: 'cosmos', presentation: { mode: 'evil' as never } }],
+    },
+    SAFE,
+  );
+  assert.equal(refused.ok, false);
+});
+
 function makeFakeDom(options: { canvasContext?: boolean } = {}) {
   const listeners = new Map<string, Set<unknown>>();
   const rafQueue = new Map<number, (now: number) => void>();
@@ -686,6 +781,63 @@ test('client living-scene renderer reuses canvas and bounded pool, supports life
   assert.equal(fake.rafQueue.size, 0);
   assert.equal(canvas.width, 0);
   assert.equal(fake.docListeners.get('visibilitychange')?.size ?? 0, 0);
+  for (const timer of fake.timers) clearTimeout(timer);
+});
+
+test('particle transformation engine morphs, interrupts and retargets without canvas recreation', () => {
+  resetLivingSceneTelemetryForTests();
+  const fake = makeFakeDom();
+  const props = livingProps({ transition: { style: 'attract', durationMs: 1000 } });
+  const inst = mountLivingSceneBlock(fake.doc, blockForRender(props), { reducedMotion: false, suspended: false });
+  const canvas = inst.element.children[1].children[0];
+  fake.stepRaf(1000);
+  fake.stepRaf(1034);
+  const network = livingProps({
+    sceneId: 'emergent-network',
+    title: 'Network',
+    params: { density: 60, intensity: 75, linkRadius: 0.3, drift: 0.7, nodeSize: 1.2, glow: 65, colorA: 'honey', colorB: 'violet' },
+    transition: { style: 'attract', durationMs: 1000 },
+  });
+  inst.update(blockForRender(network), { reducedMotion: false, suspended: false });
+  assert.equal(inst.element.children[1].children[0], canvas, 'canvas must be reused across compatible scenes');
+  let state = inst.state();
+  assert.equal(state.transitioning, true, 'scene change must start a particle morph');
+  assert.equal(state.transitionStyle, 'attract');
+  assert.equal(state.particles, 288, 'network density 60% of 480');
+  fake.stepRaf(1068);
+  fake.stepRaf(1102);
+  assert.ok(inst.state().transitionProgress > 0, 'transition must advance frames');
+  // Interrupt mid-morph and retarget to another scene/style.
+  const resonance = livingProps({
+    sceneId: 'resonance-field',
+    title: 'Resonance',
+    params: { density: 60, intensity: 75, frequency: 1.6, damping: 0.4, separation: 0.32, waveAmp: 0.16, colorA: 'honey', colorB: 'lavender' },
+    transition: { style: 'vortex', durationMs: 800 },
+  });
+  inst.update(blockForRender(resonance), { reducedMotion: false, suspended: false });
+  state = inst.state();
+  assert.equal(state.transitioning, true);
+  assert.equal(state.transitionStyle, 'vortex');
+  assert.ok(getLivingSceneTelemetry().transitionInterruptions >= 1, 'mid-transition retarget must be counted');
+  assert.equal(inst.element.children[1].children[0], canvas);
+  // Let the transition complete; no automatic page advance exists in the renderer.
+  let now = 1102;
+  for (let i = 0; i < 30; i += 1) {
+    now += 34;
+    fake.stepRaf(now);
+  }
+  state = inst.state();
+  assert.equal(state.transitioning, false, 'bounded transition must complete');
+  assert.equal(state.sceneId, 'resonance-field');
+  assert.ok(getLivingSceneTelemetry().transitionCompletions >= 1);
+  // Reduced motion during a morph resolves instantly to the deterministic frame.
+  inst.update(blockForRender(network), { reducedMotion: false, suspended: false });
+  assert.equal(inst.state().transitioning, true);
+  inst.update(blockForRender(network), { reducedMotion: true, suspended: false });
+  assert.equal(inst.state().transitioning, false);
+  assert.equal(inst.state().running, false);
+  inst.unmount();
+  assert.equal(fake.rafQueue.size, 0);
   for (const timer of fake.timers) clearTimeout(timer);
 });
 

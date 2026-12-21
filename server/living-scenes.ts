@@ -18,8 +18,32 @@ export const LIVING_SCENES_PACK_VERSION = 1 as const;
 
 export const MAX_LIVING_SCENE_BLOCKS_PER_PAGE = 3;
 
-export const LIVING_SCENE_TRANSITIONS = ['fade', 'dissolve', 'crossfade', 'none'] as const;
+export const LIVING_SCENE_TRANSITIONS = [
+  'fade',
+  'dissolve',
+  'crossfade',
+  'none',
+  'ease',
+  'attract',
+  'gather',
+  'expand',
+  'vortex',
+  'converge',
+] as const;
 export type LivingSceneTransition = (typeof LIVING_SCENE_TRANSITIONS)[number];
+
+export const LIVING_SCENE_TRANSITION_LABELS: Record<LivingSceneTransition, string> = {
+  fade: 'Soft fade',
+  dissolve: 'Dissolution',
+  crossfade: 'Crossfade',
+  none: 'Instant',
+  ease: 'Ease in / ease out',
+  attract: 'Organic attraction',
+  gather: 'Gravitational gathering',
+  expand: 'Expansion',
+  vortex: 'Vortex',
+  converge: 'Controlled convergence',
+};
 
 export const LIVING_SCENE_COLORS = [
   'honey',
@@ -219,7 +243,7 @@ const sharedTransition: LivingSceneTransitionPolicy = {
   defaultStyle: 'fade',
   defaultDurationMs: 280,
   minDurationMs: 0,
-  maxDurationMs: 1200,
+  maxDurationMs: 8000,
 };
 
 const sharedProvenance = (label: string): LivingSceneProvenance => ({
