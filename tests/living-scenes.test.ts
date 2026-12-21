@@ -881,7 +881,15 @@ function makeFakeDom(options: { canvasContext?: boolean } = {}) {
       textContent: '',
       hidden: false,
       dataset: {},
-      style: { setProperty() {} },
+      style: {
+        props: new Map<string, string>(),
+        setProperty(key: string, value: string) {
+          this.props.set(key, String(value));
+        },
+        getPropertyValue(key: string) {
+          return this.props.get(key) ?? '';
+        },
+      },
       children: [],
       parentNode: null,
       clientWidth: 640,
@@ -1124,6 +1132,59 @@ test('particle transformation engine morphs, interrupts and retargets without ca
   inst.unmount();
   assert.equal(fake.rafQueue.size, 0);
   for (const timer of fake.timers) clearTimeout(timer);
+});
+
+test('multi-second particle morphs never use a long CSS fade to an empty background', () => {
+  resetLivingSceneTelemetryForTests();
+  const fake = makeFakeDom();
+  const quiet = livingProps({
+    params: { density: 40, intensity: 55, gravity: 0.5, orbital: 0.25, trail: 25, colorA: 'lavender', colorB: 'violet' },
+    playback: { playing: true, speed: 0.8, maxFps: 30, seed: 3 },
+    transition: { style: 'fade', durationMs: 1200 },
+  });
+  const inst = mountLivingSceneBlock(fake.doc, blockForRender(quiet), { reducedMotion: false, suspended: false });
+  const frame = inst.element.children[1] as any;
+  fake.stepRaf(1000);
+  fake.stepRaf(1034);
+  const emergent = livingProps({
+    sceneId: 'emergent-network',
+    title: 'Emergent Connections',
+    params: { density: 100, intensity: 75, linkRadius: 0.3, drift: 0.7, nodeSize: 1.2, glow: 65, colorA: 'honey', colorB: 'violet' },
+    playback: { playing: true, speed: 0.9, maxFps: 30, seed: 7 },
+    transition: { style: 'attract', durationMs: 3800 },
+  });
+  inst.update(blockForRender(emergent), { reducedMotion: false, suspended: false });
+  assert.equal(inst.state().transitioning, true);
+  assert.equal(frame.style.getPropertyValue('--ws-living-transition-ms'), '360ms', 'CSS crossfade must stay brief while the particle engine owns the morph');
+  assert.ok(frame.classList.contains('ws-living-enter'));
+  const positions = inst.positions(inst.state().particles);
+  assert.equal(inst.state().particles, 480, 'density grew from 360 to 480 particles');
+  for (let i = 360; i < 480; i += 1) {
+    const [x, y] = positions[i]!;
+    assert.ok(x! > 0.05 && y! > 0.05, 'new particles must spawn on their target field, not at the origin');
+  }
+  let now = 1034;
+  for (let i = 0; i < 160; i += 1) {
+    now += 34;
+    fake.stepRaf(now);
+  }
+  assert.equal(inst.state().transitioning, false, 'bounded transition must complete');
+  assert.equal(inst.element.dataset.transitioning, undefined, 'transition marker must clear on completion');
+  inst.unmount();
+  assert.equal(fake.rafQueue.size, 0);
+  for (const timer of fake.timers) clearTimeout(timer);
+});
+
+test('Director retains overlay title control while audience Hide title controls are removed', async () => {
+  const directorHtml = await readFile('client/director.html', 'utf8');
+  const directorJs = await readFile('client/director.js', 'utf8');
+  const stageHtml = await readFile('client/stage.html', 'utf8');
+  const livingCss = await readFile('client/living-worlds.css', 'utf8');
+  assert.match(directorHtml, /id="ws-dir-scene-overlay-title"/, 'Director must keep the overlay title input');
+  assert.doesNotMatch(directorHtml, /ws-dir-scene-overlay-dismissible|Allow overlay dismissal/);
+  assert.doesNotMatch(directorJs, /ws-dir-scene-overlay-dismissible|presentation\.dismissible/);
+  assert.doesNotMatch(stageHtml, /ws-pres-dismiss|Hide title/);
+  assert.doesNotMatch(livingCss, /ws-pres-dismiss/);
 });
 
 test('biological Living Worlds pack declares bounded presets, provenance and deterministic client renderers', () => {

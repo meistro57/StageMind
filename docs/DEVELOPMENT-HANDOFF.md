@@ -138,10 +138,13 @@ begin Mission 016 from this closeout.
 - **Gate:** do not merge to `main` or claim visual approval until Mark reviews
   the visual results on the physical laptop/projector (issue #52).
 
-## Mission 018 — Living Worlds Slice 2 (review branch, issue #57)
+## Mission 018 — Living Worlds Slice 2 (PR branch, issue #57)
 
-- **Baseline:** `0989ed3` on `mission-018/living-worlds`; remains on branch
-  `mission-018/living-worlds`, not merged to `main`.
+- **Baseline:** Slice 1 (`0989ed3`) was merged through PR #58 as `15b8106`.
+  Slice 2 proceeds from local commit `965231d`; final polish is committed on
+  `mission-018/living-worlds-slice2` for PR against `main` (references #57,
+  does not close the epic). The earlier `mission-018/living-worlds` branch is
+  preserved.
 - **Reviewable commits:**
   1. `91554bc` — cinematic presentation layouts (`showcase`/`cinematic`/`overlay`,
      validated overlay title/subtitle/caption, appearance, duration, fade and
@@ -159,36 +162,60 @@ begin Mission 016 from this closeout.
   4. `b1fdab2` — **From Cosmos to Consciousness** (`cosmos-to-consciousness`)
      eleven-world cinematic demonstration cartridge with presenter notes,
      discussion prompts and exploratory-metaphor disclaimers.
-  5. Verification/documentation commit on this branch — full offline checks,
-     Slice 2 browser rehearsal with 55 repeated transitions and recorded frame
-     timing/memory/canvas/disposal/STOP evidence, existing Slice 1 Living
-     Worlds and Web Stage Slice 7 browser checks, updated docs and selected
-     committed screenshots under `docs/assets/living-worlds-slice2/`.
-- **Implemented and verified:** cinematic/overlay full-bleed presentation at
-  1280x720 and 1920x1080; persistent particle pool/canvas continuity across
-  compatible scene and page transformations; graceful interruption and
-  retargeting; seven trusted scenes across two packs; bounded biology and
-  typography controls; Director private preview and exact-revision approval;
-  STOP/blackout/Private suspension; reduced-motion static frames; resource
-  disposal; legacy showcase cartridge compatibility; offline simulated AI
-  operations with stale/unauthorized/out-of-range/injection refusals.
+  5. `965231d` — verification/documentation commit on the earlier branch — full
+     offline checks, Slice 2 browser rehearsal with 55 repeated transitions and
+     recorded frame timing/memory/canvas/disposal/STOP evidence, existing
+     Slice 1 Living Worlds and Web Stage Slice 7 browser checks, updated docs
+     and selected committed screenshots under
+     `docs/assets/living-worlds-slice2/`.
+
+### Final polish (branch `mission-018/living-worlds-slice2`)
+
+- **Empty-background investigation:** the ~3.5 s blank between Gravity and
+  Formation and Emergent Connections was a rendering defect, not test pacing:
+  the incoming scene's frame CSS crossfade used the full multi-second
+  `transition.durationMs` (3.8 s for Emergent) and faded the carried canvas
+  from opacity 0. `965231d` bounded that CSS crossfade to 360 ms; final polish
+  also disables page/block/canvas entry opacity animations in cinematic and
+  overlay modes, attaches the carried living element before re-reading its
+  projected size, spawns new particle identities on their target field, and
+  clears the transition marker on completion. The old rehearsal's 1.9
+  s-per-world video capture interrupted transformations and was removed; STOP
+  and blackout still cancel rendering and hide the stage immediately.
+- **Audience Hide Title removal:** `client/web-stage.js` no longer emits a
+  `ws-pres-dismiss` button and `client/living-worlds.css` has no dismiss
+  control; `client/director.html`/`client/director.js` drop the audience
+  dismissal checkbox while keeping overlay title/subtitle/caption control.
+  `presentation.dismissible` remains schema-accepted for legacy cartridges and
+  is ignored on the audience stage; the demonstration cartridge no longer sets
+  it.
+- **Projector readability:** increased presentation caption/subtitle,
+  showcase illustrative caption, living badge/status, callout/overlay label,
+  custom caption, 3D object/axis labels and provenance/citation sizes with
+  brighter ink and text shadows, preserving the cinematic palette and layout.
 - **Verification:** `env -u OPENAI_API_KEY -u TEXT_PROVIDER_API_KEY npm run check`
-  reports typecheck clean and `810` tests: `805` pass, `5` expected skips,
-  `0` fail. `scripts/living-worlds-browser-check.ts` (slice 1) passes with the
-  expanded catalog; `scripts/web-stage-slice7-rehearsal-check.ts` passes;
-  `scripts/living-worlds-slice2-browser-check.ts` passes (0 console/page errors,
-  0 external requests, 30 screenshots, short local WebM video in
-  `.stagemind/living-worlds-slice2/video/` outside Git). The 55-transition
-  rehearsal recorded `avg 16.666 ms` / `p95 16.7 ms` rAF cadence (~60 fps
-  headless), one persistent canvas (`canvasNodeReused: true`), one renderer,
-  `preservedPools 59`, `adaptiveDowngrades 0`, heap observation delta `0`
-  (coarse Chromium bucket), single-digit-ms STOP hide latency, and clean
-  disposal when leaving the cartridge. These are offline headless observations,
-  not physical projector/GPU benchmarks.
-- **Owner visual gate:** stop at owner visual review; do not merge to `main`
-  or start Mission 019. Issue #57 stays open for further expansion (#54/#55 and
-  additional scene packs). No paid provider calls or unrelated environment
-  changes were made.
+  reports typecheck clean and `813` tests: `808` pass, `5` expected skips,
+  `0` fail. `scripts/living-worlds-browser-check.ts` (slice 1), the Slice 2
+  browser rehearsal and the slice 7 rehearsal remain passing. The Slice 2
+  rehearsal's Gravity-to-Emergent transition continuity probe sampled 16 times
+  over 4.8 s with minimum bright-pixel count 654, frame/page opacity 1 and no
+  CSS entry fade; STOP hid in 9.6 ms and frame increments stopped. The 55
+  transition check recorded `avg 16.666 ms` / `p95 16.8 ms` (~60 fps headless),
+  one persistent canvas/renderer, `preservedPools 59`, `adaptiveDowngrades 0`,
+  memory observation delta `-552441` bytes (coarse Chromium bucket) and clean
+  disposal. These are offline headless observations, not physical
+  projector/GPU benchmarks.
+- **Audience demonstration video:** `scripts/living-worlds-demo-capture.ts`
+  records `/stage` only at 1280x720 through all eleven worlds, waiting for each
+  particle transformation to complete plus a comfortable hold. Output:
+  `.stagemind/living-worlds-slice2/video/from-cosmos-to-consciousness-audience-1280x720.webm`
+  with `.stagemind/living-worlds-slice2/demo-report.json` (gitignored; not
+  committed).
+- **Owner gate:** Mark approved the visual direction. Physical
+  laptop/projector verification remains outstanding. Do not merge or start
+  Mission 019. Issue #57 stays open for further expansion (#54/#55 and
+  additional scene packs). No paid provider calls, force pushes or unrelated
+  environment changes were made.
 
 ## Current application version
 

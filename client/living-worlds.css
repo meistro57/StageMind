@@ -50,36 +50,44 @@
         bottom: clamp(24px, 6vh, 72px); max-width: min(460px, 36vw);
       }
       /* Optional presentation title/subtitle/caption overlay with controlled
-         appearance, fade and dismissal. */
+         appearance and fade. The audience has no dismissing control. */
+      /* Cinematic and overlay scene changes are owned by the persistent particle
+         engine. Do not fade the carried page, block or canvas from opacity 0,
+         which would briefly replace the world with an empty background. */
+      #web-stage[data-presentation-mode="cinematic"] .ws-page.ws-page-enter,
+      #web-stage[data-presentation-mode="overlay"] .ws-page.ws-page-enter,
+      #web-stage[data-presentation-mode="cinematic"] .ws-page > .ws-block-living-scene,
+      #web-stage[data-presentation-mode="overlay"] .ws-page > .ws-block-living-scene,
+      #web-stage[data-presentation-mode="cinematic"] .ws-block-living-scene .ws-living-frame.ws-living-enter,
+      #web-stage[data-presentation-mode="overlay"] .ws-block-living-scene .ws-living-frame.ws-living-enter {
+        animation: none !important;
+        opacity: 1 !important;
+        transform: none !important;
+      }
       .ws-presentation-overlay {
         position: absolute; inset: 0; z-index: 9; pointer-events: none;
         display: flex; align-items: flex-end; justify-content: flex-start;
         padding: clamp(24px, 6vh, 78px) clamp(26px, 6vw, 96px);
-        background: linear-gradient(to top, rgba(3, 3, 8, 0.74) 0%, rgba(3, 3, 8, 0.28) 34%, transparent 62%);
+        background: linear-gradient(to top, rgba(3, 3, 8, 0.78) 0%, rgba(3, 3, 8, 0.34) 38%, transparent 66%);
         opacity: 1;
         transition: opacity var(--ws-pres-fade-ms, 600ms) ease;
       }
       .ws-presentation-overlay[hidden] { display: none; }
       .ws-presentation-overlay.ws-presentation-leaving { opacity: 0; }
-      .ws-pres-content { pointer-events: auto; max-width: 44ch; display: flex; flex-direction: column; gap: 10px; }
+      .ws-pres-content { pointer-events: none; max-width: 48ch; display: flex; flex-direction: column; gap: 12px; }
       .ws-pres-title {
         margin: 0; font-family: var(--hive-font-display, Georgia, serif);
         font-size: clamp(28px, 4.2vw, 68px); line-height: 1.05; letter-spacing: -0.02em;
         color: #fff7e8; text-shadow: 0 2px 26px rgba(0, 0, 0, 0.55);
       }
       .ws-pres-subtitle {
-        margin: 0; font-size: clamp(15px, 1.5vw, 24px); line-height: 1.4;
-        color: rgba(255, 244, 224, 0.9); text-shadow: 0 1px 16px rgba(0, 0, 0, 0.5);
+        margin: 0; font-size: clamp(19px, 1.7vw, 29px); line-height: 1.36;
+        color: rgba(255, 247, 235, 0.96); text-shadow: 0 2px 18px rgba(0, 0, 0, 0.65);
       }
       .ws-pres-caption {
-        margin: 0; font-size: clamp(11px, 0.95vw, 14px); letter-spacing: 0.1em;
-        text-transform: uppercase; color: rgba(255, 224, 168, 0.82);
-      }
-      .ws-pres-dismiss {
-        align-self: flex-start; margin-top: 4px; font-size: 11px; letter-spacing: 0.08em;
-        text-transform: uppercase; padding: 5px 10px; border-radius: 999px;
-        color: rgba(255, 247, 232, 0.86); background: rgba(0, 0, 0, 0.35);
-        border: 1px solid rgba(255, 247, 232, 0.3);
+        margin: 0; font-size: clamp(15px, 1.15vw, 21px); line-height: 1.35;
+        letter-spacing: 0.05em; font-weight: 650; text-transform: uppercase;
+        color: rgba(255, 237, 201, 0.98); text-shadow: 0 1px 12px rgba(0, 0, 0, 0.72);
       }
       .ws-presentation-overlay[data-appearance="fade"] .ws-pres-content .ws-pres-title,
       .ws-presentation-overlay[data-appearance="fade"] .ws-pres-content .ws-pres-subtitle,

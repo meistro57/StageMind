@@ -305,8 +305,7 @@
           "caption": "Illustrative educational model",
           "appearance": "fade",
           "durationMs": 0,
-          "fadeMs": 1400,
-          "dismissible": true
+          "fadeMs": 1400
         },
         "blocks": [
           {
@@ -358,8 +357,7 @@
           "caption": "Illustrative gravity model",
           "appearance": "rise",
           "durationMs": 0,
-          "fadeMs": 900,
-          "dismissible": true
+          "fadeMs": 900
         },
         "blocks": [
           {
@@ -411,8 +409,7 @@
           "caption": "Illustrative connected-node field",
           "appearance": "fade",
           "durationMs": 0,
-          "fadeMs": 900,
-          "dismissible": true
+          "fadeMs": 900
         },
         "blocks": [
           {
@@ -465,8 +462,7 @@
           "caption": "Illustrative interference field; frequency is visual only",
           "appearance": "fade",
           "durationMs": 0,
-          "fadeMs": 900,
-          "dismissible": true
+          "fadeMs": 900
         },
         "blocks": [
           {
@@ -519,8 +515,7 @@
           "caption": "Illustrative network; exploratory metaphor",
           "appearance": "rise",
           "durationMs": 7000,
-          "fadeMs": 800,
-          "dismissible": true
+          "fadeMs": 800
         },
         "blocks": [
           {
@@ -584,8 +579,7 @@
           "caption": "Illustrative biological model",
           "appearance": "fade",
           "durationMs": 0,
-          "fadeMs": 900,
-          "dismissible": true
+          "fadeMs": 900
         },
         "blocks": [
           {
@@ -638,8 +632,7 @@
           "caption": "Illustrative membrane model",
           "appearance": "rise",
           "durationMs": 0,
-          "fadeMs": 900,
-          "dismissible": true
+          "fadeMs": 900
         },
         "blocks": [
           {
@@ -692,8 +685,7 @@
           "caption": "Illustrative microbial model",
           "appearance": "fade",
           "durationMs": 0,
-          "fadeMs": 900,
-          "dismissible": true
+          "fadeMs": 900
         },
         "blocks": [
           {
@@ -748,8 +740,7 @@
           "caption": "Exploratory metaphor — not established scientific fact",
           "appearance": "fade",
           "durationMs": 0,
-          "fadeMs": 1100,
-          "dismissible": true
+          "fadeMs": 1100
         },
         "blocks": [
           {
@@ -812,8 +803,7 @@
           "caption": "Illustrative particle typography · locally bundled fonts",
           "appearance": "rise",
           "durationMs": 8000,
-          "fadeMs": 900,
-          "dismissible": true
+          "fadeMs": 900
         },
         "blocks": [
           {
@@ -866,8 +856,7 @@
           "caption": "Exploratory journey · Illustrative educational models",
           "appearance": "fade",
           "durationMs": 0,
-          "fadeMs": 1200,
-          "dismissible": true
+          "fadeMs": 1200
         },
         "blocks": [
           {

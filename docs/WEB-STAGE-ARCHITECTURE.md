@@ -566,8 +566,13 @@ parameters, provenance, transition policy (`fade`, `dissolve`, `crossfade`,
 
 - **Presentation layouts:** validated page-level `presentation` supports
   `showcase`, `cinematic` and `overlay`, with optional title/subtitle/caption
-  overlays (appearance, duration, fade, dismissal). Cinematic/overlay modes are
-  full-bleed and remove audience developer chrome; showcase remains unchanged.
+  overlays (appearance, duration, fade). Title control stays in Director; the
+  audience renders no Hide title or dismissal control (legacy `dismissible` is
+  schema-accepted and ignored). Cinematic/overlay modes are full-bleed and remove
+  audience developer chrome; showcase remains unchanged. Captions, subtitles
+  and illustrative labels use projector-legible sizes and contrast, and
+  cinematic/overlay page changes keep the carried canvas at full opacity so a
+  transformation never fades to an empty background.
 - **Persistent transformation engine:** compatible scene changes and compatible
   Web Stage page switches carry the renderer/canvas/pool, preserving particle
   identity, position, velocity and colour while morphing through bounded
@@ -596,8 +601,10 @@ parameters, provenance, transition policy (`fade`, `dissolve`, `crossfade`,
   `tests/web-stage-http.test.ts`, `scripts/living-worlds-browser-check.ts`
   (13 screenshots under `.stagemind/living-worlds/`),
   `scripts/living-worlds-slice2-browser-check.ts` (30 screenshots, 55-transition
-  frame/memory/canvas/STOP/disposal report under `.stagemind/living-worlds-slice2/`
-  plus local WebM video outside Git), and committed review captures under
+  frame/memory/canvas/STOP/disposal report under `.stagemind/living-worlds-slice2/`),
+  `scripts/living-worlds-demo-capture.ts` (audience-only eleven-world
+  comfortable-pace WebM and JSON report under `.stagemind/living-worlds-slice2/`
+  outside Git), and committed review captures under
   `docs/assets/living-worlds/` and `docs/assets/living-worlds-slice2/`. See
   [Living Worlds](LIVING-WORLDS.md) for the full contract, cartridge and
   extension guide.

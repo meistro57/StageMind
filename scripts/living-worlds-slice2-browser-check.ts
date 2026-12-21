@@ -9,7 +9,7 @@
 
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { cp, mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { settingsFromEnv } from '../server/config.ts';
@@ -396,9 +396,6 @@ async function main() {
       };
     });
 
-  let videoInfo: Record<string, unknown> | null = null;
-  let videoError: string | null = null;
-
   try {
     // --- Cinematic 1280x720 + 1920x1080 journey ---
     const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
@@ -445,7 +442,68 @@ async function main() {
       }
       await page.waitForSelector(`#web-stage[data-page-id="${entry.pageId}"]:not([hidden])`);
       await page.waitForSelector(`#web-stage .ws-block-living-scene[data-scene-id="${entry.sceneId}"] canvas`);
-      await page.waitForTimeout(i === 0 ? 250 : entry.settleMs ?? 1200);
+      if (entry.pageId === 'emergent-connections') {
+        const samples: Array<Record<string, unknown>> = [];
+        for (let sampleIndex = 0; sampleIndex < 16; sampleIndex += 1) {
+          await page.waitForTimeout(300);
+          const sample = await page.evaluate(() => {
+            const ws = document.getElementById('web-stage') as HTMLElement | null;
+            const block = document.querySelector('#web-stage .ws-block-living-scene') as HTMLElement | null;
+            const frame = block?.querySelector('.ws-living-frame') as HTMLElement | null;
+            const pageEl = ws?.querySelector('.ws-page') as HTMLElement | null;
+            const canvas = block?.querySelector('canvas') as HTMLCanvasElement | null;
+            const overlay = ws?.querySelector('.ws-presentation-overlay') as HTMLElement | null;
+            let bright = -1;
+            if (canvas) {
+              const probe = document.createElement('canvas');
+              probe.width = 96;
+              probe.height = 54;
+              const probeCtx = probe.getContext('2d', { willReadFrequently: true });
+              if (probeCtx) {
+                probeCtx.drawImage(canvas, 0, 0, 96, 54);
+                const data = probeCtx.getImageData(0, 0, 96, 54).data;
+                bright = 0;
+                for (let pixel = 0; pixel < data.length; pixel += 4) {
+                  if ((data[pixel] ?? 0) + (data[pixel + 1] ?? 0) + (data[pixel + 2] ?? 0) > 60) bright += 1;
+                }
+              }
+            }
+            const styleOf = (el: HTMLElement | null) => {
+              if (!el) return null;
+              const style = getComputedStyle(el);
+              return { opacity: style.opacity, animation: style.animationName, display: style.display, visibility: style.visibility };
+            };
+            return {
+              bright,
+              frame: styleOf(frame),
+              page: styleOf(pageEl),
+              frameTransform: frame ? getComputedStyle(frame).transform : null,
+              pageTransform: pageEl ? getComputedStyle(pageEl).transform : null,
+              transitioning: block?.dataset.transitioning === 'true',
+              overlayHidden: overlay?.hidden ?? null,
+              overlayTitle: overlay?.querySelector('.ws-pres-title')?.textContent ?? null,
+            };
+          });
+          samples.push(sample);
+        }
+        const minBright = Math.min(...samples.map((sample) => Number(sample.bright)));
+        assert.ok(minBright > 200, `emergent transition must keep particles visible (${minBright})`);
+        assert.equal(samples.some((sample) => sample.transitioning === true), true, 'transition must be observed active');
+        assert.equal(samples[samples.length - 1]!.transitioning, false, 'transition must complete on its own');
+        for (const sample of samples) {
+          assert.equal((sample.frame as any)?.opacity, '1', 'carried canvas frame must never fade to an empty background');
+          assert.equal((sample.frame as any)?.animation, 'none', 'cinematic frame must not run a CSS entry fade');
+          assert.equal((sample.page as any)?.opacity, '1', 'cinematic page must never fade to an empty background');
+          assert.equal((sample.page as any)?.animation, 'none', 'cinematic page must not run a CSS entry fade');
+          assert.equal(sample.frameTransform, 'none');
+          assert.equal(sample.pageTransform, 'none');
+          assert.equal(sample.overlayTitle, 'Emergent Connections');
+          assert.equal(sample.overlayHidden, false);
+        }
+        checks.transitionContinuity = { pageId: entry.pageId, minBright, samples };
+      } else {
+        await page.waitForTimeout(i === 0 ? 250 : entry.settleMs ?? 1200);
+      }
       const metrics = await readCinematicMetrics(page);
       assert.equal(metrics.presentationMode === 'cinematic' || metrics.presentationMode === 'overlay', true);
       assert.equal(metrics.chromeVisible, false, `${entry.pageId}: chrome must stay hidden`);
@@ -470,8 +528,14 @@ async function main() {
       await shot(page, `1280-${String(i + 1).padStart(2, '0')}-${entry.file}.jpg`);
       if (entry.pageId === 'living-network') {
         assert.ok(metrics.overlayBlocks.some((block: any) => block.visible && /follow first/i.test(block.text)), 'overlay layout must show optional content');
-        await page.click('.ws-pres-dismiss');
-        assert.equal(await page.evaluate(() => (document.querySelector('.ws-presentation-overlay') as HTMLElement | null)?.hidden), true, 'dismissible overlay must dismiss');
+        const audienceControls = await page.evaluate(() => ({
+          dismissNodes: document.querySelectorAll('#web-stage .ws-pres-dismiss').length,
+          stageButtons: document.querySelectorAll('#web-stage button').length,
+          content: document.getElementById('web-stage')?.textContent ?? '',
+        }));
+        assert.equal(audienceControls.dismissNodes, 0, 'audience must not render a Hide title control');
+        assert.equal(audienceControls.stageButtons, 0, 'audience cinematic presentation must expose no in-stage buttons');
+        assert.doesNotMatch(audienceControls.content, /Hide title/i);
       }
       if (entry.pageId === 'emergence-of-questions') {
         assert.ok(metrics.overlayBlocks.some((block: any) => block.visible && /carrying forward/i.test(block.text)), 'overlay discussion prompt must be visible');
@@ -600,7 +664,8 @@ async function main() {
     await directorPage.fill('#ws-dir-scene-overlay-caption', 'Illustrative membrane model');
     await directorPage.fill('#ws-dir-scene-overlay-duration', '900');
     await directorPage.fill('#ws-dir-scene-overlay-fade', '200');
-    await directorPage.check('#ws-dir-scene-overlay-dismissible');
+    assert.equal(await directorPage.locator('#ws-dir-scene-overlay-dismissible').count(), 0, 'Director must not expose an audience dismissal control');
+    assert.equal(await directorPage.locator('#ws-dir-scene-overlay-title').count(), 1, 'Director must keep overlay title control');
     await directorPage.click('#ws-dir-scene-presentation-stage');
     await directorPage.waitForFunction(() => document.getElementById('ws-dir-state-badge')?.dataset.state === 'pending');
     await directorPage.click('#ws-dir-approve');
@@ -812,34 +877,6 @@ async function main() {
     checks.resourceDisposal = disposal;
     await context.close();
 
-    // --- Short local video capture (best effort; large files stay outside Git) ---
-    try {
-      const videoContext = await browser.newContext({
-        viewport: { width: 1280, height: 720 },
-        deviceScaleFactor: 1,
-        recordVideo: { dir: VIDEO_DIR, size: { width: 1280, height: 720 } },
-      });
-      const videoPage = await videoContext.newPage();
-      track(videoPage);
-      await videoPage.goto(`${origin}/stage`, { waitUntil: 'domcontentloaded' });
-      await videoPage.evaluate(() => document.getElementById('audio-prep')?.remove());
-      await postJson(origin, '/api/production/activate', { id: 'cosmos-to-consciousness' });
-      await videoPage.waitForSelector('#web-stage[data-page-id="quiet-universe"]:not([hidden])');
-      await videoPage.waitForTimeout(1800);
-      for (const pageId of ['gravity', 'emergent-connections', 'resonance', 'mycelium']) {
-        await postJson(origin, '/api/web-stage/navigate', { pageId });
-        await videoPage.waitForSelector(`#web-stage[data-page-id="${pageId}"]:not([hidden])`);
-        await videoPage.waitForTimeout(1900);
-      }
-      const video = videoPage.video();
-      await videoContext.close();
-      const videoPath = await video.path();
-      const info = await stat(videoPath);
-      videoInfo = { path: videoPath, bytes: info.size };
-    } catch (error) {
-      videoError = String(error);
-    }
-
     assert.deepEqual(consoleErrors, [], `console errors: ${consoleErrors.join('; ')}`);
     assert.deepEqual(pageErrors, [], `page errors: ${pageErrors.join('; ')}`);
     assert.deepEqual(externalRequests, [], `unexpected external requests: ${externalRequests.join('; ')}`);
@@ -851,8 +888,7 @@ async function main() {
       pageErrors,
       externalRequests,
       screenshots,
-      video: videoInfo,
-      videoError,
+      demoCapture: 'scripts/living-worlds-demo-capture.ts',
       checks,
     };
     await writeFile(join(EVIDENCE_DIR, 'report.json'), `${JSON.stringify(report, null, 2)}\n`, 'utf8');
@@ -865,7 +901,7 @@ async function main() {
       createdRenderers: perfReport.telemetry.createdRenderers,
       preservedPools: perfReport.telemetry.preservedPools,
     }));
-    console.log('Video:', videoInfo ?? videoError);
+    console.log('Audience demo capture:', 'scripts/living-worlds-demo-capture.ts');
     console.log(`Screenshots (${screenshots.length}):`, SHOT_DIR);
   } finally {
     await browser.close();

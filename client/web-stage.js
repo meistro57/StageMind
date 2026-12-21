@@ -286,7 +286,6 @@ export function createWebStageRenderer(container, doc = document) {
   let pageEl = null;
   let overlayEl = null;
   let presentationOverlayEl = null;
-  let dismissedPresentationKey = '';
   let suspended = false;
   let lastReducedMotion = false;
   let lastStats = { mode: 'idle', pageId: null, preserved: 0, patched: 0, mounted: 0, removed: 0 };
@@ -365,8 +364,7 @@ export function createWebStageRenderer(container, doc = document) {
     const caption = typeof spec.caption === 'string' ? spec.caption.trim() : '';
     const durationMs = Number.isInteger(spec.durationMs) && spec.durationMs >= 0 ? Math.min(600000, spec.durationMs) : 0;
     const fadeMs = Number.isInteger(spec.fadeMs) && spec.fadeMs >= 0 ? Math.min(5000, spec.fadeMs) : 600;
-    const dismissible = spec.dismissible === true;
-    return { mode, appearance, title, subtitle, caption, durationMs, fadeMs, dismissible };
+    return { mode, appearance, title, subtitle, caption, durationMs, fadeMs };
   }
 
   function syncPresentationOverlay(snapshot, animate) {
@@ -384,26 +382,11 @@ export function createWebStageRenderer(container, doc = document) {
       presentationOverlayEl.hidden = true;
       return;
     }
-    const key = `${page.id}|${spec.mode}|${spec.title}|${spec.subtitle}|${spec.caption}`;
-    if (dismissedPresentationKey === key) {
-      presentationOverlayEl.hidden = true;
-      return;
-    }
     const content = wsCreateEl(doc, 'div', 'ws-pres-content');
     content.dataset.appearance = spec.appearance;
     if (spec.title) content.appendChild(wsCreateEl(doc, 'h1', 'ws-pres-title', spec.title));
     if (spec.subtitle) content.appendChild(wsCreateEl(doc, 'p', 'ws-pres-subtitle', spec.subtitle));
     if (spec.caption) content.appendChild(wsCreateEl(doc, 'p', 'ws-pres-caption', spec.caption));
-    if (spec.dismissible) {
-      const dismissBtn = wsCreateEl(doc, 'button', 'ws-pres-dismiss', 'Hide title');
-      dismissBtn.setAttribute('type', 'button');
-      dismissBtn.setAttribute('aria-label', 'Dismiss presentation overlay');
-      dismissBtn.addEventListener('click', () => {
-        dismissedPresentationKey = key;
-        presentationOverlayEl.hidden = true;
-      });
-      content.appendChild(dismissBtn);
-    }
     presentationOverlayEl.appendChild(content);
     presentationOverlayEl.dataset.appearance = spec.appearance;
     presentationOverlayEl.style.setProperty?.('--ws-pres-fade-ms', `${spec.fadeMs}ms`);
@@ -649,6 +632,7 @@ export function createWebStageRenderer(container, doc = document) {
 
         const pageNodes = [];
         const overlayNodes = [];
+        const carriedUpdates = [];
         let mounted = 0;
         let preserved = 0;
         let carriedIndex = 0;
@@ -665,9 +649,7 @@ export function createWebStageRenderer(container, doc = document) {
               rec.element.dataset.blockId = block.id;
               rec.element.dataset.region = block.region ?? 'main';
             }
-            rec.instance?.update?.(block, ctx);
-            rec.instance?.syncTheme?.(ctx.theme);
-            rec.instance?.setFocused?.(rec.id === focusedBlockId);
+            carriedUpdates.push({ rec, block });
             mountedBlocks.set(block.id, rec);
             preserved += 1;
           } else {
@@ -686,6 +668,13 @@ export function createWebStageRenderer(container, doc = document) {
 
         syncChildOrder(pageEl, pageNodes);
         syncChildOrder(overlayEl, overlayNodes);
+        // Update carried renderers after the persistent canvas is reattached so
+        // sizing reads the new page's real projection dimensions.
+        for (const entry of carriedUpdates) {
+          entry.rec.instance?.update?.(entry.block, ctx);
+          entry.rec.instance?.syncTheme?.(ctx.theme);
+          entry.rec.instance?.setFocused?.(entry.rec.id === focusedBlockId);
+        }
         if (animate) scheduleClassClear(pageEl, 'ws-page-enter');
 
         activePageId = page.id;

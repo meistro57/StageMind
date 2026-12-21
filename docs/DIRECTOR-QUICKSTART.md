@@ -156,16 +156,17 @@ Available in the opt-in Web Stage panel (`WEB_STAGE_ENABLED=1`):
    and duration, **Pause**, **Resume**, **Step**, **Replay** and **Reset**, plus
    the page-level presentation layout. Choose **Cinematic** or **Overlay**,
    optionally set an overlay title/subtitle/caption, appearance, duration
-   (`0` stays until changed), fade and dismissal. **Return to presentation**
-   stages the original showcase layout.
+   (`0` stays until changed) and fade. **Return to presentation**
+   stages the original showcase layout. Overlay title control stays in Director.
 4. Click **Stage pending preview** or **Stage cinematic layout**. The change is
    a private pending revision; review and **Approve** the exact revision before
    it appears on `/stage`. STOP disables preview/approval/staging until cleared.
 5. On the audience stage, cinematic and overlay modes are full-bleed and remove
-   developer chrome and captions. Overlay titles fade/rise in and either stay,
-   dismiss after the configured duration/fade, or expose a small **Hide title**
-   control when dismissal is enabled. Overlay region content (for example a
-   discussion prompt) renders separately on the right.
+   developer chrome and captions. Overlay titles fade/rise in and either stay or
+   dismiss after the configured duration/fade; the audience renders no **Hide
+   title** or other dismissal control. Title, subtitle and caption changes are
+   made from Director. Overlay region content (for example a discussion prompt)
+   renders separately on the right.
 
 Example conversational requests for an authorized AI co-presenter (typed,
 bounded and still pending-until-approved by default): "Show me the structure of
@@ -194,10 +195,14 @@ PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/director-browser-ch
 PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/living-hive-browser-check.ts
 PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/living-worlds-browser-check.ts
 PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/living-worlds-slice2-browser-check.ts
+PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/living-worlds-demo-capture.ts
 ```
 
 The Director audit writes evidence under `.stagemind/mission-010/`; the Living
 Hive audit writes screenshots and evidence under `.stagemind/mission-017/`
-(both gitignored runtime evidence). `npm run check` covers the offline typecheck
-and regression suite. Mark's physical laptop/laptop-display rehearsal remains
-the owner-run check.
+(both gitignored runtime evidence). The Living Worlds demo capture writes the
+audience-only eleven-world video to
+`.stagemind/living-worlds-slice2/video/from-cosmos-to-consciousness-audience-1280x720.webm`.
+`npm run check` covers the offline typecheck and regression suite. Mark approved
+the visual direction; physical laptop/projector verification remains the
+owner-run check.

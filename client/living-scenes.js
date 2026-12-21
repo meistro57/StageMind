@@ -18,6 +18,7 @@ const MAX_POOL_LINKS = 1600;
 const MAX_DPR = 2;
 const DEFAULT_WIDTH = 960;
 const DEFAULT_HEIGHT = 540;
+const MAX_CSS_TRANSITION_MS = 360;
 const TWO_PI = Math.PI * 2;
 
 const PALETTE = Object.freeze({
@@ -1492,6 +1493,7 @@ export function mountLivingSceneBlock(doc, block, ctx = {}) {
       if (progress >= 1) {
         transition = null;
         telemetry.transitionCompletions += 1;
+        if (section.dataset) delete section.dataset.transitioning;
       }
     }
     const count = pool.count;
@@ -1642,7 +1644,7 @@ export function mountLivingSceneBlock(doc, block, ctx = {}) {
     // The particle engine owns long cinematic morphs. Keep any CSS frame
     // crossfade brief so a multi-second transition never fades the scene to
     // black; incompatible renderer families use the same bounded crossfade.
-    const cssMs = Math.min(durationMs, 360);
+    const cssMs = Math.min(durationMs, MAX_CSS_TRANSITION_MS);
     frame.dataset.enterStyle = style;
     frame.style.setProperty?.('--ws-living-transition-ms', `${cssMs}ms`);
     frame.classList?.remove?.('ws-living-enter');
@@ -1775,8 +1777,15 @@ export function mountLivingSceneBlock(doc, block, ctx = {}) {
       // Initialize new particle indices deterministically onto the target field
       // before any morph starts so identity/position continuity is preserved.
       sampleScene(nextSceneId, pool, nextProps.params ?? {}, time, width, height);
-      if (options.forceReinit) {
-        snapPoolToTargets(pool);
+      // Newly added particles (density or seed grew) start directly on their
+      // target position; existing identities keep moving smoothly from their
+      // current positions so a transition never flashes an empty field.
+      const spawnFrom = options.forceReinit ? 0 : previousCount;
+      for (let i = spawnFrom; i < pool.count; i += 1) {
+        pool.x[i] = pool.tx[i];
+        pool.y[i] = pool.ty[i];
+        pool.vx[i] = 0;
+        pool.vy[i] = 0;
       }
       if (sceneChanged && prevSceneId && !options.forceReinit) {
         const instant = reducedMotion || suspended || familyChanged;
@@ -1789,17 +1798,6 @@ export function mountLivingSceneBlock(doc, block, ctx = {}) {
       } else if (sceneChanged && !prevSceneId) {
         sampleScene(nextSceneId, pool, nextProps.params ?? {}, time, width, height);
         snapPoolToTargets(pool);
-      }
-    }
-    // Newly added particles (density grew) start directly on their target
-    // position; existing identities keep moving smoothly.
-    if (!seedChanged && pool.count > previousCount) {
-      sampleScene(nextSceneId, pool, nextProps.params ?? {}, time, width, height);
-      for (let i = previousCount; i < pool.count; i += 1) {
-        pool.x[i] = pool.tx[i];
-        pool.y[i] = pool.ty[i];
-        pool.vx[i] = 0;
-        pool.vy[i] = 0;
       }
     }
     lastSceneId = nextSceneId;

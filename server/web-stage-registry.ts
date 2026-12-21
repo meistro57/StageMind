@@ -215,6 +215,7 @@ export interface WebStagePresentationSpec {
   appearance?: WebStagePresentationAppearance;
   durationMs?: number;
   fadeMs?: number;
+  /** Accepted for legacy cartridges; the audience no longer renders a dismiss control. */
   dismissible?: boolean;
 }
 

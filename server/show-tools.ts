@@ -222,7 +222,7 @@ export const SHOW_TOOL_DEFINITIONS = [
               transition: { type: 'object', description: 'For patch-scene: supported transition style and durationMs (0-8000).' },
               action: { type: 'string', enum: ['pause', 'resume', 'step', 'replay', 'reset'], description: 'For patch-scene: bounded playback action.' },
               stepSeconds: { type: 'number', description: 'For patch-scene with action step: 0.016-0.5 seconds.' },
-              presentation: { type: 'object', description: 'For set-presentation or update-page: { mode: showcase|cinematic|overlay, title?, subtitle?, caption?, appearance?: fade|rise|none, durationMs?: 0-600000, fadeMs?: 0-5000, dismissible?: boolean }.' },
+              presentation: { type: 'object', description: 'For set-presentation or update-page: { mode: showcase|cinematic|overlay, title?, subtitle?, caption?, appearance?: fade|rise|none, durationMs?: 0-600000, fadeMs?: 0-5000 }.' },
               index: { type: 'number' },
               toIndex: { type: 'number' },
             },

@@ -8,7 +8,10 @@ cartridge. Slice 2 expands the expressive surface with cinematic presentation
 layouts, a persistent particle transformation engine, an illustrative biology
 pack, particle typography, Director live controls with private preview,
 extended typed conversational controls, an eleven-world demonstration cartridge
-and offline browser/performance evidence.
+and offline browser/performance evidence. Final polish removed audience-facing
+Hide Title controls, raised small captions and illustrative labels for
+projector readability and eliminated the blank-background fade during
+cinematic world transformations.
 
 All scenes are illustrative educational models. No network requests, arbitrary
 JavaScript, remote assets or AI provider calls are required. All biology and
@@ -29,7 +32,7 @@ validated.
 | `transitions` | `fade`, `dissolve`, `crossfade`, `none`, `ease`, `attract`, `gather`, `expand`, `vortex`, `converge`; default `fade` 280 ms, bounded `0–8000 ms` |
 | `staticFallback` | Deterministic still frame for reduced motion / reduced-motion fallback |
 | `lifecycleHooks` | `mount`, `update`, `pause`, `resume`, `step`, `replay`, `reset`, `setFocused`, `unmount` |
-| `renderer` | Trusted local renderer id (`canvas-2d-pool-v1` client engine family) |
+| `renderer` | Trusted local renderer id (`canvas-2d-pool-v2` client engine family) |
 
 ### Core pack (`living-worlds-core`)
 
@@ -99,8 +102,13 @@ switch rather than recreating it).
 - Transition completion never advances a page, cue or presentation. Only an
   explicit Director/human/stage action navigates.
 - Incompatible renderer families use a safe bounded frame crossfade (capped at
-  360 ms CSS) while the particle engine owns long cinematic morph durations;
-  this prevents multi-second transitions fading the content to black.
+  360 ms CSS) while the particle engine owns long cinematic morph durations.
+  In cinematic and overlay modes the carried page, block and canvas never use
+  opacity entry animations, newly added particle identities spawn directly on
+  their target field, and the carried canvas is reattached before sizing, so a
+  world transformation stays visible from its first frame instead of showing an
+  empty background for the transition duration (the previous 3.5-4 s fade on
+  incoming pages such as Emergent Connections).
 - Reduced motion resolves to a deterministic static target frame with no RAF
   loop. Static/paused holds use deterministic targets.
 
@@ -151,8 +159,7 @@ Web Stage pages accept an optional validated `presentation` object:
   "caption": "Illustrative educational model",
   "appearance": "fade",
   "durationMs": 0,
-  "fadeMs": 1200,
-  "dismissible": true
+  "fadeMs": 1200
 }
 ```
 
@@ -166,7 +173,10 @@ Web Stage pages accept an optional validated `presentation` object:
   1080p.
 - Optional `title`, `subtitle` and `caption` overlays have validated
   `appearance` (`fade`, `rise`, `none`), `durationMs` (`0–600000`, `0` =
-  persistent), `fadeMs` (`0–5000`) and `dismissible` flag.
+  persistent) and `fadeMs` (`0–5000`). The audience stage renders no **Hide
+  title** or dismissal control; title, subtitle, caption and timing are
+  controlled from Director. The legacy `dismissible` field remains accepted by
+  the schema for old cartridges and is ignored on the audience stage.
 - Overlay-mode region blocks render as optional content on the right side so
   presentation titles and discussion prompts do not collide.
 - `set-presentation` is a bounded Web Stage transaction op (also supported by
@@ -198,6 +208,11 @@ Web Stage pages accept an optional validated `presentation` object:
 - Canvas 2D unavailability renders a safe textual fallback and records
   telemetry; every block is labelled illustrative in the caption unless
   explicitly sourced.
+- Projector readability: presentation captions clamp 15–21 px, subtitles
+  19–29 px, overlay/callout labels 12.5–15 px, 3D object/axis labels
+  12–12.5 px and showcase illustrative captions 13–16 px, with brighter ink and
+  text shadows. The cinematic full-bleed composition and colour palette are
+  unchanged.
 
 ## Director picker and live controls
 
@@ -212,7 +227,8 @@ Worlds scene picker (Director only)** inside the Web Stage panel:
 3. Progressive disclosure under **Advanced environment controls** provides:
    playback speed, transition type and duration, pause, resume, step, replay,
    reset, and page-level presentation layout (`showcase`/`cinematic`/`overlay`),
-   overlay title/subtitle/caption, appearance, duration, fade and dismissal.
+   overlay title/subtitle/caption, appearance, duration and fade. Title control
+   stays in Director; the audience exposes no Hide title button.
 4. **Stage pending preview** / **Stage cinematic layout** / **Return to
    presentation** stage validated private pending transactions. Approve the
    exact revision in the existing approval controls; STOP disables staging and
@@ -307,18 +323,21 @@ env -u OPENAI_API_KEY -u TEXT_PROVIDER_API_KEY npm run check
 env -u OPENAI_API_KEY -u TEXT_PROVIDER_API_KEY node scripts/living-worlds-ai-simulation.ts
 PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/living-worlds-browser-check.ts
 PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/living-worlds-slice2-browser-check.ts
+PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/living-worlds-demo-capture.ts
 PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/web-stage-slice7-rehearsal-check.ts
 ```
 
 `npm run check` runs the offline typecheck and complete Node test suite. Slice 2
-reference result: `810` tests, `805` pass, `5` expected native-audio/live-bridge
+reference result: `813` tests, `808` pass, `5` expected native-audio/live-bridge
 skips, `0` fail with provider keys unset. Dedicated Slice 2 coverage in
 `tests/living-scenes.test.ts` and `tests/web-stage-http.test.ts` includes:
 cinematic layouts and overlay validation, particle continuity/interruption/
-retargeting, biological scene budgets, parameter validation, particle
-typography, Director preview and exact approval, unauthorized/stale/replayed
-operations, simulated AI discovery/operations, STOP during transformations,
-reduced motion, legacy cartridge compatibility and resource disposal.
+retargeting, bounded CSS transition fades and new-particle spawning,
+biological scene budgets, parameter validation, particle typography, Director
+preview and exact approval, removed audience Hide title controls, unauthorized/
+stale/replayed operations, simulated AI discovery/operations, STOP during
+transformations, reduced motion, legacy cartridge compatibility and resource
+disposal.
 
 `scripts/living-worlds-browser-check.ts` (slice 1 regression) passes with the
 expanded seven-scene catalog. `scripts/web-stage-slice7-rehearsal-check.ts`
@@ -329,8 +348,14 @@ writes `.stagemind/living-worlds-slice2/report.json`:
 - full-bleed cinematic journey across all 11 worlds at 1280x720 and 1920x1080
   with chrome/header/caption hidden, visible particles, no overflow, no private
   leakage, zero console/page errors and zero external requests;
-- overlay dismissal, overlay discussion content, controlled duration/fade
-  auto-dismissal and return to showcase;
+- transition continuity across the Gravity to Emergent Connections morph (16
+  samples over 4.8 s): carried page and frame stay at opacity 1 with no CSS
+  entry fade, the canvas stays full-bleed and particles remain visible above
+  threshold throughout; STOP and blackout still hide immediately and stop
+  frame increments;
+- no audience Hide title control (`.ws-pres-dismiss` absent, zero in-stage
+  buttons), overlay discussion content, controlled duration/fade auto-dismissal
+  and return to showcase; Director retains the overlay title input;
 - Director private preview animation/isolation, progressive-disclosure controls,
   pending approval, cinematic/overlay staging and STOP disabling;
 - legacy `living-worlds` showcase cartridge chrome preserved;
@@ -346,8 +371,13 @@ writes `.stagemind/living-worlds-slice2/report.json`:
 - reduced-motion context holds a deterministic static frame with no RAF advance.
 
 Measured frame timing is offline headless Chromium on this workstation, not a
-physical laptop/projector GPU benchmark. Local video evidence is recorded to
-`.stagemind/living-worlds-slice2/video/*.webm` (gitignored; not committed).
+physical laptop/projector GPU benchmark. The audience-only demonstration is
+captured separately at 1280x720 across all eleven worlds at a comfortable pace,
+waiting for each particle transformation to complete before navigating:
+`.stagemind/living-worlds-slice2/video/from-cosmos-to-consciousness-audience-1280x720.webm`
+with `.stagemind/living-worlds-slice2/demo-report.json` (gitignored; not
+committed). The rehearsal script no longer records a truncated 1.9 s-per-world
+clip that interrupted transformations.
 
 ### Review screenshots
 
@@ -373,9 +403,9 @@ Selected captures are committed under `docs/assets/living-worlds-slice2/`:
 | Reduced motion still 720p | ![reduced](assets/living-worlds-slice2/1280-reduced-motion-curiosity.jpg) |
 | Legacy showcase compatibility 720p | ![legacy](assets/living-worlds-slice2/1280-legacy-showcase-compatibility.jpg) |
 
-Owner visual approval remains a separate gate. No paid calls, environment
-changes or automatic merge were performed. Issue #57 remains open for
-subsequent expansion.
+Mark approved the visual direction. Physical laptop/projector verification
+remains outstanding. No paid calls, force pushes or automatic merge were
+performed. Issue #57 remains open for subsequent expansion.
 
 ## Known limitations and deferred requirements
 

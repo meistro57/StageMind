@@ -3608,7 +3608,6 @@ const wsSceneOverlayCaptionEl = document.getElementById('ws-dir-scene-overlay-ca
 const wsSceneOverlayAppearanceEl = document.getElementById('ws-dir-scene-overlay-appearance');
 const wsSceneOverlayDurationEl = document.getElementById('ws-dir-scene-overlay-duration');
 const wsSceneOverlayFadeEl = document.getElementById('ws-dir-scene-overlay-fade');
-const wsSceneOverlayDismissibleEl = document.getElementById('ws-dir-scene-overlay-dismissible');
 const wsScenePresentationStageBtn = document.getElementById('ws-dir-scene-presentation-stage');
 const wsScenePresentationReturnBtn = document.getElementById('ws-dir-scene-presentation-return');
 let wsLastState = null;
@@ -3744,7 +3743,6 @@ function buildPresentationFromControls() {
   presentation.durationMs = Number.isFinite(durationMs) ? Math.max(0, Math.min(600000, Math.round(durationMs))) : 0;
   const fadeMs = Number(wsSceneOverlayFadeEl?.value ?? 600);
   presentation.fadeMs = Number.isFinite(fadeMs) ? Math.max(0, Math.min(5000, Math.round(fadeMs))) : 600;
-  presentation.dismissible = wsSceneOverlayDismissibleEl?.checked === true;
   return presentation;
 }
 
@@ -4096,7 +4094,6 @@ function renderWebStageDirectorState(data) {
       if (wsSceneOverlayAppearanceEl) wsSceneOverlayAppearanceEl.value = spec.appearance ?? 'fade';
       if (wsSceneOverlayDurationEl) wsSceneOverlayDurationEl.value = String(spec.durationMs ?? 0);
       if (wsSceneOverlayFadeEl) wsSceneOverlayFadeEl.value = String(spec.fadeMs ?? 600);
-      if (wsSceneOverlayDismissibleEl) wsSceneOverlayDismissibleEl.checked = spec.dismissible === true;
       wsSceneOverlayDirty = true;
     }
   }

@@ -616,7 +616,7 @@ npm test
 npm run check
 ```
 
-Tests run offline, without a billable provider session. Some audio-pack tests require local fixtures; a clean clone may report a named skip rather than a failure. The current Mission 018 Slice 2 checkout records 805 passing tests out of 810 (5 named skips: one audio-pack fixture and four opt-in live-bridge tests), zero failures, and all offline Chromium verification suites pass (Director, Live Sketch regression, Mission 013 conversational Studio, conversation, visual memory, context reconciliation, stage audio, spatial, animation, Living Worlds slices 1–2, and Web Stage slices 1–7 including the integrated Slice 7 rehearsal). For that offline baseline, run with provider environment keys unset (for example `OPENAI_API_KEY` in your shell, since a live key switches the Studio provider-readiness assertion from `not-configured` to `ready`). These are offline development-host results, not a current CI badge or proof of physical projector/venue performance. Run the checks above for the exact checkout in use.
+Tests run offline, without a billable provider session. Some audio-pack tests require local fixtures; a clean clone may report a named skip rather than a failure. The current Mission 018 Slice 2 checkout records 808 passing tests out of 813 (5 named skips: one audio-pack fixture and four opt-in live-bridge tests), zero failures, and all offline Chromium verification suites pass (Director, Live Sketch regression, Mission 013 conversational Studio, conversation, visual memory, context reconciliation, stage audio, spatial, animation, Living Worlds slices 1–2, the audience demo capture and Web Stage slices 1–7 including the integrated Slice 7 rehearsal). For that offline baseline, run with provider environment keys unset (for example `OPENAI_API_KEY` in your shell, since a live key switches the Studio provider-readiness assertion from `not-configured` to `ready`). These are offline development-host results, not a current CI badge or proof of physical projector/venue performance. Run the checks above for the exact checkout in use.
 
 To exercise the live-canvas pipeline offline without GPT-Live, a microphone or a running server:
 
@@ -681,7 +681,7 @@ Stop the server before updating, then start it again using your usual launch com
 - [x] Integrated offline Awakening Minds rehearsal, 25-transition resource check, rollback guide and release gates
 - [x] Living Hive visual re-theme (#52): locally bundled honeycomb background, palette, fonts, reduced-motion/static/contrast controls and accessible Director workspace identities
 - [x] Living Worlds trusted-scene registry (#57 slices 1–2): core + biology packs, persistent transformations, cinematic/overlay layouts, particle typography, Director live controls and typed AI scene/presentation tools
-- [ ] Owner visual review of Living Worlds Slice 2 and physical laptop/projector validation (#57/#53)
+- [ ] Physical laptop/projector validation of Living Worlds Slice 2 (#57/#53); visual direction approved by Mark
 - [ ] Owner visual review of the Living Hive redesign (#52) before merge to main
 - [ ] Verified live microphone voice session and real-provider A-to-B continuity
 - [ ] Physical laptop/projector/speaker/phone rehearsal of the conversational canvas and Live Web Stage

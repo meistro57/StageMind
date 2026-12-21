@@ -195,7 +195,6 @@ const operations: Array<[string, unknown[]]> = [
           appearance: 'rise',
           durationMs: 7000,
           fadeMs: 800,
-          dismissible: true,
         },
       },
     ],
