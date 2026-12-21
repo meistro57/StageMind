@@ -309,6 +309,7 @@ export type WebStageOp =
       op: 'patch-scene';
       pageId: string;
       blockId: string;
+      sceneId?: string;
       preset?: string;
       title?: string;
       caption?: string;
@@ -319,6 +320,8 @@ export type WebStageOp =
       params?: Record<string, unknown>;
       playback?: Record<string, unknown>;
       transition?: Record<string, unknown>;
+      action?: 'pause' | 'resume' | 'step' | 'replay' | 'reset';
+      stepSeconds?: number;
     };
 
 export interface WebStageTransaction {
@@ -1133,8 +1136,23 @@ function parseTransaction(raw: unknown): { ok: true; tx: WebStageTransaction } |
         if (typeof entry.blockId !== 'string' || !ID_PATTERN.test(entry.blockId)) {
           return { ok: false, error: `ops[${i}].blockId must be a valid block id.` };
         }
+        if (entry.sceneId !== undefined && (typeof entry.sceneId !== 'string' || !ID_PATTERN.test(entry.sceneId))) {
+          return { ok: false, error: `ops[${i}].sceneId must be a valid Living Worlds scene id.` };
+        }
         if (entry.preset !== undefined && (typeof entry.preset !== 'string' || !ID_PATTERN.test(entry.preset))) {
           return { ok: false, error: `ops[${i}].preset must be a valid preset id.` };
+        }
+        if (
+          entry.action !== undefined &&
+          (typeof entry.action !== 'string' || !['pause', 'resume', 'step', 'replay', 'reset'].includes(entry.action))
+        ) {
+          return { ok: false, error: `ops[${i}].action must be one of: pause, resume, step, replay, reset.` };
+        }
+        if (
+          entry.stepSeconds !== undefined &&
+          (typeof entry.stepSeconds !== 'number' || !Number.isFinite(entry.stepSeconds) || entry.stepSeconds < 0.016 || entry.stepSeconds > 0.5)
+        ) {
+          return { ok: false, error: `ops[${i}].stepSeconds must be between 0.016 and 0.5.` };
         }
         if (entry.params !== undefined && !isPlainObject(entry.params)) {
           return { ok: false, error: `ops[${i}].params must be an object.` };
@@ -1170,6 +1188,9 @@ function parseTransaction(raw: unknown): { ok: true; tx: WebStageTransaction } |
           op: 'patch-scene',
           pageId: entry.pageId,
           blockId: entry.blockId,
+          ...(typeof entry.sceneId === 'string' ? { sceneId: entry.sceneId } : {}),
+          ...(typeof entry.action === 'string' ? { action: entry.action as 'pause' | 'resume' | 'step' | 'replay' | 'reset' } : {}),
+          ...(typeof entry.stepSeconds === 'number' ? { stepSeconds: entry.stepSeconds } : {}),
           ...(typeof entry.preset === 'string' ? { preset: entry.preset } : {}),
           ...(typeof entry.title === 'string' ? { title: entry.title } : {}),
           ...(typeof entry.caption === 'string' ? { caption: entry.caption } : {}),
@@ -1479,6 +1500,12 @@ export function createWebStageController(options: {
           if (!block || block.kind !== 'living-scene') {
             return { ok: false, code: 'unknown_block', error: `ops[${i}]: unknown living-scene block "${op.blockId}" on page "${op.pageId}".` };
           }
+          if (op.sceneId !== undefined && op.sceneId !== block.props.sceneId) {
+            block.props.sceneId = op.sceneId;
+            delete (block.props as unknown as Record<string, unknown>).preset;
+            delete (block.props as unknown as Record<string, unknown>).params;
+            delete (block.props as unknown as Record<string, unknown>).control;
+          }
           if (op.preset !== undefined) block.props.preset = op.preset;
           if (op.title !== undefined) block.props.title = op.title;
           if (op.caption !== undefined) block.props.caption = op.caption;
@@ -1496,6 +1523,26 @@ export function createWebStageController(options: {
           if (op.playback) block.props.playback = { ...block.props.playback, ...clone(op.playback) } as typeof block.props.playback;
           if (op.transition) {
             block.props.transition = { ...block.props.transition, ...clone(op.transition) } as typeof block.props.transition;
+          }
+          if (op.action) {
+            const existingSeq = Number((block.props as unknown as Record<string, any>).control?.sequence) || 0;
+            if (op.action === 'pause') {
+              block.props.playback.playing = false;
+            } else if (op.action === 'resume') {
+              block.props.playback.playing = true;
+            } else if (op.action === 'step') {
+              block.props.playback.playing = false;
+              block.props.control = {
+                verb: 'step',
+                sequence: Math.min(2147483647, existingSeq + 1),
+                deltaSeconds: op.stepSeconds ?? 1 / 30,
+              };
+            } else {
+              block.props.control = {
+                verb: op.action,
+                sequence: Math.min(2147483647, existingSeq + 1),
+              };
+            }
           }
           affected.push(block.id);
           break;

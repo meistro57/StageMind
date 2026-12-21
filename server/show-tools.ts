@@ -12,6 +12,7 @@ import {
   WEB_STAGE_DENSITIES,
   WEB_STAGE_LAYOUTS,
   WEB_STAGE_MOTIONS,
+  WEB_STAGE_PRESENTATION_MODES,
   WEB_STAGE_RADII,
   WEB_STAGE_SANDBOX_LIBRARIES,
   WEB_STAGE_SURFACES,
@@ -175,7 +176,7 @@ export const SHOW_TOOL_DEFINITIONS = [
     type: 'function' as const,
     name: 'web_stage_patch',
     strict: true,
-    description: 'Submit an atomic, typed Web Stage patch (1-20 ops: add-page, update-page, remove-page, reorder-page, set-layout, navigate, add-block, update-block, remove-block, reorder-block, set-theme, patch-3d, patch-scene). Writes to a private pending draft by default unless Direct mode is explicitly enabled by the Director. Only trusted declarative component kinds (including bounded living-scene worlds) are allowed; arbitrary HTML/CSS/JS is refused. Non-illustrative charts/metrics/3D scenes must declare a source.',
+    description: 'Submit an atomic, typed Web Stage patch (1-20 ops: add-page, update-page, remove-page, reorder-page, set-layout, set-presentation, navigate, add-block, update-block, remove-block, reorder-block, set-theme, patch-3d, patch-scene). patch-scene can select a trusted Living Worlds scene, presets, bounded parameters, playback speed/playing, transition style/duration and pause/resume/step/replay/reset actions; set-presentation switches between showcase, cinematic and overlay layouts with bounded overlay text. Writes to a private pending draft by default unless Direct mode is explicitly enabled by the Director. Only trusted declarative component kinds (including bounded living-scene worlds) are allowed; arbitrary HTML/CSS/JS is refused. Non-illustrative charts/metrics/3D scenes must declare a source.',
     parameters: {
       type: 'object',
       properties: {
@@ -189,7 +190,7 @@ export const SHOW_TOOL_DEFINITIONS = [
             properties: {
               op: {
                 type: 'string',
-                enum: ['navigate', 'add-page', 'update-page', 'remove-page', 'reorder-page', 'set-layout', 'add-block', 'update-block', 'remove-block', 'reorder-block', 'set-theme', 'patch-3d', 'patch-scene'],
+                enum: ['navigate', 'add-page', 'update-page', 'remove-page', 'reorder-page', 'set-layout', 'set-presentation', 'add-block', 'update-block', 'remove-block', 'reorder-block', 'set-theme', 'patch-3d', 'patch-scene'],
               },
               pageId: { type: 'string' },
               blockId: { type: 'string' },
@@ -209,6 +210,7 @@ export const SHOW_TOOL_DEFINITIONS = [
               grid: { type: 'object' },
               upsertObjects: { type: 'array', items: { type: 'object' } },
               removeObjectIds: { type: 'array', items: { type: 'string' } },
+              sceneId: { type: 'string', description: 'For patch-scene: trusted Living Worlds scene id to select.' },
               preset: { type: 'string', description: 'For patch-scene: named Living Worlds preset id.' },
               caption: { type: 'string' },
               illustrative: { type: 'boolean' },
@@ -217,7 +219,10 @@ export const SHOW_TOOL_DEFINITIONS = [
               background: { type: 'string' },
               params: { type: 'object', description: 'For patch-scene: bounded scene parameter overrides validated against the trusted scene registry.' },
               playback: { type: 'object', description: 'For patch-scene: playing, speed, maxFps and seed bounds.' },
-              transition: { type: 'object', description: 'For patch-scene: supported transition style and durationMs.' },
+              transition: { type: 'object', description: 'For patch-scene: supported transition style and durationMs (0-8000).' },
+              action: { type: 'string', enum: ['pause', 'resume', 'step', 'replay', 'reset'], description: 'For patch-scene: bounded playback action.' },
+              stepSeconds: { type: 'number', description: 'For patch-scene with action step: 0.016-0.5 seconds.' },
+              presentation: { type: 'object', description: 'For set-presentation or update-page: { mode: showcase|cinematic|overlay, title?, subtitle?, caption?, appearance?: fade|rise|none, durationMs?: 0-600000, fadeMs?: 0-5000, dismissible?: boolean }.' },
               index: { type: 'number' },
               toIndex: { type: 'number' },
             },
@@ -565,6 +570,7 @@ export function executeShowTool(name: string, rawArguments: string, deps: ShowTo
               title: targetPage.title,
               layout: targetPage.layout,
               ...(targetPage.template ? { template: targetPage.template } : {}),
+              ...(targetPage.presentation ? { presentation: targetPage.presentation } : {}),
               ...(targetPage.theme ? { theme: targetPage.theme } : {}),
               blocks: targetPage.blocks.map((b) => ({
                 id: b.id,
@@ -589,6 +595,7 @@ export function executeShowTool(name: string, rawArguments: string, deps: ShowTo
           typographies: [...WEB_STAGE_TYPOGRAPHIES],
           motions: [...WEB_STAGE_MOTIONS],
           radii: [...WEB_STAGE_RADII],
+          presentationModes: [...WEB_STAGE_PRESENTATION_MODES],
           livingScenes: livingSceneToolCatalog(),
         },
       },

@@ -64,6 +64,15 @@ export type LivingSceneColor = (typeof LIVING_SCENE_COLORS)[number];
 export const LIVING_SCENE_PARAM_TYPES = ['number', 'boolean', 'enum', 'color'] as const;
 export type LivingSceneParamType = (typeof LIVING_SCENE_PARAM_TYPES)[number];
 
+export const LIVING_SCENE_CONTROL_VERBS = ['step', 'replay', 'reset'] as const;
+export type LivingSceneControlVerb = (typeof LIVING_SCENE_CONTROL_VERBS)[number];
+
+export interface LivingSceneControl {
+  verb: LivingSceneControlVerb;
+  sequence: number;
+  deltaSeconds?: number;
+}
+
 export const LIVING_SCENE_LIFECYCLE_HOOKS = [
   'mount',
   'update',
@@ -183,6 +192,7 @@ export interface LivingSceneBlockProps {
   params: Record<string, LivingSceneParamValue>;
   playback: LivingScenePlayback;
   transition: LivingSceneTransitionSpec;
+  control?: LivingSceneControl;
 }
 
 export const LIVING_SCENE_BLOCK_PROP_KEYS = new Set([
@@ -197,6 +207,7 @@ export const LIVING_SCENE_BLOCK_PROP_KEYS = new Set([
   'params',
   'playback',
   'transition',
+  'control',
 ]);
 
 const ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
@@ -652,6 +663,9 @@ export function livingSceneCatalog() {
     pack: { id: LIVING_SCENES_PACK_ID, version: LIVING_SCENES_PACK_VERSION },
     packs: listLivingScenePacks(),
     transitions: [...LIVING_SCENE_TRANSITIONS],
+    transitionLabels: { ...LIVING_SCENE_TRANSITION_LABELS },
+    transitionDurationMs: { default: 280, min: 0, max: 8000 },
+    controlVerbs: [...LIVING_SCENE_CONTROL_VERBS],
     colors: [...LIVING_SCENE_COLORS],
     lifecycleHooks: [...LIVING_SCENE_LIFECYCLE_HOOKS],
     scenes: SCENES.map((scene) => ({
@@ -690,6 +704,7 @@ export function livingSceneToolCatalog() {
     packs: listLivingScenePacks().map((pack) => ({ id: pack.id, version: pack.version, sceneIds: pack.sceneIds })),
     colors: [...LIVING_SCENE_COLORS],
     transitions: [...LIVING_SCENE_TRANSITIONS],
+    transitionDurationMs: [0, 8000],
     scenes: SCENES.map((scene) => ({
       id: scene.id,
       label: scene.label,
@@ -985,6 +1000,41 @@ export function validateLivingSceneBlockProps(
   if (!playback) return { ok: false, findings };
   const transition = resolveTransition(scene, p.transition, `${path}.transition`, findings);
   if (!transition) return { ok: false, findings };
+  let control: LivingSceneControl | undefined;
+  if (p.control !== undefined) {
+    if (typeof p.control !== 'object' || p.control === null || Array.isArray(p.control)) {
+      findings.push({ code: 'webstage.invalid_scene_params', path: `${path}.control`, message: 'living-scene.control must be a plain object.' });
+      return { ok: false, findings };
+    }
+    const c = p.control as Record<string, unknown>;
+    for (const key of Object.keys(c)) {
+      if (!['verb', 'sequence', 'deltaSeconds'].includes(key)) {
+        findings.push({ code: 'webstage.invalid_scene_params', path: `${path}.control.${key}`, message: `Unknown control field "${key}".` });
+        return { ok: false, findings };
+      }
+    }
+    if (typeof c.verb !== 'string' || !(LIVING_SCENE_CONTROL_VERBS as readonly string[]).includes(c.verb)) {
+      findings.push({ code: 'webstage.invalid_scene_params', path: `${path}.control.verb`, message: `control.verb must be one of: ${LIVING_SCENE_CONTROL_VERBS.join(', ')}.` });
+      return { ok: false, findings };
+    }
+    if (typeof c.sequence !== 'number' || !Number.isInteger(c.sequence) || c.sequence < 0 || c.sequence > 2147483647) {
+      findings.push({ code: 'webstage.invalid_scene_params', path: `${path}.control.sequence`, message: 'control.sequence must be a non-negative integer.' });
+      return { ok: false, findings };
+    }
+    let deltaSeconds: number | undefined;
+    if (c.deltaSeconds !== undefined) {
+      if (c.verb !== 'step') {
+        findings.push({ code: 'webstage.invalid_scene_params', path: `${path}.control.deltaSeconds`, message: 'control.deltaSeconds is only valid for step.' });
+        return { ok: false, findings };
+      }
+      if (typeof c.deltaSeconds !== 'number' || !Number.isFinite(c.deltaSeconds) || c.deltaSeconds < 0.016 || c.deltaSeconds > 0.5) {
+        findings.push({ code: 'webstage.invalid_scene_params', path: `${path}.control.deltaSeconds`, message: 'control.deltaSeconds must be between 0.016 and 0.5.' });
+        return { ok: false, findings };
+      }
+      deltaSeconds = c.deltaSeconds;
+    }
+    control = { verb: c.verb as LivingSceneControlVerb, sequence: c.sequence, ...(deltaSeconds !== undefined ? { deltaSeconds } : {}) };
+  }
 
   return {
     ok: true,
@@ -1000,6 +1050,7 @@ export function validateLivingSceneBlockProps(
       params,
       playback,
       transition,
+      ...(control ? { control } : {}),
     },
   };
 }

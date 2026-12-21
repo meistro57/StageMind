@@ -579,6 +579,190 @@ test('cinematic presentation page spec validates, stages via pending approval an
   assert.equal(refused.ok, false);
 });
 
+test('simulated offline AI co-presenter discovers and manipulates Living Worlds within approval and safety fences', () => {
+  const ctrl = createWebStageController({ enabled: true, initialScope: BASE_SCOPE });
+  ctrl.loadProduction({ scope: BASE_SCOPE, document: docWithLivingScene() });
+  const registry = createShowToolRegistry();
+  const grant = registry.issueGrant({
+    sessionGeneration: BASE_SCOPE.sessionGeneration,
+    productionId: BASE_SCOPE.productionId,
+    productionRevision: BASE_SCOPE.productionRevision,
+    activationEpoch: BASE_SCOPE.activationEpoch,
+  });
+  const deps = {
+    enabled: true,
+    state: { slide: 0, total: 1, title: 'T', body: 'B', mode: 'slides' as const, muted: false, stopped: false, revision: 1, canvas: null },
+    deck: { slides: [{ title: 'T', body: 'B' }] },
+    visuals: [],
+    apply: () => ({ ok: true, status: 200, body: {} }),
+    webStage: ctrl,
+    liveSafety: SAFE,
+  };
+  const baseRevision = () => ctrl.directorState().pendingRevision ?? ctrl.publicState().webRevision;
+  let callCounter = 0;
+  const simulateToolCall = (intent: string, ops: unknown[], extraDeps = deps) => {
+    callCounter += 1;
+    const callId = `sim-${callCounter}`;
+    const result = registry.dispatch({
+      grantId: grant.id,
+      callId,
+      tool: 'web_stage_patch',
+      arguments: JSON.stringify({
+        baseRevision: baseRevision(),
+        requestId: `sim-req-${callCounter}`,
+        ops,
+      }),
+      deps: extraDeps,
+    });
+    return { intent, callId, result };
+  };
+
+  const discovered = registry.dispatch({ grantId: grant.id, callId: 'sim-discover', tool: 'read_web_stage', arguments: '{}', deps });
+  assert.equal(discovered.ok, true);
+  assert.ok(!discovered.truncated, 'compact discovery must fit the tool output budget');
+  const caps = (discovered.result as { capabilities: Record<string, any> }).capabilities;
+  assert.deepEqual(caps.presentationModes, ['showcase', 'cinematic', 'overlay']);
+  assert.deepEqual(caps.livingScenes.transitions, ['fade', 'dissolve', 'crossfade', 'none', 'ease', 'attract', 'gather', 'expand', 'vortex', 'converge']);
+  assert.deepEqual(caps.livingScenes.transitionDurationMs, [0, 8000]);
+  const catalogIds = caps.livingScenes.scenes.map((scene: { id: string }) => scene.id);
+  for (const id of ['cosmic-gravity', 'emergent-network', 'resonance-field', 'mycelium', 'cellular-membrane', 'microbial-world', 'particle-typography']) {
+    assert.ok(catalogIds.includes(id), `AI discovery must include ${id}`);
+  }
+
+  const steps = [
+    simulateToolCall('Slow everything down.', [{ op: 'patch-scene', pageId: 'cosmos', blockId: 'world-1', playback: { speed: 0.4 } }]),
+    simulateToolCall('Turn those stars into a neural network.', [
+      {
+        op: 'patch-scene',
+        pageId: 'cosmos',
+        blockId: 'world-1',
+        sceneId: 'emergent-network',
+        preset: 'golden-web',
+        transition: { style: 'vortex', durationMs: 4200 },
+      },
+    ]),
+    simulateToolCall('Take us inside a living cell.', [
+      { op: 'patch-scene', pageId: 'cosmos', blockId: 'world-1', sceneId: 'cellular-membrane', preset: 'resting-cell' },
+    ]),
+    simulateToolCall('Make the membrane more permeable.', [
+      { op: 'patch-scene', pageId: 'cosmos', blockId: 'world-1', params: { permeability: 82 } },
+    ]),
+    simulateToolCall('Form the word CURIOSITY from those particles.', [
+      {
+        op: 'patch-scene',
+        pageId: 'cosmos',
+        blockId: 'world-1',
+        sceneId: 'particle-typography',
+        params: { phrase: 'CURIOSITY', formation: 94 },
+      },
+    ]),
+    simulateToolCall('Pause the environment.', [{ op: 'patch-scene', pageId: 'cosmos', blockId: 'world-1', action: 'pause' }]),
+    simulateToolCall('Resume the environment.', [{ op: 'patch-scene', pageId: 'cosmos', blockId: 'world-1', action: 'resume' }]),
+    simulateToolCall('Advance one visual step.', [{ op: 'patch-scene', pageId: 'cosmos', blockId: 'world-1', action: 'step', stepSeconds: 0.05 }]),
+    simulateToolCall('Replay the environment.', [{ op: 'patch-scene', pageId: 'cosmos', blockId: 'world-1', action: 'replay' }]),
+    simulateToolCall('Reset the environment.', [{ op: 'patch-scene', pageId: 'cosmos', blockId: 'world-1', action: 'reset' }]),
+    simulateToolCall('Enter cinematic presentation mode.', [
+      {
+        op: 'set-presentation',
+        pageId: 'cosmos',
+        presentation: {
+          mode: 'cinematic',
+          title: 'CURIOSITY',
+          subtitle: 'An illustrative particle meditation',
+          appearance: 'rise',
+          durationMs: 6000,
+          fadeMs: 700,
+          dismissible: true,
+        },
+      },
+    ]),
+    simulateToolCall('Return us to the presentation.', [
+      { op: 'set-presentation', pageId: 'cosmos', presentation: { mode: 'showcase' } },
+    ]),
+  ];
+  for (const step of steps) {
+    assert.equal(step.result.ok, true, `${step.intent} refused: ${JSON.stringify(step.result)}`);
+    assert.equal((step.result.result as { approvalRequired: boolean }).approvalRequired, true, `${step.intent} must require approval`);
+  }
+  // Audience stays on the approved cosmic scene until exact-revision approval.
+  assert.equal((ctrl.publicState().activePage!.blocks[0]!.props as LivingSceneBlockProps).sceneId, 'cosmic-gravity');
+  assert.equal(ctrl.publicState().activePage!.presentation, undefined);
+
+  const pending = ctrl.directorState().pendingDocument!;
+  const pendingProps = pending.pages[0]!.blocks[0]!.props as LivingSceneBlockProps;
+  assert.equal(pendingProps.sceneId, 'particle-typography');
+  assert.equal(pendingProps.params.phrase, 'CURIOSITY');
+  assert.equal(pendingProps.params.formation, 94);
+  assert.equal(pendingProps.playback.speed, 0.4);
+  assert.equal(pendingProps.control?.verb, 'reset');
+  assert.ok((pendingProps.control?.sequence ?? 0) >= 3);
+  assert.equal(pending.pages[0]!.presentation?.mode, 'showcase');
+
+  // Hostile, stale, unauthorized and STOP cases are refused without mutating pending.
+  const frozenPending = ctrl.directorState().pendingRevision;
+  const badCalls = [
+    simulateToolCall('Unknown scene', [{ op: 'patch-scene', pageId: 'cosmos', blockId: 'world-1', sceneId: 'evil-world' }]),
+    simulateToolCall('Out of range', [{ op: 'patch-scene', pageId: 'cosmos', blockId: 'world-1', params: { permeability: 900 } }]),
+    simulateToolCall('Injection', [{ op: 'patch-scene', pageId: 'cosmos', blockId: 'world-1', params: { phrase: '<script>x</script>' } }]),
+  ];
+  assert.equal(badCalls[0]!.result.ok, false);
+  assert.equal(badCalls[1]!.result.ok, false);
+  assert.equal(badCalls[2]!.result.ok, false);
+  const staleBase = registry.dispatch({
+    grantId: grant.id,
+    callId: 'sim-stale',
+    tool: 'web_stage_patch',
+    arguments: JSON.stringify({ baseRevision: 0, requestId: 'sim-stale-req', ops: [{ op: 'set-presentation', pageId: 'cosmos', presentation: { mode: 'showcase' } }] }),
+    deps,
+  });
+  assert.equal(staleBase.ok, false);
+  const stopDeps = { ...deps, liveSafety: { stopped: true, muted: true, mode: 'blackout' } };
+  const stoppedCall = registry.dispatch({
+    grantId: grant.id,
+    callId: 'sim-stop',
+    tool: 'web_stage_patch',
+    arguments: JSON.stringify({ baseRevision: baseRevision(), requestId: 'sim-stop-req', ops: [{ op: 'set-presentation', pageId: 'cosmos', presentation: { mode: 'showcase' } }] }),
+    deps: stopDeps,
+  });
+  assert.equal(stoppedCall.ok, false);
+  assert.equal(ctrl.directorState().pendingRevision, frozenPending, 'refused calls must not mutate pending draft');
+
+  const limitedRegistry = createShowToolRegistry();
+  const limitedGrant = limitedRegistry.issueGrant({
+    sessionGeneration: BASE_SCOPE.sessionGeneration,
+    productionId: BASE_SCOPE.productionId,
+    productionRevision: BASE_SCOPE.productionRevision,
+    activationEpoch: BASE_SCOPE.activationEpoch,
+    allowedTools: ['read_web_stage'],
+  });
+  const unauthorized = limitedRegistry.dispatch({
+    grantId: limitedGrant.id,
+    callId: 'sim-unauth',
+    tool: 'web_stage_patch',
+    arguments: JSON.stringify({ baseRevision: baseRevision(), requestId: 'sim-unauth-req', ops: [] }),
+    deps,
+  });
+  assert.equal(unauthorized.ok, false);
+
+  // Replay of an already seen tool call is refused.
+  const replay = registry.dispatch({
+    grantId: grant.id,
+    callId: 'sim-1',
+    tool: 'web_stage_patch',
+    arguments: JSON.stringify({ baseRevision: baseRevision(), requestId: 'sim-replay-req', ops: [] }),
+    deps,
+  });
+  assert.equal(replay.ok, false);
+
+  // Exact-revision approval publishes the final state.
+  assert.equal(ctrl.approve(ctrl.directorState().pendingRevision!, SAFE).ok, true);
+  const live = ctrl.publicState().activePage!;
+  const liveProps = live.blocks[0]!.props as LivingSceneBlockProps;
+  assert.equal(liveProps.sceneId, 'particle-typography');
+  assert.equal(liveProps.params.phrase, 'CURIOSITY');
+  assert.equal(live.presentation?.mode, 'showcase');
+});
+
 function makeFakeDom(options: { canvasContext?: boolean } = {}) {
   const listeners = new Map<string, Set<unknown>>();
   const rafQueue = new Map<number, (now: number) => void>();

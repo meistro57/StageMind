@@ -31,6 +31,7 @@ import {
   livingSceneCatalog,
   validateLivingSceneBlockProps,
 } from './living-scenes.ts';
+import { validatePresentationSpec } from './web-stage-registry.ts';
 
 const WEB_STAGE_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const WEB_STAGE_REGION_VALUES = new Set(['main', 'header', 'aside', 'footer', 'overlay']);
@@ -49,7 +50,12 @@ const LIVING_SCENE_PREVIEW_KEYS = new Set([
   'params',
   'playback',
   'transition',
+  'control',
+  'action',
+  'stepSeconds',
+  'presentation',
 ]);
+const LIVING_SCENE_PRESENTATION_KEYS = new Set(['pageId', 'presentation']);
 
 export interface WebStageRouteDeps {
   webStage: WebStageController;
@@ -341,15 +347,21 @@ export async function handleWebStageRoute(
       ...(body.params !== undefined ? { params: body.params } : {}),
       ...(body.playback !== undefined ? { playback: body.playback } : {}),
       ...(body.transition !== undefined ? { transition: body.transition } : {}),
+      ...(body.control !== undefined ? { control: body.control } : {}),
     };
-    const checked = validateLivingSceneBlockProps(rawProps, 'livingScenes.preview');
-    if (!checked.ok) {
-      json(res, 400, {
-        ok: false,
-        error: checked.findings.map((finding) => finding.message).join('; '),
-        findings: checked.findings,
-      });
-      return { handled: true };
+    let previewPresentation: unknown;
+    if (body.presentation !== undefined) {
+      const presentationFindings: Array<{ code: string; path?: string; message: string }> = [];
+      const parsedPresentation = validatePresentationSpec(body.presentation, 'livingScenes.preview.presentation', presentationFindings as any);
+      if (!parsedPresentation) {
+        json(res, 400, {
+          ok: false,
+          error: presentationFindings.map((finding) => finding.message).join('; '),
+          findings: presentationFindings,
+        });
+        return { handled: true };
+      }
+      previewPresentation = parsedPresentation;
     }
     const currentSafety = safety();
     if (!webStage.enabled()) {
@@ -396,6 +408,62 @@ export async function handleWebStageRoute(
       json(res, 409, { ok: false, code: 'unknown_block', error: `No living-scene block "${requestedBlockId}" exists on page "${pageId}".` });
       return { handled: true };
     }
+    if (body.action !== undefined) {
+      if (
+        typeof body.action !== 'string' ||
+        !['pause', 'resume', 'step', 'replay', 'reset'].includes(body.action)
+      ) {
+        json(res, 400, { error: 'action must be one of: pause, resume, step, replay, reset.' });
+        return { handled: true };
+      }
+      const priorPlayback =
+        existingBlock && existingBlock.kind === 'living-scene'
+          ? existingBlock.props.playback
+          : { playing: true, speed: 1, maxFps: 30, seed: 1 };
+      const mergedPlayback = {
+        ...priorPlayback,
+        ...(payload && typeof body.playback === 'object' && body.playback ? (body.playback as Record<string, unknown>) : {}),
+      };
+      if (body.action === 'pause') {
+        mergedPlayback.playing = false;
+      } else if (body.action === 'resume') {
+        mergedPlayback.playing = true;
+      } else if (body.action === 'step') {
+        const stepSeconds = body.stepSeconds === undefined ? 1 / 30 : body.stepSeconds;
+        if (typeof stepSeconds !== 'number' || !Number.isFinite(stepSeconds) || stepSeconds < 0.016 || stepSeconds > 0.5) {
+          json(res, 400, { error: 'stepSeconds must be between 0.016 and 0.5.' });
+          return { handled: true };
+        }
+        mergedPlayback.playing = false;
+        const priorSeq =
+          existingBlock && existingBlock.kind === 'living-scene'
+            ? Number((existingBlock.props as unknown as Record<string, any>).control?.sequence) || 0
+            : 0;
+        rawProps.control = { verb: 'step', sequence: Math.min(2147483647, priorSeq + 1), deltaSeconds: stepSeconds };
+      } else {
+        const priorSeq =
+          existingBlock && existingBlock.kind === 'living-scene'
+            ? Number((existingBlock.props as unknown as Record<string, any>).control?.sequence) || 0
+            : 0;
+        rawProps.control = { verb: body.action, sequence: Math.min(2147483647, priorSeq + 1) };
+      }
+      rawProps.playback = mergedPlayback;
+      delete (rawProps as Record<string, unknown>).action;
+      delete (rawProps as Record<string, unknown>).stepSeconds;
+    }
+    if (body.stepSeconds !== undefined && body.action !== 'step') {
+      json(res, 400, { error: 'stepSeconds is only valid with action "step".' });
+      return { handled: true };
+    }
+    const checked = validateLivingSceneBlockProps(rawProps, 'livingScenes.preview');
+    if (!checked.ok) {
+      json(res, 400, {
+        ok: false,
+        error: checked.findings.map((finding) => finding.message).join('; '),
+        findings: checked.findings,
+      });
+      return { handled: true };
+    }
     const allBlockIds = new Set(sourceDoc.pages.flatMap((entry) => entry.blocks.map((block) => block.id)));
     let blockId = requestedBlockId;
     if (!blockId) {
@@ -415,7 +483,7 @@ export async function handleWebStageRoute(
       ...checked.props,
       ...(checked.props.title ? {} : { title: (existingBlock && existingBlock.kind === 'living-scene' ? existingBlock.props.title : undefined) ?? scene.label }),
     };
-    const ops = existingBlock
+    const blockOps = existingBlock
       ? [{ op: 'update-block', pageId, blockId, props: blockProps as unknown as Record<string, unknown> }]
       : [
           {
@@ -429,6 +497,12 @@ export async function handleWebStageRoute(
             },
           },
         ];
+    const ops = previewPresentation
+      ? [
+          ...blockOps,
+          { op: 'set-presentation', pageId, presentation: previewPresentation as Record<string, unknown> },
+        ]
+      : blockOps;
     const baseRevision =
       state.pendingDocument && state.pendingRevision !== null ? state.pendingRevision : state.approvedRevision;
     const result = webStage.applyPreviewTransaction(
@@ -452,6 +526,100 @@ export async function handleWebStageRoute(
         pageId,
         blockId,
         blockAction: existingBlock ? 'update' : 'add',
+        pendingRevision: result.pendingRevision,
+        approvalRequired: true,
+        direct: false,
+        ...(previewPresentation ? { presentation: previewPresentation } : {}),
+      },
+      result,
+      state: { ...webStage.directorState(), safety: safety() },
+    });
+    return { handled: true };
+  }
+
+  if (path === '/api/web-stage/living-scenes/presentation') {
+    if (req.method !== 'POST') {
+      json(res, 405, { error: 'POST only.' });
+      return { handled: true };
+    }
+    let payload: unknown;
+    try {
+      payload = await readJson(req, 8192);
+    } catch (error) {
+      json(res, error instanceof BodyTooLarge ? 413 : 400, {
+        error: error instanceof BodyTooLarge ? 'Presentation request exceeds 8 KiB.' : 'A JSON body is required.',
+      });
+      return { handled: true };
+    }
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      json(res, 400, { error: 'A JSON object is required.' });
+      return { handled: true };
+    }
+    const body = payload as Record<string, unknown>;
+    for (const key of Object.keys(body)) {
+      if (!LIVING_SCENE_PRESENTATION_KEYS.has(key)) {
+        json(res, 400, { error: `Unknown field "${key}".` });
+        return { handled: true };
+      }
+    }
+    const presentationFindings: Array<{ code: string; path?: string; message: string }> = [];
+    const parsedPresentation = validatePresentationSpec(body.presentation, 'presentation', presentationFindings as any);
+    if (!parsedPresentation) {
+      json(res, 400, {
+        ok: false,
+        error: presentationFindings.map((finding) => finding.message).join('; '),
+        findings: presentationFindings,
+      });
+      return { handled: true };
+    }
+    const currentSafety = safety();
+    if (!webStage.enabled()) {
+      json(res, 409, { ok: false, code: 'disabled', error: 'Web Stage is disabled (set WEB_STAGE_ENABLED=1).' });
+      return { handled: true };
+    }
+    if (!webStage.active()) {
+      json(res, 409, { ok: false, code: 'inactive', error: 'No Web Stage production is active.' });
+      return { handled: true };
+    }
+    if (currentSafety.stopped) {
+      json(res, 409, { ok: false, code: 'stopped', error: 'Emergency STOP is latched.' });
+      return { handled: true };
+    }
+    const state = webStage.directorState();
+    const sourceDoc = state.pendingDocument ?? state.document;
+    if (!sourceDoc) {
+      json(res, 409, { ok: false, code: 'inactive', error: 'No Web Stage document is active.' });
+      return { handled: true };
+    }
+    const requestedPageId = typeof body.pageId === 'string' && body.pageId ? body.pageId : '';
+    if (requestedPageId && !WEB_STAGE_ID_PATTERN.test(requestedPageId)) {
+      json(res, 400, { error: 'pageId must be a valid page id.' });
+      return { handled: true };
+    }
+    const pageId = requestedPageId || (state.pendingDocument ? state.pendingActivePageId : state.activePageId) || sourceDoc.initialPageId;
+    if (!sourceDoc.pages.some((entry) => entry.id === pageId)) {
+      json(res, 409, { ok: false, code: 'unknown_page', error: `Unknown Web Stage page "${pageId}".` });
+      return { handled: true };
+    }
+    const baseRevision = state.pendingDocument && state.pendingRevision !== null ? state.pendingRevision : state.approvedRevision;
+    const result = webStage.applyPreviewTransaction(
+      {
+        transactionId: `director-presentation-${randomBytes(8).toString('hex')}`,
+        baseRevision,
+        scope: webStage.scope(),
+        ops: [{ op: 'set-presentation', pageId, presentation: parsedPresentation }],
+      },
+      currentSafety,
+    );
+    if (!result.ok) {
+      json(res, 409, result);
+      return { handled: true };
+    }
+    json(res, 200, {
+      ok: true,
+      preview: {
+        pageId,
+        presentation: parsedPresentation,
         pendingRevision: result.pendingRevision,
         approvalRequired: true,
         direct: false,
