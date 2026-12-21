@@ -8,6 +8,9 @@ import {
   LIVING_SCENE_LIFECYCLE_HOOKS,
   LIVING_SCENE_REGISTRY_VERSION,
   LIVING_SCENES_PACK_ID,
+  LIVING_BIOLOGY_PACK_ID,
+  LIVING_SCENE_PACK_IDS,
+  listLivingScenePacks,
   MAX_LIVING_SCENE_BLOCKS_PER_PAGE,
   getLivingScene,
   listLivingScenes,
@@ -95,14 +98,17 @@ test('Living Worlds registry is versioned, complete, portable and matches truste
   );
   for (const scene of scenes) {
     assert.equal(scene.registryVersion, 1);
-    assert.equal(scene.pack, LIVING_SCENES_PACK_ID);
+    assert.ok((LIVING_SCENE_PACK_IDS as readonly string[]).includes(scene.pack));
     assert.ok(scene.label.length > 0);
     assert.ok(scene.description.length > 0);
     assert.equal(scene.provenance.illustrative, true);
     assert.match(scene.provenance.upstreamCommit ?? '', /^93020bb/);
     assert.ok(scene.provenance.license.length > 0);
     assert.ok(scene.provenance.note.length > 0);
-    assert.deepEqual([...scene.assets], []);
+    for (const asset of scene.assets) {
+      assert.match(asset, /^client\/fonts\/[a-z0-9.-]+\.woff2$/, 'scene assets must be local bundled fonts only');
+    }
+    if (scene.id !== 'particle-typography') assert.deepEqual([...scene.assets], []);
     assert.equal(scene.staticFallback.mode, 'static-frame');
     assert.equal(scene.staticFallback.reducedMotionInstant, true);
     for (const hook of LIVING_SCENE_LIFECYCLE_HOOKS) {
@@ -132,9 +138,18 @@ test('Living Worlds registry is versioned, complete, portable and matches truste
       assert.ok(resolved, `${scene.id}/${preset.id} must resolve`);
     }
   }
+  assert.ok(scenes.length >= 7);
+  assert.ok(scenes.some((scene) => scene.pack === LIVING_BIOLOGY_PACK_ID));
+  const packs = listLivingScenePacks();
+  assert.equal(packs.length, 2);
+  assert.deepEqual(
+    packs.flatMap((pack) => pack.sceneIds).sort(),
+    scenes.map((scene) => scene.id).sort(),
+  );
   const catalog = livingSceneCatalog();
   assert.equal(catalog.registryVersion, 1);
   assert.equal(catalog.scenes.length, scenes.length);
+  assert.equal(catalog.packs.length, 2);
   // Catalog copies are isolated from registry mutations.
   catalog.scenes[0].parameters[0].default = 999;
   assert.notEqual(getLivingScene('cosmic-gravity')!.parameters[0]!.default, 999);
@@ -839,6 +854,111 @@ test('particle transformation engine morphs, interrupts and retargets without ca
   inst.unmount();
   assert.equal(fake.rafQueue.size, 0);
   for (const timer of fake.timers) clearTimeout(timer);
+});
+
+test('biological Living Worlds pack declares bounded presets, provenance and deterministic client renderers', () => {
+  const biological = ['mycelium', 'cellular-membrane', 'microbial-world', 'particle-typography'];
+  for (const sceneId of biological) {
+    const scene = getLivingScene(sceneId);
+    assert.ok(scene, `${sceneId} must be registered`);
+    assert.equal(scene!.pack, LIVING_BIOLOGY_PACK_ID);
+    assert.equal(scene!.provenance.illustrative, true);
+    assert.match(scene!.provenance.note, /Illustrative educational model/i);
+    assert.ok(scene!.budgets.maxParticles <= 900);
+    assert.ok(scene!.budgets.maxLinks <= 1800);
+    for (const preset of scene!.presets) {
+      const resolved = resolveLivingScenePreset(sceneId, preset.id);
+      assert.ok(resolved, `${sceneId}/${preset.id} must resolve`);
+      assert.ok((resolved!.density as number) <= 100);
+    }
+  }
+  // Particle typography only accepts approved phrases and local bundled fonts.
+  const typography = getLivingScene('particle-typography')!;
+  assert.ok(typography.assets.some((asset) => asset.includes('fonts/') && asset.endsWith('.woff2')));
+  const rejectedPhrase = validateLivingSceneBlockProps(
+    { sceneId: 'particle-typography', params: { phrase: '<script>alert(1)</script>' } },
+    'props',
+  );
+  assert.equal(rejectedPhrase.ok, false);
+  const approvedPhrase = validateLivingSceneBlockProps(
+    { sceneId: 'particle-typography', preset: 'curiosity' },
+    'props',
+  );
+  assert.equal(approvedPhrase.ok, true);
+  if (approvedPhrase.ok) {
+    assert.equal(approvedPhrase.props.params.phrase, 'CURIOSITY');
+    assert.equal(approvedPhrase.props.params.formation, 92);
+  }
+  // Injection / out-of-range controls on the biology pack are refused.
+  for (const bad of [
+    { sceneId: 'cellular-membrane', params: { permeability: 101 } },
+    { sceneId: 'cellular-membrane', params: { permeability: 'https://evil.example' } },
+    { sceneId: 'microbial-world', params: { swimSpeed: Number.NaN } },
+    { sceneId: 'microbial-world', params: { division: -1 } },
+    { sceneId: 'mycelium', params: { growthRate: 9 } },
+    { sceneId: 'mycelium', params: { unknownControl: 1 } },
+  ]) {
+    const refused = validateLivingSceneBlockProps(bad, 'props');
+    assert.equal(refused.ok, false, `expected refusal for ${JSON.stringify(bad)}`);
+  }
+
+  // Every biological scene mounts through the single trusted renderer with
+  // bounded populations, renders frames and cleans up listeners/timers/RAF.
+  for (const sceneId of biological) {
+    resetLivingSceneTelemetryForTests();
+    const fake = makeFakeDom();
+    const scene = getLivingScene(sceneId)!;
+    const preset = scene.presets[0]!;
+    const resolved = resolveLivingScenePreset(sceneId, preset.id)!;
+    const props = livingProps({
+      sceneId,
+      title: scene.label,
+      preset: preset.id,
+      params: resolved,
+      playback: { playing: true, speed: 1, maxFps: 30, seed: 5 },
+      transition: { style: 'dissolve', durationMs: 600 },
+    });
+    const inst = mountLivingSceneBlock(fake.doc, blockForRender(props), { reducedMotion: false, suspended: false });
+    assert.equal(inst.element.dataset.sceneId, sceneId);
+    const state = inst.state();
+    assert.ok(state.particles > 0 && state.particles <= scene.budgets.maxParticles, `${sceneId} particles bounded`);
+    assert.equal(state.width <= 1920 && state.height <= 1080, true);
+    fake.stepRaf(1000);
+    fake.stepRaf(1034);
+    assert.ok(inst.state().frames >= 2);
+    assert.ok(inst.state().links <= Math.max(1, scene.budgets.maxLinks), `${sceneId} links bounded`);
+    inst.pause();
+    assert.equal(inst.state().running, false);
+    inst.resume({ reducedMotion: false, suspended: false });
+    inst.step(1 / 30);
+    inst.replay();
+    assert.equal(inst.state().time, 0);
+    inst.unmount();
+    assert.equal(fake.rafQueue.size, 0);
+    assert.equal(getLivingSceneTelemetry().activeRenderers, 0);
+    for (const timer of fake.timers) clearTimeout(timer);
+  }
+
+  // Reduced motion determinism for particle typography (static frame, no RAF).
+  const fakeA = makeFakeDom();
+  const fakeB = makeFakeDom();
+  const typoProps = livingProps({
+    sceneId: 'particle-typography',
+    title: 'Curiosity',
+    preset: 'curiosity',
+    params: resolveLivingScenePreset('particle-typography', 'curiosity')!,
+    playback: { playing: true, speed: 1, maxFps: 30, seed: 3 },
+  });
+  const a = mountLivingSceneBlock(fakeA.doc, blockForRender(typoProps), { reducedMotion: true, suspended: false });
+  const b = mountLivingSceneBlock(fakeB.doc, blockForRender(typoProps), { reducedMotion: true, suspended: false });
+  assert.equal(a.state().static, true);
+  assert.equal(a.state().running, false);
+  assert.equal(a.state().frames, b.state().frames);
+  assert.equal(a.state().time, 0);
+  assert.equal(fakeA.rafQueue.size, 0);
+  a.unmount();
+  b.unmount();
+  for (const timer of [...fakeA.timers, ...fakeB.timers]) clearTimeout(timer);
 });
 
 test('client living-scene renderer degrades safely when Canvas 2D is unavailable', () => {

@@ -15,6 +15,10 @@ export const LIVING_SCENE_REGISTRY_VERSION = 1 as const;
 export const LIVING_SCENE_KIND = 'living-scene' as const;
 export const LIVING_SCENES_PACK_ID = 'living-worlds-core';
 export const LIVING_SCENES_PACK_VERSION = 1 as const;
+export const LIVING_BIOLOGY_PACK_ID = 'living-worlds-biology';
+export const LIVING_BIOLOGY_PACK_VERSION = 1 as const;
+export const LIVING_SCENE_PACK_IDS = [LIVING_SCENES_PACK_ID, LIVING_BIOLOGY_PACK_ID] as const;
+export const LIVING_SCENE_PHRASES = ['CURIOSITY', 'WONDER', 'CONNECTION', 'EMERGENCE', 'RESONANCE', 'AWAKENING'] as const;
 
 export const MAX_LIVING_SCENE_BLOCKS_PER_PAGE = 3;
 
@@ -213,6 +217,16 @@ function numberParam(
   return { key, label, type: 'number', default: defaultValue, min, max, step, ...(description ? { description } : {}) };
 }
 
+function enumParam(
+  key: string,
+  label: string,
+  defaultValue: string,
+  values: readonly string[],
+  description?: string,
+): LivingSceneParameterSpec {
+  return { key, label, type: 'enum', default: defaultValue, values, ...(description ? { description } : {}) };
+}
+
 function colorParam(key: string, label: string, defaultValue: LivingSceneColor, description?: string): LivingSceneParameterSpec {
   return {
     key,
@@ -255,6 +269,20 @@ const sharedProvenance = (label: string): LivingSceneProvenance => ({
   license: 'Original StageMind MIT implementation; upstream reference repository declares no licence file, so no upstream code or assets are copied.',
   illustrative: true,
   note: PROVENANCE_NOTE,
+});
+
+const BIOLOGY_PROVENANCE_NOTE =
+  'Illustrative educational model adapted from the Living Stage Laboratory and Eli Laboratory concepts. No upstream code is copied; behaviour is a stylistic teaching approximation, not a calibrated biological or physical simulation.';
+
+const biologyProvenance = (label: string): LivingSceneProvenance => ({
+  pack: LIVING_BIOLOGY_PACK_ID,
+  packVersion: LIVING_BIOLOGY_PACK_VERSION,
+  source: `StageMind Living Worlds biology pack — ${label}`,
+  reference: 'Eli Living Stage Laboratory (stage-effects.html) and Eli Laboratory (lab.html)',
+  upstreamCommit: '93020bb79c5278b481a1a36c1c7ce5d3853559e2',
+  license: 'Original StageMind MIT implementation; conceptual reference only, no upstream code or assets copied.',
+  illustrative: true,
+  note: BIOLOGY_PROVENANCE_NOTE,
 });
 
 const SCENES: readonly LivingSceneDefinition[] = [
@@ -395,6 +423,192 @@ const SCENES: readonly LivingSceneDefinition[] = [
     renderer: 'canvas-2d-pool-v1',
     assets: [],
   },
+  {
+    registryVersion: LIVING_SCENE_REGISTRY_VERSION,
+    id: 'mycelium',
+    label: 'Mycelium',
+    pack: LIVING_BIOLOGY_PACK_ID,
+    packVersion: LIVING_BIOLOGY_PACK_VERSION,
+    description: 'Illustrative branching mycelial growth with travelling nutrient pulses and bounded branch convergence.',
+    tags: ['biology', 'mycelium', 'growth', 'network', 'fungal'],
+    provenance: biologyProvenance('Mycelium'),
+    parameters: [
+      numberParam('density', 'Particle density', 65, 0, 100, 5),
+      numberParam('intensity', 'Glow intensity', 75, 0, 100, 5),
+      numberParam('growthRate', 'Growth rate', 1, 0.2, 3, 0.1, 'Illustrative branching growth speed, not a measured biological rate.'),
+      numberParam('connection', 'Connection strength', 45, 0, 100, 5),
+      numberParam('attraction', 'Branch attraction', 40, 0, 100, 5),
+      numberParam('dispersion', 'Dispersion', 20, 0, 100, 5),
+      colorParam('colorA', 'Primary colour', 'amber'),
+      colorParam('colorB', 'Secondary colour', 'lavender'),
+    ],
+    presets: [
+      {
+        id: 'amber-mycelium',
+        label: 'Amber Mycelium',
+        description: 'Warm branching filaments with gentle nutrient pulses.',
+        params: { density: 65, intensity: 75, growthRate: 1, connection: 45, attraction: 40, dispersion: 20, colorA: 'amber', colorB: 'lavender' },
+      },
+      {
+        id: 'bioluminescent-web',
+        label: 'Bioluminescent Web',
+        description: 'Cooler cyan and emerald network with stronger connections.',
+        params: { density: 78, intensity: 86, growthRate: 1.5, connection: 70, attraction: 55, dispersion: 25, colorA: 'cyan', colorB: 'emerald' },
+      },
+      {
+        id: 'deep-roots',
+        label: 'Deep Roots',
+        description: 'Slower, sparse growth for restrained moments.',
+        params: { density: 45, intensity: 58, growthRate: 0.6, connection: 30, attraction: 30, dispersion: 15, colorA: 'wax', colorB: 'amber' },
+      },
+    ],
+    budgets: sharedBudgets({ maxParticles: 720, maxLinks: 1800, maxFps: 45 }),
+    transitions: sharedTransition,
+    staticFallback: { mode: 'static-frame', label: 'Deterministic branching mycelium still frame', reducedMotionInstant: true },
+    lifecycleHooks: LIVING_SCENE_LIFECYCLE_HOOKS,
+    renderer: 'canvas-2d-pool-v1',
+    assets: [],
+  },
+  {
+    registryVersion: LIVING_SCENE_REGISTRY_VERSION,
+    id: 'cellular-membrane',
+    label: 'Cellular Membrane',
+    pack: LIVING_BIOLOGY_PACK_ID,
+    packVersion: LIVING_BIOLOGY_PACK_VERSION,
+    description: 'Illustrative flexible membrane boundary with interior particles, selective transport and organic motion.',
+    tags: ['biology', 'cell', 'membrane', 'transport', 'diffusion'],
+    provenance: biologyProvenance('Cellular Membrane'),
+    parameters: [
+      numberParam('density', 'Particle density', 65, 0, 100, 5),
+      numberParam('intensity', 'Glow intensity', 72, 0, 100, 5),
+      numberParam('permeability', 'Permeability', 45, 0, 100, 5, 'Illustrative selective-transport control, not a measured membrane property.'),
+      numberParam('fluidity', 'Membrane fluidity', 50, 0, 100, 5),
+      numberParam('transport', 'Transport pulses', 50, 0, 100, 5),
+      numberParam('zoom', 'Camera zoom', 1, 0.6, 1.8, 0.05),
+      colorParam('colorA', 'Primary colour', 'cyan'),
+      colorParam('colorB', 'Secondary colour', 'emerald'),
+    ],
+    presets: [
+      {
+        id: 'resting-cell',
+        label: 'Resting Cell',
+        description: 'Calm membrane with slow diffusion.',
+        params: { density: 60, intensity: 68, permeability: 35, fluidity: 40, transport: 35, zoom: 1, colorA: 'cyan', colorB: 'emerald' },
+      },
+      {
+        id: 'active-transport',
+        label: 'Active Transport',
+        description: 'Lively membrane with frequent illustrative transport pulses.',
+        params: { density: 72, intensity: 80, permeability: 62, fluidity: 65, transport: 78, zoom: 1.1, colorA: 'emerald', colorB: 'cyan' },
+      },
+      {
+        id: 'permeable-membrane',
+        label: 'Permeable Membrane',
+        description: 'More open boundary with stronger exchange.',
+        params: { density: 68, intensity: 76, permeability: 85, fluidity: 58, transport: 64, zoom: 1.0, colorA: 'lavender', colorB: 'cyan' },
+      },
+    ],
+    budgets: sharedBudgets({ maxParticles: 760, maxLinks: 0, maxFps: 45 }),
+    transitions: sharedTransition,
+    staticFallback: { mode: 'static-frame', label: 'Deterministic membrane still frame', reducedMotionInstant: true },
+    lifecycleHooks: LIVING_SCENE_LIFECYCLE_HOOKS,
+    renderer: 'canvas-2d-pool-v1',
+    assets: [],
+  },
+  {
+    registryVersion: LIVING_SCENE_REGISTRY_VERSION,
+    id: 'microbial-world',
+    label: 'Microbial World',
+    pack: LIVING_BIOLOGY_PACK_ID,
+    packVersion: LIVING_BIOLOGY_PACK_VERSION,
+    description: 'Illustrative microscopic organisms with organic swimming, attraction, avoidance and bounded division.',
+    tags: ['biology', 'microbes', 'swimming', 'division', 'depth'],
+    provenance: biologyProvenance('Microbial World'),
+    parameters: [
+      numberParam('density', 'Particle density', 65, 0, 100, 5),
+      numberParam('intensity', 'Glow intensity', 75, 0, 100, 5),
+      numberParam('swimSpeed', 'Swim speed', 0.8, 0.1, 2.5, 0.1, 'Illustrative motion speed, not a calibrated organism velocity.'),
+      numberParam('attraction', 'Attraction', 45, 0, 100, 5),
+      numberParam('dispersion', 'Dispersion', 50, 0, 100, 5),
+      numberParam('division', 'Division activity', 40, 0, 100, 5, 'Bounded illustrative population control, not a growth model.'),
+      numberParam('depth', 'Depth variation', 50, 0, 100, 5),
+      numberParam('zoom', 'Camera zoom', 1, 0.6, 1.8, 0.05),
+      colorParam('colorA', 'Primary colour', 'cyan'),
+      colorParam('colorB', 'Secondary colour', 'emerald'),
+    ],
+    presets: [
+      {
+        id: 'quiet-pond',
+        label: 'Quiet Pond',
+        description: 'Slow drifting organisms with low division activity.',
+        params: { density: 55, intensity: 66, swimSpeed: 0.45, attraction: 35, dispersion: 40, division: 20, depth: 40, zoom: 1, colorA: 'cyan', colorB: 'emerald' },
+      },
+      {
+        id: 'active-culture',
+        label: 'Active Culture',
+        description: 'Lively swimming and illustrative division.',
+        params: { density: 75, intensity: 82, swimSpeed: 1.25, attraction: 55, dispersion: 60, division: 65, depth: 55, zoom: 1.08, colorA: 'emerald', colorB: 'cyan' },
+      },
+      {
+        id: 'deep-microcosm',
+        label: 'Deep Microcosm',
+        description: 'Stronger depth variation and soft focus.',
+        params: { density: 68, intensity: 72, swimSpeed: 0.75, attraction: 42, dispersion: 52, division: 36, depth: 82, zoom: 0.92, colorA: 'lavender', colorB: 'rose' },
+      },
+    ],
+    budgets: sharedBudgets({ maxParticles: 640, maxLinks: 0, maxFps: 45 }),
+    transitions: sharedTransition,
+    staticFallback: { mode: 'static-frame', label: 'Deterministic microbial still frame', reducedMotionInstant: true },
+    lifecycleHooks: LIVING_SCENE_LIFECYCLE_HOOKS,
+    renderer: 'canvas-2d-pool-v1',
+    assets: [],
+  },
+  {
+    registryVersion: LIVING_SCENE_REGISTRY_VERSION,
+    id: 'particle-typography',
+    label: 'Particle Typography',
+    pack: LIVING_BIOLOGY_PACK_ID,
+    packVersion: LIVING_BIOLOGY_PACK_VERSION,
+    description: 'Illustrative particles form approved words and short phrases using locally bundled fonts, with gradual formation and dissolution.',
+    tags: ['typography', 'particles', 'words', 'text', 'dissolution'],
+    provenance: biologyProvenance('Particle Typography'),
+    parameters: [
+      numberParam('density', 'Particle density', 80, 20, 100, 5),
+      numberParam('intensity', 'Glow intensity', 85, 0, 100, 5),
+      enumParam('phrase', 'Approved phrase', 'CURIOSITY', LIVING_SCENE_PHRASES, 'Only approved locally bundled phrases are supported.'),
+      numberParam('formation', 'Formation', 88, 0, 100, 1, '0 dissolves the particles into space; 100 fully forms the phrase.'),
+      numberParam('dispersion', 'Dispersion', 25, 0, 100, 5),
+      numberParam('zoom', 'Camera zoom', 1, 0.6, 1.8, 0.05),
+      colorParam('colorA', 'Primary colour', 'wax'),
+      colorParam('colorB', 'Secondary colour', 'honey'),
+    ],
+    presets: [
+      {
+        id: 'curiosity',
+        label: 'Curiosity',
+        description: 'Warm formed CURIOSITY with gentle dispersion.',
+        params: { density: 84, intensity: 85, phrase: 'CURIOSITY', formation: 92, dispersion: 18, zoom: 1, colorA: 'wax', colorB: 'honey' },
+      },
+      {
+        id: 'wonder',
+        label: 'Wonder',
+        description: 'Soft WONDER phrase for reflection.',
+        params: { density: 78, intensity: 80, phrase: 'WONDER', formation: 88, dispersion: 22, zoom: 1, colorA: 'lavender', colorB: 'wax' },
+      },
+      {
+        id: 'connection',
+        label: 'Connection',
+        description: 'Wide CONNECTION phrase with light dispersion.',
+        params: { density: 86, intensity: 84, phrase: 'CONNECTION', formation: 90, dispersion: 20, zoom: 0.94, colorA: 'honey', colorB: 'lavender' },
+      },
+    ],
+    budgets: sharedBudgets({ maxParticles: 900, maxLinks: 0, maxFps: 45 }),
+    transitions: sharedTransition,
+    staticFallback: { mode: 'static-frame', label: 'Deterministic typography still frame', reducedMotionInstant: true },
+    lifecycleHooks: LIVING_SCENE_LIFECYCLE_HOOKS,
+    renderer: 'canvas-2d-pool-v1',
+    assets: ['client/fonts/fraunces-latin-var.woff2'],
+  },
 ];
 
 const SCENES_BY_ID = new Map<string, LivingSceneDefinition>(SCENES.map((scene) => [scene.id, scene]));
@@ -419,7 +633,14 @@ export function listLivingScenePacks() {
       version: LIVING_SCENES_PACK_VERSION,
       label: 'Living Worlds Core',
       description: 'Local illustrative Canvas 2D particle worlds with bounded pools and declarative parameters.',
-      sceneIds: SCENES.map((scene) => scene.id),
+      sceneIds: SCENES.filter((scene) => scene.pack === LIVING_SCENES_PACK_ID).map((scene) => scene.id),
+    },
+    {
+      id: LIVING_BIOLOGY_PACK_ID,
+      version: LIVING_BIOLOGY_PACK_VERSION,
+      label: 'Living Worlds Biology',
+      description: 'Illustrative biology teaching worlds (mycelium, membrane, microbes, particle typography) with bounded populations.',
+      sceneIds: SCENES.filter((scene) => scene.pack === LIVING_BIOLOGY_PACK_ID).map((scene) => scene.id),
     },
   ];
 }
@@ -429,6 +650,7 @@ export function livingSceneCatalog() {
   return {
     registryVersion: LIVING_SCENE_REGISTRY_VERSION,
     pack: { id: LIVING_SCENES_PACK_ID, version: LIVING_SCENES_PACK_VERSION },
+    packs: listLivingScenePacks(),
     transitions: [...LIVING_SCENE_TRANSITIONS],
     colors: [...LIVING_SCENE_COLORS],
     lifecycleHooks: [...LIVING_SCENE_LIFECYCLE_HOOKS],
@@ -465,6 +687,7 @@ export function livingSceneCatalog() {
 export function livingSceneToolCatalog() {
   return {
     registryVersion: LIVING_SCENE_REGISTRY_VERSION,
+    packs: listLivingScenePacks().map((pack) => ({ id: pack.id, version: pack.version, sceneIds: pack.sceneIds })),
     colors: [...LIVING_SCENE_COLORS],
     transitions: [...LIVING_SCENE_TRANSITIONS],
     scenes: SCENES.map((scene) => ({

@@ -81,6 +81,54 @@ const SCENE_RENDERERS = Object.freeze({
     label: 'Resonance Field',
     particleStyle: resonanceParticleStyle,
   },
+  mycelium: {
+    maxParticles: 720,
+    maxLinks: 1800,
+    maxFps: 45,
+    maxDpr: 2,
+    compatible: true,
+    family: 'pool',
+    sample: sampleMycelium,
+    draw: drawMycelium,
+    label: 'Mycelium',
+    particleStyle: null,
+  },
+  'cellular-membrane': {
+    maxParticles: 760,
+    maxLinks: 0,
+    maxFps: 45,
+    maxDpr: 2,
+    compatible: true,
+    family: 'pool',
+    sample: sampleMembrane,
+    draw: drawMembrane,
+    label: 'Cellular Membrane',
+    particleStyle: null,
+  },
+  'microbial-world': {
+    maxParticles: 640,
+    maxLinks: 0,
+    maxFps: 45,
+    maxDpr: 2,
+    compatible: true,
+    family: 'pool',
+    sample: sampleMicrobialWorld,
+    draw: drawMicrobialWorld,
+    label: 'Microbial World',
+    particleStyle: null,
+  },
+  'particle-typography': {
+    maxParticles: 900,
+    maxLinks: 0,
+    maxFps: 45,
+    maxDpr: 2,
+    compatible: true,
+    family: 'pool',
+    sample: sampleParticleTypography,
+    draw: drawParticleTypography,
+    label: 'Particle Typography',
+    particleStyle: null,
+  },
 });
 
 const telemetry = {
@@ -189,6 +237,9 @@ function createPool() {
     seedB: new Float32Array(size),
     glyphX: new Float32Array(size),
     glyphY: new Float32Array(size),
+    microbePoses: new Float32Array(6 * 6),
+    cache: new Map(),
+    doc: null,
     links: new Uint16Array(MAX_POOL_LINKS * 2),
   };
 }
@@ -607,6 +658,643 @@ function drawBackground(ctx, W, H, background, colorA, intensity) {
   ctx.fillRect(0, 0, W, H);
 }
 
+
+/* --------------------------------------------------------------------------
+ * Biological Living Worlds pack (illustrative educational teaching models)
+ * ------------------------------------------------------------------------ */
+
+function smoothStep(u) {
+  const p = clamp(u, 0, 1);
+  return p * p * (3 - 2 * p);
+}
+
+function hash01(n) {
+  const x = Math.sin(n * 127.1 + 311.7) * 43758.5453123;
+  return x - Math.floor(x);
+}
+
+function myceliumGraph(pool) {
+  const cached = pool.cache.get('mycelium-graph');
+  if (cached) return cached;
+  const segments = [];
+  let serial = 0;
+  const roots = [0.14, 0.37, 0.64, 0.86];
+  const branch = (x, y, angle, len, depth, maxDepth, root) => {
+    if (depth > maxDepth || len < 0.016 || segments.length >= 420) return;
+    const id = ++serial;
+    const nx = clamp(x + Math.cos(angle) * len, 0.035, 0.965);
+    const ny = clamp(y + Math.sin(angle) * len, 0.29, 0.95);
+    if (Math.hypot(nx - x, ny - y) < 0.012) return;
+    const bend = (hash01(id + 88) - 0.5) * len * 0.75;
+    segments.push({
+      x,
+      y,
+      nx,
+      ny,
+      cx: (x + nx) / 2 - Math.sin(angle) * bend,
+      cy: (y + ny) / 2 + Math.cos(angle) * bend,
+      depth,
+      root,
+      id,
+    });
+    const delta = 0.34 + hash01(id + 189) * 0.52;
+    branch(nx, ny, angle - delta, len * (0.68 + hash01(id + 82) * 0.19), depth + 1, maxDepth, root);
+    branch(nx, ny, angle + delta * 0.87, len * (0.70 + hash01(id + 46) * 0.17), depth + 1, maxDepth, root);
+    if (depth < 3 && id % 2 === 0) {
+      branch(nx, ny, angle + (hash01(id + 7) - 0.5) * 0.4, len * 0.79, depth + 1, maxDepth, root);
+    }
+  };
+  roots.forEach((x, i) => {
+    for (let j = 0; j < 3; j += 1) {
+      const a = -Math.PI * 0.5 + (j - 1) * 0.86 + (hash01(i * 13 + j) - 0.5) * 0.18;
+      branch(x, 0.91, a, 0.145 + (i % 2) * 0.012, 0, 4, i);
+    }
+  });
+  const graph = Uint16Array.from([segments.length]);
+  pool.cache.set('mycelium-graph', segments);
+  void graph;
+  return segments;
+}
+
+function myceliumAge(time, params) {
+  const growthRate = clamp(Number(params.growthRate) || 1, 0.2, 3);
+  return 0.55 + time * 0.5 * growthRate;
+}
+
+function myceliumBranchGrowth(seg, age) {
+  return smoothStep(clamp((age - seg.depth * 0.67 - (seg.root % 2) * 0.15) / 1.4, 0, 1));
+}
+
+function sampleMycelium(pool, params, time, W, H) {
+  const segments = myceliumGraph(pool);
+  if (segments.length === 0) return;
+  const age = myceliumAge(time, params);
+  const connection = clamp(Number(params.connection) || 0, 0, 100) / 100;
+  const attraction = clamp(Number(params.attraction) || 0, 0, 100) / 100;
+  const dispersion = clamp(Number(params.dispersion) || 0, 0, 100) / 100;
+  const fit = aspectFit(W, H);
+  const pulseSpeed = 0.08 + connection * 0.08;
+  for (let i = 0; i < pool.count; i += 1) {
+    const seg = segments[Math.min(segments.length - 1, Math.floor(pool.seedA[i] * segments.length))];
+    const grow = myceliumBranchGrowth(seg, age);
+    const pulse = (pool.seedB[i] + time * pulseSpeed) % 1;
+    const p = grow * pulse;
+    const inv = 1 - p;
+    let x = inv * inv * seg.x + 2 * inv * p * seg.cx + p * p * seg.nx;
+    let y = inv * inv * seg.y + 2 * inv * p * seg.cy + p * p * seg.ny;
+    // Attraction converges the network gently toward the central colony while
+    // dispersion adds bounded organic jitter around the branch.
+    const conv = attraction * 0.055 * Math.sin(p * Math.PI);
+    x = mix(x, 0.5, conv);
+    y = mix(y, 0.54, conv);
+    const jitter = dispersion * 0.03;
+    x += Math.cos(pool.phase[i]) * jitter;
+    y += Math.sin(pool.phase[i]) * jitter;
+    pool.tx[i] = 0.5 + (x - 0.5) * fit;
+    pool.ty[i] = y;
+  }
+}
+
+function drawMycelium(ctx, pool, params, W, H, background, time, info) {
+  const intensity = clamp(Number(params.intensity) || 0, 0, 100) / 100;
+  const connection = clamp(Number(params.connection) || 0, 0, 100) / 100;
+  const colorA = params.colorA ?? 'amber';
+  const colorB = params.colorB ?? 'lavender';
+  const colors = [colorA, colorB, 'emerald', params.colorA ?? 'amber'];
+  drawBackground(ctx, W, H, background, colorA, intensity * 100);
+  const segments = myceliumGraph(pool);
+  const age = myceliumAge(time, params);
+  const scale = Math.min(W, H) * (W / Math.max(1, H) > 1.2 ? 1.12 : 1.35);
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  // Branch filaments (bounded by cached segment graph).
+  for (let s = 0; s < segments.length; s += 1) {
+    const seg = segments[s];
+    const grow = myceliumBranchGrowth(seg, age);
+    if (grow <= 0.001) continue;
+    const ex = mix(seg.x, seg.nx, grow);
+    const ey = mix(seg.y, seg.ny, grow);
+    const cx = mix(seg.x, seg.cx, grow);
+    const cy = mix(seg.y, seg.cy, grow);
+    const color = colors[seg.root % colors.length];
+    const width = Math.max(0.65, (3.4 - seg.depth * 0.5) * (W / 960));
+    // Approximate the quadratic bend with three linear spans (bounded cost,
+    // works with simple 2D contexts).
+    ctx.beginPath();
+    ctx.moveTo(seg.x * W, seg.y * H);
+    const mx = 0.5 * seg.x + 0.5 * cx;
+    const my = 0.5 * seg.y + 0.5 * cy;
+    const nx1 = 0.5 * cx + 0.5 * ex;
+    const ny1 = 0.5 * cy + 0.5 * ey;
+    ctx.lineTo(mx * W, my * H);
+    ctx.lineTo(nx1 * W, ny1 * H);
+    ctx.lineTo(ex * W, ey * H);
+    ctx.strokeStyle = rgba(color, (0.16 + 0.3 * connection) * (0.55 - seg.depth * 0.04));
+    ctx.lineWidth = width * 3.2;
+    ctx.stroke();
+    ctx.strokeStyle = rgba(color, 0.42 + 0.28 * connection - seg.depth * 0.035);
+    ctx.lineWidth = width;
+    ctx.stroke();
+    if (seg.depth >= 2 && seg.id % 5 === 0 && grow > 0.65) {
+      const phase = (time * (0.2 + connection * 0.15) + hash01(seg.id)) % 1;
+      const p = phase * grow;
+      const inv = 1 - p;
+      const px = inv * inv * seg.x + 2 * inv * p * seg.cx + p * p * seg.nx;
+      const py = inv * inv * seg.y + 2 * inv * p * seg.cy + p * p * seg.ny;
+      ctx.beginPath();
+      ctx.arc(px * W, py * H, Math.max(1.2, 1.9 * (W / 960)), 0, TWO_PI);
+      ctx.fillStyle = rgba('wax', 0.78 * intensity);
+      ctx.fill();
+    }
+  }
+  // Root glow anchors.
+  const rootsX = [0.14, 0.37, 0.64, 0.86];
+  for (let j = 0; j < rootsX.length; j += 1) {
+    const x = rootsX[j] * W;
+    const y = 0.91 * H;
+    const rad = Math.min(W, H) * 0.045;
+    const glow = ctx.createRadialGradient(x, y, 0, x, y, rad);
+    glow.addColorStop(0, rgba(colors[j % colors.length], 0.34 * intensity));
+    glow.addColorStop(1, rgba(colors[j % colors.length], 0));
+    ctx.fillStyle = glow;
+    ctx.fillRect(x - rad, y - rad, rad * 2, rad * 2);
+    ctx.beginPath();
+    ctx.arc(x, y, Math.max(1.5, 3.4 * (W / 960)), 0, TWO_PI);
+    ctx.fillStyle = rgba(colors[j % colors.length], 0.86);
+    ctx.fill();
+  }
+  // Particles travelling along filaments.
+  const count = info.renderCount;
+  for (let i = 0; i < count; i += 1) {
+    const x = pool.x[i] * W;
+    const y = pool.y[i] * H;
+    const color = pool.tone[i] === 0 ? colorA : colorB;
+    const pulse = 0.55 + 0.45 * Math.sin(time * 1.4 + pool.phase[i]);
+    const s = Math.max(1, (0.7 + pool.size[i] * 1.2) * (W / 960));
+    ctx.fillStyle = rgba(color, (0.42 + 0.35 * intensity) * pulse);
+    ctx.fillRect(x - s / 2, y - s / 2, s, s);
+  }
+  ctx.restore();
+  void scale;
+}
+
+const MEMBRANE_CHANNELS = [-0.48, 1.18, 2.75];
+
+function membranePoint(g, angle, offset, zoom, W, H) {
+  const phase = g.phase;
+  const wav = 1 + 0.024 * Math.sin(angle * 5 + phase) + 0.018 * Math.sin(angle * 9 - phase * 0.7);
+  const aspect = W / Math.max(1, H);
+  const xr = g.rx * zoom;
+  const yr = g.ry * zoom;
+  const offScale = offset * (aspect > 1.2 ? 1 : 1 / aspect);
+  return [
+    g.cx + (xr * wav + offScale) * Math.cos(angle),
+    g.cy + (yr * wav + offset) * Math.sin(angle),
+  ];
+}
+
+function membraneGeometry(time, params) {
+  const fluidity = clamp(Number(params.fluidity) || 0, 0, 100) / 100;
+  const zoom = clamp(Number(params.zoom) || 1, 0.6, 1.8);
+  return {
+    cx: 0.5,
+    cy: 0.54,
+    rx: Math.min(0.36, 0.57 * (0.63 * 0.75)) * zoom,
+    ry: 0.255 * zoom,
+    phase: time * (0.18 + fluidity * 0.44),
+  };
+}
+
+function channelActive(index, params) {
+  const permeability = clamp(Number(params.permeability) || 0, 0, 100) / 100;
+  const thresholds = [0.18, 0.45, 0.72];
+  return permeability >= thresholds[index] * 0.9;
+}
+
+function sampleMembrane(pool, params, time, W, H) {
+  const g = membraneGeometry(time, params);
+  const fluidity = clamp(Number(params.fluidity) || 0, 0, 100) / 100;
+  const transport = clamp(Number(params.transport) || 0, 0, 100) / 100;
+  const zoom = clamp(Number(params.zoom) || 1, 0.6, 1.8);
+  const aspect = W / Math.max(1, H);
+  for (let i = 0; i < pool.count; i += 1) {
+    const u = pool.seedA[i];
+    const v = pool.seedB[i];
+    const q = pool.phase[i] / TWO_PI;
+    const mode = i % 8;
+    let x;
+    let y;
+    if (mode < 5) {
+      const angle = u * TWO_PI;
+      const side = mode % 2 === 0 ? -1 : 1;
+      const offset = side * (0.018 + fluidity * 0.006 + (q - 0.5) * 0.004);
+      [x, y] = membranePoint(g, angle, offset, zoom, W, H);
+    } else if (mode === 5) {
+      const channelIndex = Math.floor(v * MEMBRANE_CHANNELS.length);
+      const channel = MEMBRANE_CHANNELS[channelIndex];
+      const active = channelActive(channelIndex, params);
+      const phase = (u + time * (0.12 + transport * 0.22)) % 1;
+      const offset = active ? 0.14 - phase * 0.28 : (phase < 0.5 ? 0.13 : 0.09);
+      [x, y] = membranePoint(g, channel + (q - 0.5) * 0.06, offset, zoom, W, H);
+    } else if (mode === 6) {
+      const angle = u * TWO_PI + time * 0.05;
+      const rr = Math.sqrt(v) * 0.74;
+      x = g.cx + Math.cos(angle) * g.rx * rr;
+      y = g.cy + Math.sin(angle) * g.ry * rr;
+    } else {
+      const angle = u * TWO_PI - time * 0.03;
+      const rr = 1.18 + Math.sqrt(v) * 0.55;
+      x = g.cx + Math.cos(angle) * g.rx * rr;
+      y = g.cy + Math.sin(angle) * g.ry * rr;
+    }
+    if (aspect > 1.15) x = 0.5 + (x - 0.5) * 0.9;
+    pool.tx[i] = clamp(x, 0.015, 0.985);
+    pool.ty[i] = clamp(y, 0.02, 0.98);
+  }
+}
+
+function drawMembrane(ctx, pool, params, W, H, background, time, info) {
+  const intensity = clamp(Number(params.intensity) || 0, 0, 100) / 100;
+  const permeability = clamp(Number(params.permeability) || 0, 0, 100) / 100;
+  const fluidity = clamp(Number(params.fluidity) || 0, 0, 100) / 100;
+  const transport = clamp(Number(params.transport) || 0, 0, 100) / 100;
+  const zoom = clamp(Number(params.zoom) || 1, 0.6, 1.8);
+  const colorA = params.colorA ?? 'cyan';
+  const colorB = params.colorB ?? 'emerald';
+  drawBackground(ctx, W, H, background, colorA, intensity * 100);
+  const g = membraneGeometry(time, params);
+  const cx = g.cx * W;
+  const cy = g.cy * H;
+  const radius = Math.max(g.rx * W, g.ry * H);
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const fill = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(1, radius));
+  fill.addColorStop(0, rgba(colorA, 0.14 * intensity));
+  fill.addColorStop(0.72, rgba(colorB, 0.1 * intensity));
+  fill.addColorStop(1, rgba(colorA, 0));
+  ctx.fillStyle = fill;
+  ctx.beginPath();
+  const samples = 96;
+  for (let n = 0; n <= samples; n += 1) {
+    const angle = (n / samples) * TWO_PI;
+    const pt = membranePoint(g, angle, -0.017, zoom, W, H);
+    const px = pt[0] * W;
+    const py = pt[1] * H;
+    if (n === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.fill();
+  // Phospholipid heads on inner and outer leaflets, leaving channel gaps.
+  for (const side of [-1, 1]) {
+    const color = side < 0 ? colorA : colorB;
+    for (let i = 0; i < 76; i += 1) {
+      const angle = (i / 76) * TWO_PI;
+      let nearChannel = false;
+      for (let c = 0; c < MEMBRANE_CHANNELS.length; c += 1) {
+        const diff = Math.atan2(
+          Math.sin(angle - MEMBRANE_CHANNELS[c]),
+          Math.cos(angle - MEMBRANE_CHANNELS[c]),
+        );
+        if (Math.abs(diff) < 0.12) nearChannel = true;
+      }
+      if (nearChannel) continue;
+      const pt = membranePoint(g, angle, side * (0.018 + fluidity * 0.004), zoom, W, H);
+      const r = Math.max(1.2, 2.7 * (W / 960));
+      ctx.beginPath();
+      ctx.arc(pt[0] * W, pt[1] * H, r, 0, TWO_PI);
+      ctx.fillStyle = rgba(color, 0.42 + 0.32 * intensity);
+      ctx.fill();
+    }
+  }
+  // Selective transport channels.
+  for (let j = 0; j < MEMBRANE_CHANNELS.length; j += 1) {
+    const channel = MEMBRANE_CHANNELS[j];
+    const active = channelActive(j, params);
+    const pt = membranePoint(g, channel, 0, zoom, W, H);
+    const channelColor = active ? 'lavender' : 'wax';
+    const r = Math.max(2, 4.2 * (W / 960));
+    ctx.beginPath();
+    ctx.arc(pt[0] * W, pt[1] * H, r, 0, TWO_PI);
+    ctx.fillStyle = rgba(channelColor, active ? 0.72 : 0.24);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(pt[0] * W, pt[1] * H, r * 1.7, 0, TWO_PI);
+    ctx.strokeStyle = rgba(channelColor, active ? 0.36 : 0.12);
+    ctx.lineWidth = Math.max(0.7, 1.1 * (W / 960));
+    ctx.stroke();
+    if (active) {
+      const phase = (time * (0.12 + transport * 0.2) + j * 0.29) % 1;
+      const pass = membranePoint(g, channel, 0.13 - phase * 0.26, zoom, W, H);
+      ctx.beginPath();
+      ctx.arc(pass[0] * W, pass[1] * H, Math.max(1.4, 3.1 * (W / 960)), 0, TWO_PI);
+      ctx.fillStyle = rgba('wax', 0.62 + 0.25 * permeability);
+      ctx.fill();
+    }
+  }
+  // Interior drift molecules.
+  for (let i = 0; i < 20; i += 1) {
+    const angle = i * 2.39996 + time * 0.11 * (0.4 + fluidity);
+    const rr = Math.sqrt(hash01(i + 44)) * 0.64;
+    const x = cx + Math.cos(angle) * g.rx * W * rr;
+    const y = cy + Math.sin(angle) * g.ry * H * rr;
+    ctx.beginPath();
+    ctx.arc(x, y, Math.max(0.8, (1.1 + (i % 3) * 0.45) * (W / 960)), 0, TWO_PI);
+    ctx.fillStyle = rgba(colorB, 0.42 * intensity);
+    ctx.fill();
+  }
+  // Persistent particles (transport + membrane + interior/exterior).
+  const count = info.renderCount;
+  for (let i = 0; i < count; i += 1) {
+    const x = pool.x[i] * W;
+    const y = pool.y[i] * H;
+    const color = pool.tone[i] === 0 ? colorA : colorB;
+    const pulse = 0.6 + 0.4 * Math.sin(time * 1.2 + pool.phase[i]);
+    const s = Math.max(1, (0.65 + pool.size[i] * 1.25) * (W / 960));
+    ctx.fillStyle = rgba(color, (0.34 + 0.38 * intensity) * pulse);
+    ctx.fillRect(x - s / 2, y - s / 2, s, s);
+  }
+  ctx.restore();
+}
+
+const MICROBE_BASES = [
+  { x: 0.23, y: 0.47, w: 0.2, h: 0.087, a: -0.38, k: 0 },
+  { x: 0.72, y: 0.42, w: 0.17, h: 0.076, a: 0.6, k: 1 },
+  { x: 0.44, y: 0.72, w: 0.22, h: 0.088, a: 0.17, k: 2 },
+  { x: 0.81, y: 0.74, w: 0.14, h: 0.069, a: -0.58, k: 3 },
+  { x: 0.15, y: 0.75, w: 0.1, h: 0.073, a: 0.9, k: 4 },
+  { x: 0.52, y: 0.3, w: 0.12, h: 0.062, a: 1.12, k: 5 },
+];
+
+function updateMicrobePoses(pool, params, time) {
+  const swim = clamp(Number(params.swimSpeed) || 0.8, 0.1, 2.5);
+  const attraction = clamp(Number(params.attraction) || 0, 0, 100) / 100;
+  const dispersion = clamp(Number(params.dispersion) || 0, 0, 100) / 100;
+  const zoom = clamp(Number(params.zoom) || 1, 0.6, 1.8);
+  const poses = pool.microbePoses;
+  for (let i = 0; i < MICROBE_BASES.length; i += 1) {
+    const m = MICROBE_BASES[i];
+    const phase = m.k * 2.12;
+    let px = m.x + Math.sin(time * 0.35 * swim + phase) * (0.02 + dispersion * 0.018);
+    let py = m.y + Math.cos(time * 0.39 * swim + phase) * (0.018 + dispersion * 0.016);
+    // Illustrative attraction/avoidance field around the centre.
+    const dx = 0.5 - px;
+    const dy = 0.5 - py;
+    const dist = Math.hypot(dx, dy) + 0.001;
+    const pull = (attraction - dispersion * 0.55) * 0.11;
+    px += (dx / dist) * pull;
+    py += (dy / dist) * pull;
+    px = 0.5 + (px - 0.5) * zoom;
+    py = 0.5 + (py - 0.5) * zoom;
+    const angle = m.a + Math.sin(time * 0.32 * swim + phase) * (0.18 + dispersion * 0.12);
+    const offset = i * 6;
+    poses[offset] = px;
+    poses[offset + 1] = py;
+    poses[offset + 2] = m.w * zoom;
+    poses[offset + 3] = m.h * zoom;
+    poses[offset + 4] = angle;
+    poses[offset + 5] = m.k;
+  }
+}
+
+function sampleMicrobialWorld(pool, params, time, W, H) {
+  updateMicrobePoses(pool, params, time);
+  const poses = pool.microbePoses;
+  const aspect = W / Math.max(1, H);
+  for (let i = 0; i < pool.count; i += 1) {
+    const u = pool.seedA[i];
+    const v = pool.seedB[i];
+    const q = pool.phase[i] / TWO_PI;
+    const oi = Math.min(MICROBE_BASES.length - 1, Math.floor(u * MICROBE_BASES.length));
+    const base = oi * 6;
+    const ox = poses[base];
+    const oy = poses[base + 1];
+    const w = poses[base + 2];
+    const h = poses[base + 3];
+    const angle = poses[base + 4];
+    let lx;
+    let ly;
+    if (i % 5 === 0) {
+      lx = (v - 0.5) * 1.8;
+      ly = Math.sin(q * 8 + time * 0.9) * 0.58;
+    } else {
+      const a = q * TWO_PI;
+      const rad = Math.sqrt(v);
+      lx = Math.cos(a) * rad * 0.44;
+      ly = Math.sin(a) * rad * 0.36;
+    }
+    const x = ox + Math.cos(angle) * lx * w * (aspect > 1.2 ? 0.9 : 1.1) - Math.sin(angle) * ly * h * 2.2;
+    const y = oy + Math.sin(angle) * lx * w * (aspect > 1.2 ? 0.9 : 1.1) + Math.cos(angle) * ly * h * 2.2;
+    pool.tx[i] = clamp(x, 0.02, 0.98);
+    pool.ty[i] = clamp(y, 0.02, 0.98);
+  }
+}
+
+function drawMicrobialWorld(ctx, pool, params, W, H, background, time, info) {
+  const intensity = clamp(Number(params.intensity) || 0, 0, 100) / 100;
+  const division = clamp(Number(params.division) || 0, 0, 100) / 100;
+  const depth = clamp(Number(params.depth) || 0, 0, 100) / 100;
+  const colorA = params.colorA ?? 'cyan';
+  const colorB = params.colorB ?? 'emerald';
+  const colors = [colorA, colorB, 'rose', 'lavender', 'emerald', 'wax'];
+  drawBackground(ctx, W, H, background, colorA, intensity * 100);
+  updateMicrobePoses(pool, params, time);
+  const poses = pool.microbePoses;
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < MICROBE_BASES.length; i += 1) {
+    const base = i * 6;
+    const ox = poses[base] * W;
+    const oy = poses[base + 1] * H;
+    const w = poses[base + 2] * W * (W > H ? 0.9 : 1.1);
+    const h = poses[base + 3] * H * 2.2;
+    const angle = poses[base + 4];
+    const color = colors[i % colors.length];
+    const depthFactor = 1 - depth * 0.45 * (0.5 + ((i * 37) % 10) / 20);
+    const alpha = clamp((0.28 + 0.42 * intensity) * depthFactor, 0.08, 0.85);
+    const bodyLength = w * 0.78;
+    const dx = Math.cos(angle) * bodyLength * 0.5;
+    const dy = Math.sin(angle) * bodyLength * 0.5;
+    const splitting = i === 2 && division > 0.15 ? 0.5 + 0.5 * Math.sin(time * 0.55) : 0;
+    const halves = splitting > 0.52 ? 2 : 1;
+    for (let h2 = 0; h2 < halves; h2 += 1) {
+      const shift = halves === 2 ? (h2 === 0 ? -1 : 1) * bodyLength * (0.18 + 0.08 * splitting) : 0;
+      const sx = ox + Math.cos(angle + Math.PI / 2) * shift;
+      const sy = oy + Math.sin(angle + Math.PI / 2) * shift;
+      const endA = [sx - dx * (halves === 2 ? 0.62 : 1), sy - dy * (halves === 2 ? 0.62 : 1)];
+      const endB = [sx + dx * (halves === 2 ? 0.62 : 1), sy + dy * (halves === 2 ? 0.62 : 1)];
+      ctx.beginPath();
+      ctx.moveTo(endA[0], endA[1]);
+      ctx.lineTo(endB[0], endB[1]);
+      ctx.strokeStyle = rgba(color, alpha);
+      ctx.lineWidth = Math.max(2, h * 0.86);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(endA[0], endA[1], Math.max(1.5, h * 0.43), 0, TWO_PI);
+      ctx.fillStyle = rgba(color, alpha);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(endB[0], endB[1], Math.max(1.5, h * 0.43), 0, TWO_PI);
+      ctx.fill();
+    }
+    if (i !== 2 && halves === 1) {
+      // Flagella-like wiggles behind the organism.
+      ctx.strokeStyle = rgba(color, alpha * 0.55);
+      ctx.lineWidth = Math.max(0.7, 1.1 * (W / 960));
+      for (let j = 0; j < 3; j += 1) {
+        ctx.beginPath();
+        ctx.moveTo(ox - Math.cos(angle) * w * 0.42, oy - Math.sin(angle) * w * 0.42 + (j - 1) * h * 0.22);
+        for (let n = 1; n <= 10; n += 1) {
+          const u = n / 10;
+          const px = ox - Math.cos(angle) * w * (0.42 + u * 0.5) + Math.sin(angle) * (j - 1) * h * 0.2;
+          const py =
+            oy -
+            Math.sin(angle) * w * (0.42 + u * 0.5) +
+            (j - 1) * h * 0.22 +
+            Math.sin(u * 12 - time * 1.5 * clamp(Number(params.swimSpeed) || 0.8, 0.1, 2.5) + j) * h * 0.18 * u;
+          ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+      }
+    }
+  }
+  const count = info.renderCount;
+  for (let i = 0; i < count; i += 1) {
+    const x = pool.x[i] * W;
+    const y = pool.y[i] * H;
+    const color = pool.tone[i] === 0 ? colorA : colorB;
+    const pulse = 0.65 + 0.35 * Math.sin(time * 1.1 + pool.phase[i]);
+    const s = Math.max(1, (0.6 + pool.size[i] * 1.1) * (W / 960));
+    ctx.fillStyle = rgba(color, (0.34 + 0.34 * intensity) * pulse);
+    ctx.fillRect(x - s / 2, y - s / 2, s, s);
+  }
+  ctx.restore();
+}
+
+function fallbackGlyphPoints(phrase) {
+  const points = [];
+  const chars = Math.max(1, phrase.length);
+  for (let row = 0; row < 16; row += 1) {
+    for (let col = 0; col < 46; col += 1) {
+      const h = hash01(col * 13 + row * 71 + chars);
+      if (h > 0.32) {
+        points.push([0.12 + (col / 45) * 0.76, 0.2 + (row / 15) * 0.6 + (h - 0.5) * 0.03]);
+      }
+    }
+  }
+  return points;
+}
+
+function glyphPoints(pool, phrase, narrow) {
+  const key = `glyph:${phrase}:${narrow ? 'narrow' : 'wide'}`;
+  const cached = pool.cache.get(key);
+  if (cached) return cached;
+  let points = null;
+  try {
+    const doc = pool.doc;
+    const canvas = doc?.createElement ? doc.createElement('canvas') : null;
+    const g = canvas?.getContext ? canvas.getContext('2d', { willReadFrequently: true }) : null;
+    if (g && typeof g.measureText === 'function' && typeof g.getImageData === 'function') {
+      canvas.width = 1000;
+      canvas.height = 290;
+      let size = 132;
+      g.font = `700 ${size}px Fraunces, Georgia, "Times New Roman", serif`;
+      const words = phrase.split(' ');
+      let lines = [phrase];
+      if (narrow && words.length > 2) {
+        const cut = Math.ceil(words.length / 2);
+        lines = [words.slice(0, cut).join(' '), words.slice(cut).join(' ')];
+      }
+      while (size > 28) {
+        g.font = `700 ${size}px Fraunces, Georgia, "Times New Roman", serif`;
+        let widest = 0;
+        for (const line of lines) widest = Math.max(widest, g.measureText(line).width);
+        if (widest <= 910 && lines.length * size * 1.12 <= 242) break;
+        size -= 4;
+      }
+      g.fillStyle = '#fff';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      lines.forEach((line, idx) => {
+        g.fillText(line, 500, 145 + (idx - (lines.length - 1) / 2) * size * 1.1);
+      });
+      const data = g.getImageData(0, 0, 1000, 290).data;
+      const found = [];
+      for (let y = 0; y < 290; y += 3) {
+        for (let x = 0; x < 1000; x += 3) {
+          if (data[(y * 1000 + x) * 4 + 3] > 110) found.push([x / 1000, y / 290]);
+        }
+      }
+      if (found.length > 0) points = found;
+    }
+  } catch {
+    points = null;
+  }
+  if (!points || points.length === 0) points = fallbackGlyphPoints(phrase);
+  pool.cache.set(key, points);
+  // Keep cache bounded to a small number of phrases.
+  if (pool.cache.size > 16) {
+    const firstKey = pool.cache.keys().next().value;
+    if (typeof firstKey === 'string' && firstKey.startsWith('glyph:')) pool.cache.delete(firstKey);
+  }
+  return points;
+}
+
+function sampleParticleTypography(pool, params, time, W, H) {
+  const phrase = typeof params.phrase === 'string' ? params.phrase : 'CURIOSITY';
+  const narrow = W / Math.max(1, H) < 1.25;
+  const points = glyphPoints(pool, phrase, narrow);
+  if (points.length === 0) return;
+  const formation = clamp(Number(params.formation) || 0, 0, 100) / 100;
+  const dispersion = clamp(Number(params.dispersion) || 0, 0, 100) / 100;
+  const zoom = clamp(Number(params.zoom) || 1, 0.6, 1.8);
+  const form = smoothStep(formation);
+  const xScale = 0.9 * zoom;
+  const yScale = 0.33 * zoom;
+  for (let i = 0; i < pool.count; i += 1) {
+    const point = points[Math.min(points.length - 1, Math.floor(pool.seedA[i] * points.length))];
+    const gx = points[(Math.floor(pool.seedA[i] * points.length) + 1 + (i % 3)) % points.length] ?? point;
+    const jitter = dispersion * 0.022;
+    const baseX = 0.5 + (point[0] - 0.5) * xScale + (pool.seedB[i] - 0.5) * jitter + Math.cos(pool.phase[i]) * jitter * 0.4;
+    const baseY = 0.5 + (point[1] - 0.5) * yScale * (narrow ? 1.15 : 1) + (pool.phase[i] / TWO_PI - 0.5) * jitter;
+    const angle = pool.phase[i] + time * 0.16 * (0.5 + pool.seedB[i]);
+    const driftR = 0.1 + pool.seedB[i] * 0.33;
+    const driftX = 0.5 + Math.cos(angle) * driftR * aspectFit(W, H);
+    const driftY = 0.5 + Math.sin(angle) * driftR * 0.7;
+    // Slight shimmer keeps the phrase alive while preserving readability.
+    const shimmer = formation > 0.4 ? Math.sin(time * 0.7 + pool.phase[i]) * 0.0025 : 0;
+    pool.tx[i] = mix(driftX, baseX + shimmer, form);
+    pool.ty[i] = mix(driftY, baseY, form);
+    void gx;
+  }
+}
+
+function drawParticleTypography(ctx, pool, params, W, H, background, time, info) {
+  const intensity = clamp(Number(params.intensity) || 0, 0, 100) / 100;
+  const formation = clamp(Number(params.formation) || 0, 0, 100) / 100;
+  const colorA = params.colorA ?? 'wax';
+  const colorB = params.colorB ?? 'honey';
+  drawBackground(ctx, W, H, background, colorA, intensity * 100);
+  const count = info.renderCount;
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  // Subtle central glow behind the phrase.
+  const glow = ctx.createRadialGradient(W * 0.5, H * 0.5, 0, W * 0.5, H * 0.5, Math.max(W, H) * 0.35);
+  glow.addColorStop(0, rgba(colorB, 0.06 * intensity * formation));
+  glow.addColorStop(1, rgba(colorB, 0));
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, W, H);
+  for (let i = 0; i < count; i += 1) {
+    const x = pool.x[i] * W;
+    const y = pool.y[i] * H;
+    const color = pool.tone[i] === 0 ? colorA : colorB;
+    const pulse = 0.78 + 0.22 * Math.sin(time * 1.25 + pool.phase[i]);
+    const s = Math.max(1.05, (0.7 + pool.size[i] * 0.75) * (W / 960) * (formation > 0.5 ? 1.08 : 1));
+    ctx.fillStyle = rgba(color, (0.5 + 0.4 * intensity) * pulse);
+    ctx.fillRect(x - s / 2, y - s / 2, s, s);
+  }
+  ctx.restore();
+}
+
 function buildFallback(doc, frame, block, reason) {
   const props = block.props ?? {};
   const wrap = el(doc, 'div', 'ws-living-fallback');
@@ -682,6 +1370,7 @@ export function mountLivingSceneBlock(doc, block, ctx = {}) {
   let qualityWindowFrames = 0;
   let qualityWindowElapsed = 0;
   const pool = createPool();
+  pool.doc = doc;
   const particleX = new Float32Array(MAX_POOL_PARTICLES);
   const particleY = new Float32Array(MAX_POOL_PARTICLES);
   const win = doc.defaultView ?? (typeof window !== 'undefined' ? window : null);
@@ -1118,6 +1807,18 @@ export function mountLivingSceneBlock(doc, block, ctx = {}) {
       }
     }
     if (canvasCtx) {
+      if (doc.fonts && typeof doc.fonts.ready?.then === 'function') {
+        doc.fonts.ready
+          .then(() => {
+            if (destroyed) return;
+            for (const key of [...pool.cache.keys()]) {
+              if (typeof key === 'string' && key.startsWith('glyph:')) pool.cache.delete(key);
+            }
+            computeSize();
+            drawFrame(0, true);
+          })
+          .catch(() => {});
+      }
       const resizeTarget = frame;
       if (typeof win?.ResizeObserver === 'function') {
         resizeObserver = new win.ResizeObserver(() => {
@@ -1264,6 +1965,7 @@ export function mountLivingSceneBlock(doc, block, ctx = {}) {
       canvasCtx = null;
       currentRenderer = null;
       pool.count = 0;
+      pool.cache.clear();
       telemetry.disposedRenderers += 1;
       telemetry.activeRenderers = Math.max(0, telemetry.activeRenderers - 1);
     },
