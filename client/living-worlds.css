@@ -1,0 +1,110 @@
+      /* Cinematic and overlay presentation modes (Living Worlds slice 2).
+         Showcase remains the existing educational layout. */
+      #web-stage[data-presentation-mode="cinematic"],
+      #web-stage[data-presentation-mode="overlay"] {
+        background: #000;
+      }
+      #web-stage[data-presentation-mode="cinematic"] .ws-backdrop,
+      #web-stage[data-presentation-mode="overlay"] .ws-backdrop,
+      #web-stage[data-presentation-mode="cinematic"] .ws-chrome-top,
+      #web-stage[data-presentation-mode="overlay"] .ws-chrome-top {
+        display: none;
+      }
+      #web-stage[data-presentation-mode="cinematic"] .ws-shell,
+      #web-stage[data-presentation-mode="overlay"] .ws-shell {
+        position: absolute; inset: 0; max-width: none; margin: 0; padding: 0;
+        grid-template-rows: 1fr; gap: 0;
+      }
+      #web-stage[data-presentation-mode="cinematic"] .ws-page,
+      #web-stage[data-presentation-mode="overlay"] .ws-page {
+        position: absolute; inset: 0; display: block; height: 100%; gap: 0;
+      }
+      #web-stage[data-presentation-mode="cinematic"] .ws-page > .ws-block:not(.ws-block-living-scene),
+      #web-stage[data-presentation-mode="overlay"] .ws-page > .ws-block:not(.ws-block-living-scene):not([data-region="overlay"]) {
+        display: none !important;
+      }
+      #web-stage[data-presentation-mode="cinematic"] .ws-block-living-scene,
+      #web-stage[data-presentation-mode="overlay"] .ws-block-living-scene {
+        position: absolute; inset: 0; width: 100%; height: 100%;
+        padding: 0; gap: 0; border: 0; border-radius: 0; background: #000;
+        max-height: none; min-height: 0;
+        box-shadow: none;
+      }
+      #web-stage[data-presentation-mode="cinematic"] .ws-block-living-scene .ws-living-header,
+      #web-stage[data-presentation-mode="overlay"] .ws-block-living-scene .ws-living-header,
+      #web-stage[data-presentation-mode="cinematic"] .ws-block-living-scene .ws-living-caption,
+      #web-stage[data-presentation-mode="overlay"] .ws-block-living-scene .ws-living-caption {
+        display: none !important;
+      }
+      #web-stage[data-presentation-mode="cinematic"] .ws-block-living-scene .ws-living-frame,
+      #web-stage[data-presentation-mode="overlay"] .ws-block-living-scene .ws-living-frame {
+        position: absolute; inset: 0; width: 100%; height: 100%;
+        min-height: 0; aspect-ratio: auto !important; border: 0; border-radius: 0;
+      }
+      #web-stage[data-presentation-mode="cinematic"] .ws-block-living-scene .ws-living-canvas,
+      #web-stage[data-presentation-mode="overlay"] .ws-block-living-scene .ws-living-canvas {
+        width: 100%; height: 100%; display: block;
+      }
+      #web-stage[data-presentation-mode="overlay"] .ws-page > .ws-block[data-region="overlay"] {
+        position: absolute; z-index: 6; right: clamp(20px, 4vw, 64px);
+        bottom: clamp(24px, 6vh, 72px); max-width: min(460px, 36vw);
+      }
+      /* Optional presentation title/subtitle/caption overlay with controlled
+         appearance and fade. The audience has no dismissing control. */
+      /* Cinematic and overlay scene changes are owned by the persistent particle
+         engine. Do not fade the carried page, block or canvas from opacity 0,
+         which would briefly replace the world with an empty background. */
+      #web-stage[data-presentation-mode="cinematic"] .ws-page.ws-page-enter,
+      #web-stage[data-presentation-mode="overlay"] .ws-page.ws-page-enter,
+      #web-stage[data-presentation-mode="cinematic"] .ws-page > .ws-block-living-scene,
+      #web-stage[data-presentation-mode="overlay"] .ws-page > .ws-block-living-scene,
+      #web-stage[data-presentation-mode="cinematic"] .ws-block-living-scene .ws-living-frame.ws-living-enter,
+      #web-stage[data-presentation-mode="overlay"] .ws-block-living-scene .ws-living-frame.ws-living-enter {
+        animation: none !important;
+        opacity: 1 !important;
+        transform: none !important;
+      }
+      .ws-presentation-overlay {
+        position: absolute; inset: 0; z-index: 9; pointer-events: none;
+        display: flex; align-items: flex-end; justify-content: flex-start;
+        padding: clamp(24px, 6vh, 78px) clamp(26px, 6vw, 96px);
+        background: linear-gradient(to top, rgba(3, 3, 8, 0.78) 0%, rgba(3, 3, 8, 0.34) 38%, transparent 66%);
+        opacity: 1;
+        transition: opacity var(--ws-pres-fade-ms, 600ms) ease;
+      }
+      .ws-presentation-overlay[hidden] { display: none; }
+      .ws-presentation-overlay.ws-presentation-leaving { opacity: 0; }
+      .ws-pres-content { pointer-events: none; max-width: 48ch; display: flex; flex-direction: column; gap: 12px; }
+      .ws-pres-title {
+        margin: 0; font-family: var(--hive-font-display, Georgia, serif);
+        font-size: clamp(28px, 4.2vw, 68px); line-height: 1.05; letter-spacing: -0.02em;
+        color: #fff7e8; text-shadow: 0 2px 26px rgba(0, 0, 0, 0.55);
+      }
+      .ws-pres-subtitle {
+        margin: 0; font-size: clamp(19px, 1.7vw, 29px); line-height: 1.36;
+        color: rgba(255, 247, 235, 0.96); text-shadow: 0 2px 18px rgba(0, 0, 0, 0.65);
+      }
+      .ws-pres-caption {
+        margin: 0; font-size: clamp(15px, 1.15vw, 21px); line-height: 1.35;
+        letter-spacing: 0.05em; font-weight: 650; text-transform: uppercase;
+        color: rgba(255, 237, 201, 0.98); text-shadow: 0 1px 12px rgba(0, 0, 0, 0.72);
+      }
+      .ws-presentation-overlay[data-appearance="fade"] .ws-pres-content .ws-pres-title,
+      .ws-presentation-overlay[data-appearance="fade"] .ws-pres-content .ws-pres-subtitle,
+      .ws-presentation-overlay[data-appearance="fade"] .ws-pres-content .ws-pres-caption {
+        animation: wsPresFade var(--ws-pres-fade-ms, 600ms) ease both;
+      }
+      .ws-presentation-overlay[data-appearance="rise"] .ws-pres-content {
+        animation: wsPresRise var(--ws-pres-fade-ms, 600ms) cubic-bezier(.22, 1, .36, 1) both;
+      }
+      .ws-presentation-overlay[data-appearance="none"] .ws-pres-content { animation: none; }
+      @keyframes wsPresFade { from { opacity: 0; } to { opacity: 1; } }
+      @keyframes wsPresRise { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: translateY(0); } }
+      @media (prefers-reduced-motion: reduce) {
+        .ws-pres-content, .ws-pres-title, .ws-pres-subtitle, .ws-pres-caption { animation: none !important; }
+        .ws-presentation-overlay { transition: none !important; }
+      }
+      [data-hive-motion="static"] .ws-pres-content,
+      [data-hive-motion="static"] .ws-pres-title,
+      [data-hive-motion="static"] .ws-pres-subtitle,
+      [data-hive-motion="static"] .ws-pres-caption { animation: none !important; }

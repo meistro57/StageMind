@@ -57,6 +57,12 @@ export type WebStageRadiusRole = (typeof WEB_STAGE_RADII)[number];
 export const WEB_STAGE_REGIONS = ['main', 'header', 'aside', 'footer', 'overlay'] as const;
 export type WebStageRegion = (typeof WEB_STAGE_REGIONS)[number];
 
+export const WEB_STAGE_PRESENTATION_MODES = ['showcase', 'cinematic', 'overlay'] as const;
+export type WebStagePresentationMode = (typeof WEB_STAGE_PRESENTATION_MODES)[number];
+
+export const WEB_STAGE_PRESENTATION_APPEARANCES = ['fade', 'rise', 'none'] as const;
+export type WebStagePresentationAppearance = (typeof WEB_STAGE_PRESENTATION_APPEARANCES)[number];
+
 export const WEB_STAGE_BLOCK_KINDS = [
   'hero',
   'heading',
@@ -199,6 +205,18 @@ export interface WebStageBrandSpec {
 export interface WebStageTemplateSpec {
   layout: WebStageLayoutRole;
   theme?: WebStageThemeSpec;
+}
+
+export interface WebStagePresentationSpec {
+  mode: WebStagePresentationMode;
+  title?: string;
+  subtitle?: string;
+  caption?: string;
+  appearance?: WebStagePresentationAppearance;
+  durationMs?: number;
+  fadeMs?: number;
+  /** Accepted for legacy cartridges; the audience no longer renders a dismiss control. */
+  dismissible?: boolean;
 }
 
 export interface WebStageChartPoint {
@@ -551,6 +569,7 @@ export type WebStageFindingCode =
   | 'webstage.unknown_scene'
   | 'webstage.duplicate_scene_binding'
   | 'webstage.invalid_layout'
+  | 'webstage.invalid_presentation'
   | 'webstage.invalid_block'
   | 'webstage.duplicate_block_id'
   | 'webstage.block_kind_forbidden'
@@ -712,6 +731,103 @@ export function validateThemeSpec(
       return null;
     }
     spec.radius = raw.radius as WebStageRadiusRole;
+  }
+  return spec;
+}
+
+
+export function validatePresentationSpec(
+  raw: unknown,
+  path: string,
+  findings: WebStageFinding[],
+): WebStagePresentationSpec | null {
+  if (!isPlainObject(raw)) {
+    findings.push({ code: 'webstage.invalid_presentation', path, message: 'presentation must be an object.' });
+    return null;
+  }
+  if (
+    !checkAllowedKeys(
+      raw,
+      new Set(['mode', 'title', 'subtitle', 'caption', 'appearance', 'durationMs', 'fadeMs', 'dismissible']),
+      path,
+      findings,
+    )
+  ) {
+    return null;
+  }
+  if (typeof raw.mode !== 'string' || !(WEB_STAGE_PRESENTATION_MODES as readonly string[]).includes(raw.mode)) {
+    findings.push({
+      code: 'webstage.invalid_presentation',
+      path: `${path}.mode`,
+      message: `presentation.mode must be one of: ${WEB_STAGE_PRESENTATION_MODES.join(', ')}.`,
+    });
+    return null;
+  }
+  const spec: WebStagePresentationSpec = { mode: raw.mode as WebStagePresentationMode };
+  for (const [key, limit] of [['title', 120], ['subtitle', 240], ['caption', 240]] as const) {
+    if (raw[key] === undefined) continue;
+    const checked = optionalText(raw[key], limit);
+    if (!checked.ok) {
+      findings.push({
+        code: 'webstage.invalid_presentation',
+        path: `${path}.${key}`,
+        message: `presentation.${key} must be a string of at most ${limit} characters.`,
+      });
+      return null;
+    }
+    if (checked.value) spec[key] = checked.value;
+  }
+  if (raw.appearance !== undefined) {
+    if (
+      typeof raw.appearance !== 'string' ||
+      !(WEB_STAGE_PRESENTATION_APPEARANCES as readonly string[]).includes(raw.appearance)
+    ) {
+      findings.push({
+        code: 'webstage.invalid_presentation',
+        path: `${path}.appearance`,
+        message: `presentation.appearance must be one of: ${WEB_STAGE_PRESENTATION_APPEARANCES.join(', ')}.`,
+      });
+      return null;
+    }
+    spec.appearance = raw.appearance as WebStagePresentationAppearance;
+  }
+  if (raw.durationMs !== undefined) {
+    if (
+      typeof raw.durationMs !== 'number' ||
+      !Number.isInteger(raw.durationMs) ||
+      raw.durationMs < 0 ||
+      raw.durationMs > 600000
+    ) {
+      findings.push({
+        code: 'webstage.invalid_presentation',
+        path: `${path}.durationMs`,
+        message: 'presentation.durationMs must be an integer between 0 and 600000 (0 = persistent).',
+      });
+      return null;
+    }
+    spec.durationMs = raw.durationMs;
+  }
+  if (raw.fadeMs !== undefined) {
+    if (typeof raw.fadeMs !== 'number' || !Number.isInteger(raw.fadeMs) || raw.fadeMs < 0 || raw.fadeMs > 5000) {
+      findings.push({
+        code: 'webstage.invalid_presentation',
+        path: `${path}.fadeMs`,
+        message: 'presentation.fadeMs must be an integer between 0 and 5000.',
+      });
+      return null;
+    }
+    spec.fadeMs = raw.fadeMs;
+  }
+  if (raw.dismissible !== undefined) {
+    if (typeof raw.dismissible !== 'boolean') {
+      findings.push({
+        code: 'webstage.invalid_presentation',
+        path: `${path}.dismissible`,
+        message: 'presentation.dismissible must be a boolean.',
+      });
+      return null;
+    }
+    spec.dismissible = raw.dismissible;
   }
   return spec;
 }

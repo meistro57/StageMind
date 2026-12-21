@@ -466,12 +466,12 @@ async function main() {
     await directorPage.waitForSelector('#web-stage-panel:not([hidden])');
     await directorPage.click('#ws-dir-worlds summary');
     await directorPage.waitForSelector('.ws-scene-card[data-ws-scene-id="cosmic-gravity"]');
-    assert.equal(await directorPage.locator('.ws-scene-card').count(), 3, 'Director picker must list three trusted scenes');
+    assert.equal(await directorPage.locator('.ws-scene-card').count(), 7, 'Director picker must list seven trusted scenes');
     await directorPage.fill('#ws-dir-scene-search', 'resonance');
     await directorPage.waitForFunction(() => document.querySelectorAll('.ws-scene-card').length === 1);
     assert.equal(await directorPage.getAttribute('.ws-scene-card', 'data-ws-scene-id'), 'resonance-field');
     await directorPage.fill('#ws-dir-scene-search', '');
-    await directorPage.waitForFunction(() => document.querySelectorAll('.ws-scene-card').length === 3);
+    await directorPage.waitForFunction(() => document.querySelectorAll('.ws-scene-card').length === 7);
     await directorPage.click('.ws-scene-card[data-ws-scene-id="resonance-field"]');
     await directorPage.waitForSelector('#ws-dir-scene-detail:not([hidden])');
     await directorPage.selectOption('#ws-dir-scene-preset', 'harmonic-pulse');

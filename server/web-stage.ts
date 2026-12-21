@@ -27,6 +27,8 @@ import {
   WEB_STAGE_MOTIONS,
   WEB_STAGE_RADII,
   WEB_STAGE_REGIONS,
+  WEB_STAGE_PRESENTATION_MODES,
+  WEB_STAGE_PRESENTATION_APPEARANCES,
   WEB_STAGE_BLOCK_KINDS,
   WEB_STAGE_CUSTOM_CODE_KIND,
   WEB_STAGE_SANDBOX_LIBRARIES,
@@ -50,6 +52,7 @@ import {
   computeCustomCodeDigest,
   validateThemeSpec,
   validateBrandSpec,
+  validatePresentationSpec,
   validateTemplatesMap,
   validateDatasetsMap,
   validateTrustedBlock,
@@ -63,6 +66,9 @@ import {
   type WebStageMotionRole,
   type WebStageRadiusRole,
   type WebStageRegion,
+  type WebStagePresentationMode,
+  type WebStagePresentationAppearance,
+  type WebStagePresentationSpec,
   type WebStageBlockKind,
   type WebStageSandboxLibrary,
   type WebStageThemeSpec,
@@ -124,6 +130,8 @@ export {
   WEB_STAGE_MOTIONS,
   WEB_STAGE_RADII,
   WEB_STAGE_REGIONS,
+  WEB_STAGE_PRESENTATION_MODES,
+  WEB_STAGE_PRESENTATION_APPEARANCES,
   WEB_STAGE_BLOCK_KINDS,
   WEB_STAGE_CUSTOM_CODE_KIND,
   WEB_STAGE_SANDBOX_LIBRARIES,
@@ -159,6 +167,9 @@ export type {
   WebStageMotionRole,
   WebStageRadiusRole,
   WebStageRegion,
+  WebStagePresentationMode,
+  WebStagePresentationAppearance,
+  WebStagePresentationSpec,
   WebStageBlockKind,
   WebStageSandboxLibrary,
   WebStageThemeSpec,
@@ -241,6 +252,7 @@ export interface WebStagePage {
   subtitle?: string;
   eyebrow?: string;
   layout: WebStageLayoutRole;
+  presentation?: WebStagePresentationSpec;
   theme?: WebStageThemeSpec;
   blocks: WebStageBlock[];
 }
@@ -271,10 +283,12 @@ export type WebStageOp =
       layout?: WebStageLayoutRole;
       template?: string;
       theme?: WebStageThemeSpec;
+      presentation?: WebStagePresentationSpec;
     }
   | { op: 'remove-page'; pageId: string }
   | { op: 'reorder-page'; pageId: string; toIndex: number }
   | { op: 'set-layout'; pageId: string; layout: WebStageLayoutRole }
+  | { op: 'set-presentation'; pageId: string; presentation: WebStagePresentationSpec }
   | { op: 'add-block'; pageId: string; block: WebStageBlock; index?: number }
   | { op: 'update-block'; pageId: string; blockId: string; props: Record<string, unknown>; region?: WebStageRegion }
   | { op: 'remove-block'; pageId: string; blockId: string }
@@ -295,6 +309,7 @@ export type WebStageOp =
       op: 'patch-scene';
       pageId: string;
       blockId: string;
+      sceneId?: string;
       preset?: string;
       title?: string;
       caption?: string;
@@ -305,6 +320,8 @@ export type WebStageOp =
       params?: Record<string, unknown>;
       playback?: Record<string, unknown>;
       transition?: Record<string, unknown>;
+      action?: 'pause' | 'resume' | 'step' | 'replay' | 'reset';
+      stepSeconds?: number;
     };
 
 export interface WebStageTransaction {
@@ -675,7 +692,7 @@ export function validateWebStageDocument(
       }
       checkAllowedKeys(
         entry,
-        new Set(['id', 'sceneId', 'template', 'title', 'subtitle', 'eyebrow', 'layout', 'theme', 'blocks']),
+        new Set(['id', 'sceneId', 'template', 'title', 'subtitle', 'eyebrow', 'layout', 'presentation', 'theme', 'blocks']),
         pagePath,
         findings,
       );
@@ -743,6 +760,12 @@ export function validateWebStageDocument(
           message: `Page "${pageId}" layout "${layout}" must be one of: ${WEB_STAGE_LAYOUTS.join(', ')}.`,
         });
         continue;
+      }
+
+      let pagePresentation: WebStagePresentationSpec | undefined;
+      if (entry.presentation !== undefined) {
+        const parsedPresentation = validatePresentationSpec(entry.presentation, `${pagePath}.presentation`, findings);
+        if (parsedPresentation) pagePresentation = parsedPresentation;
       }
 
       let pageTheme: WebStageThemeSpec | undefined = templateDef?.theme ? { ...templateDef.theme } : undefined;
@@ -833,6 +856,7 @@ export function validateWebStageDocument(
         ...(subtitle.value ? { subtitle: subtitle.value } : {}),
         ...(eyebrow.value ? { eyebrow: eyebrow.value } : {}),
         layout: layout as WebStageLayoutRole,
+        ...(pagePresentation ? { presentation: pagePresentation } : {}),
         ...(pageTheme ? { theme: pageTheme } : {}),
         blocks,
       });
@@ -936,6 +960,13 @@ function parseTransaction(raw: unknown): { ok: true; tx: WebStageTransaction } |
         if (typeof entry.pageId !== 'string' || !ID_PATTERN.test(entry.pageId)) {
           return { ok: false, error: `ops[${i}].pageId must be a valid page id.` };
         }
+        let pagePresentation: WebStagePresentationSpec | undefined;
+        if (entry.presentation !== undefined) {
+          const presentationFindings: WebStageFinding[] = [];
+          const parsedPresentation = validatePresentationSpec(entry.presentation, `ops[${i}].presentation`, presentationFindings);
+          if (!parsedPresentation) return { ok: false, error: presentationFindings.map((f) => f.message).join('; ') };
+          pagePresentation = parsedPresentation;
+        }
         ops.push({
           op: 'update-page',
           pageId: entry.pageId,
@@ -945,6 +976,7 @@ function parseTransaction(raw: unknown): { ok: true; tx: WebStageTransaction } |
           ...(typeof entry.layout === 'string' ? { layout: entry.layout as WebStageLayoutRole } : {}),
           ...(typeof entry.template === 'string' ? { template: entry.template } : {}),
           ...(isPlainObject(entry.theme) ? { theme: entry.theme as unknown as WebStageThemeSpec } : {}),
+          ...(pagePresentation ? { presentation: pagePresentation } : {}),
         });
         break;
       case 'remove-page':
@@ -971,6 +1003,16 @@ function parseTransaction(raw: unknown): { ok: true; tx: WebStageTransaction } |
         }
         ops.push({ op: 'set-layout', pageId: entry.pageId, layout: entry.layout as WebStageLayoutRole });
         break;
+      case 'set-presentation': {
+        if (typeof entry.pageId !== 'string' || !ID_PATTERN.test(entry.pageId)) {
+          return { ok: false, error: `ops[${i}].pageId must be a valid page id.` };
+        }
+        const presentationFindings: WebStageFinding[] = [];
+        const parsedPresentation = validatePresentationSpec(entry.presentation, `ops[${i}].presentation`, presentationFindings);
+        if (!parsedPresentation) return { ok: false, error: presentationFindings.map((f) => f.message).join('; ') };
+        ops.push({ op: 'set-presentation', pageId: entry.pageId, presentation: parsedPresentation });
+        break;
+      }
       case 'add-block':
         if (typeof entry.pageId !== 'string' || !ID_PATTERN.test(entry.pageId)) {
           return { ok: false, error: `ops[${i}].pageId must be a valid page id.` };
@@ -1094,8 +1136,23 @@ function parseTransaction(raw: unknown): { ok: true; tx: WebStageTransaction } |
         if (typeof entry.blockId !== 'string' || !ID_PATTERN.test(entry.blockId)) {
           return { ok: false, error: `ops[${i}].blockId must be a valid block id.` };
         }
+        if (entry.sceneId !== undefined && (typeof entry.sceneId !== 'string' || !ID_PATTERN.test(entry.sceneId))) {
+          return { ok: false, error: `ops[${i}].sceneId must be a valid Living Worlds scene id.` };
+        }
         if (entry.preset !== undefined && (typeof entry.preset !== 'string' || !ID_PATTERN.test(entry.preset))) {
           return { ok: false, error: `ops[${i}].preset must be a valid preset id.` };
+        }
+        if (
+          entry.action !== undefined &&
+          (typeof entry.action !== 'string' || !['pause', 'resume', 'step', 'replay', 'reset'].includes(entry.action))
+        ) {
+          return { ok: false, error: `ops[${i}].action must be one of: pause, resume, step, replay, reset.` };
+        }
+        if (
+          entry.stepSeconds !== undefined &&
+          (typeof entry.stepSeconds !== 'number' || !Number.isFinite(entry.stepSeconds) || entry.stepSeconds < 0.016 || entry.stepSeconds > 0.5)
+        ) {
+          return { ok: false, error: `ops[${i}].stepSeconds must be between 0.016 and 0.5.` };
         }
         if (entry.params !== undefined && !isPlainObject(entry.params)) {
           return { ok: false, error: `ops[${i}].params must be an object.` };
@@ -1131,6 +1188,9 @@ function parseTransaction(raw: unknown): { ok: true; tx: WebStageTransaction } |
           op: 'patch-scene',
           pageId: entry.pageId,
           blockId: entry.blockId,
+          ...(typeof entry.sceneId === 'string' ? { sceneId: entry.sceneId } : {}),
+          ...(typeof entry.action === 'string' ? { action: entry.action as 'pause' | 'resume' | 'step' | 'replay' | 'reset' } : {}),
+          ...(typeof entry.stepSeconds === 'number' ? { stepSeconds: entry.stepSeconds } : {}),
           ...(typeof entry.preset === 'string' ? { preset: entry.preset } : {}),
           ...(typeof entry.title === 'string' ? { title: entry.title } : {}),
           ...(typeof entry.caption === 'string' ? { caption: entry.caption } : {}),
@@ -1341,6 +1401,7 @@ export function createWebStageController(options: {
           if (op.template !== undefined) page.template = op.template;
           if (op.layout !== undefined) page.layout = op.layout;
           if (op.theme !== undefined) page.theme = clone(op.theme);
+          if (op.presentation !== undefined) page.presentation = clone(op.presentation);
           affected.push(page.id);
           break;
         }
@@ -1374,6 +1435,13 @@ export function createWebStageController(options: {
           affected.push(page.id);
           break;
         }
+        case 'set-presentation': {
+          const page = draft.pages.find((entry) => entry.id === op.pageId);
+          if (!page) return { ok: false, code: 'unknown_page', error: `ops[${i}]: unknown page "${op.pageId}".` };
+          page.presentation = clone(op.presentation);
+          affected.push(page.id);
+          break;
+        }
         case 'add-block': {
           const page = draft.pages.find((entry) => entry.id === op.pageId);
           if (!page) return { ok: false, code: 'unknown_page', error: `ops[${i}]: unknown page "${op.pageId}".` };
@@ -1388,7 +1456,14 @@ export function createWebStageController(options: {
           if (!page) return { ok: false, code: 'unknown_page', error: `ops[${i}]: unknown page "${op.pageId}".` };
           const block = page.blocks.find((entry) => entry.id === op.blockId);
           if (!block) return { ok: false, code: 'unknown_block', error: `ops[${i}]: unknown block "${op.blockId}" on page "${op.pageId}".` };
-          block.props = { ...(block.props as unknown as Record<string, unknown>), ...clone(op.props) } as unknown as typeof block.props;
+          if (block.kind === 'living-scene' && Object.prototype.hasOwnProperty.call(op.props, 'sceneId')) {
+            // Living-scene previews and full-block updates replace the closed
+            // prop set so a stale preset or control from the previous scene
+            // can never leak into the new trusted scene.
+            block.props = clone(op.props) as unknown as typeof block.props;
+          } else {
+            block.props = { ...(block.props as unknown as Record<string, unknown>), ...clone(op.props) } as unknown as typeof block.props;
+          }
           if (op.region !== undefined) block.region = op.region;
           affected.push(block.id);
           break;
@@ -1432,6 +1507,12 @@ export function createWebStageController(options: {
           if (!block || block.kind !== 'living-scene') {
             return { ok: false, code: 'unknown_block', error: `ops[${i}]: unknown living-scene block "${op.blockId}" on page "${op.pageId}".` };
           }
+          if (op.sceneId !== undefined && op.sceneId !== block.props.sceneId) {
+            block.props.sceneId = op.sceneId;
+            delete (block.props as unknown as Record<string, unknown>).preset;
+            delete (block.props as unknown as Record<string, unknown>).params;
+            delete (block.props as unknown as Record<string, unknown>).control;
+          }
           if (op.preset !== undefined) block.props.preset = op.preset;
           if (op.title !== undefined) block.props.title = op.title;
           if (op.caption !== undefined) block.props.caption = op.caption;
@@ -1449,6 +1530,26 @@ export function createWebStageController(options: {
           if (op.playback) block.props.playback = { ...block.props.playback, ...clone(op.playback) } as typeof block.props.playback;
           if (op.transition) {
             block.props.transition = { ...block.props.transition, ...clone(op.transition) } as typeof block.props.transition;
+          }
+          if (op.action) {
+            const existingSeq = Number((block.props as unknown as Record<string, any>).control?.sequence) || 0;
+            if (op.action === 'pause') {
+              block.props.playback.playing = false;
+            } else if (op.action === 'resume') {
+              block.props.playback.playing = true;
+            } else if (op.action === 'step') {
+              block.props.playback.playing = false;
+              block.props.control = {
+                verb: 'step',
+                sequence: Math.min(2147483647, existingSeq + 1),
+                deltaSeconds: op.stepSeconds ?? 1 / 30,
+              };
+            } else {
+              block.props.control = {
+                verb: op.action,
+                sequence: Math.min(2147483647, existingSeq + 1),
+              };
+            }
           }
           affected.push(block.id);
           break;

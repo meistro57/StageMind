@@ -12,6 +12,7 @@ export interface LivingSceneInstance {
   replay(): void;
   reset(): void;
   state(): Record<string, any>;
+  positions(limit?: number): Array<[number, number, number]>;
   telemetry(): Record<string, number>;
   unmount(): void;
 }

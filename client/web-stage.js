@@ -59,6 +59,8 @@ const WS_ALLOWED_SURFACES = new Set(['glass', 'elevated', 'solid', 'minimal']);
 const WS_ALLOWED_TYPOGRAPHIES = new Set(['editorial', 'geometric', 'humanist']);
 const WS_ALLOWED_MOTIONS = new Set(['smooth', 'crisp', 'none']);
 const WS_ALLOWED_RADII = new Set(['sharp', 'soft', 'pill']);
+const WS_ALLOWED_PRESENTATION_MODES = new Set(['showcase', 'cinematic', 'overlay']);
+const WS_ALLOWED_PRESENTATION_APPEARANCES = new Set(['fade', 'rise', 'none']);
 const WS_ALLOWED_LAYOUTS = new Set([
   'hero-landing',
   'split-feature',
@@ -283,15 +285,23 @@ export function createWebStageRenderer(container, doc = document) {
   let headerEl = null;
   let pageEl = null;
   let overlayEl = null;
+  let presentationOverlayEl = null;
   let suspended = false;
   let lastReducedMotion = false;
   let lastStats = { mode: 'idle', pageId: null, preserved: 0, patched: 0, mounted: 0, removed: 0 };
   const mountedBlocks = new Map();
   const transitionTimers = new Set();
+  const presentationTimers = new Set();
+
+  function cancelPresentationTimers() {
+    for (const timer of presentationTimers) clearTimeout(timer);
+    presentationTimers.clear();
+  }
 
   function cancelTransitions() {
     for (const timer of transitionTimers) clearTimeout(timer);
     transitionTimers.clear();
+    cancelPresentationTimers();
     if (pageEl?.classList) pageEl.classList.remove('ws-page-enter');
     for (const rec of mountedBlocks.values()) {
       rec.element?.classList?.remove('ws-block-enter');
@@ -337,8 +347,69 @@ export function createWebStageRenderer(container, doc = document) {
     shellEl.appendChild(headerEl);
 
     overlayEl = wsCreateEl(doc, 'div', 'ws-overlay-layer');
+    presentationOverlayEl = wsCreateEl(doc, 'div', 'ws-presentation-overlay');
+    presentationOverlayEl.hidden = true;
     container.appendChild(shellEl);
     container.appendChild(overlayEl);
+    container.appendChild(presentationOverlayEl);
+  }
+
+  function presentationSpecFor(page) {
+    const spec = page?.presentation;
+    if (!spec || typeof spec !== 'object') return null;
+    const mode = WS_ALLOWED_PRESENTATION_MODES.has(spec.mode) ? spec.mode : 'showcase';
+    const appearance = WS_ALLOWED_PRESENTATION_APPEARANCES.has(spec.appearance) ? spec.appearance : 'fade';
+    const title = typeof spec.title === 'string' ? spec.title.trim() : '';
+    const subtitle = typeof spec.subtitle === 'string' ? spec.subtitle.trim() : '';
+    const caption = typeof spec.caption === 'string' ? spec.caption.trim() : '';
+    const durationMs = Number.isInteger(spec.durationMs) && spec.durationMs >= 0 ? Math.min(600000, spec.durationMs) : 0;
+    const fadeMs = Number.isInteger(spec.fadeMs) && spec.fadeMs >= 0 ? Math.min(5000, spec.fadeMs) : 600;
+    return { mode, appearance, title, subtitle, caption, durationMs, fadeMs };
+  }
+
+  function syncPresentationOverlay(snapshot, animate) {
+    const page = snapshot.activePage;
+    const spec = presentationSpecFor(page);
+    const mode = spec?.mode ?? 'showcase';
+    container.dataset.presentationMode = mode;
+    if (pageEl) pageEl.dataset.presentation = mode;
+    if (!presentationOverlayEl) return;
+    cancelPresentationTimers();
+    presentationOverlayEl.textContent = '';
+    presentationOverlayEl.className = 'ws-presentation-overlay';
+    presentationOverlayEl.dataset.mode = mode;
+    if (!spec || mode === 'showcase' || (!spec.title && !spec.subtitle && !spec.caption)) {
+      presentationOverlayEl.hidden = true;
+      return;
+    }
+    const content = wsCreateEl(doc, 'div', 'ws-pres-content');
+    content.dataset.appearance = spec.appearance;
+    if (spec.title) content.appendChild(wsCreateEl(doc, 'h1', 'ws-pres-title', spec.title));
+    if (spec.subtitle) content.appendChild(wsCreateEl(doc, 'p', 'ws-pres-subtitle', spec.subtitle));
+    if (spec.caption) content.appendChild(wsCreateEl(doc, 'p', 'ws-pres-caption', spec.caption));
+    presentationOverlayEl.appendChild(content);
+    presentationOverlayEl.dataset.appearance = spec.appearance;
+    presentationOverlayEl.style.setProperty?.('--ws-pres-fade-ms', `${spec.fadeMs}ms`);
+    presentationOverlayEl.hidden = false;
+    if (spec.durationMs > 0) {
+      const fade = animate && spec.appearance !== 'none' ? spec.fadeMs : 0;
+      const hideTimer = setTimeout(() => {
+        presentationTimers.delete(hideTimer);
+        if (fade > 0) {
+          presentationOverlayEl.classList?.add?.('ws-presentation-leaving');
+          const leaveTimer = setTimeout(() => {
+            presentationTimers.delete(leaveTimer);
+            if (presentationOverlayEl) presentationOverlayEl.hidden = true;
+          }, fade);
+          presentationTimers.add(leaveTimer);
+          if (leaveTimer.unref) leaveTimer.unref();
+        } else if (presentationOverlayEl) {
+          presentationOverlayEl.hidden = true;
+        }
+      }, spec.durationMs);
+      presentationTimers.add(hideTimer);
+      if (hideTimer.unref) hideTimer.unref();
+    }
   }
 
   function syncChrome(snapshot) {
@@ -501,6 +572,11 @@ export function createWebStageRenderer(container, doc = document) {
         delete container.dataset.pageId;
         delete container.dataset.webRevision;
         delete container.dataset.canvasFocused;
+        container.dataset.presentationMode = 'showcase';
+        if (presentationOverlayEl) {
+          presentationOverlayEl.hidden = true;
+          presentationOverlayEl.textContent = '';
+        }
         lastStats = { mode: 'unmount', pageId: null, preserved: 0, patched: 0, mounted: 0, removed: 0 };
         return lastStats;
       }
@@ -513,6 +589,7 @@ export function createWebStageRenderer(container, doc = document) {
       const { layout, animate, theme } = applyThemeTokens(snapshot, reducedMotion);
       container.dataset.canvasFocused = focusedBlockId ? 'true' : 'false';
       syncChrome(snapshot);
+      syncPresentationOverlay(snapshot, animate);
 
       const isSamePage = activePageId === page.id && activeLayout === layout && Boolean(pageEl);
       const ctx = {
@@ -527,38 +604,83 @@ export function createWebStageRenderer(container, doc = document) {
       if (!isSamePage) {
         const prevCount = mountedBlocks.size;
         cancelTransitions();
-        unmountAllBlocks();
+        // Preserve a compatible living-scene renderer, canvas and particle
+        // pool across page-level world transformations so cinematic journeys
+        // morph particles instead of recreating the canvas.
+        const incomingLiving = blocks.filter((block) => block.kind === 'living-scene');
+        const oldLiving = [...mountedBlocks.values()].filter((rec) => rec.kind === 'living-scene');
+        const carriedLiving = oldLiving.slice(0, incomingLiving.length);
+        for (const rec of [...mountedBlocks.values()]) {
+          if (carriedLiving.includes(rec)) {
+            if (typeof rec.element?.remove === 'function') rec.element.remove();
+            continue;
+          }
+          try {
+            rec.instance?.unmount?.();
+          } catch {
+            // Best-effort cleanup
+          }
+          if (typeof rec.element?.remove === 'function') rec.element.remove();
+        }
+        mountedBlocks.clear();
         if (pageEl && typeof pageEl.remove === 'function') pageEl.remove();
 
         pageEl = wsCreateEl(doc, 'article', `ws-page ws-layout-${layout}`);
         pageEl.dataset.pageId = page.id;
+        pageEl.dataset.presentation = presentationSpecFor(page)?.mode ?? 'showcase';
         shellEl.appendChild(pageEl);
 
         const pageNodes = [];
         const overlayNodes = [];
+        const carriedUpdates = [];
         let mounted = 0;
+        let preserved = 0;
+        let carriedIndex = 0;
 
         blocks.forEach((block, index) => {
-          const rec = mountBlock(block, ctx);
-          if (!rec) return;
-          if (animate && rec.element?.style) {
-            rec.element.style.setProperty?.('--ws-stagger', String(Math.min(index, 6)));
+          let rec = null;
+          if (block.kind === 'living-scene' && carriedIndex < carriedLiving.length) {
+            rec = carriedLiving[carriedIndex];
+            carriedIndex += 1;
+            rec.id = block.id;
+            rec.region = block.region ?? '';
+            rec.signature = wsBlockSignature(block);
+            if (rec.element?.dataset) {
+              rec.element.dataset.blockId = block.id;
+              rec.element.dataset.region = block.region ?? 'main';
+            }
+            carriedUpdates.push({ rec, block });
+            mountedBlocks.set(block.id, rec);
+            preserved += 1;
+          } else {
+            rec = mountBlock(block, ctx);
+            if (!rec) return;
+            if (animate && rec.element?.style) {
+              rec.element.style.setProperty?.('--ws-stagger', String(Math.min(index, 6)));
+            }
+            rec.instance?.setFocused?.(rec.id === focusedBlockId);
+            mountedBlocks.set(block.id, rec);
+            mounted += 1;
           }
-          rec.instance?.setFocused?.(rec.id === focusedBlockId);
-          mountedBlocks.set(block.id, rec);
-          mounted += 1;
           if (block.kind === 'overlay') overlayNodes.push(rec.element);
           else pageNodes.push(rec.element);
         });
 
         syncChildOrder(pageEl, pageNodes);
         syncChildOrder(overlayEl, overlayNodes);
+        // Update carried renderers after the persistent canvas is reattached so
+        // sizing reads the new page's real projection dimensions.
+        for (const entry of carriedUpdates) {
+          entry.rec.instance?.update?.(entry.block, ctx);
+          entry.rec.instance?.syncTheme?.(ctx.theme);
+          entry.rec.instance?.setFocused?.(entry.rec.id === focusedBlockId);
+        }
         if (animate) scheduleClassClear(pageEl, 'ws-page-enter');
 
         activePageId = page.id;
         activeLayout = layout;
         container.hidden = suspended;
-        lastStats = { mode: 'page-switch', pageId: page.id, preserved: 0, patched: 0, mounted, removed: prevCount };
+        lastStats = { mode: 'page-switch', pageId: page.id, preserved, patched: 0, mounted, removed: prevCount - preserved };
         return lastStats;
       }
 

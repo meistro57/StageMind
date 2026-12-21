@@ -1,5 +1,6 @@
 import { renderVisual } from './visual.js';
 import { createLiveSpeechPlayer, liveSpeechAllowedState } from './live-speech-player.js';
+import { mountLivingSceneBlock } from './living-scenes.js';
 
 // Director console. The only client that sends commands.
 //
@@ -3589,6 +3590,26 @@ const wsScenePresetEl = document.getElementById('ws-dir-scene-preset');
 const wsSceneParamsEl = document.getElementById('ws-dir-scene-params');
 const wsScenePreviewBtn = document.getElementById('ws-dir-scene-preview');
 const wsSceneStatusEl = document.getElementById('ws-dir-scene-status');
+const wsScenePreviewHostEl = document.getElementById('ws-dir-scene-live-preview');
+const wsSceneSpeedEl = document.getElementById('ws-dir-scene-speed');
+const wsSceneSpeedOutEl = document.getElementById('ws-dir-scene-speed-out');
+const wsSceneTransitionEl = document.getElementById('ws-dir-scene-transition');
+const wsSceneDurationEl = document.getElementById('ws-dir-scene-duration');
+const wsSceneDurationOutEl = document.getElementById('ws-dir-scene-duration-out');
+const wsScenePauseBtn = document.getElementById('ws-dir-scene-pause');
+const wsSceneResumeBtn = document.getElementById('ws-dir-scene-resume');
+const wsSceneStepBtn = document.getElementById('ws-dir-scene-step');
+const wsSceneReplayBtn = document.getElementById('ws-dir-scene-replay');
+const wsSceneResetBtn = document.getElementById('ws-dir-scene-reset');
+const wsScenePresentationEl = document.getElementById('ws-dir-scene-presentation');
+const wsSceneOverlayTitleEl = document.getElementById('ws-dir-scene-overlay-title');
+const wsSceneOverlaySubtitleEl = document.getElementById('ws-dir-scene-overlay-subtitle');
+const wsSceneOverlayCaptionEl = document.getElementById('ws-dir-scene-overlay-caption');
+const wsSceneOverlayAppearanceEl = document.getElementById('ws-dir-scene-overlay-appearance');
+const wsSceneOverlayDurationEl = document.getElementById('ws-dir-scene-overlay-duration');
+const wsSceneOverlayFadeEl = document.getElementById('ws-dir-scene-overlay-fade');
+const wsScenePresentationStageBtn = document.getElementById('ws-dir-scene-presentation-stage');
+const wsScenePresentationReturnBtn = document.getElementById('ws-dir-scene-presentation-return');
 let wsLastState = null;
 let wsStageStopped = false;
 let wsLivingCatalog = null;
@@ -3596,6 +3617,13 @@ let wsCatalogLoading = false;
 let wsSelectedSceneId = null;
 let wsSelectedPresetId = '';
 let wsSceneParamValues = {};
+let wsScenePlayback = { playing: true, speed: 1, seed: 1 };
+let wsSceneTransition = { style: 'fade', durationMs: 280 };
+let wsScenePendingAction = null;
+let wsScenePreviewInstance = null;
+let wsScenePreviewSceneId = '';
+let wsSceneOverlayDirty = false;
+let wsScenePresentationInitialized = false;
 
 function wsSay(text, error = false) {
   if (!wsMsgEl) return;
@@ -3617,6 +3645,131 @@ function wsSceneDefaults(scene, presetId = '') {
     for (const [key, value] of Object.entries(preset.params ?? {})) values[key] = value;
   }
   return values;
+}
+
+
+function wsSceneTransitionLabel(style) {
+  return wsLivingCatalog?.transitionLabels?.[style] ?? style;
+}
+
+function populateSceneTransitions() {
+  if (!wsSceneTransitionEl || !wsLivingCatalog) return;
+  const current = wsSceneTransitionEl.value;
+  wsSceneTransitionEl.textContent = '';
+  for (const style of wsLivingCatalog.transitions ?? []) {
+    const option = document.createElement('option');
+    option.value = style;
+    option.textContent = wsSceneTransitionLabel(style);
+    wsSceneTransitionEl.appendChild(option);
+  }
+  const scene = (wsLivingCatalog.scenes ?? []).find((entry) => entry.id === wsSelectedSceneId);
+  const fallback = scene?.transitions?.defaultStyle ?? 'fade';
+  wsSceneTransitionEl.value = current && (wsLivingCatalog.transitions ?? []).includes(current) ? current : fallback;
+}
+
+function syncSceneAdvancedControls(scene) {
+  if (wsSceneSpeedEl) wsSceneSpeedEl.value = String(wsScenePlayback.speed);
+  if (wsSceneSpeedOutEl) wsSceneSpeedOutEl.textContent = `${Number(wsScenePlayback.speed).toFixed(2)}×`;
+  if (wsSceneTransitionEl) {
+    populateSceneTransitions();
+    wsSceneTransitionEl.value = wsSceneTransition.style;
+  }
+  if (wsSceneDurationEl) wsSceneDurationEl.value = String(wsSceneTransition.durationMs);
+  if (wsSceneDurationOutEl) wsSceneDurationOutEl.textContent = `${wsSceneTransition.durationMs} ms`;
+  if (scene && !wsSceneOverlayDirty) {
+    if (wsSceneOverlayTitleEl) wsSceneOverlayTitleEl.value = scene.label;
+    if (wsSceneOverlaySubtitleEl) wsSceneOverlaySubtitleEl.value = scene.description;
+    if (wsSceneOverlayCaptionEl) wsSceneOverlayCaptionEl.value = 'Illustrative educational model';
+  }
+}
+
+function buildLivingScenePreviewBlock() {
+  const scene = (wsLivingCatalog?.scenes ?? []).find((entry) => entry.id === wsSelectedSceneId);
+  if (!scene) return null;
+  return {
+    id: 'director-private-preview',
+    kind: 'living-scene',
+    region: 'main',
+    props: {
+      sceneId: scene.id,
+      ...(wsSelectedPresetId ? { preset: wsSelectedPresetId } : {}),
+      title: scene.label,
+      caption: 'Illustrative educational model',
+      illustrative: true,
+      aspectRatio: '16:9',
+      background: '#0b0704',
+      params: { ...wsSceneParamValues },
+      playback: { playing: wsScenePlayback.playing, speed: wsScenePlayback.speed, maxFps: 30, seed: wsScenePlayback.seed },
+      transition: { style: wsSceneTransition.style, durationMs: wsSceneTransition.durationMs },
+    },
+  };
+}
+
+function updateLivingPreview() {
+  if (!wsScenePreviewHostEl || !wsLivingCatalog || !wsSelectedSceneId) return;
+  const block = buildLivingScenePreviewBlock();
+  if (!block) return;
+  const reducedMotion =
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (!wsScenePreviewInstance) {
+    wsScenePreviewHostEl.textContent = '';
+    wsScenePreviewInstance = mountLivingSceneBlock(document, block, {
+      reducedMotion,
+      suspended: false,
+      animate: false,
+    });
+    wsScenePreviewHostEl.appendChild(wsScenePreviewInstance.element);
+  } else {
+    wsScenePreviewInstance.update(block, { reducedMotion, suspended: false, animate: false });
+  }
+  wsScenePreviewSceneId = block.props.sceneId;
+}
+
+function buildPresentationFromControls() {
+  const modeRaw = wsScenePresentationEl?.value ?? 'showcase';
+  const mode = ['showcase', 'cinematic', 'overlay'].includes(modeRaw) ? modeRaw : 'showcase';
+  const presentation = { mode };
+  const title = String(wsSceneOverlayTitleEl?.value ?? '').trim();
+  const subtitle = String(wsSceneOverlaySubtitleEl?.value ?? '').trim();
+  const caption = String(wsSceneOverlayCaptionEl?.value ?? '').trim();
+  if (title) presentation.title = title.slice(0, 120);
+  if (subtitle) presentation.subtitle = subtitle.slice(0, 240);
+  if (caption) presentation.caption = caption.slice(0, 240);
+  const appearance = wsSceneOverlayAppearanceEl?.value;
+  if (['fade', 'rise', 'none'].includes(appearance)) presentation.appearance = appearance;
+  const durationMs = Number(wsSceneOverlayDurationEl?.value ?? 0);
+  presentation.durationMs = Number.isFinite(durationMs) ? Math.max(0, Math.min(600000, Math.round(durationMs))) : 0;
+  const fadeMs = Number(wsSceneOverlayFadeEl?.value ?? 600);
+  presentation.fadeMs = Number.isFinite(fadeMs) ? Math.max(0, Math.min(5000, Math.round(fadeMs))) : 600;
+  return presentation;
+}
+
+function buildScenePreviewPayload(extra = {}) {
+  const scene = (wsLivingCatalog?.scenes ?? []).find((entry) => entry.id === wsSelectedSceneId);
+  if (!scene) return null;
+  const activePageId = wsLastState?.activePageId;
+  const activePage = (wsLastState?.document?.pages ?? []).find((page) => page.id === activePageId);
+  const existingLivingBlock = (activePage?.blocks ?? []).find((block) => block.kind === 'living-scene');
+  return {
+    sceneId: scene.id,
+    ...(wsSelectedPresetId ? { presetId: wsSelectedPresetId } : {}),
+    ...(activePageId ? { pageId: activePageId } : {}),
+    ...(existingLivingBlock ? { blockId: existingLivingBlock.id } : {}),
+    title: scene.label,
+    caption: scene.description,
+    params: { ...wsSceneParamValues },
+    playback: {
+      playing: wsScenePlayback.playing,
+      speed: wsScenePlayback.speed,
+      maxFps: 30,
+      seed: wsScenePlayback.seed,
+    },
+    transition: { style: wsSceneTransition.style, durationMs: wsSceneTransition.durationMs },
+    ...(wsScenePendingAction ? { action: wsScenePendingAction } : {}),
+    ...extra,
+  };
 }
 
 function renderSceneDetail(scene) {
@@ -3668,6 +3821,8 @@ function renderSceneDetail(scene) {
           if (Number.isFinite(next)) {
             wsSceneParamValues[param.key] = next;
             output.textContent = String(next);
+            wsScenePendingAction = null;
+            updateLivingPreview();
           }
         });
         controlRow.appendChild(input);
@@ -3680,6 +3835,8 @@ function renderSceneDetail(scene) {
         input.dataset.sceneParam = param.key;
         input.addEventListener('change', () => {
           wsSceneParamValues[param.key] = input.checked === true;
+          wsScenePendingAction = null;
+          updateLivingPreview();
         });
         row.appendChild(input);
       } else {
@@ -3695,6 +3852,8 @@ function renderSceneDetail(scene) {
         select.value = String(current);
         select.addEventListener('change', () => {
           wsSceneParamValues[param.key] = select.value;
+          wsScenePendingAction = null;
+          updateLivingPreview();
         });
         row.appendChild(select);
       }
@@ -3704,6 +3863,13 @@ function renderSceneDetail(scene) {
   if (wsScenePreviewBtn) {
     wsScenePreviewBtn.disabled = Boolean(wsStageStopped || wsLastState?.safety?.stopped);
   }
+  if (wsScenePresentationStageBtn) {
+    wsScenePresentationStageBtn.disabled = Boolean(wsStageStopped || wsLastState?.safety?.stopped);
+  }
+  if (wsScenePresentationReturnBtn) {
+    wsScenePresentationReturnBtn.disabled = Boolean(wsStageStopped || wsLastState?.safety?.stopped);
+  }
+  updateLivingPreview();
 }
 
 function renderSceneList() {
@@ -3751,10 +3917,22 @@ function selectLivingScene(sceneId, options = {}) {
   if (!wsLivingCatalog) return;
   const scene = (wsLivingCatalog.scenes ?? []).find((entry) => entry.id === sceneId);
   if (!scene) return;
+  const sceneChanged = wsSelectedSceneId !== scene.id;
   wsSelectedSceneId = scene.id;
-  wsSelectedPresetId = typeof options.presetId === 'string' ? options.presetId : wsSelectedPresetId;
-  if (!(scene.presets ?? []).some((preset) => preset.id === wsSelectedPresetId)) wsSelectedPresetId = '';
+  const requestedPreset =
+    typeof options.presetId === 'string' ? options.presetId : sceneChanged ? '' : wsSelectedPresetId;
+  wsSelectedPresetId = (scene.presets ?? []).some((preset) => preset.id === requestedPreset) ? requestedPreset : '';
   wsSceneParamValues = wsSceneDefaults(scene, wsSelectedPresetId);
+  if (sceneChanged || options.resetControls !== false) {
+    wsScenePlayback = { playing: true, speed: 1, seed: 1 };
+    wsSceneTransition = {
+      style: scene.transitions?.defaultStyle ?? 'fade',
+      durationMs: scene.transitions?.defaultDurationMs ?? 280,
+    };
+    wsScenePendingAction = null;
+    if (sceneChanged) wsSceneOverlayDirty = false;
+  }
+  syncSceneAdvancedControls(scene);
   renderSceneDetail(scene);
   renderSceneList();
   wsSceneStatus(`Selected ${scene.label}. Preview stages a Director-only pending draft.`);
@@ -3769,13 +3947,18 @@ async function loadLivingSceneCatalog() {
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const data = await response.json();
     wsLivingCatalog = data;
+    populateSceneTransitions();
     const scenes = data.scenes ?? [];
     wsSceneStatus(`${scenes.length} trusted scene${scenes.length === 1 ? '' : 's'} · registry v${data.registryVersion ?? 1} · offline`);
     renderSceneList();
     if (wsSelectedSceneId) {
       const existing = scenes.find((scene) => scene.id === wsSelectedSceneId);
-      if (existing) selectLivingScene(existing.id, { presetId: wsSelectedPresetId });
+      if (existing) selectLivingScene(existing.id, { presetId: wsSelectedPresetId, resetControls: false });
       else wsSelectedSceneId = null;
+    } else if (scenes.length > 0) {
+      selectLivingScene(scenes[0].id, { resetControls: false });
+    } else {
+      populateSceneTransitions();
     }
   } catch {
     wsSceneStatus('Could not load Living Worlds catalog.', true);
@@ -3898,6 +4081,22 @@ function renderWebStageDirectorState(data) {
   if (wsRejectBtn) wsRejectBtn.disabled = stopped || !hasPending;
   if (wsUndoBtn) wsUndoBtn.disabled = stopped || !(data.approvedHistoryCount > 0);
   if (wsScenePreviewBtn) wsScenePreviewBtn.disabled = stopped || !wsSelectedSceneId;
+  if (wsScenePresentationStageBtn) wsScenePresentationStageBtn.disabled = stopped || !wsSelectedSceneId;
+  if (wsScenePresentationReturnBtn) wsScenePresentationReturnBtn.disabled = stopped;
+  if (activePage && !wsScenePresentationInitialized) {
+    wsScenePresentationInitialized = true;
+    const spec = activePage.presentation;
+    if (spec && wsScenePresentationEl) {
+      wsScenePresentationEl.value = spec.mode ?? 'showcase';
+      if (wsSceneOverlayTitleEl) wsSceneOverlayTitleEl.value = spec.title ?? '';
+      if (wsSceneOverlaySubtitleEl) wsSceneOverlaySubtitleEl.value = spec.subtitle ?? '';
+      if (wsSceneOverlayCaptionEl) wsSceneOverlayCaptionEl.value = spec.caption ?? '';
+      if (wsSceneOverlayAppearanceEl) wsSceneOverlayAppearanceEl.value = spec.appearance ?? 'fade';
+      if (wsSceneOverlayDurationEl) wsSceneOverlayDurationEl.value = String(spec.durationMs ?? 0);
+      if (wsSceneOverlayFadeEl) wsSceneOverlayFadeEl.value = String(spec.fadeMs ?? 600);
+      wsSceneOverlayDirty = true;
+    }
+  }
 }
 
 async function loadWebStageDirectorState() {
@@ -3973,34 +4172,112 @@ initializePanel('web-stage', () => {
     if (!scene) return;
     wsSelectedPresetId = wsScenePresetEl.value ?? '';
     wsSceneParamValues = wsSceneDefaults(scene, wsSelectedPresetId);
+    wsScenePendingAction = null;
     renderSceneDetail(scene);
+  });
+  wsSceneSpeedEl?.addEventListener('input', () => {
+    const speed = Number(wsSceneSpeedEl.value);
+    if (!Number.isFinite(speed)) return;
+    wsScenePlayback.speed = Math.max(0.1, Math.min(2, speed));
+    if (wsSceneSpeedOutEl) wsSceneSpeedOutEl.textContent = `${wsScenePlayback.speed.toFixed(2)}×`;
+    wsScenePendingAction = null;
+    updateLivingPreview();
+  });
+  wsSceneTransitionEl?.addEventListener('change', () => {
+    wsSceneTransition.style = wsSceneTransitionEl.value || 'fade';
+    wsScenePendingAction = null;
+    updateLivingPreview();
+  });
+  wsSceneDurationEl?.addEventListener('input', () => {
+    const duration = Number(wsSceneDurationEl.value);
+    if (!Number.isFinite(duration)) return;
+    wsSceneTransition.durationMs = Math.max(0, Math.min(8000, Math.round(duration)));
+    if (wsSceneDurationOutEl) wsSceneDurationOutEl.textContent = `${wsSceneTransition.durationMs} ms`;
+    wsScenePendingAction = null;
+    updateLivingPreview();
+  });
+  wsScenePauseBtn?.addEventListener('click', () => {
+    wsScenePlayback.playing = false;
+    wsScenePendingAction = 'pause';
+    updateLivingPreview();
+    wsSceneStatus('Private preview paused. Stage pending preview to hold the audience scene.');
+  });
+  wsSceneResumeBtn?.addEventListener('click', () => {
+    wsScenePlayback.playing = true;
+    wsScenePendingAction = 'resume';
+    updateLivingPreview();
+    wsSceneStatus('Private preview resumed. Stage pending preview to resume the audience scene.');
+  });
+  wsSceneStepBtn?.addEventListener('click', () => {
+    wsScenePlayback.playing = false;
+    wsScenePendingAction = 'step';
+    updateLivingPreview();
+    wsScenePreviewInstance?.step?.(1 / 30);
+    wsSceneStatus('Private preview advanced one bounded step.');
+  });
+  wsSceneReplayBtn?.addEventListener('click', () => {
+    wsScenePendingAction = 'replay';
+    wsScenePreviewInstance?.replay?.();
+    wsSceneStatus('Private preview replayed from its deterministic start.');
+  });
+  wsSceneResetBtn?.addEventListener('click', () => {
+    wsScenePendingAction = 'reset';
+    wsScenePreviewInstance?.reset?.();
+    wsSceneStatus('Private preview reset.');
+  });
+  for (const el of [wsSceneOverlayTitleEl, wsSceneOverlaySubtitleEl, wsSceneOverlayCaptionEl]) {
+    el?.addEventListener('input', () => {
+      wsSceneOverlayDirty = true;
+    });
+  }
+  wsScenePresentationStageBtn?.addEventListener('click', () => {
+    const payload = buildScenePreviewPayload({ presentation: buildPresentationFromControls() });
+    if (!payload) return;
+    const mode = payload.presentation.mode;
+    void postWebStageAction(
+      '/api/web-stage/living-scenes/preview',
+      payload,
+      `Staged private pending ${mode} layout. Approve the exact revision to cue it.`,
+    ).then((ok) => {
+      if (ok) {
+        wsScenePendingAction = null;
+        wsSceneStatus(`Pending ${mode} layout staged. Approve exact revision to publish.`);
+      }
+    });
+  });
+  wsScenePresentationReturnBtn?.addEventListener('click', () => {
+    const activePageId = wsLastState?.activePageId;
+    if (!activePageId) return;
+    if (wsScenePresentationEl) wsScenePresentationEl.value = 'showcase';
+    void postWebStageAction(
+      '/api/web-stage/living-scenes/presentation',
+      { pageId: activePageId, presentation: { mode: 'showcase' } },
+      'Staged return to the showcase presentation layout. Approve the exact revision to cue it.',
+    );
   });
   wsScenePreviewBtn?.addEventListener('click', () => {
     if (!wsLivingCatalog || !wsSelectedSceneId) return;
     const scene = (wsLivingCatalog.scenes ?? []).find((entry) => entry.id === wsSelectedSceneId);
     if (!scene) return;
-    const activePageId = wsLastState?.activePageId;
-    const activePage = (wsLastState?.document?.pages ?? []).find((page) => page.id === activePageId);
-    const existingLivingBlock = (activePage?.blocks ?? []).find((block) => block.kind === 'living-scene');
-    const payload = {
-      sceneId: scene.id,
-      ...(wsSelectedPresetId ? { presetId: wsSelectedPresetId } : {}),
-      ...(activePageId ? { pageId: activePageId } : {}),
-      ...(existingLivingBlock ? { blockId: existingLivingBlock.id } : {}),
-      title: scene.label,
-      caption: scene.description,
-      params: { ...wsSceneParamValues },
-      playback: { playing: true, speed: 1, seed: 1 },
-      transition: { style: scene.transitions?.defaultStyle ?? 'fade', durationMs: scene.transitions?.defaultDurationMs ?? 280 },
-    };
+    const payload = buildScenePreviewPayload();
+    if (!payload) return;
     void postWebStageAction(
       '/api/web-stage/living-scenes/preview',
       payload,
       `Staged private pending preview for ${scene.label}. Approve the exact revision to cue it.`,
     ).then((ok) => {
-      if (ok) wsSceneStatus(`Pending preview staged for ${scene.label}. Approve exact revision to publish.`);
+      if (ok) {
+        wsScenePendingAction = null;
+        wsSceneStatus(`Pending preview staged for ${scene.label}. Approve exact revision to publish.`);
+      }
     });
   });
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('beforeunload', () => {
+      wsScenePreviewInstance?.unmount?.();
+      wsScenePreviewInstance = null;
+    });
+  }
   void loadWebStageDirectorState();
   // Lightweight poll while Web Stage is active so Director-private pending AI
   // drafts (which intentionally never broadcast on the audience SSE stream)

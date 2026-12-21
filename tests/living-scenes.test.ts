@@ -8,15 +8,20 @@ import {
   LIVING_SCENE_LIFECYCLE_HOOKS,
   LIVING_SCENE_REGISTRY_VERSION,
   LIVING_SCENES_PACK_ID,
+  LIVING_BIOLOGY_PACK_ID,
+  LIVING_SCENE_PACK_IDS,
+  listLivingScenePacks,
   MAX_LIVING_SCENE_BLOCKS_PER_PAGE,
   getLivingScene,
   listLivingScenes,
   livingSceneCatalog,
   resolveLivingScenePreset,
   validateLivingSceneBlockProps,
+  LIVING_SCENE_TRANSITIONS,
 } from '../server/living-scenes.ts';
 import {
   WEB_STAGE_SCHEMA_VERSION,
+  WEB_STAGE_PRESENTATION_MODES,
   createWebStageController,
   validateWebStageDocument,
   type LivingSceneBlockProps,
@@ -93,14 +98,17 @@ test('Living Worlds registry is versioned, complete, portable and matches truste
   );
   for (const scene of scenes) {
     assert.equal(scene.registryVersion, 1);
-    assert.equal(scene.pack, LIVING_SCENES_PACK_ID);
+    assert.ok((LIVING_SCENE_PACK_IDS as readonly string[]).includes(scene.pack));
     assert.ok(scene.label.length > 0);
     assert.ok(scene.description.length > 0);
     assert.equal(scene.provenance.illustrative, true);
     assert.match(scene.provenance.upstreamCommit ?? '', /^93020bb/);
     assert.ok(scene.provenance.license.length > 0);
     assert.ok(scene.provenance.note.length > 0);
-    assert.deepEqual([...scene.assets], []);
+    for (const asset of scene.assets) {
+      assert.match(asset, /^client\/fonts\/[a-z0-9.-]+\.woff2$/, 'scene assets must be local bundled fonts only');
+    }
+    if (scene.id !== 'particle-typography') assert.deepEqual([...scene.assets], []);
     assert.equal(scene.staticFallback.mode, 'static-frame');
     assert.equal(scene.staticFallback.reducedMotionInstant, true);
     for (const hook of LIVING_SCENE_LIFECYCLE_HOOKS) {
@@ -130,9 +138,18 @@ test('Living Worlds registry is versioned, complete, portable and matches truste
       assert.ok(resolved, `${scene.id}/${preset.id} must resolve`);
     }
   }
+  assert.ok(scenes.length >= 7);
+  assert.ok(scenes.some((scene) => scene.pack === LIVING_BIOLOGY_PACK_ID));
+  const packs = listLivingScenePacks();
+  assert.equal(packs.length, 2);
+  assert.deepEqual(
+    packs.flatMap((pack) => pack.sceneIds).sort(),
+    scenes.map((scene) => scene.id).sort(),
+  );
   const catalog = livingSceneCatalog();
   assert.equal(catalog.registryVersion, 1);
   assert.equal(catalog.scenes.length, scenes.length);
+  assert.equal(catalog.packs.length, 2);
   // Catalog copies are isolated from registry mutations.
   catalog.scenes[0].parameters[0].default = 999;
   assert.notEqual(getLivingScene('cosmic-gravity')!.parameters[0]!.default, 999);
@@ -432,6 +449,92 @@ test('typed AI capabilities discover the scene catalog and patch bounded paramet
   assert.equal(wrongKind.ok, false);
 });
 
+test('cosmos-to-consciousness demonstration cartridge preflights with eleven cinematic worlds and director-only notes', async () => {
+  const root = resolve('examples/web-stage/cosmos-to-consciousness');
+  const raw = JSON.parse(await readFile(join(root, 'production.json'), 'utf8')) as {
+    id: string;
+    title: string;
+    scenes: Array<{ id: string; title: string; notes: string }>;
+    cues: Array<{ name: string; action: { verb: string; sceneId: string } }>;
+    briefing: string;
+    directorNotes: string;
+    media: string[];
+    references: string[];
+  };
+  assert.equal(raw.id, 'cosmos-to-consciousness');
+  assert.equal(raw.title, 'From Cosmos to Consciousness');
+  assert.equal(raw.scenes.length, 11);
+  assert.equal(raw.cues.length, 11);
+  assert.deepEqual(raw.media, []);
+  assert.deepEqual(raw.references, []);
+  assert.match(raw.briefing, /DIRECTOR-ONLY/);
+  assert.match(raw.briefing, /exploratory metaphors/i);
+  assert.match(raw.directorNotes, /discussion prompt/i);
+  assert.match(raw.directorNotes, /not a calibrated|illustrative|exploratory/i);
+  for (const scene of raw.scenes) assert.match(scene.notes, /DIRECTOR-ONLY/);
+  const expectedTitles = [
+    'The Quiet Universe',
+    'Gravity and Formation',
+    'Emergent Connections',
+    'Resonance',
+    'The Living Network',
+    'Mycelium',
+    'The Cellular Boundary',
+    'Microscopic Life',
+    'The Emergence of Questions',
+    'CURIOSITY',
+    'Return to the Cosmos',
+  ];
+  assert.deepEqual(raw.scenes.map((scene) => scene.title.replace(/^\d+ · /, '')), expectedTitles);
+  const result = await preflightProduction(raw, root, {
+    exists: async (file) => {
+      const target = resolveProductionAsset(root, file);
+      if (!target) return false;
+      try {
+        return (await stat(target)).isFile();
+      } catch {
+        return false;
+      }
+    },
+  });
+  assert.equal(result.ok, true, JSON.stringify(result.findings));
+  const doc = result.production!.webStage!;
+  assert.equal(doc.pages.length, 11);
+  assert.equal(doc.initialPageId, 'quiet-universe');
+  const presentations = doc.pages.map((page) => page.presentation?.mode ?? 'showcase');
+  assert.ok(presentations.includes('cinematic'));
+  assert.ok(presentations.includes('overlay'));
+  assert.equal(presentations[0], 'cinematic');
+  assert.equal(presentations[10], 'cinematic');
+  for (const page of doc.pages) {
+    const living = page.blocks.filter((block) => block.kind === 'living-scene');
+    assert.equal(living.length, 1, `${page.id} must carry one reusable living-scene component`);
+    const props = living[0]!.props as LivingSceneBlockProps;
+    assert.equal(props.illustrative, true);
+    assert.ok(props.transition.durationMs >= 1200, `${page.id} should use a cinematic transition duration`);
+    assert.ok(['ease', 'attract', 'gather', 'expand', 'vortex', 'converge', 'dissolve', 'fade'].includes(props.transition.style));
+    assert.ok(getLivingScene(props.sceneId));
+    assert.equal(props.control, undefined, 'cartridge must not ship transient playback control commands');
+  }
+  // The journey reuses the same trusted scene IDs as the legacy showcase cartridge.
+  const usedIds = new Set(
+    doc.pages.flatMap((page) =>
+      page.blocks
+        .filter((block) => block.kind === 'living-scene')
+        .map((block) => (block.props as LivingSceneBlockProps).sceneId),
+    ),
+  );
+  for (const id of ['cosmic-gravity', 'emergent-network', 'resonance-field', 'mycelium', 'cellular-membrane', 'microbial-world', 'particle-typography']) {
+    assert.ok(usedIds.has(id), `journey must reuse trusted scene ${id}`);
+  }
+  // Speaker notes and director briefing never enter the declarative Web Stage document.
+  assert.doesNotMatch(JSON.stringify(doc), /DIRECTOR-ONLY|discussion prompt/i);
+  // No automatic narration, microphone or provider configuration is present
+  // in the webStage plan; the briefing explicitly notes none is configured.
+  assert.doesNotMatch(JSON.stringify(doc), /narration|microphone|openai|api_key/i);
+  assert.match(raw.briefing, /no automatic narration/i);
+});
+
 test('Living Worlds example cartridge passes preflight and reuses the same component in multiple cues', async () => {
   const root = resolve('examples/web-stage/living-worlds');
   const raw = JSON.parse(await readFile(join(root, 'production.json'), 'utf8')) as unknown;
@@ -469,6 +572,283 @@ test('Living Worlds example cartridge passes preflight and reuses the same compo
   assert.doesNotMatch(JSON.stringify(doc), /DIRECTOR-ONLY/);
 });
 
+
+test('slice 2 cinematic transition styles and bounded slow durations validate', () => {
+  for (const style of ['ease', 'attract', 'gather', 'expand', 'vortex', 'converge', 'dissolve']) {
+    assert.ok((LIVING_SCENE_TRANSITIONS as readonly string[]).includes(style), `transition ${style} must be supported`);
+    const checked = validateLivingSceneBlockProps(
+      { sceneId: 'cosmic-gravity', transition: { style, durationMs: 4200 } },
+      'props',
+    );
+    assert.equal(checked.ok, true, `${style}: ${checked.ok ? '' : JSON.stringify(checked.findings)}`);
+    if (checked.ok) assert.deepEqual(checked.props.transition, { style, durationMs: 4200 });
+  }
+  const tooLong = validateLivingSceneBlockProps({ sceneId: 'cosmic-gravity', transition: { durationMs: 8001 } }, 'props');
+  assert.equal(tooLong.ok, false);
+  const legacyDefault = validateLivingSceneBlockProps({ sceneId: 'cosmic-gravity' }, 'props');
+  assert.equal(legacyDefault.ok, true);
+  if (legacyDefault.ok) assert.deepEqual(legacyDefault.props.transition, { style: 'fade', durationMs: 280 });
+});
+
+test('cinematic presentation page spec validates, stages via pending approval and rejects injection', () => {
+  assert.deepEqual([...WEB_STAGE_PRESENTATION_MODES], ['showcase', 'cinematic', 'overlay']);
+  const withPresentation = () => {
+    const doc = docWithLivingScene();
+    doc.pages[0]!.presentation = {
+      mode: 'cinematic',
+      title: 'The Quiet Universe',
+      subtitle: 'An illustrative particle field',
+      caption: 'Illustrative simulation',
+      appearance: 'rise',
+      durationMs: 4000,
+      fadeMs: 800,
+      dismissible: true,
+    };
+    return doc;
+  };
+  const valid = validateWebStageDocument(withPresentation());
+  assert.equal(valid.ok, true, valid.ok ? '' : JSON.stringify(valid.findings));
+  if (valid.ok) {
+    assert.equal(valid.document.pages[0]!.presentation?.mode, 'cinematic');
+    assert.equal(valid.document.pages[0]!.presentation?.durationMs, 4000);
+    assert.equal(valid.document.pages[0]!.presentation?.dismissible, true);
+  }
+  for (const bad of [
+    { mode: 'fullscreen-blur' },
+    { mode: 'cinematic', title: 'x'.repeat(121) },
+    { mode: 'cinematic', durationMs: -1 },
+    { mode: 'cinematic', fadeMs: 9999 },
+    { mode: 'cinematic', appearance: 'explode' },
+    { mode: 'cinematic', style: 'injected' },
+    { mode: 'cinematic', html: '<b>x</b>' },
+    { mode: 'cinematic', dismissible: 'yes' },
+  ]) {
+    const doc = docWithLivingScene();
+    (doc.pages[0] as unknown as { presentation: unknown }).presentation = bad;
+    const rejected = validateWebStageDocument(doc);
+    assert.equal(rejected.ok, false, `expected rejection for ${JSON.stringify(bad)}`);
+  }
+
+  const ctrl = createWebStageController({ enabled: true, initialScope: BASE_SCOPE });
+  ctrl.loadProduction({ scope: BASE_SCOPE, document: docWithLivingScene() });
+  const staged = ctrl.applyAuthoringPatch(
+    {
+      transactionId: 'presentation-stage-1',
+      baseRevision: ctrl.publicState().webRevision,
+      scope: BASE_SCOPE,
+      ops: [
+        {
+          op: 'set-presentation',
+          pageId: 'cosmos',
+          presentation: { mode: 'cinematic', title: 'Cosmos', subtitle: 'Cinematic', durationMs: 5000, dismissible: true },
+        },
+      ],
+    },
+    SAFE,
+  );
+  assert.equal(staged.ok, true, JSON.stringify(staged));
+  assert.equal(ctrl.publicState().activePage!.presentation, undefined, 'pending presentation must not leak to audience');
+  assert.equal(ctrl.directorState().pendingDocument!.pages[0]!.presentation?.mode, 'cinematic');
+  const approved = ctrl.approve(ctrl.directorState().pendingRevision!, SAFE);
+  assert.equal(approved.ok, true);
+  assert.equal(ctrl.publicState().activePage!.presentation?.mode, 'cinematic');
+
+  const refused = ctrl.applyAuthoringPatch(
+    {
+      transactionId: 'presentation-bad-1',
+      baseRevision: ctrl.directorState().approvedRevision,
+      scope: BASE_SCOPE,
+      ops: [{ op: 'set-presentation', pageId: 'cosmos', presentation: { mode: 'evil' as never } }],
+    },
+    SAFE,
+  );
+  assert.equal(refused.ok, false);
+});
+
+test('simulated offline AI co-presenter discovers and manipulates Living Worlds within approval and safety fences', () => {
+  const ctrl = createWebStageController({ enabled: true, initialScope: BASE_SCOPE });
+  ctrl.loadProduction({ scope: BASE_SCOPE, document: docWithLivingScene() });
+  const registry = createShowToolRegistry();
+  const grant = registry.issueGrant({
+    sessionGeneration: BASE_SCOPE.sessionGeneration,
+    productionId: BASE_SCOPE.productionId,
+    productionRevision: BASE_SCOPE.productionRevision,
+    activationEpoch: BASE_SCOPE.activationEpoch,
+  });
+  const deps = {
+    enabled: true,
+    state: { slide: 0, total: 1, title: 'T', body: 'B', mode: 'slides' as const, muted: false, stopped: false, revision: 1, canvas: null },
+    deck: { slides: [{ title: 'T', body: 'B' }] },
+    visuals: [],
+    apply: () => ({ ok: true, status: 200, body: {} }),
+    webStage: ctrl,
+    liveSafety: SAFE,
+  };
+  const baseRevision = () => ctrl.directorState().pendingRevision ?? ctrl.publicState().webRevision;
+  let callCounter = 0;
+  const simulateToolCall = (intent: string, ops: unknown[], extraDeps = deps) => {
+    callCounter += 1;
+    const callId = `sim-${callCounter}`;
+    const result = registry.dispatch({
+      grantId: grant.id,
+      callId,
+      tool: 'web_stage_patch',
+      arguments: JSON.stringify({
+        baseRevision: baseRevision(),
+        requestId: `sim-req-${callCounter}`,
+        ops,
+      }),
+      deps: extraDeps,
+    });
+    return { intent, callId, result };
+  };
+
+  const discovered = registry.dispatch({ grantId: grant.id, callId: 'sim-discover', tool: 'read_web_stage', arguments: '{}', deps });
+  assert.equal(discovered.ok, true);
+  assert.ok(!discovered.truncated, 'compact discovery must fit the tool output budget');
+  const caps = (discovered.result as { capabilities: Record<string, any> }).capabilities;
+  assert.deepEqual(caps.presentationModes, ['showcase', 'cinematic', 'overlay']);
+  assert.deepEqual(caps.livingScenes.transitions, ['fade', 'dissolve', 'crossfade', 'none', 'ease', 'attract', 'gather', 'expand', 'vortex', 'converge']);
+  assert.deepEqual(caps.livingScenes.transitionDurationMs, [0, 8000]);
+  const catalogIds = caps.livingScenes.scenes.map((scene: { id: string }) => scene.id);
+  for (const id of ['cosmic-gravity', 'emergent-network', 'resonance-field', 'mycelium', 'cellular-membrane', 'microbial-world', 'particle-typography']) {
+    assert.ok(catalogIds.includes(id), `AI discovery must include ${id}`);
+  }
+
+  const steps = [
+    simulateToolCall('Slow everything down.', [{ op: 'patch-scene', pageId: 'cosmos', blockId: 'world-1', playback: { speed: 0.4 } }]),
+    simulateToolCall('Turn those stars into a neural network.', [
+      {
+        op: 'patch-scene',
+        pageId: 'cosmos',
+        blockId: 'world-1',
+        sceneId: 'emergent-network',
+        preset: 'golden-web',
+        transition: { style: 'vortex', durationMs: 4200 },
+      },
+    ]),
+    simulateToolCall('Take us inside a living cell.', [
+      { op: 'patch-scene', pageId: 'cosmos', blockId: 'world-1', sceneId: 'cellular-membrane', preset: 'resting-cell' },
+    ]),
+    simulateToolCall('Make the membrane more permeable.', [
+      { op: 'patch-scene', pageId: 'cosmos', blockId: 'world-1', params: { permeability: 82 } },
+    ]),
+    simulateToolCall('Form the word CURIOSITY from those particles.', [
+      {
+        op: 'patch-scene',
+        pageId: 'cosmos',
+        blockId: 'world-1',
+        sceneId: 'particle-typography',
+        params: { phrase: 'CURIOSITY', formation: 94 },
+      },
+    ]),
+    simulateToolCall('Pause the environment.', [{ op: 'patch-scene', pageId: 'cosmos', blockId: 'world-1', action: 'pause' }]),
+    simulateToolCall('Resume the environment.', [{ op: 'patch-scene', pageId: 'cosmos', blockId: 'world-1', action: 'resume' }]),
+    simulateToolCall('Advance one visual step.', [{ op: 'patch-scene', pageId: 'cosmos', blockId: 'world-1', action: 'step', stepSeconds: 0.05 }]),
+    simulateToolCall('Replay the environment.', [{ op: 'patch-scene', pageId: 'cosmos', blockId: 'world-1', action: 'replay' }]),
+    simulateToolCall('Reset the environment.', [{ op: 'patch-scene', pageId: 'cosmos', blockId: 'world-1', action: 'reset' }]),
+    simulateToolCall('Enter cinematic presentation mode.', [
+      {
+        op: 'set-presentation',
+        pageId: 'cosmos',
+        presentation: {
+          mode: 'cinematic',
+          title: 'CURIOSITY',
+          subtitle: 'An illustrative particle meditation',
+          appearance: 'rise',
+          durationMs: 6000,
+          fadeMs: 700,
+          dismissible: true,
+        },
+      },
+    ]),
+    simulateToolCall('Return us to the presentation.', [
+      { op: 'set-presentation', pageId: 'cosmos', presentation: { mode: 'showcase' } },
+    ]),
+  ];
+  for (const step of steps) {
+    assert.equal(step.result.ok, true, `${step.intent} refused: ${JSON.stringify(step.result)}`);
+    assert.equal((step.result.result as { approvalRequired: boolean }).approvalRequired, true, `${step.intent} must require approval`);
+  }
+  // Audience stays on the approved cosmic scene until exact-revision approval.
+  assert.equal((ctrl.publicState().activePage!.blocks[0]!.props as LivingSceneBlockProps).sceneId, 'cosmic-gravity');
+  assert.equal(ctrl.publicState().activePage!.presentation, undefined);
+
+  const pending = ctrl.directorState().pendingDocument!;
+  const pendingProps = pending.pages[0]!.blocks[0]!.props as LivingSceneBlockProps;
+  assert.equal(pendingProps.sceneId, 'particle-typography');
+  assert.equal(pendingProps.params.phrase, 'CURIOSITY');
+  assert.equal(pendingProps.params.formation, 94);
+  assert.equal(pendingProps.playback.speed, 0.4);
+  assert.equal(pendingProps.control?.verb, 'reset');
+  assert.ok((pendingProps.control?.sequence ?? 0) >= 3);
+  assert.equal(pending.pages[0]!.presentation?.mode, 'showcase');
+
+  // Hostile, stale, unauthorized and STOP cases are refused without mutating pending.
+  const frozenPending = ctrl.directorState().pendingRevision;
+  const badCalls = [
+    simulateToolCall('Unknown scene', [{ op: 'patch-scene', pageId: 'cosmos', blockId: 'world-1', sceneId: 'evil-world' }]),
+    simulateToolCall('Out of range', [{ op: 'patch-scene', pageId: 'cosmos', blockId: 'world-1', params: { permeability: 900 } }]),
+    simulateToolCall('Injection', [{ op: 'patch-scene', pageId: 'cosmos', blockId: 'world-1', params: { phrase: '<script>x</script>' } }]),
+  ];
+  assert.equal(badCalls[0]!.result.ok, false);
+  assert.equal(badCalls[1]!.result.ok, false);
+  assert.equal(badCalls[2]!.result.ok, false);
+  const staleBase = registry.dispatch({
+    grantId: grant.id,
+    callId: 'sim-stale',
+    tool: 'web_stage_patch',
+    arguments: JSON.stringify({ baseRevision: 0, requestId: 'sim-stale-req', ops: [{ op: 'set-presentation', pageId: 'cosmos', presentation: { mode: 'showcase' } }] }),
+    deps,
+  });
+  assert.equal(staleBase.ok, false);
+  const stopDeps = { ...deps, liveSafety: { stopped: true, muted: true, mode: 'blackout' } };
+  const stoppedCall = registry.dispatch({
+    grantId: grant.id,
+    callId: 'sim-stop',
+    tool: 'web_stage_patch',
+    arguments: JSON.stringify({ baseRevision: baseRevision(), requestId: 'sim-stop-req', ops: [{ op: 'set-presentation', pageId: 'cosmos', presentation: { mode: 'showcase' } }] }),
+    deps: stopDeps,
+  });
+  assert.equal(stoppedCall.ok, false);
+  assert.equal(ctrl.directorState().pendingRevision, frozenPending, 'refused calls must not mutate pending draft');
+
+  const limitedRegistry = createShowToolRegistry();
+  const limitedGrant = limitedRegistry.issueGrant({
+    sessionGeneration: BASE_SCOPE.sessionGeneration,
+    productionId: BASE_SCOPE.productionId,
+    productionRevision: BASE_SCOPE.productionRevision,
+    activationEpoch: BASE_SCOPE.activationEpoch,
+    allowedTools: ['read_web_stage'],
+  });
+  const unauthorized = limitedRegistry.dispatch({
+    grantId: limitedGrant.id,
+    callId: 'sim-unauth',
+    tool: 'web_stage_patch',
+    arguments: JSON.stringify({ baseRevision: baseRevision(), requestId: 'sim-unauth-req', ops: [] }),
+    deps,
+  });
+  assert.equal(unauthorized.ok, false);
+
+  // Replay of an already seen tool call is refused.
+  const replay = registry.dispatch({
+    grantId: grant.id,
+    callId: 'sim-1',
+    tool: 'web_stage_patch',
+    arguments: JSON.stringify({ baseRevision: baseRevision(), requestId: 'sim-replay-req', ops: [] }),
+    deps,
+  });
+  assert.equal(replay.ok, false);
+
+  // Exact-revision approval publishes the final state.
+  assert.equal(ctrl.approve(ctrl.directorState().pendingRevision!, SAFE).ok, true);
+  const live = ctrl.publicState().activePage!;
+  const liveProps = live.blocks[0]!.props as LivingSceneBlockProps;
+  assert.equal(liveProps.sceneId, 'particle-typography');
+  assert.equal(liveProps.params.phrase, 'CURIOSITY');
+  assert.equal(live.presentation?.mode, 'showcase');
+});
+
 function makeFakeDom(options: { canvasContext?: boolean } = {}) {
   const listeners = new Map<string, Set<unknown>>();
   const rafQueue = new Map<number, (now: number) => void>();
@@ -501,7 +881,15 @@ function makeFakeDom(options: { canvasContext?: boolean } = {}) {
       textContent: '',
       hidden: false,
       dataset: {},
-      style: { setProperty() {} },
+      style: {
+        props: new Map<string, string>(),
+        setProperty(key: string, value: string) {
+          this.props.set(key, String(value));
+        },
+        getPropertyValue(key: string) {
+          return this.props.get(key) ?? '';
+        },
+      },
       children: [],
       parentNode: null,
       clientWidth: 640,
@@ -686,6 +1074,259 @@ test('client living-scene renderer reuses canvas and bounded pool, supports life
   assert.equal(fake.rafQueue.size, 0);
   assert.equal(canvas.width, 0);
   assert.equal(fake.docListeners.get('visibilitychange')?.size ?? 0, 0);
+  for (const timer of fake.timers) clearTimeout(timer);
+});
+
+test('particle transformation engine morphs, interrupts and retargets without canvas recreation', () => {
+  resetLivingSceneTelemetryForTests();
+  const fake = makeFakeDom();
+  const props = livingProps({ transition: { style: 'attract', durationMs: 1000 } });
+  const inst = mountLivingSceneBlock(fake.doc, blockForRender(props), { reducedMotion: false, suspended: false });
+  const canvas = inst.element.children[1].children[0];
+  fake.stepRaf(1000);
+  fake.stepRaf(1034);
+  const network = livingProps({
+    sceneId: 'emergent-network',
+    title: 'Network',
+    params: { density: 60, intensity: 75, linkRadius: 0.3, drift: 0.7, nodeSize: 1.2, glow: 65, colorA: 'honey', colorB: 'violet' },
+    transition: { style: 'attract', durationMs: 1000 },
+  });
+  inst.update(blockForRender(network), { reducedMotion: false, suspended: false });
+  assert.equal(inst.element.children[1].children[0], canvas, 'canvas must be reused across compatible scenes');
+  let state = inst.state();
+  assert.equal(state.transitioning, true, 'scene change must start a particle morph');
+  assert.equal(state.transitionStyle, 'attract');
+  assert.equal(state.particles, 288, 'network density 60% of 480');
+  fake.stepRaf(1068);
+  fake.stepRaf(1102);
+  assert.ok(inst.state().transitionProgress > 0, 'transition must advance frames');
+  // Interrupt mid-morph and retarget to another scene/style.
+  const resonance = livingProps({
+    sceneId: 'resonance-field',
+    title: 'Resonance',
+    params: { density: 60, intensity: 75, frequency: 1.6, damping: 0.4, separation: 0.32, waveAmp: 0.16, colorA: 'honey', colorB: 'lavender' },
+    transition: { style: 'vortex', durationMs: 800 },
+  });
+  inst.update(blockForRender(resonance), { reducedMotion: false, suspended: false });
+  state = inst.state();
+  assert.equal(state.transitioning, true);
+  assert.equal(state.transitionStyle, 'vortex');
+  assert.ok(getLivingSceneTelemetry().transitionInterruptions >= 1, 'mid-transition retarget must be counted');
+  assert.equal(inst.element.children[1].children[0], canvas);
+  // Let the transition complete; no automatic page advance exists in the renderer.
+  let now = 1102;
+  for (let i = 0; i < 30; i += 1) {
+    now += 34;
+    fake.stepRaf(now);
+  }
+  state = inst.state();
+  assert.equal(state.transitioning, false, 'bounded transition must complete');
+  assert.equal(state.sceneId, 'resonance-field');
+  assert.ok(getLivingSceneTelemetry().transitionCompletions >= 1);
+  // Reduced motion during a morph resolves instantly to the deterministic frame.
+  inst.update(blockForRender(network), { reducedMotion: false, suspended: false });
+  assert.equal(inst.state().transitioning, true);
+  inst.update(blockForRender(network), { reducedMotion: true, suspended: false });
+  assert.equal(inst.state().transitioning, false);
+  assert.equal(inst.state().running, false);
+  inst.unmount();
+  assert.equal(fake.rafQueue.size, 0);
+  for (const timer of fake.timers) clearTimeout(timer);
+});
+
+test('multi-second particle morphs never use a long CSS fade to an empty background', () => {
+  resetLivingSceneTelemetryForTests();
+  const fake = makeFakeDom();
+  const quiet = livingProps({
+    params: { density: 40, intensity: 55, gravity: 0.5, orbital: 0.25, trail: 25, colorA: 'lavender', colorB: 'violet' },
+    playback: { playing: true, speed: 0.8, maxFps: 30, seed: 3 },
+    transition: { style: 'fade', durationMs: 1200 },
+  });
+  const inst = mountLivingSceneBlock(fake.doc, blockForRender(quiet), { reducedMotion: false, suspended: false });
+  const frame = inst.element.children[1] as any;
+  fake.stepRaf(1000);
+  fake.stepRaf(1034);
+  const emergent = livingProps({
+    sceneId: 'emergent-network',
+    title: 'Emergent Connections',
+    params: { density: 100, intensity: 75, linkRadius: 0.3, drift: 0.7, nodeSize: 1.2, glow: 65, colorA: 'honey', colorB: 'violet' },
+    playback: { playing: true, speed: 0.9, maxFps: 30, seed: 7 },
+    transition: { style: 'attract', durationMs: 3800 },
+  });
+  inst.update(blockForRender(emergent), { reducedMotion: false, suspended: false });
+  assert.equal(inst.state().transitioning, true);
+  assert.equal(frame.style.getPropertyValue('--ws-living-transition-ms'), '360ms', 'CSS crossfade must stay brief while the particle engine owns the morph');
+  assert.ok(frame.classList.contains('ws-living-enter'));
+  const positions = inst.positions(inst.state().particles);
+  assert.equal(inst.state().particles, 480, 'density grew from 360 to 480 particles');
+  for (let i = 360; i < 480; i += 1) {
+    const [x, y] = positions[i]!;
+    assert.ok(x! > 0.05 && y! > 0.05, 'new particles must spawn on their target field, not at the origin');
+  }
+  let now = 1034;
+  for (let i = 0; i < 160; i += 1) {
+    now += 34;
+    fake.stepRaf(now);
+  }
+  assert.equal(inst.state().transitioning, false, 'bounded transition must complete');
+  assert.equal(inst.element.dataset.transitioning, undefined, 'transition marker must clear on completion');
+  inst.unmount();
+  assert.equal(fake.rafQueue.size, 0);
+  for (const timer of fake.timers) clearTimeout(timer);
+});
+
+test('Director retains overlay title control while audience Hide title controls are removed', async () => {
+  const directorHtml = await readFile('client/director.html', 'utf8');
+  const directorJs = await readFile('client/director.js', 'utf8');
+  const stageHtml = await readFile('client/stage.html', 'utf8');
+  const livingCss = await readFile('client/living-worlds.css', 'utf8');
+  assert.match(directorHtml, /id="ws-dir-scene-overlay-title"/, 'Director must keep the overlay title input');
+  assert.doesNotMatch(directorHtml, /ws-dir-scene-overlay-dismissible|Allow overlay dismissal/);
+  assert.doesNotMatch(directorJs, /ws-dir-scene-overlay-dismissible|presentation\.dismissible/);
+  assert.doesNotMatch(stageHtml, /ws-pres-dismiss|Hide title/);
+  assert.doesNotMatch(livingCss, /ws-pres-dismiss/);
+});
+
+test('biological Living Worlds pack declares bounded presets, provenance and deterministic client renderers', () => {
+  const biological = ['mycelium', 'cellular-membrane', 'microbial-world', 'particle-typography'];
+  for (const sceneId of biological) {
+    const scene = getLivingScene(sceneId);
+    assert.ok(scene, `${sceneId} must be registered`);
+    assert.equal(scene!.pack, LIVING_BIOLOGY_PACK_ID);
+    assert.equal(scene!.provenance.illustrative, true);
+    assert.match(scene!.provenance.note, /Illustrative educational model/i);
+    assert.ok(scene!.budgets.maxParticles <= 900);
+    assert.ok(scene!.budgets.maxLinks <= 1800);
+    for (const preset of scene!.presets) {
+      const resolved = resolveLivingScenePreset(sceneId, preset.id);
+      assert.ok(resolved, `${sceneId}/${preset.id} must resolve`);
+      assert.ok((resolved!.density as number) <= 100);
+    }
+  }
+  // Particle typography only accepts approved phrases and local bundled fonts.
+  const typography = getLivingScene('particle-typography')!;
+  assert.ok(typography.assets.some((asset) => asset.includes('fonts/') && asset.endsWith('.woff2')));
+  const rejectedPhrase = validateLivingSceneBlockProps(
+    { sceneId: 'particle-typography', params: { phrase: '<script>alert(1)</script>' } },
+    'props',
+  );
+  assert.equal(rejectedPhrase.ok, false);
+  const approvedPhrase = validateLivingSceneBlockProps(
+    { sceneId: 'particle-typography', preset: 'curiosity' },
+    'props',
+  );
+  assert.equal(approvedPhrase.ok, true);
+  if (approvedPhrase.ok) {
+    assert.equal(approvedPhrase.props.params.phrase, 'CURIOSITY');
+    assert.equal(approvedPhrase.props.params.formation, 92);
+  }
+  // Injection / out-of-range controls on the biology pack are refused.
+  for (const bad of [
+    { sceneId: 'cellular-membrane', params: { permeability: 101 } },
+    { sceneId: 'cellular-membrane', params: { permeability: 'https://evil.example' } },
+    { sceneId: 'microbial-world', params: { swimSpeed: Number.NaN } },
+    { sceneId: 'microbial-world', params: { division: -1 } },
+    { sceneId: 'mycelium', params: { growthRate: 9 } },
+    { sceneId: 'mycelium', params: { unknownControl: 1 } },
+  ]) {
+    const refused = validateLivingSceneBlockProps(bad, 'props');
+    assert.equal(refused.ok, false, `expected refusal for ${JSON.stringify(bad)}`);
+  }
+
+  // Every biological scene mounts through the single trusted renderer with
+  // bounded populations, renders frames and cleans up listeners/timers/RAF.
+  for (const sceneId of biological) {
+    resetLivingSceneTelemetryForTests();
+    const fake = makeFakeDom();
+    const scene = getLivingScene(sceneId)!;
+    const preset = scene.presets[0]!;
+    const resolved = resolveLivingScenePreset(sceneId, preset.id)!;
+    const props = livingProps({
+      sceneId,
+      title: scene.label,
+      preset: preset.id,
+      params: resolved,
+      playback: { playing: true, speed: 1, maxFps: 30, seed: 5 },
+      transition: { style: 'dissolve', durationMs: 600 },
+    });
+    const inst = mountLivingSceneBlock(fake.doc, blockForRender(props), { reducedMotion: false, suspended: false });
+    assert.equal(inst.element.dataset.sceneId, sceneId);
+    const state = inst.state();
+    assert.ok(state.particles > 0 && state.particles <= scene.budgets.maxParticles, `${sceneId} particles bounded`);
+    assert.equal(state.width <= 1920 && state.height <= 1080, true);
+    fake.stepRaf(1000);
+    fake.stepRaf(1034);
+    assert.ok(inst.state().frames >= 2);
+    assert.ok(inst.state().links <= Math.max(1, scene.budgets.maxLinks), `${sceneId} links bounded`);
+    inst.pause();
+    assert.equal(inst.state().running, false);
+    inst.resume({ reducedMotion: false, suspended: false });
+    inst.step(1 / 30);
+    inst.replay();
+    assert.equal(inst.state().time, 0);
+    inst.unmount();
+    assert.equal(fake.rafQueue.size, 0);
+    assert.equal(getLivingSceneTelemetry().activeRenderers, 0);
+    for (const timer of fake.timers) clearTimeout(timer);
+  }
+
+  // Reduced motion determinism for particle typography (static frame, no RAF).
+  const fakeA = makeFakeDom();
+  const fakeB = makeFakeDom();
+  const typoProps = livingProps({
+    sceneId: 'particle-typography',
+    title: 'Curiosity',
+    preset: 'curiosity',
+    params: resolveLivingScenePreset('particle-typography', 'curiosity')!,
+    playback: { playing: true, speed: 1, maxFps: 30, seed: 3 },
+  });
+  const a = mountLivingSceneBlock(fakeA.doc, blockForRender(typoProps), { reducedMotion: true, suspended: false });
+  const b = mountLivingSceneBlock(fakeB.doc, blockForRender(typoProps), { reducedMotion: true, suspended: false });
+  assert.equal(a.state().static, true);
+  assert.equal(a.state().running, false);
+  assert.equal(a.state().frames, b.state().frames);
+  assert.equal(a.state().time, 0);
+  assert.equal(fakeA.rafQueue.size, 0);
+  a.unmount();
+  b.unmount();
+  for (const timer of [...fakeA.timers, ...fakeB.timers]) clearTimeout(timer);
+});
+
+test('particle identity, position and colour continue across scene transformations and pause safely', () => {
+  resetLivingSceneTelemetryForTests();
+  const fake = makeFakeDom();
+  const cosmic = livingProps({ transition: { style: 'attract', durationMs: 1200 } });
+  const inst = mountLivingSceneBlock(fake.doc, blockForRender(cosmic), { reducedMotion: false, suspended: false });
+  for (let i = 0; i < 8; i += 1) fake.stepRaf(1000 + i * 34);
+  const before = inst.positions(12);
+  assert.equal(before.length, 12);
+  const network = livingProps({
+    sceneId: 'emergent-network',
+    title: 'Network',
+    params: { density: 60, intensity: 75, linkRadius: 0.3, drift: 0.7, nodeSize: 1.2, glow: 65, colorA: 'honey', colorB: 'violet' },
+    transition: { style: 'attract', durationMs: 1200 },
+  });
+  inst.update(blockForRender(network), { reducedMotion: false, suspended: false });
+  const after = inst.positions(12);
+  for (let i = 0; i < before.length; i += 1) {
+    assert.ok(Math.abs(before[i]![0] - after[i]![0]) < 1e-5, `particle ${i} x must not teleport`);
+    assert.ok(Math.abs(before[i]![1] - after[i]![1]) < 1e-5, `particle ${i} y must not teleport`);
+    assert.equal(after[i]![2], before[i]![2], `particle ${i} colour identity continues`);
+  }
+  fake.stepRaf(1300);
+  fake.stepRaf(1334);
+  const mid = inst.positions(6);
+  assert.ok(mid.some((p, i) => Math.abs(p[0] - after[i]![0]) > 1e-6 || Math.abs(p[1] - after[i]![1]) > 1e-6), 'morph must advance');
+  // Pause during an active transformation suspends the loop and resumes the morph.
+  inst.pause();
+  const pausedFrames = inst.state().frames;
+  fake.stepRaf(1400);
+  assert.equal(inst.state().frames, pausedFrames);
+  assert.equal(inst.state().transitioning, true);
+  inst.resume({ reducedMotion: false, suspended: false });
+  assert.equal(inst.state().running, true);
+  inst.unmount();
+  assert.equal(fake.rafQueue.size, 0);
   for (const timer of fake.timers) clearTimeout(timer);
 });
 

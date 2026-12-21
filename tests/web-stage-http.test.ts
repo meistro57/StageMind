@@ -478,9 +478,14 @@ test('Living Worlds scenes expose catalog, pending preview approval, STOP fencin
 
       const catalogRes = await fetch(`${h.origin}/api/web-stage/living-scenes`);
       assert.equal(catalogRes.status, 200);
-      const catalog = await catalogRes.json() as { registryVersion: number; scenes: Array<{ id: string; parameters: Array<{ key: string }>; presets: unknown[] }> };
+      const catalog = await catalogRes.json() as { registryVersion: number; scenes: Array<{ id: string; parameters: Array<{ key: string }>; presets: unknown[] }>; packs: unknown[] };
       assert.equal(catalog.registryVersion, 1);
-      assert.deepEqual(catalog.scenes.map((scene) => scene.id).sort(), ['cosmic-gravity', 'emergent-network', 'resonance-field']);
+      assert.equal(catalog.scenes.length, 7);
+      assert.equal((catalog as unknown as { packs: unknown[] }).packs.length, 2);
+      assert.deepEqual(
+        catalog.scenes.map((scene) => scene.id).sort(),
+        ['cellular-membrane', 'cosmic-gravity', 'emergent-network', 'microbial-world', 'mycelium', 'particle-typography', 'resonance-field'],
+      );
       assert.ok(catalog.scenes.find((scene) => scene.id === 'cosmic-gravity')?.parameters.some((param) => param.key === 'gravity'));
       assert.doesNotMatch(JSON.stringify(catalog), /DIRECTOR-ONLY/);
 
@@ -548,15 +553,71 @@ test('Living Worlds scenes expose catalog, pending preview approval, STOP fencin
       assert.equal(approvedBody.pendingRevision, null);
       assert.equal(typeof approvedBody.approvedRevision, 'number');
 
+      // Slice 2: action control and cinematic presentation stage privately
+      // through the same exact-revision approval flow.
+      const actionPreview = await post('/api/web-stage/living-scenes/preview', {
+        sceneId: 'particle-typography',
+        presetId: 'curiosity',
+        pageId: 'cosmos',
+        blockId: previewBody.preview.blockId,
+        action: 'step',
+        stepSeconds: 0.05,
+        presentation: {
+          mode: 'cinematic',
+          title: 'CURIOSITY',
+          subtitle: 'Illustrative particle typography',
+          appearance: 'rise',
+          durationMs: 5000,
+          fadeMs: 600,
+          dismissible: true,
+        },
+      });
+      assert.equal(actionPreview.status, 200);
+      const actionBody = await actionPreview.json() as { ok: boolean; preview: { pendingRevision: number; presentation?: { mode: string } } };
+      assert.equal(actionBody.ok, true);
+      assert.equal(actionBody.preview.presentation?.mode, 'cinematic');
+      const stillPending = await (await fetch(`${h.origin}/api/stage/web/state`)).json() as typeof audienceBefore & { activePage: { presentation?: unknown } };
+      assert.equal(stillPending.activePage.blocks.find((block) => block.id === previewBody.preview.blockId)?.props.sceneId, 'emergent-network');
+      assert.equal(stillPending.activePage.presentation, undefined, 'pending cinematic layout must not leak to audience');
+      const actionApprove = await post('/api/web-stage/approve', { revision: actionBody.preview.pendingRevision });
+      assert.equal(actionApprove.status, 200);
+      const afterAction = await (await fetch(`${h.origin}/api/stage/web/state`)).json() as typeof audienceBefore & {
+        activePage: { presentation?: { mode: string; title?: string }; blocks: Array<{ id: string; props: Record<string, any> }> };
+      };
+      assert.equal(afterAction.activePage.presentation?.mode, 'cinematic');
+      assert.equal(afterAction.activePage.presentation?.title, 'CURIOSITY');
+      const typoBlock = afterAction.activePage.blocks.find((block) => block.id === previewBody.preview.blockId)!;
+      const typoProps = typoBlock.props as Record<string, any>;
+      assert.equal(typoProps.sceneId, 'particle-typography');
+      assert.equal(typoProps.params.phrase, 'CURIOSITY');
+      assert.equal(typoProps.playback.playing, false);
+      assert.equal(typoProps.control.verb, 'step');
+
+      const invalidPresentation = await post('/api/web-stage/living-scenes/presentation', {
+        pageId: 'cosmos',
+        presentation: { mode: 'evil-mode' },
+      });
+      assert.equal(invalidPresentation.status, 400);
+      const returnPreview = await post('/api/web-stage/living-scenes/presentation', {
+        pageId: 'cosmos',
+        presentation: { mode: 'showcase' },
+      });
+      assert.equal(returnPreview.status, 200);
+      const returnBody = await returnPreview.json() as { ok: boolean; preview: { pendingRevision: number } };
+      assert.equal(returnBody.ok, true);
+      assert.equal((await post('/api/web-stage/approve', { revision: returnBody.preview.pendingRevision })).status, 200);
+      const afterReturn = await (await fetch(`${h.origin}/api/stage/web/state`)).json() as typeof audienceBefore & { activePage: { presentation?: { mode: string } } };
+      assert.equal(afterReturn.activePage.presentation?.mode, 'showcase');
+
       const audienceAfter = await (await fetch(`${h.origin}/api/stage/web/state`)).json() as typeof audienceBefore;
       const livingAfter = audienceAfter.activePage.blocks.filter((block) => block.kind === 'living-scene');
       assert.equal(livingAfter.length, 2, 'approved preview adds one living-scene block to the page');
       const added = livingAfter.find((block) => block.id === previewBody.preview.blockId);
       assert.ok(added, 'approved living-scene preview must publish on the audience stage');
-      assert.equal(added!.props.sceneId, 'emergent-network');
-      assert.equal(added!.props.preset, 'violet-mesh');
-      assert.equal((added!.props.params as Record<string, unknown>).density, 55);
-      assert.equal((added!.props.params as Record<string, unknown>).colorA, 'cyan');
+      assert.equal(added!.props.sceneId, 'particle-typography');
+      assert.equal(added!.props.preset, 'curiosity');
+      assert.equal((added!.props.params as Record<string, unknown>).phrase, 'CURIOSITY');
+      assert.equal((added!.props.params as Record<string, unknown>).colorA, 'wax');
       assert.equal((added!.props.playback as Record<string, unknown>).maxFps, 24);
       assert.doesNotMatch(JSON.stringify(audienceAfter), /DIRECTOR-ONLY/);
 

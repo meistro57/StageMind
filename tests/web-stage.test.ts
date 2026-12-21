@@ -715,3 +715,93 @@ test('keyed block reconciler preserves unchanged DOM nodes & video state across 
   renderer.setSuspended(false);
   assert.equal(videoEl.paused, false, 'resuming from suspend restarts muted ambient video');
 });
+
+test('presentation overlay never exposes an audience Hide title control', () => {
+  const makeNode = (tag: string): Record<string, any> => {
+    const classes = new Set<string>();
+    const node: Record<string, any> = {
+      tagName: tag.toUpperCase(),
+      className: '',
+      dataset: {},
+      style: { setProperty() {} },
+      attributes: {} as Record<string, string>,
+      children: [] as any[],
+      parentNode: null as any,
+      hidden: false,
+      get textContent() { return this._text ?? ''; },
+      set textContent(v: string) {
+        this._text = v;
+        if (v === '') {
+          for (const c of this.children) c.parentNode = null;
+          this.children.length = 0;
+        }
+      },
+      classList: {
+        add: (c: string) => classes.add(c),
+        remove: (c: string) => classes.delete(c),
+        contains: (c: string) => classes.has(c),
+      },
+      setAttribute(k: string, v: string) { this.attributes[k] = String(v); },
+      appendChild(child: any) {
+        child.parentNode = this;
+        this.children.push(child);
+        return child;
+      },
+      insertBefore(child: any, ref: any) {
+        child.parentNode = this;
+        const idx = ref ? this.children.indexOf(ref) : -1;
+        if (idx === -1) this.children.push(child);
+        else this.children.splice(idx, 0, child);
+        return child;
+      },
+      remove() {
+        if (!this.parentNode) return;
+        const idx = this.parentNode.children.indexOf(this);
+        if (idx !== -1) this.parentNode.children.splice(idx, 1);
+        this.parentNode = null;
+      },
+    };
+    return node;
+  };
+  const fakeDoc = {
+    createElement: (tag: string) => makeNode(tag),
+    createElementNS: (_ns: string, tag: string) => makeNode(tag),
+  };
+  const container = makeNode('div');
+  const renderer = createWebStageRenderer(container, fakeDoc);
+  const scope = { productionKey: 'k1', productionRevision: 1, activationEpoch: 1, sessionGeneration: 0 };
+  renderer.reconcile({
+    enabled: true,
+    active: true,
+    webRevision: 1,
+    seq: 1,
+    scope,
+    activePageId: 'p1',
+    pageOrder: [{ id: 'p1', title: 'Page 1' }],
+    document: { version: 1, theme: { preset: 'awakening-dusk', accent: 'gold' }, initialPageId: 'p1', pages: [] },
+    activePage: {
+      id: 'p1',
+      title: 'Page 1',
+      layout: 'stack',
+      presentation: {
+        mode: 'cinematic',
+        title: 'The Quiet Universe',
+        subtitle: 'A quiet illustrative field',
+        caption: 'Illustrative educational model',
+        appearance: 'fade',
+        durationMs: 0,
+        fadeMs: 600,
+        dismissible: true,
+      },
+      blocks: [{ id: 'b1', kind: 'heading', region: 'main', props: { text: 'Body', level: 2 } }],
+    },
+  }, { reducedMotion: false });
+  const overlay = container.children.find((child: any) => child.className === 'ws-presentation-overlay');
+  assert.ok(overlay, 'presentation overlay must mount');
+  assert.equal(overlay.hidden, false);
+  const content = overlay.children[0];
+  assert.equal(content.className, 'ws-pres-content');
+  assert.deepEqual(content.children.map((child: any) => child.tagName), ['H1', 'P', 'P']);
+  assert.equal(content.children.some((child: any) => child.tagName === 'BUTTON'), false, 'audience overlay must not render a dismiss button');
+  assert.doesNotMatch(JSON.stringify(content.children.map((child: any) => child.textContent)), /Hide title/);
+});
