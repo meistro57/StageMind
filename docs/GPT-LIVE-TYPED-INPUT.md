@@ -19,6 +19,14 @@ produced a spoken reply (transcript delta and non-silent PCM audio) after
 synthetic silent input audio frames advanced the WebSocket input timeline.
 Evidence: `.stagemind/mission-012/live-typed-evidence.json`.
 
+> **Mission 019A update (2026-12-21):** the default live model is now
+> `gpt-live-1.2`, verified against the current official model, migration, Live
+> getting-started and session-management documentation. The live verification
+> above was recorded on `gpt-live-1.1` and remains historical evidence; no live
+> 1.2 session was opened for Mission 019A. Set `OPENAI_LIVE_MODEL=gpt-live-1.1`
+> for the explicit rollback. See
+> [GPT-LIVE-1.2-AUDIO.md](GPT-LIVE-1.2-AUDIO.md).
+
 ## Protocol requirements
 
 Typed input is supported in both delegation modes; callers can switch between
@@ -75,6 +83,10 @@ speaking and typing in the same session.
   timeline. No private reasoning or raw audio was stored.
 - Remaining blocker: physical microphone capture/playback paths on this
   workstation (no microphone available) remain unverified.
+- Mission 019A adds configurable `gpt-live-1.2` selection (default) with an
+  explicit `gpt-live-1.1` rollback and bounded `speech_eagerness` (`low`,
+  `medium`, `high`) on 1.2 only. Audio-only operation still requests no camera
+  or microphone in typed mode; video/camera context is not implemented.
 
 ## Mission 013 integration (Canvas Studio)
 

@@ -119,7 +119,12 @@ function subscriptions(bus: ReturnType<typeof createBus>) {
   return { director, stage };
 }
 
-function setup(options: { owner?: 'off' | 'director' | 'stage'; speakQuietMs?: number } = {}) {
+function setup(options: {
+  owner?: 'off' | 'director' | 'stage';
+  speakQuietMs?: number;
+  liveModel?: string;
+  speechEagerness?: 'low' | 'medium' | 'high';
+} = {}) {
   let state: StageState = initialStage(deck);
   const bus = createBus();
   const subs = subscriptions(bus);
@@ -156,6 +161,8 @@ function setup(options: { owner?: 'off' | 'director' | 'stage'; speakQuietMs?: n
   const sockets: FakeSocket[] = [];
   const conversation = createProductionConversation({
     apiKey: 'sk-production-test',
+    ...(options.liveModel ? { liveModel: options.liveModel } : {}),
+    ...(options.speechEagerness ? { speechEagerness: options.speechEagerness } : {}),
     registry,
     showControl,
     bus,
@@ -260,6 +267,22 @@ async function driveSpokenReply(socket: FakeSocket, text: string, options: { tra
   if (options.emitAudio !== false) socket.message({ type: 'session.output_audio.delta', delta: options.chunk ?? audioChunk() });
   if (options.transcript) socket.message({ type: 'session.output_transcript.done' });
 }
+
+test('production Director typed session uses GPT-Live 1.2 and configured speech eagerness with unchanged backend and tools', async () => {
+  const ctx = setup({ speechEagerness: 'low' });
+  const socket = await connect(ctx);
+  const start = socket.sent.find((payload) => payload.type === 'session.start') as any;
+  assert.equal(start.session.model, 'gpt-live-1.2');
+  assert.equal(start.session.speech_eagerness, 'low');
+  assert.equal(start.session.delegation.responses.model, 'gpt-5.4-mini');
+  assert.deepEqual(
+    start.session.delegation.responses.tools.map((tool: any) => tool.name).sort(),
+    [...SHOW_TOOL_NAMES].sort(),
+  );
+  assert.equal(ctx.conversation.state().live.model, 'gpt-live-1.2');
+  assert.equal(ctx.conversation.state().live.speechEagerness, 'low');
+  await ctx.conversation.disconnect();
+});
 
 test('production conversation routes drawing through the real registry/controller, keeps pending director-only, and approval does not authorize playback', async () => {
   const ctx = setup();

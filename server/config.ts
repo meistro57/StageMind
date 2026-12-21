@@ -1,4 +1,13 @@
 import { hotspotBindAddress } from './ad-hoc.ts';
+import {
+  DEFAULT_GPT_LIVE_MODEL,
+  GPT_LIVE_MODELS,
+  ROLLBACK_GPT_LIVE_MODEL,
+  effectiveSpeechEagerness,
+  isSpeechEagerness,
+  isSupportedGptLiveModel,
+  type SpeechEagerness,
+} from './protocol.ts';
 
 export interface Settings {
   apiKey: string;
@@ -6,6 +15,12 @@ export interface Settings {
   backendModel: string;
   /** Built-in voice name. Placeholder until Eli's voice contract lands. */
   voice: string;
+  /**
+   * session.speech_eagerness for GPT-Live 1.2, bounded to low/medium/high.
+   * Omitted when unset (provider default medium) and omitted on the explicit
+   * GPT-Live 1.1 rollback so the old wire payload stays unchanged.
+   */
+  speechEagerness?: SpeechEagerness;
   /**
    * Spoken persona for live sessions. 'guide' is the shipped voice bench;
    * 'eli' switches the session to the owner-approved private conversation
@@ -111,10 +126,20 @@ function optionalInteger(env: NodeJS.ProcessEnv, key: string, min: number, max: 
 
 export function settingsFromEnv(env: NodeJS.ProcessEnv = process.env): Settings {
   const port = integer(env, 'PORT', 3000, 1024, 65535);
-  const liveModel = env.OPENAI_LIVE_MODEL?.trim() || 'gpt-live-1.1';
+  const liveModel = env.OPENAI_LIVE_MODEL?.trim() || DEFAULT_GPT_LIVE_MODEL;
   const backendModel = env.OPENAI_BACKEND_MODEL?.trim() || 'gpt-5.4-mini';
-  if (!MODEL_ID.test(liveModel)) throw new Error('OPENAI_LIVE_MODEL must be a model ID.');
+  if (!isSupportedGptLiveModel(liveModel))
+    throw new Error(
+      `OPENAI_LIVE_MODEL must be ${GPT_LIVE_MODELS.join(' or ')} (use ${ROLLBACK_GPT_LIVE_MODEL} for rollback).`,
+    );
   if (!MODEL_ID.test(backendModel)) throw new Error('OPENAI_BACKEND_MODEL must be a model ID.');
+  const eagernessRaw = env.OPENAI_LIVE_SPEECH_EAGERNESS?.trim().toLowerCase();
+  if (eagernessRaw && !isSpeechEagerness(eagernessRaw))
+    throw new Error("OPENAI_LIVE_SPEECH_EAGERNESS must be 'low', 'medium', or 'high'.");
+  const speechEagerness = effectiveSpeechEagerness(
+    liveModel,
+    isSpeechEagerness(eagernessRaw) ? eagernessRaw : undefined,
+  );
   // Built-in voice only. A custom/Eli voice is NOT wired here on purpose: native
   // custom-voice support in GPT-Live is unverified, so this value must remain a
   // known built-in name or the session config is rejected.
@@ -188,6 +213,7 @@ export function settingsFromEnv(env: NodeJS.ProcessEnv = process.env): Settings 
     liveModel,
     backendModel,
     voice,
+    ...(speechEagerness === undefined ? {} : { speechEagerness }),
     conversationMode,
     contextEnabled,
     ...(contextBridgeUrl === undefined ? {} : { contextBridgeUrl }),

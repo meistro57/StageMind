@@ -6,6 +6,12 @@ import { isLoopback } from '../server/auth.ts';
 import type { VisualDocument } from '../server/visual.ts';
 import type { AiProvider, ProviderStatus } from '../server/ai-provider-types.ts';
 import {
+  GPT_LIVE_MODELS,
+  isSpeechEagerness,
+  isSupportedGptLiveModel,
+  type SpeechEagerness,
+} from '../server/protocol.ts';
+import {
   createGptLiveSession,
   DEFAULT_GPT_LIVE_BACKEND_MODEL,
   DEFAULT_GPT_LIVE_MODEL,
@@ -203,6 +209,7 @@ export interface CanvasStudioControllerOptions {
     liveModel?: string;
     backendModel?: string;
     voice?: string;
+    speechEagerness?: SpeechEagerness;
     createSocket?: (url: string, options: { headers: Record<string, string> }) => LiveSocketLike;
     connectTimeoutMs?: number;
     messageTimeoutMs?: number;
@@ -259,15 +266,23 @@ export class CanvasStudioController {
       },
     });
     const liveOptions = options.gptLive ?? {};
+    const envLiveModel = process.env.OPENAI_LIVE_MODEL?.trim();
+    if (envLiveModel && !isSupportedGptLiveModel(envLiveModel))
+      throw new Error(`OPENAI_LIVE_MODEL must be ${GPT_LIVE_MODELS.join(' or ')}.`);
+    const envEagernessRaw = process.env.OPENAI_LIVE_SPEECH_EAGERNESS?.trim().toLowerCase();
+    if (envEagernessRaw && !isSpeechEagerness(envEagernessRaw))
+      throw new Error("OPENAI_LIVE_SPEECH_EAGERNESS must be 'low', 'medium', or 'high'.");
+    const speechEagerness = liveOptions.speechEagerness ?? (isSpeechEagerness(envEagernessRaw) ? envEagernessRaw : undefined);
     this.liveSession = createGptLiveSession({
       ...(liveOptions.apiKey !== undefined
         ? { apiKey: liveOptions.apiKey }
         : process.env.OPENAI_API_KEY || process.env.TEXT_PROVIDER_API_KEY
           ? { apiKey: process.env.OPENAI_API_KEY || process.env.TEXT_PROVIDER_API_KEY }
           : {}),
-      liveModel: liveOptions.liveModel ?? process.env.OPENAI_LIVE_MODEL?.trim() ?? DEFAULT_GPT_LIVE_MODEL,
+      liveModel: liveOptions.liveModel ?? envLiveModel ?? DEFAULT_GPT_LIVE_MODEL,
       backendModel: liveOptions.backendModel ?? process.env.OPENAI_BACKEND_MODEL?.trim() ?? DEFAULT_GPT_LIVE_BACKEND_MODEL,
       ...(liveOptions.voice ?? process.env.OPENAI_LIVE_VOICE?.trim() ? { voice: liveOptions.voice ?? process.env.OPENAI_LIVE_VOICE?.trim() } : {}),
+      ...(speechEagerness === undefined ? {} : { speechEagerness }),
       registry: this.toolRegistry,
       resolveContext: () => {
         const deps = this.session.toolDeps();
@@ -519,6 +534,7 @@ export class CanvasStudioController {
       metadata: {
         backendModel: live.backendModel,
         voice: live.voice,
+        speechEagerness: live.speechEagerness,
         status: live.status,
         generation: live.generation,
         usage: live.usage,

@@ -16,12 +16,12 @@ import {
   postJson,
   startDirectorFixture,
 } from './browser-check-helpers.ts';
-import { GPT_LIVE_PRICING } from '../server/gpt-live-session.ts';
+import { DEFAULT_GPT_LIVE_MODEL, GPT_LIVE_PRICING } from '../server/gpt-live-session.ts';
 
 const EVIDENCE_DIR = resolve('.stagemind/mission-014');
 const SHOT_DIR = join(EVIDENCE_DIR, 'screenshots');
 const MEMORY_DIR = join(EVIDENCE_DIR, 'visual-memory');
-const LIVE_MODEL = process.env.OPENAI_LIVE_MODEL?.trim() || 'gpt-live-1.1';
+const LIVE_MODEL = process.env.OPENAI_LIVE_MODEL?.trim() || DEFAULT_GPT_LIVE_MODEL;
 const BACKEND_MODEL = process.env.OPENAI_BACKEND_MODEL?.trim() || 'gpt-5.4-mini';
 
 interface RehearsalStep {

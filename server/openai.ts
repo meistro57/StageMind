@@ -47,6 +47,7 @@ export function createGateway(settings: Settings, options?: { fetch?: typeof fet
           voice: settings.voice,
           mode: settings.conversationMode,
           delegation: 'client',
+          ...(settings.speechEagerness === undefined ? {} : { speechEagerness: settings.speechEagerness }),
         },
       );
       const result = await client.post<CreatedSession>('/live/sessions', {

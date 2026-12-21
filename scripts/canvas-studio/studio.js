@@ -2116,7 +2116,8 @@ function renderLive() {
   if (liveSessionStatus) {
     const configured = live?.configured === true;
     const sessionText = live?.sessionId ? `session ${live.sessionId}` : 'no session';
-    liveSessionStatus.textContent = `${live?.model ?? 'gpt-live-1.1'} · backend ${live?.backendModel ?? 'gpt-5.4-mini'} · generation ${live?.generation ?? 'none'} · ${sessionText}${configured ? '' : ' · OPENAI_API_KEY not configured'}`;
+    const eagernessText = live?.speechEagerness ? ` · eagerness ${live.speechEagerness}` : '';
+    liveSessionStatus.textContent = `${live?.model ?? 'gpt-live-1.2'} · backend ${live?.backendModel ?? 'gpt-5.4-mini'}${eagernessText} · generation ${live?.generation ?? 'none'} · ${sessionText}${configured ? '' : ' · OPENAI_API_KEY not configured'}`;
   }
   if (liveConnect) liveConnect.disabled = chatSending || !(live?.configured === true) || status === 'connected' || status === 'connecting';
   if (liveDisconnect) liveDisconnect.disabled = chatSending || (status !== 'connected' && status !== 'connecting');

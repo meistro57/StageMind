@@ -282,6 +282,7 @@ const productionConversation = createProductionConversation({
   liveModel: settings.liveModel,
   backendModel: settings.backendModel,
   voice: settings.voice,
+  ...(settings.speechEagerness === undefined ? {} : { speechEagerness: settings.speechEagerness }),
   registry: showToolRegistry,
   showControl,
   bus,
@@ -421,6 +422,7 @@ const server = createServer(
           mode: settings.conversationMode,
           contextMode: context.enabled,
           delegation: showToolsEnabled ? 'responses' : 'client',
+          ...(settings.speechEagerness === undefined ? {} : { speechEagerness: settings.speechEagerness }),
           ...(showToolsEnabled
             ? {
                 backendModel: settings.backendModel,
@@ -538,7 +540,8 @@ server.listen(settings.port, settings.host, () => {
       `${settings.maxSessionSeconds}s server-enforced session limit` +
         (settings.sessionReaper ? '' : ' (REAPER DISABLED)') +
         ` · idle timeout ${settings.idleTimeoutSeconds === undefined ? 'off' : `${settings.idleTimeoutSeconds}s`}` +
-        ` · model ${settings.liveModel}`,
+        ` · model ${settings.liveModel}` +
+        ` · speech eagerness ${settings.speechEagerness ?? 'default'}`,
       settings.apiKey
         ? 'Server API key configured.'
         : 'Set OPENAI_API_KEY in .env and restart to connect. The voice panel will load; the stage works without a key.',

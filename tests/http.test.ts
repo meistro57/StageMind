@@ -19,8 +19,12 @@ import {
 
 const baseEnv = { PORT: '3031' } as NodeJS.ProcessEnv;
 
-function startServer(overrides: { apiKey?: string; createSession?: any } = {}) {
-  const settings = settingsFromEnv({ ...baseEnv, ...(overrides.apiKey ? { OPENAI_API_KEY: overrides.apiKey } : {}) });
+function startServer(overrides: { apiKey?: string; createSession?: any; env?: NodeJS.ProcessEnv } = {}) {
+  const settings = settingsFromEnv({
+    ...baseEnv,
+    ...(overrides.apiKey ? { OPENAI_API_KEY: overrides.apiKey } : {}),
+    ...(overrides.env ?? {}),
+  });
   // The server starts on an ephemeral port, so build the expected origin from the
   // port actually bound rather than from the configured default.
   const created: string[] = [];
@@ -53,7 +57,10 @@ function startServer(overrides: { apiKey?: string; createSession?: any } = {}) {
 
 test('config parses defaults and rejects a non-loopback HOST', () => {
   const settings = settingsFromEnv(baseEnv);
-  assert.equal(settings.liveModel, 'gpt-live-1.1');
+  assert.equal(settings.liveModel, 'gpt-live-1.2');
+  assert.equal(settings.speechEagerness, undefined);
+  assert.equal(settingsFromEnv({ ...baseEnv, OPENAI_LIVE_MODEL: 'gpt-live-1.1' }).liveModel, 'gpt-live-1.1');
+  assert.throws(() => settingsFromEnv({ ...baseEnv, OPENAI_LIVE_MODEL: 'gpt-live-0.9' }), /gpt-live-1\.1 or gpt-live-1\.2/);
   assert.equal(settings.maxSessionSeconds, 120);
   assert.equal(settings.origin, 'http://127.0.0.1:3031');
   assert.equal(settings.voice, 'halo');
@@ -86,6 +93,31 @@ test('session configuration uses client delegation and the verified model', () =
   assert.deepEqual(config.delegation, { type: 'client' });
   assert.equal(config.audio.output.voice, 'halo');
   assert.equal((sessionConfiguration({ liveModel: 'gpt-live-1.1', voice: 'cedar' }) as any).audio.output.voice, 'cedar');
+});
+
+test('GPT-Live 1.2 is the default and speech_eagerness is bounded and 1.2-only', () => {
+  for (const value of ['low', 'medium', 'high'] as const) {
+    assert.equal(settingsFromEnv({ ...baseEnv, OPENAI_LIVE_SPEECH_EAGERNESS: value }).speechEagerness, value);
+    const config = sessionConfiguration({ liveModel: 'gpt-live-1.2', speechEagerness: value }) as any;
+    assert.equal(config.speech_eagerness, value);
+    assert.equal(config.model, 'gpt-live-1.2');
+  }
+  assert.equal(settingsFromEnv(baseEnv).speechEagerness, undefined);
+  assert.throws(() => settingsFromEnv({ ...baseEnv, OPENAI_LIVE_SPEECH_EAGERNESS: 'eager' }), /low.*medium.*high/);
+  assert.throws(() => settingsFromEnv({ ...baseEnv, OPENAI_LIVE_MODEL: 'gpt-live-1.1', OPENAI_LIVE_SPEECH_EAGERNESS: 'eager' }), /low.*medium.*high/);
+  const omitted = sessionConfiguration({ liveModel: 'gpt-live-1.2' }) as any;
+  assert.equal('speech_eagerness' in omitted, false, 'an omitted eagerness must not be sent at all');
+  const rollback = sessionConfiguration({ liveModel: 'gpt-live-1.1', speechEagerness: 'high' }) as any;
+  assert.equal(rollback.model, 'gpt-live-1.1');
+  assert.equal('speech_eagerness' in rollback, false, 'the 1.1 rollback keeps its old wire payload');
+  assert.equal(
+    settingsFromEnv({ ...baseEnv, OPENAI_LIVE_MODEL: 'gpt-live-1.1', OPENAI_LIVE_SPEECH_EAGERNESS: 'low' }).speechEagerness,
+    undefined,
+  );
+  assert.throws(
+    () => sessionConfiguration({ liveModel: 'gpt-live-1.2', speechEagerness: 'sometimes' as any }),
+    /low.*medium.*high/,
+  );
 });
 
 test('private conversation mode selects the Eli persona; default stays the guide', () => {
@@ -141,9 +173,35 @@ test('GET /api/config never leaks the key', async () => {
     assert.ok(!text.includes('sk-test-not-real'));
     const body = JSON.parse(text);
     assert.equal(body.keyConfigured, true);
-    assert.equal(body.liveModel, 'gpt-live-1.1');
+    assert.equal(body.liveModel, 'gpt-live-1.2');
+    assert.equal(body.speechEagerness, null);
   } finally {
     await server.close();
+  }
+});
+
+test('GET /api/config exposes bounded speech eagerness and explicit 1.1 rollback', async () => {
+  const tuned = await startServer({
+    apiKey: 'sk-test-not-real',
+    env: { OPENAI_LIVE_MODEL: 'gpt-live-1.2', OPENAI_LIVE_SPEECH_EAGERNESS: 'high' },
+  });
+  try {
+    const body = await (await fetch(`${tuned.url}/api/config`)).json();
+    assert.equal(body.liveModel, 'gpt-live-1.2');
+    assert.equal(body.speechEagerness, 'high');
+  } finally {
+    await tuned.close();
+  }
+  const rollback = await startServer({
+    apiKey: 'sk-test-not-real',
+    env: { OPENAI_LIVE_MODEL: 'gpt-live-1.1', OPENAI_LIVE_SPEECH_EAGERNESS: 'high' },
+  });
+  try {
+    const body = await (await fetch(`${rollback.url}/api/config`)).json();
+    assert.equal(body.liveModel, 'gpt-live-1.1');
+    assert.equal(body.speechEagerness, null, '1.2-only tuning is omitted on rollback');
+  } finally {
+    await rollback.close();
   }
 });
 

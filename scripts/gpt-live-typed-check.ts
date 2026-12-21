@@ -6,7 +6,7 @@ import { SHOW_TOOL_DEFINITIONS, toResponsesToolDefinitions } from '../server/sho
 
 const EVIDENCE_DIR = resolve('.stagemind/mission-012');
 const EVIDENCE_PATH = join(EVIDENCE_DIR, 'live-typed-evidence.json');
-const LIVE_MODEL = 'gpt-live-1.1';
+const LIVE_MODEL = process.env.OPENAI_LIVE_MODEL?.trim() || 'gpt-live-1.2';
 const BACKEND_MODEL = 'gpt-5.4-mini';
 const PRICING = {
   source: 'https://developers.openai.com/api/docs/pricing.md',

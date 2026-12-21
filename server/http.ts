@@ -325,6 +325,7 @@ export function createHandler({ settings, createSession, hangupSession, reaper, 
       json(res, 200, {
         liveModel: settings.liveModel,
         voice: settings.voice,
+        speechEagerness: settings.speechEagerness ?? null,
         conversationMode: settings.conversationMode,
         maxSessionSeconds: settings.maxSessionSeconds,
         keyConfigured: Boolean(settings.apiKey),

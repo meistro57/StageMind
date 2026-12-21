@@ -2897,7 +2897,7 @@ function renderProductionConversation(state) {
     const metrics = live.metrics ?? {};
     const aiNote = state.showControlEnabled ? '' : ' AI show actions are disabled (enable Allow AI show actions for drawing tool calls).';
     convStatusEl.textContent =
-      `GPT-Live ${status} · ${live.model ?? '?'} / backend ${live.backendModel ?? '?'} · ` +
+      `GPT-Live ${status} · ${live.model ?? '?'} / backend ${live.backendModel ?? '?'}${live.speechEagerness ? ` / eagerness ${live.speechEagerness}` : ''} · ` +
       `generation ${live.generation ?? 'none'} · session ${live.sessionId ?? 'none'} · ` +
       `output owner ${state.audioOutput ?? 'off'} · speech ${state.speech?.activeUtteranceId ? 'active' : 'idle'}` +
       `${live.lastError ? ` · ${live.lastError}` : ''}${aiNote}`;

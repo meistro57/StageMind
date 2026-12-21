@@ -1,4 +1,4 @@
-# Development handoff — through Mission 018 Living Worlds Slice 2 (#57)
+# Development handoff — through Mission 019A GPT-Live 1.2 audio (#59)
 
 Baseline: Mission 014 production integration is committed at
 `eb02ef9c7d46012d2f94ca6408c2cdbed2644962`; Mission 015 closeout is committed
@@ -213,9 +213,47 @@ begin Mission 016 from this closeout.
   committed).
 - **Owner gate:** Mark approved the visual direction. Physical
   laptop/projector verification remains outstanding. Do not merge or start
-  Mission 019. Issue #57 stays open for further expansion (#54/#55 and
-  additional scene packs). No paid provider calls, force pushes or unrelated
-  environment changes were made.
+  Mission 019 from this closeout; Mission 019A proceeds separately on its own
+  branch from current `main` (see below). Issue #57 stays open for further
+  expansion (#54/#55 and additional scene packs). No paid provider calls, force
+  pushes or unrelated environment changes were made.
+
+## Mission 019A — GPT-Live 1.2 audio migration (PR branch, issue #59)
+
+- **Baseline:** `3f0a657` on latest `main`; **branch:**
+  `mission-019/gpt-live-audio`. **Scope:** Slice A only, audio-only 1.2
+  migration. No camera/video implementation, no paid API calls or unrelated
+  changes.
+- **Commits:** `3664db9` — configurable `gpt-live-1.2` default, explicit
+  `gpt-live-1.1` rollback, bounded `speech_eagerness` on both transports,
+  UI/status exposure and updated tests; `b60b539` — offline fake-transport
+  coverage (session setup, errors/reconnect, disconnect/cancellation, rollover
+  continuity and old-model compatibility); documentation commit follows on the
+  branch.
+- **Configuration and payload:** official docs verified 2026-12-21 against the
+  GPT-Live 1.2 model, migration, getting-started, session-management,
+  WebSocket and 1.1 model pages. `OPENAI_LIVE_MODEL` defaults to
+  `gpt-live-1.2`; `gpt-live-1.1` is the explicit rollback. Optional
+  `OPENAI_LIVE_SPEECH_EAGERNESS=low|medium|high` is sent as
+  `session.speech_eagerness` on 1.2 only and omitted when unset (provider
+  default `medium`) or on the 1.1 rollback. WebRTC keeps omitting
+  `audio.format`; WebSocket keeps PCM 24 kHz. Backend `gpt-5.4-mini` and the
+  closed show-tool surface are unchanged. See `docs/GPT-LIVE-1.2-AUDIO.md`.
+- **Preserved:** microphone-free typed interaction, narration/music and
+  live-speech owner routing, exact-revision approval, pending isolation,
+  STOP/blackout/mute, context continuity/rollover, session grants, Director
+  authority and offline operation.
+- **Verification:** `env -u OPENAI_API_KEY -u TEXT_PROVIDER_API_KEY npm run check`
+  reports typecheck clean and **821 tests: 816 passing, 5 expected skips, 0
+  failing**. Portability 44/44. Offline Chromium regressions: Mission 013 Studio
+  7/7, conversation 4/4, Director 12/12, Live Sketch 3/3, stage audio 3/3
+  (zero external requests, mocked/local services only). No paid provider call
+  or live `gpt-live-1.2` session was opened.
+- **Limitations / owner gate:** live 1.2 model entitlement, accepted
+  `speech_eagerness` and audible reply timing, physical microphone WebRTC and
+  continuous-voice rollover remain owner-run verification. Slice B
+  camera/video context is disabled/not implemented. PR references #59; do not
+  merge or close the issue automatically.
 
 ## Current application version
 
@@ -261,6 +299,10 @@ begin Mission 016 from this closeout.
   requested viewports and by unit tests, not by Mark's physical projector.
   Owner visual approval remains required before merge; the visual gate is open
   on branch `mission-017/living-hive`.
+- Mission 019A GPT-Live 1.2 audio is verified by offline fake transports and
+  mocked browser regressions, not by a live 1.2 session. Account entitlement,
+  `speech_eagerness` acceptance/timing and physical microphone behavior remain
+  owner-run checks; Slice B camera/video context is not implemented.
 
 ## Physical verification requirements
 
@@ -289,6 +331,12 @@ Before a live show or release claim, Mark should verify on the laptop:
    3D, focus, Preview privacy, STOP/blackout/clear, offline reload recovery,
    25-transition resource check, projector/phone/audio and rollback). Keep
    custom executable components disabled unless explicitly rehearsing them.
+8. Run the Mission 019A checks in `docs/REHEARSAL-CHECKLIST.md` and
+   `docs/GPT-LIVE-1.2-AUDIO.md`: confirm `/api/config` reports `gpt-live-1.2`,
+   no camera/microphone permission is requested in typed mode, optional
+   `speech_eagerness` is bounded, and the explicit `OPENAI_LIVE_MODEL=gpt-live-1.1`
+   rollback omits it while keeping backend model/tools unchanged. Only after
+   owner authorization, confirm live 1.2 access and record cost/behavior.
 
 ## Laptop setup and launch instructions
 

@@ -209,6 +209,28 @@ on the physical laptop with the server-side key configured in `.env`:
    continuous-voice A-to-B rollover; record audio gap and provider cost. Do not
    claim microphone or A-to-B verification from the typed rehearsal.
 
+## GPT-Live 1.2 audio migration (Mission 019A)
+
+Offline first: `env -u OPENAI_API_KEY -u TEXT_PROVIDER_API_KEY npm run check`
+and the Mission 013/conversation/Director/Live Sketch/stage-audio browser checks
+cover the offline contract (`docs/GPT-LIVE-1.2-AUDIO.md`). Do not make a paid
+call until Mark authorizes it.
+
+1. Start with `OPENAI_LIVE_MODEL` unset or `gpt-live-1.2` and confirm `/api/config`
+   reports `gpt-live-1.2`, no camera/microphone permission is requested by typed
+   Director/Studio sessions, and `speech_eagerness` is absent or one of
+   `low`/`medium`/`high`.
+2. With explicit approval only, open one bounded typed Director session against
+   the live provider and confirm model access, typed tool approval, speech output
+   routing, interrupt and STOP behavior. Record whether the account has 1.2
+   access; do not claim live verification from mocks.
+3. Roll back with `OPENAI_LIVE_MODEL=gpt-live-1.1` and confirm `/api/config` and
+   session creation omit `speech_eagerness` while backend model/tools are
+   unchanged. Restore the intended setting afterwards.
+4. Physical microphone WebRTC audio, rollover timing and any future Slice B
+   camera/video consent behavior remain separate owner-run checks and are not
+   verified by this audio-only slice.
+
 ## Continuous voice (live provider gate)
 
 Do not run the paid steps without Mark's explicit approval. Until then, record the

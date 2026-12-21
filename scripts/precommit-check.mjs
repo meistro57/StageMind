@@ -157,6 +157,8 @@ const LANES = {
     'tests/app-live-tools.test.ts',
     'tests/live-voice-tools.test.ts',
     'tests/gpt-live-session.test.ts',
+    'tests/gpt-live-1.2-audio.test.ts',
+    'tests/http.test.ts',
   ],
   'visual-memory': [
     'server/visual-memory.ts',
