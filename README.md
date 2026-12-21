@@ -6,7 +6,7 @@
 
 <p align="center"><strong>Your stage. Your story. Your control.</strong></p>
 
-<p align="center">A local-first, AI-assisted presentation and rehearsal platform. Combine modular web pages, live SVG drawing, interactive 3D, narration and music with a human-controlled Director console and pocket remote.</p>
+<p align="center">Run a presentation from your laptop. Keep notes and controls in Director while your audience sees the show. Rehearse offline, or invite AI to help draw and explain ideas live.</p>
 
 <p align="center">
   <a href="https://github.com/meistro57/StageMind/releases"><img alt="Version 0.9.0" src="https://img.shields.io/badge/release-v0.9.0-167a8c" /></a>
@@ -17,99 +17,19 @@
 
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
+  <a href="#try-live-web-stage">Try a demo</a> ·
+  <a href="#phone-remote">Phone remote</a> ·
   <a href="#run-the-show">Run the show</a> ·
   <a href="#audio-packs">Audio packs</a> ·
+  <a href="#experimental-live-voice">Live voice</a> ·
   <a href="#development">Development</a> ·
-  <a href="https://github.com/meistro57/StageMind/issues">Issues</a>
+  <a href="#roadmap">Roadmap</a> ·
+  <a href="#documentation-and-support">Docs</a>
 </p>
-
----
-
-## A stage that comes alive
-
-StageMind brings the audience display, the operator's controls and the presentation audio together in one browser-based system. Set the atmosphere before the audience arrives, narrate your slides, move through the deck from your phone, and retain human control over the show.
-
-The presentation and prerecorded audio run locally without an AI service or API key. Optional AI authoring lets a conversation shape what appears on stage, within Director-controlled boundaries.
-
-**The presentation becomes part of the conversation.** Rather than preparing every possible slide in advance, build an explanation from trusted components, draw a diagram live, or explore a spatial model alongside the audience.
-
-## What you can do today
-
-| Feature | Availability |
-| --- | --- |
-| **Animated opening** | Living Hive honeycomb background with soft amber/violet illumination, drifting bee/firefly particles, local Fraunces/Inter/JetBrains Mono typography, adjustable intensity, static/reduced-motion mode and projector contrast. |
-| **Audience stage** | Dedicated clean, fullscreen projection view. |
-| **Director console** | Task-based workspaces with recognisable icons, persistent emergency strip, pending-versus-live badges, readable hive identity and atmosphere controls. |
-| **Pocket remote** | Pair an Android phone over your trusted local network. Fifteen presentation controls; some modes are reserved for future integration. |
-| **Scripted narration** | Optional local per-slide recordings, with play, pause, stop and non-overlapping slide transitions. |
-| **Ambient music** | Optional looping track, independent volume and automatic ducking under narration. |
-| **Emergency STOP** | Latches the show in a stopped, muted and blacked-out state. Clearing it does not automatically resume audio. |
-| **Offline rehearsal** | Run the stage without a provider connection. |
-| **Production conversational canvas** | Microphone-free typed GPT-Live panel in the Director with Director-authorized draft inspection, pending revision undo, local opt-in visual memory and explicit speech output owner (Off / Director browser / Audience stage). Requires a server-side API key; pending edits stay director-only until approval. |
-| **Live Web Stage (opt-in)** | `WEB_STAGE_ENABLED=1` declarative page/block presentations with a unified Director panel, Preview/approve/reject/undo authoring, embedded canonical SVG/Live Sketch, locally bundled Three.js 3D scenes, bounded streaming media and offline Awakening Minds rehearsal. Custom executable components remain disabled by default; feature flag off preserves classic slides. |
-| **Live AI voice bench** | Experimental microphone bench, separate from the presentation state. Live microphone voice sessions and continuous-voice A-to-B continuity remain unverified. |
-
-**Current release: v0.9.0.** The maintainer has successfully rehearsed the stage, phone remote and local audio on physical hardware. The production Director conversational canvas and opt-in Live Web Stage have bounded offline multi-browser rehearsal evidence; physical microphone, speaker, projector, phone and live-provider verification remains separate.
-
-## Living Hive visual system (#52)
-
-StageMind's audience, Director and Canvas Studio surfaces share the locally
-bundled **Living Hive** identity derived from Quantum Minds United's actual
-`hive-bg` Canvas 2D implementation (radius 34, DPR capped at 2, pre-rendered
-hex grid, illuminated cells and drifting bee/firefly particles). The palette is
-deep honey `#120c07`/`#1b120a` with honey `#f2a93b`/`#ffd27a`, amber `#e07b1a`,
-wax `#f6e9d2` and violet `#9b7bea`/`#b9a0f5`; fonts are bundled locally with
-their OFL licences and no external request is made at runtime.
-
-- Audience opening and idle screens use the hive background with local scrims
-  so decoration never obscures presentation text. STOP hides the background and
-  pauses its animation loop immediately.
-- Director keeps the same six workspaces and control IDs with distinct icons,
-  labels, workspace headers, resin/glass panels, visible focus rings, persistent
-  STOP/mute/blackout and explicit **Live** versus **Pending (Director only)**
-  badges. Setup → **Atmosphere & accessibility** adjusts background intensity,
-  static mode and projector contrast for this origin, propagating to the
-  audience stage through local storage. `prefers-reduced-motion` always wins.
-- Live Web Stage pages and all existing presentation, audio, approval and
-  revision boundaries are preserved. See [Living Hive visual system](docs/LIVING-HIVE.md)
-  for design tokens, assets, extension points for #54/#55 and verification.
-
-**Visual review gate:** the Mission 017 Living Hive redesign is on its review
-branch; owner visual approval on the physical laptop/projector remains before
-merge to `main`.
-
-## Live Web Stage (opt-in)
-
-The opt-in Web Stage on `main` extends the existing audience renderer rather than replacing it. All seven development slices (#45–#51) are implemented, and the integrated offline rehearsal and release gate (#51) has passed with evidence under `.stagemind/web-stage-slice7/`. Physical venue, projector, phone, speaker and live-provider rehearsal remain outstanding.
-
-| Capability | What it enables |
-| --- | --- |
-| Modular HTML pages | Trusted reusable components, editorial layouts, themes, charts and local media |
-| Conversational authoring | Typed page/block transactions, Director-private previews, exact-revision approval, undo and explicit Direct mode |
-| Live Sketch | Progressive canonical SVG drawings embedded alongside page content; inline/fullscreen focus without remounting the drawing |
-| Interactive 3D | Locally bundled Three.js, declarative geometry, lighting, cameras, animation, orbit/zoom and typed scene patches |
-| Living Worlds registry (slices 1–2) | Versioned declarative scene packs (7 worlds), persistent particle transformations, cinematic/overlay layouts, biology and particle typography, Director private preview/live controls and typed AI scene/presentation tools |
-| Offline operation | Local assets and rendering, reduced-motion support and static fallback when WebGL is unavailable |
-| Safety controls | Shared STOP/blackout/Private precedence, revision and generation fencing, bounded resources and explicit disposal |
-
-### Try Live Web Stage
-
-```bash
-npm ci
-WEB_STAGE_ENABLED=1 PRODUCTIONS_DIR=examples/web-stage npm run stage
-```
-
-Open `/director`, go to **Productions**, preflight and activate `awakening-minds` or `cosmos-to-consciousness` (or copy the included [Awakening Minds example](examples/web-stage/awakening-minds/), [From Cosmos to Consciousness](examples/web-stage/cosmos-to-consciousness/) / [Web Stage demo](examples/web-stage/web-stage-demo/) into your productions directory). The Awakening Minds example includes a spatial studio; From Cosmos to Consciousness is an eleven-world cinematic Living Worlds journey with Director private preview, overlay captions, presenter notes and discussion prompts.
-
-A unified **Web Stage** panel appears in Director for page navigation, 3D/SVG full-screen focus, Direct mode, private pending-draft approval/rejection and undo. Pending AI drafts stay Director-only until exact-revision approval; STOP/blackout still govern the whole stage and clearing STOP never auto-resumes drawing, animation, music or narration. Disable the flag or activate a legacy production to roll back immediately; the original slide/SVG/Live Sketch renderer is unchanged.
-
-Custom executable components remain **disabled by default**. They are experimental and are not required for trusted HTML, SVG, Three.js or Living Worlds components. Legacy decks and productions remain supported. See [Web Stage architecture and trust boundaries](docs/WEB-STAGE-ARCHITECTURE.md) and [Living Worlds trusted-scene registry](docs/LIVING-WORLDS.md) for setup, contracts, budgets and verification.
-
-**Release boundary:** v0.9.0 is the current documented release with the opt-in Web Stage included. Web Stage does not claim completed physical venue rehearsal or verified live microphone/provider continuity.
 
 ## Quick start
 
-Requirements: Git, Node.js **24.15 or newer**, npm, and a modern desktop browser. Development and local rehearsals have used Pop!_OS. Install a suitable Node version before continuing; the default distribution package may be older than required.
+Install Git, **Node.js 24.15.0 or newer** and npm. Use a modern desktop browser. After installation, you can rehearse slides and local audio offline without an API key.
 
 ### 1. Install
 
@@ -125,21 +45,81 @@ npm ci
 npm run stage
 ```
 
-Open the [audience stage](http://127.0.0.1:3000/stage) and the [director console](http://127.0.0.1:3000/director) in separate windows.
+Open two windows on the laptop running StageMind.
 
-To project, move the stage window to your second display and press **F11**. No API key is required for an offline rehearsal.
+| Window | What to do |
+| --- | --- |
+| [Director](http://127.0.0.1:3000/director) | Keep this on your laptop. Use **Show** to advance a slide. |
+| [Audience stage](http://127.0.0.1:3000/stage) | Move this window to the projector and press **F11** for fullscreen. |
 
-For the production typed GPT-Live canvas: copy `.env.example` to `.env`, set
-`OPENAI_API_KEY` server-side, restart `npm run stage`, open the Director
-console, enable **Allow AI show actions** and **Authoring**, then use the
-**Conversation** workspace and its **Conversational canvas (typed GPT-Live)**
-panel. Speech output has an explicit owner (Off / Director browser / Audience
-stage). No Ollama, Qdrant, HiveMind or GPU is required for production operation;
-Canvas Studio remains a separate loopback development workspace. See
-[conversational canvas](docs/CONVERSATIONAL-CANVAS.md) and the
-[Director quickstart](docs/DIRECTOR-QUICKSTART.md).
+For a first rehearsal, advance a slide in Director and check that the audience window follows. Then [try a cinematic demo](#try-live-web-stage) or [pair your phone](#phone-remote).
 
-### 3. Use your phone
+## What you can do today
+
+| Feature | How it works |
+| --- | --- |
+| Living Hive | Set the opening atmosphere with animated honeycombs, local fonts and projector contrast controls. |
+| Director | Switch between six workspaces while keeping mute, blackout and emergency controls in reach. |
+| Pocket remote | Pair an Android phone on a trusted local network to navigate the show. |
+| Narration and music | Play local recordings per slide. Background music automatically softens under narration. |
+| Emergency STOP | Stop, mute and black out the show. Clearing STOP leaves playback paused. |
+| Live Web Stage | Present modular pages, live SVG sketches, interactive 3D models and Living Worlds scenes. Opt in with the demo below. |
+| Conversational canvas | Type a request in Director and review the draft privately before approving it. Requires an API key. |
+| Voice bench | Test microphone input and spoken replies separately from the show. Requires an API key. |
+
+**Rehearsal status for v0.9.0.** The stage, phone remote and local audio have been rehearsed on hardware. The full venue setup and live GPT-Live 1.2 session still need [physical verification](docs/REHEARSAL-CHECKLIST.md).
+
+## Living Hive visual system (#52)
+
+The audience stage, Director and Canvas Studio share a locally bundled honeycomb background and fonts. In Director, open **Setup → Atmosphere & accessibility** to adjust intensity, switch to a static background or increase projector contrast. The audience window shares these settings in the same browser on the same origin. Reduced-motion preferences take priority. STOP hides the background and pauses its animation.
+
+See the [Living Hive guide](docs/LIVING-HIVE.md) for colours, fonts, rendering details and accessibility options.
+
+## Live Web Stage (opt-in)
+
+Classic slides work by default. Enable Live Web Stage to combine text, diagrams, local media and interactive scenes on the same audience display.
+
+| Capability | What it enables |
+| --- | --- |
+| Modular HTML pages | Trusted reusable components, editorial layouts, themes, charts and local media |
+| Conversational authoring | Typed page/block transactions, Director-private previews, exact-revision approval, undo and explicit Direct mode |
+| Live Sketch | Progressive canonical SVG drawings embedded alongside page content; inline/fullscreen focus without remounting the drawing |
+| Interactive 3D | Locally bundled Three.js, declarative geometry, lighting, cameras, animation, orbit/zoom and typed scene patches |
+| Living Worlds registry (slices 1–2) | Versioned declarative scene packs (7 worlds), persistent particle transformations, cinematic/overlay layouts, biology and particle typography, Director private preview/live controls and typed AI scene/presentation tools |
+| Offline operation | Local assets and rendering, reduced-motion support and static fallback when WebGL is unavailable |
+| Safety controls | Shared STOP/blackout/Private precedence, revision and generation fencing, bounded resources and explicit disposal |
+
+### Try Live Web Stage
+
+Stop the local server with **Ctrl+C**, then run this from the repository after [installation](#1-install).
+
+```bash
+WEB_STAGE_ENABLED=1 PRODUCTIONS_DIR=examples/web-stage npm run stage
+```
+
+Open [Director](http://127.0.0.1:3000/director) → **Productions**. Choose a demo, run **Preflight**, then select **Activate**. Watch it in the [audience window](http://127.0.0.1:3000/stage).
+
+| Production | What to look for |
+| --- | --- |
+| [`cosmos-to-consciousness`](examples/web-stage/cosmos-to-consciousness/) | Eleven visual cues built from seven reusable scene types, with particle transitions, captions and discussion prompts. |
+| [`awakening-minds`](examples/web-stage/awakening-minds/) | A presentation with an interactive spatial studio. |
+| [`web-stage-demo`](examples/web-stage/web-stage-demo/) | Explore modular pages and components. |
+
+Use the **Web Stage** panel to navigate, focus a drawing or 3D scene, and review drafts. Pending changes stay private until you approve that exact revision. Direct mode is a separate opt-in. STOP and blackout still apply. Clearing STOP never resumes playback or animation automatically.
+
+To return to classic slides, activate a legacy production or restart without the feature flag. Custom executable components remain **disabled by default**. See [Web Stage architecture](docs/WEB-STAGE-ARCHITECTURE.md) and [Living Worlds](docs/LIVING-WORLDS.md).
+
+## Optional typed conversation
+
+Copy `.env.example` to `.env` only if `.env` does not already exist. Keep `OPENAI_API_KEY` on the server and restart `npm run stage`. Live sessions may incur charges.
+
+In Director, enable **Allow AI show actions** and **Authoring**, then open **Conversation → Conversational canvas (typed GPT-Live)**. Choose where speech plays (Off, Director browser or Audience stage). No microphone, Ollama, Qdrant, HiveMind or dedicated GPU is required.
+
+[Conversational canvas](docs/CONVERSATIONAL-CANVAS.md) · [Director quickstart](docs/DIRECTOR-QUICKSTART.md) · [Canvas Studio for development](docs/CANVAS-STUDIO.md)
+
+## Phone remote
+
+### Pair over Wi-Fi
 
 Stop the local server first with Ctrl+C, then launch with LAN access:
 
@@ -155,7 +135,7 @@ hostname -I
 
 Both devices must be on the same trusted network. Pairing expires on server restart; pair again when needed. Do not expose this port to the public internet.
 
-### 4. No network? Run your own hotspot
+### No network? Run your own hotspot
 
 When there is no shared Wi-Fi to sit on, the laptop can host a **local Wi-Fi
 hotspot** (Access Point) and the phone joins that. Classic ad-hoc (IBSS) is not
@@ -287,13 +267,13 @@ Edit [client/deck.json](client/deck.json) to provide your own slide titles, bodi
 
 ## Experimental live voice
 
-StageMind also includes a separate browser voice test bench using the configured GPT-Live model. This is optional, not needed for the local presentation.
+StageMind defaults to `gpt-live-1.2` for live sessions. To switch back, set `OPENAI_LIVE_MODEL=gpt-live-1.1` and restart the server. The [audio migration guide](docs/GPT-LIVE-1.2-AUDIO.md) covers speech timing, rollback and offline tests. Live 1.2 microphone use and session rollover still need verification.
 
 Copy `.env.example` to `.env`, add your own OpenAI project API key, and run `npm run dev`. Never commit the key. Live sessions may incur API charges and require project access. The default server-side session deadline is 120 seconds; it is not a guaranteed billing cap.
 
-**What a real account test has shown.** An owner-run hardware test completed a full live session on a physical laptop: the session started, the microphone and remote audio worked, the data channel opened, transcripts arrived in both directions, and a clean user disconnect was observed in the server log. That run also proved a practical failure mode: with an empty API balance, Connect failed with HTTP `429` and the bench could not say whether it was a depleted balance or a throttle. That diagnosis gap is fixed in this release (see below).
+**Earlier hardware test.** A laptop session confirmed microphone input, remote audio, two-way transcripts and clean disconnect on an earlier configuration. An empty API balance also produced HTTP `429`. The bench now distinguishes known billing and rate-limit errors.
 
-Still **not tested**, and not claimed: billing actually stopping at the session deadline from the provider side, deck control from live voice, and any shared memory across sessions. Those remain open.
+Provider-side billing cutoff, voice control of a deck and shared memory across live sessions remain unverified.
 
 **Chronological transcript.** Conversation is rendered as stacked turns in the order it happened. When the presenter speaks, the guide answers, the presenter interrupts and the guide resumes, the log shows four separate turns -- not one "you" block followed by one "stagemind" block. An interrupted reply is marked `[interrupted]`. Connection and error diagnostics stay in the same scrollback but never become transcript turns, so the conversation reads as a conversation. See [issue #3](https://github.com/meistro57/StageMind/issues/3).
 
@@ -654,6 +634,16 @@ Stop the server before updating, then start it again using your usual launch com
 
 ## Roadmap
 
+- [x] GPT-Live 1.2 audio configuration and explicit 1.1 rollback (offline tests, [#59](https://github.com/meistro57/StageMind/issues/59))
+- [ ] Verify live 1.2 access, microphone audio, speech timing and session rollover
+- [ ] Add optional Director-controlled camera sharing with explicit consent ([#59](https://github.com/meistro57/StageMind/issues/59))
+- [ ] Rehearse Living Hive, Living Worlds and the conversational canvas on the venue laptop, projector, speakers and phone ([#53](https://github.com/meistro57/StageMind/issues/53))
+- [ ] Mission 016 bounded colour themes and richer declarative animation
+- [ ] Additional audience interaction and show modes
+
+<details>
+<summary>Completed milestones and Web Stage implementation history</summary>
+
 - [x] Local browser voice bench implementation
 - [x] Audience stage and director console
 - [x] Paired phone remote
@@ -681,13 +671,6 @@ Stop the server before updating, then start it again using your usual launch com
 - [x] Integrated offline Awakening Minds rehearsal, 25-transition resource check, rollback guide and release gates
 - [x] Living Hive visual re-theme (#52): locally bundled honeycomb background, palette, fonts, reduced-motion/static/contrast controls and accessible Director workspace identities
 - [x] Living Worlds trusted-scene registry (#57 slices 1–2): core + biology packs, persistent transformations, cinematic/overlay layouts, particle typography, Director live controls and typed AI scene/presentation tools
-- [ ] Physical laptop/projector validation of Living Worlds Slice 2 (#57/#53); visual direction approved by Mark
-- [ ] Owner visual review of the Living Hive redesign (#52) before merge to main
-- [ ] Verified live microphone voice session and real-provider A-to-B continuity
-- [ ] Physical laptop/projector/speaker/phone rehearsal of the conversational canvas and Live Web Stage
-- [ ] Physical laptop/phone continuity drill with the real provider (owner approval required)
-- [ ] Mission 016 bounded colour themes and richer declarative animation
-- [ ] Additional audience interaction and show modes
 
 ### Live Web Stage ([epic #44](https://github.com/meistro57/StageMind/issues/44))
 
@@ -700,6 +683,8 @@ Stop the server before updating, then start it again using your usual launch com
 - [x] [#51](https://github.com/meistro57/StageMind/issues/51) Integrated offline rehearsal, migration guide and release acceptance (physical venue and live-provider rehearsal outstanding)
 
 Offline implementation and rehearsal milestones on main are not equivalent to physical venue readiness. Physical hardware and live-provider verification remain outstanding.
+
+</details>
 
 ### Awakening Minds: portable discovery stage (planned 2026-12-15)
 
@@ -744,7 +729,7 @@ The unchecked items are planned capabilities, not shipped features. The modular 
 - [Rehearsal checklist](docs/REHEARSAL-CHECKLIST.md)
 - [Web Stage architecture, trust boundaries and release gate](docs/WEB-STAGE-ARCHITECTURE.md)
 - [Living Worlds trusted-scene registry](docs/LIVING-WORLDS.md)
-- [Development handoff through Web Stage Slice 7](docs/DEVELOPMENT-HANDOFF.md)
+- [Development handoff](docs/DEVELOPMENT-HANDOFF.md)
 - [Report a bug or suggest a feature](https://github.com/meistro57/StageMind/issues)
 - [Release history](https://github.com/meistro57/StageMind/releases)
 
