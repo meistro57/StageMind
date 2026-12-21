@@ -401,6 +401,38 @@ function affectedIdsFromOps(ops: unknown): string[] {
   return [...new Set(ids)].slice(0, 40);
 }
 
+function compactPagePropsForTool(value: unknown, depth = 0, maxString = 120, maxArray = 10): unknown {
+  if (typeof value === 'string') return value.length > maxString ? `${value.slice(0, maxString - 3)}...` : value;
+  if (Array.isArray(value)) {
+    if (depth > 3) return [];
+    return value.slice(0, maxArray).map((entry) => compactPagePropsForTool(entry, depth + 1, maxString, maxArray));
+  }
+  if (value && typeof value === 'object') {
+    if (depth > 3) return {};
+    const out: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(value as Record<string, unknown>).slice(0, 24)) {
+      out[key] = compactPagePropsForTool(entry, depth + 1, maxString, maxArray);
+    }
+    return out;
+  }
+  return value;
+}
+
+const TOOL_BLOCK_SUMMARY_KEYS = ['title', 'heading', 'text', 'label', 'body', 'lead', 'headline', 'eyebrow', 'subtitle', 'badge', 'src', 'alt', 'mediaType', 'illustrative', 'source', 'units', 'tone', 'emphasis'];
+
+function compactBlockForTool(block: { kind: string; props: unknown }): unknown {
+  const props = (block.props && typeof block.props === 'object' ? block.props : {}) as Record<string, unknown>;
+  if (block.kind === 'living-scene') return compactPagePropsForTool(props, 0, 140, 10);
+  const summary: Record<string, unknown> = {};
+  for (const key of TOOL_BLOCK_SUMMARY_KEYS) {
+    if (props[key] === undefined) continue;
+    const entry = props[key];
+    if (typeof entry === 'string') summary[key] = entry.length > 64 ? `${entry.slice(0, 61)}...` : entry;
+    else if (typeof entry === 'number' || typeof entry === 'boolean') summary[key] = entry;
+  }
+  return summary;
+}
+
 export function executeShowTool(name: string, rawArguments: string, deps: ShowToolDeps): ShowToolResult {
   if (!(SHOW_TOOL_NAMES as readonly string[]).includes(name)) return { ok: false, error: 'Unknown show tool.', code: 'tool.unknown' };
   if (!deps.enabled) return { ok: false, refused: 'AI show control is disabled by the director.', code: 'control.disabled' };
@@ -553,8 +585,6 @@ export function executeShowTool(name: string, rawArguments: string, deps: ShowTo
         activePageId: source === 'pending' ? state.pendingActivePageId : state.activePageId,
         theme: doc?.theme ?? null,
         brand: doc?.brand ?? null,
-        templates: doc?.templates ? Object.entries(doc.templates).map(([id, def]) => ({ id, layout: def.layout })) : [],
-        datasets: doc?.data ? Object.entries(doc.data).map(([id, ds]) => ({ id, illustrative: ds.illustrative, source: ds.source ?? null })) : [],
         pages: doc
           ? doc.pages.map((page) => ({
               id: page.id,
@@ -576,7 +606,7 @@ export function executeShowTool(name: string, rawArguments: string, deps: ShowTo
                 id: b.id,
                 kind: b.kind,
                 region: b.region ?? 'main',
-                props: b.props,
+                ...(b.kind === 'living-scene' ? { props: compactBlockForTool(b) } : {}),
               })),
             }
           : null,

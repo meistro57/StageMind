@@ -701,13 +701,11 @@ export function livingSceneCatalog() {
 export function livingSceneToolCatalog() {
   return {
     registryVersion: LIVING_SCENE_REGISTRY_VERSION,
-    packs: listLivingScenePacks().map((pack) => ({ id: pack.id, version: pack.version, sceneIds: pack.sceneIds })),
     colors: [...LIVING_SCENE_COLORS],
     transitions: [...LIVING_SCENE_TRANSITIONS],
     transitionDurationMs: [0, 8000],
     scenes: SCENES.map((scene) => ({
       id: scene.id,
-      label: scene.label,
       provenance: { illustrative: scene.provenance.illustrative },
       parameters: Object.fromEntries(
         scene.parameters.map((param) => [
@@ -722,7 +720,6 @@ export function livingSceneToolCatalog() {
         ]),
       ),
       presets: scene.presets.map((preset) => preset.id),
-      limits: [scene.budgets.maxParticles, scene.budgets.maxFps, scene.budgets.maxBlocksPerPage],
     })),
   };
 }

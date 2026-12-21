@@ -1231,6 +1231,44 @@ test('biological Living Worlds pack declares bounded presets, provenance and det
   for (const timer of [...fakeA.timers, ...fakeB.timers]) clearTimeout(timer);
 });
 
+test('particle identity, position and colour continue across scene transformations and pause safely', () => {
+  resetLivingSceneTelemetryForTests();
+  const fake = makeFakeDom();
+  const cosmic = livingProps({ transition: { style: 'attract', durationMs: 1200 } });
+  const inst = mountLivingSceneBlock(fake.doc, blockForRender(cosmic), { reducedMotion: false, suspended: false });
+  for (let i = 0; i < 8; i += 1) fake.stepRaf(1000 + i * 34);
+  const before = inst.positions(12);
+  assert.equal(before.length, 12);
+  const network = livingProps({
+    sceneId: 'emergent-network',
+    title: 'Network',
+    params: { density: 60, intensity: 75, linkRadius: 0.3, drift: 0.7, nodeSize: 1.2, glow: 65, colorA: 'honey', colorB: 'violet' },
+    transition: { style: 'attract', durationMs: 1200 },
+  });
+  inst.update(blockForRender(network), { reducedMotion: false, suspended: false });
+  const after = inst.positions(12);
+  for (let i = 0; i < before.length; i += 1) {
+    assert.ok(Math.abs(before[i]![0] - after[i]![0]) < 1e-5, `particle ${i} x must not teleport`);
+    assert.ok(Math.abs(before[i]![1] - after[i]![1]) < 1e-5, `particle ${i} y must not teleport`);
+    assert.equal(after[i]![2], before[i]![2], `particle ${i} colour identity continues`);
+  }
+  fake.stepRaf(1300);
+  fake.stepRaf(1334);
+  const mid = inst.positions(6);
+  assert.ok(mid.some((p, i) => Math.abs(p[0] - after[i]![0]) > 1e-6 || Math.abs(p[1] - after[i]![1]) > 1e-6), 'morph must advance');
+  // Pause during an active transformation suspends the loop and resumes the morph.
+  inst.pause();
+  const pausedFrames = inst.state().frames;
+  fake.stepRaf(1400);
+  assert.equal(inst.state().frames, pausedFrames);
+  assert.equal(inst.state().transitioning, true);
+  inst.resume({ reducedMotion: false, suspended: false });
+  assert.equal(inst.state().running, true);
+  inst.unmount();
+  assert.equal(fake.rafQueue.size, 0);
+  for (const timer of fake.timers) clearTimeout(timer);
+});
+
 test('client living-scene renderer degrades safely when Canvas 2D is unavailable', () => {
   resetLivingSceneTelemetryForTests();
   const fake = makeFakeDom({ canvasContext: false });

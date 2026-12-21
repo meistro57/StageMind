@@ -1,4 +1,4 @@
-# Development handoff — through Mission 017 Living Hive (#52)
+# Development handoff — through Mission 018 Living Worlds Slice 2 (#57)
 
 Baseline: Mission 014 production integration is committed at
 `eb02ef9c7d46012d2f94ca6408c2cdbed2644962`; Mission 015 closeout is committed
@@ -137,6 +137,58 @@ begin Mission 016 from this closeout.
   `docs/assets/living-hive/` and `docs/assets/living-hive/before/`.
 - **Gate:** do not merge to `main` or claim visual approval until Mark reviews
   the visual results on the physical laptop/projector (issue #52).
+
+## Mission 018 — Living Worlds Slice 2 (review branch, issue #57)
+
+- **Baseline:** `0989ed3` on `mission-018/living-worlds`; remains on branch
+  `mission-018/living-worlds`, not merged to `main`.
+- **Reviewable commits:**
+  1. `91554bc` — cinematic presentation layouts (`showcase`/`cinematic`/`overlay`,
+     validated overlay title/subtitle/caption, appearance, duration, fade and
+     dismissal) and persistent particle transformation engine (`ease`,
+     `attract`, `gather`, `dissolve`, `expand`, `vortex`, `converge`, bounded
+     `0–8000 ms`, interruption/retargeting, compatible page-carrier reuse).
+  2. `c681746` — biological pack (`mycelium`, `cellular-membrane`,
+     `microbial-world`) and locally bundled-font `particle-typography` with
+     presets, bounded populations and deterministic static fallbacks.
+  3. `6e299c8` — Director live environment controls (private immediate preview,
+     speed, transition type/duration, pause/resume/step/replay/reset, cinematic
+     presentation controls, return to presentation) and extended typed
+     conversational controls (`patch-scene` scene/action support,
+     `set-presentation`, bounded AI catalog) with offline simulated AI demo.
+  4. `b1fdab2` — **From Cosmos to Consciousness** (`cosmos-to-consciousness`)
+     eleven-world cinematic demonstration cartridge with presenter notes,
+     discussion prompts and exploratory-metaphor disclaimers.
+  5. Verification/documentation commit on this branch — full offline checks,
+     Slice 2 browser rehearsal with 55 repeated transitions and recorded frame
+     timing/memory/canvas/disposal/STOP evidence, existing Slice 1 Living
+     Worlds and Web Stage Slice 7 browser checks, updated docs and selected
+     committed screenshots under `docs/assets/living-worlds-slice2/`.
+- **Implemented and verified:** cinematic/overlay full-bleed presentation at
+  1280x720 and 1920x1080; persistent particle pool/canvas continuity across
+  compatible scene and page transformations; graceful interruption and
+  retargeting; seven trusted scenes across two packs; bounded biology and
+  typography controls; Director private preview and exact-revision approval;
+  STOP/blackout/Private suspension; reduced-motion static frames; resource
+  disposal; legacy showcase cartridge compatibility; offline simulated AI
+  operations with stale/unauthorized/out-of-range/injection refusals.
+- **Verification:** `env -u OPENAI_API_KEY -u TEXT_PROVIDER_API_KEY npm run check`
+  reports typecheck clean and `810` tests: `805` pass, `5` expected skips,
+  `0` fail. `scripts/living-worlds-browser-check.ts` (slice 1) passes with the
+  expanded catalog; `scripts/web-stage-slice7-rehearsal-check.ts` passes;
+  `scripts/living-worlds-slice2-browser-check.ts` passes (0 console/page errors,
+  0 external requests, 30 screenshots, short local WebM video in
+  `.stagemind/living-worlds-slice2/video/` outside Git). The 55-transition
+  rehearsal recorded `avg 16.666 ms` / `p95 16.7 ms` rAF cadence (~60 fps
+  headless), one persistent canvas (`canvasNodeReused: true`), one renderer,
+  `preservedPools 59`, `adaptiveDowngrades 0`, heap observation delta `0`
+  (coarse Chromium bucket), single-digit-ms STOP hide latency, and clean
+  disposal when leaving the cartridge. These are offline headless observations,
+  not physical projector/GPU benchmarks.
+- **Owner visual gate:** stop at owner visual review; do not merge to `main`
+  or start Mission 019. Issue #57 stays open for further expansion (#54/#55 and
+  additional scene packs). No paid provider calls or unrelated environment
+  changes were made.
 
 ## Current application version
 

@@ -142,6 +142,44 @@ horizontal scrolling.
 
 ![Living Hive Director narrow viewport](assets/living-hive/director-landing-760x720.jpg)
 
+## Living Worlds live environment controls (Slice 2)
+
+Available in the opt-in Web Stage panel (`WEB_STAGE_ENABLED=1`):
+
+1. Activate a Web Stage cartridge such as **From Cosmos to Consciousness**
+   (`cosmos-to-consciousness`) in **Productions**.
+2. In the Web Stage panel open **Living Worlds scene picker (Director only)**.
+   Search or select one of the seven trusted scenes, choose a preset and tune
+   bounded parameters. The inline **private preview** animates immediately in
+   the Director console only; it is never sent to the audience.
+3. Expand **Advanced environment controls** for playback speed, transition type
+   and duration, **Pause**, **Resume**, **Step**, **Replay** and **Reset**, plus
+   the page-level presentation layout. Choose **Cinematic** or **Overlay**,
+   optionally set an overlay title/subtitle/caption, appearance, duration
+   (`0` stays until changed), fade and dismissal. **Return to presentation**
+   stages the original showcase layout.
+4. Click **Stage pending preview** or **Stage cinematic layout**. The change is
+   a private pending revision; review and **Approve** the exact revision before
+   it appears on `/stage`. STOP disables preview/approval/staging until cleared.
+5. On the audience stage, cinematic and overlay modes are full-bleed and remove
+   developer chrome and captions. Overlay titles fade/rise in and either stay,
+   dismiss after the configured duration/fade, or expose a small **Hide title**
+   control when dismissal is enabled. Overlay region content (for example a
+   discussion prompt) renders separately on the right.
+
+Example conversational requests for an authorized AI co-presenter (typed,
+bounded and still pending-until-approved by default): "Show me the structure of
+a galaxy", "Slow everything down", "Turn those stars into a neural network",
+"Follow one connection into a mycelium network", "Take us inside a living cell",
+"Make the membrane more permeable", "Form the word CURIOSITY from those
+particles", "Return us to the presentation". Offline demonstration:
+
+```sh
+env -u OPENAI_API_KEY -u TEXT_PROVIDER_API_KEY node scripts/living-worlds-ai-simulation.ts
+```
+
+![Director Living Worlds private preview and controls](assets/living-worlds-slice2/1366-director-private-preview-controls.jpg)
+
 ## Offline browser verification
 
 The shipped Chromium audit covers all six workspaces, unique ids, persistent
@@ -154,6 +192,8 @@ and private-content flows:
 ```sh
 PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/director-browser-check.ts
 PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/living-hive-browser-check.ts
+PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/living-worlds-browser-check.ts
+PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/living-worlds-slice2-browser-check.ts
 ```
 
 The Director audit writes evidence under `.stagemind/mission-010/`; the Living

@@ -552,27 +552,52 @@ During Slice 7 completion, Scenario 9 failed because the rehearsal server wrappe
 
 ---
 
-## 13. Living Worlds Trusted-Scene Registry (#57, Slice 1)
+## 13. Living Worlds Trusted-Scene Registry (#57, Slices 1–2)
 
-Issue #57 begins with a versioned, closed registry of locally rendered scenes
+Issue #57 provides a versioned, closed registry of locally rendered scenes
 (`server/living-scenes.ts`, registry version 1) and the declarative
-`living-scene` Web Stage block rendered by `client/living-scenes.js`. The first
-pack ships three illustrative Canvas 2D scenes (`cosmic-gravity`,
-`emergent-network`, `resonance-field`) sharing one bounded particle pool
-implementation, presets, bounded parameters, provenance, transition policy,
-static fallback and lifecycle hooks.
+`living-scene` Web Stage block rendered by `client/living-scenes.js`. Two packs
+ship seven illustrative Canvas 2D scenes (`cosmic-gravity`, `emergent-network`,
+`resonance-field`, `mycelium`, `cellular-membrane`, `microbial-world`,
+`particle-typography`) sharing one bounded particle pool, presets, bounded
+parameters, provenance, transition policy (`fade`, `dissolve`, `crossfade`,
+`none`, `ease`, `attract`, `gather`, `expand`, `vortex`, `converge`;
+`0–8000 ms`), deterministic static fallback and lifecycle hooks.
 
-- **Controls preserved:** `patch-scene` authoring, exact-revision approval,
-  private preview drafts, STOP/blackout/Private precedence, bounded undo and
-  revision/scope/generation fencing reuse the existing Web Stage reducer.
+- **Presentation layouts:** validated page-level `presentation` supports
+  `showcase`, `cinematic` and `overlay`, with optional title/subtitle/caption
+  overlays (appearance, duration, fade, dismissal). Cinematic/overlay modes are
+  full-bleed and remove audience developer chrome; showcase remains unchanged.
+- **Persistent transformation engine:** compatible scene changes and compatible
+  Web Stage page switches carry the renderer/canvas/pool, preserving particle
+  identity, position, velocity and colour while morphing through bounded
+  interpolated paths with graceful interruption/retargeting. Transition
+  completion never advances cues. Reduced motion/resume/pause/step/replay/reset
+  and adaptive quality/low-power fallbacks are bounded; hidden/suspended views
+  stop rendering; unmount disposes listeners, timers, RAF and canvases.
+- **Controls preserved:** `patch-scene` authoring (scene selection, presets,
+  bounded params, playback speed/playing, transition, pause/resume/step/replay/
+  reset), `set-presentation`, exact-revision approval, private preview drafts,
+  STOP/blackout/Private precedence, bounded undo and revision/scope/generation
+  fencing reuse the existing Web Stage reducer. The Director picker includes an
+  immediate Director-only private preview and progressive-disclosure controls.
 - **#54 / #55 coordination:** Director picker catalog and compact typed AI
-  discovery (`read_web_stage` capabilities plus `patch-scene`) extend the
-  existing routes and show-tool contract without new tool names or Direct-mode
-  relaxations; the compact AI catalog stays under the existing 6 KiB output
-  budget.
+  discovery (`read_web_stage` capabilities plus `patch-scene` / `set-presentation`)
+  extend the existing routes and show-tool contract without new tool names,
+  arbitrary code, unrestricted parameter injection or Direct-mode relaxations;
+  the compact AI catalog/page summary stays inside the existing tool-output
+  budget. `scripts/living-worlds-ai-simulation.ts` demonstrates offline
+  simulated tool calls.
+- **Demonstration cartridge:** `examples/web-stage/cosmos-to-consciousness/`
+  provides eleven manually navigable cinematic worlds with presenter notes,
+  discussion prompts, overlay content and exploratory-metaphor disclaimers; the
+  legacy `living-worlds` showcase cartridge remains compatible.
 - **Offline evidence:** `tests/living-scenes.test.ts`,
-  `tests/web-stage-http.test.ts` (catalog, preview, approval, STOP, cartridge
-  roundtrip) and `scripts/living-worlds-browser-check.ts` (13 screenshots under
-  `.stagemind/living-worlds/`), with review captures committed under
-  `docs/assets/living-worlds/`. See [Living Worlds](LIVING-WORLDS.md) for the
-  full contract, example cartridge and extension guide.
+  `tests/web-stage-http.test.ts`, `scripts/living-worlds-browser-check.ts`
+  (13 screenshots under `.stagemind/living-worlds/`),
+  `scripts/living-worlds-slice2-browser-check.ts` (30 screenshots, 55-transition
+  frame/memory/canvas/STOP/disposal report under `.stagemind/living-worlds-slice2/`
+  plus local WebM video outside Git), and committed review captures under
+  `docs/assets/living-worlds/` and `docs/assets/living-worlds-slice2/`. See
+  [Living Worlds](LIVING-WORLDS.md) for the full contract, cartridge and
+  extension guide.

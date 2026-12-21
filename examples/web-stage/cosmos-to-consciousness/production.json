@@ -764,11 +764,11 @@
               "aspectRatio": "16:9",
               "background": "#05060c",
               "params": {
-                "density": 84,
-                "intensity": 84,
+                "density": 92,
+                "intensity": 88,
                 "phrase": "EMERGENCE",
-                "formation": 90,
-                "dispersion": 20,
+                "formation": 95,
+                "dispersion": 12,
                 "zoom": 1,
                 "colorA": "wax",
                 "colorB": "honey"
@@ -829,11 +829,11 @@
               "aspectRatio": "16:9",
               "background": "#05060c",
               "params": {
-                "density": 88,
-                "intensity": 88,
+                "density": 96,
+                "intensity": 90,
                 "phrase": "CURIOSITY",
-                "formation": 94,
-                "dispersion": 16,
+                "formation": 96,
+                "dispersion": 10,
                 "zoom": 1,
                 "colorA": "wax",
                 "colorB": "honey"

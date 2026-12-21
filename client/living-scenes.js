@@ -1248,23 +1248,26 @@ function sampleParticleTypography(pool, params, time, W, H) {
   const dispersion = clamp(Number(params.dispersion) || 0, 0, 100) / 100;
   const zoom = clamp(Number(params.zoom) || 1, 0.6, 1.8);
   const form = smoothStep(formation);
-  const xScale = 0.9 * zoom;
-  const yScale = 0.33 * zoom;
+  const xScale = 0.86 * zoom;
+  // Preserve the font's pixel aspect ratio rather than squashing the phrase.
+  const yScale = xScale * (W / Math.max(1, H)) * 0.29 * (narrow ? 1.05 : 1);
+  const count = Math.max(1, pool.count);
   for (let i = 0; i < pool.count; i += 1) {
-    const point = points[Math.min(points.length - 1, Math.floor(pool.seedA[i] * points.length))];
-    const gx = points[(Math.floor(pool.seedA[i] * points.length) + 1 + (i % 3)) % points.length] ?? point;
-    const jitter = dispersion * 0.022;
-    const baseX = 0.5 + (point[0] - 0.5) * xScale + (pool.seedB[i] - 0.5) * jitter + Math.cos(pool.phase[i]) * jitter * 0.4;
-    const baseY = 0.5 + (point[1] - 0.5) * yScale * (narrow ? 1.15 : 1) + (pool.phase[i] / TWO_PI - 0.5) * jitter;
+    // Stratified coverage of glyph samples keeps every letter legible with a
+    // bounded particle population while preserving index identity.
+    const pointIndex = Math.min(points.length - 1, Math.floor((i / count) * points.length));
+    const point = points[pointIndex];
+    const jitter = dispersion * 0.007;
+    const baseX = 0.5 + (point[0] - 0.5) * xScale + (pool.seedB[i] - 0.5) * jitter + Math.cos(pool.phase[i]) * jitter * 0.35;
+    const baseY = 0.5 + (point[1] - 0.5) * yScale + (pool.phase[i] / TWO_PI - 0.5) * jitter * 0.7;
     const angle = pool.phase[i] + time * 0.16 * (0.5 + pool.seedB[i]);
     const driftR = 0.1 + pool.seedB[i] * 0.33;
     const driftX = 0.5 + Math.cos(angle) * driftR * aspectFit(W, H);
     const driftY = 0.5 + Math.sin(angle) * driftR * 0.7;
     // Slight shimmer keeps the phrase alive while preserving readability.
-    const shimmer = formation > 0.4 ? Math.sin(time * 0.7 + pool.phase[i]) * 0.0025 : 0;
+    const shimmer = formation > 0.4 ? Math.sin(time * 0.7 + pool.phase[i]) * 0.0018 : 0;
     pool.tx[i] = mix(driftX, baseX + shimmer, form);
     pool.ty[i] = mix(driftY, baseY, form);
-    void gx;
   }
 }
 
@@ -1287,9 +1290,9 @@ function drawParticleTypography(ctx, pool, params, W, H, background, time, info)
     const x = pool.x[i] * W;
     const y = pool.y[i] * H;
     const color = pool.tone[i] === 0 ? colorA : colorB;
-    const pulse = 0.78 + 0.22 * Math.sin(time * 1.25 + pool.phase[i]);
-    const s = Math.max(1.05, (0.7 + pool.size[i] * 0.75) * (W / 960) * (formation > 0.5 ? 1.08 : 1));
-    ctx.fillStyle = rgba(color, (0.5 + 0.4 * intensity) * pulse);
+    const pulse = 0.82 + 0.18 * Math.sin(time * 1.25 + pool.phase[i]);
+    const s = Math.max(1.5, (1.05 + pool.size[i] * 0.7) * (W / 960) * (formation > 0.5 ? 1.1 : 1));
+    ctx.fillStyle = rgba(color, (0.62 + 0.34 * intensity) * pulse);
     ctx.fillRect(x - s / 2, y - s / 2, s, s);
   }
   ctx.restore();
@@ -1368,7 +1371,8 @@ export function mountLivingSceneBlock(doc, block, ctx = {}) {
   let lowPower = false;
   let qualityWindowSeconds = 0;
   let qualityWindowFrames = 0;
-  let qualityWindowElapsed = 0;
+  let qualityWindowCostMs = 0;
+  let qualitySlowWindows = 0;
   const pool = createPool();
   pool.doc = doc;
   const particleX = new Float32Array(MAX_POOL_PARTICLES);
@@ -1516,7 +1520,7 @@ export function mountLivingSceneBlock(doc, block, ctx = {}) {
   }
 
   function drawFrame(dt, force = false) {
-    if (destroyed || !canvas || !canvasCtx || !currentRenderer) return;
+    if (destroyed || suspended || !canvas || !canvasCtx || !currentRenderer) return;
     const p = currentProps;
     const isStatic = reducedMotion || p.playback?.playing === false || suspended;
     if (isStatic) {
@@ -1573,23 +1577,31 @@ export function mountLivingSceneBlock(doc, block, ctx = {}) {
     rafId = raf(loop);
   }
 
-  function adaptQuality(rawDt, elapsedMs) {
+  function adaptQuality(rawDt, minInterval, renderCostMs) {
     if (reducedMotion) return;
     qualityWindowSeconds += rawDt;
     qualityWindowFrames += 1;
-    qualityWindowElapsed += elapsedMs;
+    qualityWindowCostMs += Math.max(0, Number(renderCostMs) || 0);
     if (qualityWindowSeconds < 2) return;
-    const avgMs = qualityWindowElapsed / Math.max(1, qualityWindowFrames);
-    const fps = 1000 / Math.max(1, avgMs);
-    if (fps < 42 && qualityScale > 0.36) {
+    const achievedFps = qualityWindowFrames / Math.max(0.1, qualityWindowSeconds);
+    const targetFps = 1000 / Math.max(1, minInterval);
+    const avgCostMs = qualityWindowCostMs / Math.max(1, qualityWindowFrames);
+    if (achievedFps < targetFps * 0.65 || avgCostMs > 15) {
+      qualitySlowWindows += 1;
+    } else {
+      qualitySlowWindows = 0;
+      if (achievedFps >= targetFps * 0.9 && avgCostMs < 9 && qualityScale < 1) {
+        qualityScale = Math.min(1, qualityScale + 0.08);
+      }
+    }
+    if (qualitySlowWindows >= 2 && qualityScale > 0.36) {
       qualityScale = Math.max(0.36, qualityScale * 0.82);
       telemetry.adaptiveDowngrades += 1;
-    } else if (fps > 56 && qualityScale < 1) {
-      qualityScale = Math.min(1, qualityScale + 0.08);
+      qualitySlowWindows = 0;
     }
     qualityWindowSeconds = 0;
     qualityWindowFrames = 0;
-    qualityWindowElapsed = 0;
+    qualityWindowCostMs = 0;
   }
 
   function loop(now) {
@@ -1608,8 +1620,11 @@ export function mountLivingSceneBlock(doc, block, ctx = {}) {
     if (elapsed >= minInterval) {
       const rawDt = Math.min(0.05, Math.max(0, elapsed / 1000));
       lastNow = now;
-      adaptQuality(rawDt, elapsed);
+      const perfNow = win?.performance?.now ?? globalThis.performance?.now;
+      const renderStart = typeof perfNow === 'function' ? perfNow.call(win?.performance ?? globalThis.performance) : 0;
       drawFrame(rawDt);
+      const renderCostMs = typeof perfNow === 'function' ? Math.max(0, perfNow.call(win?.performance ?? globalThis.performance) - renderStart) : 0;
+      adaptQuality(rawDt, minInterval, renderCostMs);
     }
     schedule();
   }
@@ -1624,8 +1639,12 @@ export function mountLivingSceneBlock(doc, block, ctx = {}) {
     const style = currentProps.transition?.style ?? 'fade';
     const durationMs = clamp(Number(currentProps.transition?.durationMs) || 0, 0, 8000);
     if (style === 'none' || durationMs <= 0) return;
+    // The particle engine owns long cinematic morphs. Keep any CSS frame
+    // crossfade brief so a multi-second transition never fades the scene to
+    // black; incompatible renderer families use the same bounded crossfade.
+    const cssMs = Math.min(durationMs, 360);
     frame.dataset.enterStyle = style;
-    frame.style.setProperty?.('--ws-living-transition-ms', `${durationMs}ms`);
+    frame.style.setProperty?.('--ws-living-transition-ms', `${cssMs}ms`);
     frame.classList?.remove?.('ws-living-enter');
     if (typeof frame.getBoundingClientRect === 'function') void frame.getBoundingClientRect();
     frame.classList?.add?.('ws-living-enter');
@@ -1634,7 +1653,7 @@ export function mountLivingSceneBlock(doc, block, ctx = {}) {
     transitionTimer = setTimeout(() => {
       transitionTimer = null;
       frame.classList?.remove?.('ws-living-enter');
-    }, durationMs + 40);
+    }, cssMs + 40);
     if (transitionTimer && typeof transitionTimer.unref === 'function') transitionTimer.unref();
   }
 
@@ -1822,7 +1841,8 @@ export function mountLivingSceneBlock(doc, block, ctx = {}) {
       const resizeTarget = frame;
       if (typeof win?.ResizeObserver === 'function') {
         resizeObserver = new win.ResizeObserver(() => {
-          if (destroyed) return;
+          if (destroyed || suspended) return;
+          if (doc.hidden === true) return;
           computeSize();
           drawFrame(0, true);
         });
@@ -1834,7 +1854,7 @@ export function mountLivingSceneBlock(doc, block, ctx = {}) {
   }
 
   function onWindowResize() {
-    if (destroyed) return;
+    if (destroyed || suspended) return;
     computeSize();
     drawFrame(0, true);
   }
@@ -1880,7 +1900,7 @@ export function mountLivingSceneBlock(doc, block, ctx = {}) {
         if (focusTimer !== null) clearTimeout(focusTimer);
         focusTimer = setTimeout(() => {
           focusTimer = null;
-          if (destroyed) return;
+          if (destroyed || suspended) return;
           computeSize();
           drawFrame(0, true);
         }, 20);
@@ -1912,6 +1932,12 @@ export function mountLivingSceneBlock(doc, block, ctx = {}) {
     },
     reset() {
       replayInternal();
+    },
+    positions(limit = 8) {
+      const count = Math.min(pool.count, Math.max(0, Math.floor(Number(limit) || 0)));
+      const out = [];
+      for (let i = 0; i < count; i += 1) out.push([pool.x[i], pool.y[i], pool.tone[i]]);
+      return out;
     },
     state() {
       return {

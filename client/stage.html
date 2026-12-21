@@ -7,6 +7,7 @@
     <title>StageMind</title>
     <link rel="icon" href="/logo.png" type="image/png" />
     <link rel="stylesheet" href="/hive.css" />
+    <link rel="stylesheet" href="/living-worlds.css" />
     <style>
       :root { color-scheme: dark; --ink: var(--hive-ink, #f6e9d2); --dim: var(--hive-ink-dim, #b59a77); --bg: var(--hive-bg, #120c07); }
       * { box-sizing: border-box; }
@@ -984,108 +985,6 @@
       }
 
 
-      /* Cinematic and overlay presentation modes (Living Worlds slice 2).
-         Showcase remains the existing educational layout. */
-      #web-stage[data-presentation-mode="cinematic"],
-      #web-stage[data-presentation-mode="overlay"] {
-        background: #000;
-      }
-      #web-stage[data-presentation-mode="cinematic"] .ws-backdrop,
-      #web-stage[data-presentation-mode="overlay"] .ws-backdrop,
-      #web-stage[data-presentation-mode="cinematic"] .ws-chrome-top,
-      #web-stage[data-presentation-mode="overlay"] .ws-chrome-top {
-        display: none;
-      }
-      #web-stage[data-presentation-mode="cinematic"] .ws-shell,
-      #web-stage[data-presentation-mode="overlay"] .ws-shell {
-        position: absolute; inset: 0; max-width: none; margin: 0; padding: 0;
-        grid-template-rows: 1fr; gap: 0;
-      }
-      #web-stage[data-presentation-mode="cinematic"] .ws-page,
-      #web-stage[data-presentation-mode="overlay"] .ws-page {
-        position: absolute; inset: 0; display: block; height: 100%; gap: 0;
-      }
-      #web-stage[data-presentation-mode="cinematic"] .ws-page > .ws-block:not(.ws-block-living-scene),
-      #web-stage[data-presentation-mode="overlay"] .ws-page > .ws-block:not(.ws-block-living-scene):not([data-region="overlay"]) {
-        display: none !important;
-      }
-      #web-stage[data-presentation-mode="cinematic"] .ws-block-living-scene,
-      #web-stage[data-presentation-mode="overlay"] .ws-block-living-scene {
-        position: absolute; inset: 0; width: 100%; height: 100%;
-        padding: 0; gap: 0; border: 0; border-radius: 0; background: #000;
-        max-height: none; min-height: 0;
-        box-shadow: none;
-      }
-      #web-stage[data-presentation-mode="cinematic"] .ws-block-living-scene .ws-living-header,
-      #web-stage[data-presentation-mode="overlay"] .ws-block-living-scene .ws-living-header,
-      #web-stage[data-presentation-mode="cinematic"] .ws-block-living-scene .ws-living-caption,
-      #web-stage[data-presentation-mode="overlay"] .ws-block-living-scene .ws-living-caption {
-        display: none !important;
-      }
-      #web-stage[data-presentation-mode="cinematic"] .ws-block-living-scene .ws-living-frame,
-      #web-stage[data-presentation-mode="overlay"] .ws-block-living-scene .ws-living-frame {
-        position: absolute; inset: 0; width: 100%; height: 100%;
-        min-height: 0; aspect-ratio: auto !important; border: 0; border-radius: 0;
-      }
-      #web-stage[data-presentation-mode="cinematic"] .ws-block-living-scene .ws-living-canvas,
-      #web-stage[data-presentation-mode="overlay"] .ws-block-living-scene .ws-living-canvas {
-        width: 100%; height: 100%; display: block;
-      }
-      #web-stage[data-presentation-mode="overlay"] .ws-page > .ws-block[data-region="overlay"] {
-        position: absolute; z-index: 6; left: clamp(20px, 4vw, 64px); right: clamp(20px, 4vw, 64px);
-        bottom: clamp(24px, 6vh, 72px); max-width: 720px;
-      }
-      /* Optional presentation title/subtitle/caption overlay with controlled
-         appearance, fade and dismissal. */
-      .ws-presentation-overlay {
-        position: absolute; inset: 0; z-index: 9; pointer-events: none;
-        display: flex; align-items: flex-end; justify-content: flex-start;
-        padding: clamp(24px, 6vh, 78px) clamp(26px, 6vw, 96px);
-        background: linear-gradient(to top, rgba(3, 3, 8, 0.74) 0%, rgba(3, 3, 8, 0.28) 34%, transparent 62%);
-        opacity: 1;
-        transition: opacity var(--ws-pres-fade-ms, 600ms) ease;
-      }
-      .ws-presentation-overlay[hidden] { display: none; }
-      .ws-presentation-overlay.ws-presentation-leaving { opacity: 0; }
-      .ws-pres-content { pointer-events: auto; max-width: 44ch; display: flex; flex-direction: column; gap: 10px; }
-      .ws-pres-title {
-        margin: 0; font-family: var(--hive-font-display, Georgia, serif);
-        font-size: clamp(28px, 4.2vw, 68px); line-height: 1.05; letter-spacing: -0.02em;
-        color: #fff7e8; text-shadow: 0 2px 26px rgba(0, 0, 0, 0.55);
-      }
-      .ws-pres-subtitle {
-        margin: 0; font-size: clamp(15px, 1.5vw, 24px); line-height: 1.4;
-        color: rgba(255, 244, 224, 0.9); text-shadow: 0 1px 16px rgba(0, 0, 0, 0.5);
-      }
-      .ws-pres-caption {
-        margin: 0; font-size: clamp(11px, 0.95vw, 14px); letter-spacing: 0.1em;
-        text-transform: uppercase; color: rgba(255, 224, 168, 0.82);
-      }
-      .ws-pres-dismiss {
-        align-self: flex-start; margin-top: 4px; font-size: 11px; letter-spacing: 0.08em;
-        text-transform: uppercase; padding: 5px 10px; border-radius: 999px;
-        color: rgba(255, 247, 232, 0.86); background: rgba(0, 0, 0, 0.35);
-        border: 1px solid rgba(255, 247, 232, 0.3);
-      }
-      .ws-presentation-overlay[data-appearance="fade"] .ws-pres-content .ws-pres-title,
-      .ws-presentation-overlay[data-appearance="fade"] .ws-pres-content .ws-pres-subtitle,
-      .ws-presentation-overlay[data-appearance="fade"] .ws-pres-content .ws-pres-caption {
-        animation: wsPresFade var(--ws-pres-fade-ms, 600ms) ease both;
-      }
-      .ws-presentation-overlay[data-appearance="rise"] .ws-pres-content {
-        animation: wsPresRise var(--ws-pres-fade-ms, 600ms) cubic-bezier(.22, 1, .36, 1) both;
-      }
-      .ws-presentation-overlay[data-appearance="none"] .ws-pres-content { animation: none; }
-      @keyframes wsPresFade { from { opacity: 0; } to { opacity: 1; } }
-      @keyframes wsPresRise { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: translateY(0); } }
-      @media (prefers-reduced-motion: reduce) {
-        .ws-pres-content, .ws-pres-title, .ws-pres-subtitle, .ws-pres-caption { animation: none !important; }
-        .ws-presentation-overlay { transition: none !important; }
-      }
-      [data-hive-motion="static"] .ws-pres-content,
-      [data-hive-motion="static"] .ws-pres-title,
-      [data-hive-motion="static"] .ws-pres-subtitle,
-      [data-hive-motion="static"] .ws-pres-caption { animation: none !important; }
       /* Living Worlds trusted-scene block (issue #57) */
       .ws-block-living-scene {
         display: flex; flex-direction: column; gap: 8px;

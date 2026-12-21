@@ -1239,6 +1239,16 @@ export async function handleStageRoute(
     res.end(js);
     return { handled: true };
   }
+  if (req.method === 'GET' && path === '/living-worlds.css') {
+    const css = await readFile(resolve(root, 'client/living-worlds.css'), 'utf8');
+    res.writeHead(200, {
+      'content-type': 'text/css; charset=utf-8',
+      'cache-control': 'no-store',
+      'x-content-type-options': 'nosniff',
+    });
+    res.end(css);
+    return { handled: true };
+  }
   if (req.method === 'GET' && path === '/living-scenes.js') {
     const js = await readFile(resolve(root, 'client/living-scenes.js'), 'utf8');
     res.writeHead(200, {

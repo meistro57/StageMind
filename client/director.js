@@ -3921,8 +3921,9 @@ function selectLivingScene(sceneId, options = {}) {
   if (!scene) return;
   const sceneChanged = wsSelectedSceneId !== scene.id;
   wsSelectedSceneId = scene.id;
-  wsSelectedPresetId = typeof options.presetId === 'string' ? options.presetId : wsSelectedPresetId;
-  if (!(scene.presets ?? []).some((preset) => preset.id === wsSelectedPresetId)) wsSelectedPresetId = '';
+  const requestedPreset =
+    typeof options.presetId === 'string' ? options.presetId : sceneChanged ? '' : wsSelectedPresetId;
+  wsSelectedPresetId = (scene.presets ?? []).some((preset) => preset.id === requestedPreset) ? requestedPreset : '';
   wsSceneParamValues = wsSceneDefaults(scene, wsSelectedPresetId);
   if (sceneChanged || options.resetControls !== false) {
     wsScenePlayback = { playing: true, speed: 1, seed: 1 };

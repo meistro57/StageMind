@@ -621,7 +621,25 @@ export function createWebStageRenderer(container, doc = document) {
       if (!isSamePage) {
         const prevCount = mountedBlocks.size;
         cancelTransitions();
-        unmountAllBlocks();
+        // Preserve a compatible living-scene renderer, canvas and particle
+        // pool across page-level world transformations so cinematic journeys
+        // morph particles instead of recreating the canvas.
+        const incomingLiving = blocks.filter((block) => block.kind === 'living-scene');
+        const oldLiving = [...mountedBlocks.values()].filter((rec) => rec.kind === 'living-scene');
+        const carriedLiving = oldLiving.slice(0, incomingLiving.length);
+        for (const rec of [...mountedBlocks.values()]) {
+          if (carriedLiving.includes(rec)) {
+            if (typeof rec.element?.remove === 'function') rec.element.remove();
+            continue;
+          }
+          try {
+            rec.instance?.unmount?.();
+          } catch {
+            // Best-effort cleanup
+          }
+          if (typeof rec.element?.remove === 'function') rec.element.remove();
+        }
+        mountedBlocks.clear();
         if (pageEl && typeof pageEl.remove === 'function') pageEl.remove();
 
         pageEl = wsCreateEl(doc, 'article', `ws-page ws-layout-${layout}`);
@@ -632,16 +650,36 @@ export function createWebStageRenderer(container, doc = document) {
         const pageNodes = [];
         const overlayNodes = [];
         let mounted = 0;
+        let preserved = 0;
+        let carriedIndex = 0;
 
         blocks.forEach((block, index) => {
-          const rec = mountBlock(block, ctx);
-          if (!rec) return;
-          if (animate && rec.element?.style) {
-            rec.element.style.setProperty?.('--ws-stagger', String(Math.min(index, 6)));
+          let rec = null;
+          if (block.kind === 'living-scene' && carriedIndex < carriedLiving.length) {
+            rec = carriedLiving[carriedIndex];
+            carriedIndex += 1;
+            rec.id = block.id;
+            rec.region = block.region ?? '';
+            rec.signature = wsBlockSignature(block);
+            if (rec.element?.dataset) {
+              rec.element.dataset.blockId = block.id;
+              rec.element.dataset.region = block.region ?? 'main';
+            }
+            rec.instance?.update?.(block, ctx);
+            rec.instance?.syncTheme?.(ctx.theme);
+            rec.instance?.setFocused?.(rec.id === focusedBlockId);
+            mountedBlocks.set(block.id, rec);
+            preserved += 1;
+          } else {
+            rec = mountBlock(block, ctx);
+            if (!rec) return;
+            if (animate && rec.element?.style) {
+              rec.element.style.setProperty?.('--ws-stagger', String(Math.min(index, 6)));
+            }
+            rec.instance?.setFocused?.(rec.id === focusedBlockId);
+            mountedBlocks.set(block.id, rec);
+            mounted += 1;
           }
-          rec.instance?.setFocused?.(rec.id === focusedBlockId);
-          mountedBlocks.set(block.id, rec);
-          mounted += 1;
           if (block.kind === 'overlay') overlayNodes.push(rec.element);
           else pageNodes.push(rec.element);
         });
@@ -653,7 +691,7 @@ export function createWebStageRenderer(container, doc = document) {
         activePageId = page.id;
         activeLayout = layout;
         container.hidden = suspended;
-        lastStats = { mode: 'page-switch', pageId: page.id, preserved: 0, patched: 0, mounted, removed: prevCount };
+        lastStats = { mode: 'page-switch', pageId: page.id, preserved, patched: 0, mounted, removed: prevCount - preserved };
         return lastStats;
       }
 

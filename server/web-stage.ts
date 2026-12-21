@@ -1456,7 +1456,14 @@ export function createWebStageController(options: {
           if (!page) return { ok: false, code: 'unknown_page', error: `ops[${i}]: unknown page "${op.pageId}".` };
           const block = page.blocks.find((entry) => entry.id === op.blockId);
           if (!block) return { ok: false, code: 'unknown_block', error: `ops[${i}]: unknown block "${op.blockId}" on page "${op.pageId}".` };
-          block.props = { ...(block.props as unknown as Record<string, unknown>), ...clone(op.props) } as unknown as typeof block.props;
+          if (block.kind === 'living-scene' && Object.prototype.hasOwnProperty.call(op.props, 'sceneId')) {
+            // Living-scene previews and full-block updates replace the closed
+            // prop set so a stale preset or control from the previous scene
+            // can never leak into the new trusted scene.
+            block.props = clone(op.props) as unknown as typeof block.props;
+          } else {
+            block.props = { ...(block.props as unknown as Record<string, unknown>), ...clone(op.props) } as unknown as typeof block.props;
+          }
           if (op.region !== undefined) block.region = op.region;
           affected.push(block.id);
           break;
