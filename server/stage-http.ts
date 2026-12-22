@@ -1249,6 +1249,18 @@ export async function handleStageRoute(
     res.end(css);
     return { handled: true };
   }
+  // Both Director and Web Stage import these trusted local ES modules
+  // during startup. Keep the routes explicit; do not serve arbitrary files.
+  if (req.method === 'GET' && (path === '/living-lab.js' || path === '/living-worlds-renderers.js')) {
+    const js = await readFile(resolve(root, 'client', path.slice(1)), 'utf8');
+    res.writeHead(200, {
+      'content-type': 'text/javascript; charset=utf-8',
+      'cache-control': 'no-store',
+      'x-content-type-options': 'nosniff',
+    });
+    res.end(js);
+    return { handled: true };
+  }
   if (req.method === 'GET' && path === '/living-scenes.js') {
     const js = await readFile(resolve(root, 'client/living-scenes.js'), 'utf8');
     res.writeHead(200, {

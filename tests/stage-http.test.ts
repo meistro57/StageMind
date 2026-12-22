@@ -82,6 +82,24 @@ test('the stage index serves both views without a key', async () => {
   }
 });
 
+test('the Living Lab browser imports are served by exact path', async () => {
+  const app = await start({ WEB_STAGE_ENABLED: '1' });
+  try {
+    for (const filename of ['living-lab.js', 'living-worlds-renderers.js']) {
+      const res = await fetch(app.base + '/' + filename);
+      assert.equal(res.status, 200, `${filename} must load before Director or Web Stage can initialize`);
+      assert.match(res.headers.get('content-type') ?? '', /text\/javascript/);
+      assert.equal(res.headers.get('cache-control'), 'no-store');
+      assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+      assert.equal(await res.text(), readFileSync(resolve(root, 'client', filename), 'utf8'));
+    }
+    const unknown = await fetch(app.base + '/living-lab-private.js');
+    assert.equal(unknown.status, 404, 'only the explicitly allowed modules are public');
+  } finally {
+    await app.close();
+  }
+});
+
 test('the Living Hive design system is bundled locally and served by exact path', async () => {
   const app = await start();
   try {
