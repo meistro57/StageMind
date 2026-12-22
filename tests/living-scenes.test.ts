@@ -1369,6 +1369,26 @@ test('client/living-scenes.js stays offline and free of executable injection pri
   assert.deepEqual(httpMatches, [], 'no external URLs');
 });
 
+test('the shipped Living Lab Parity Demo passes the same offline preflight as the production picker', async () => {
+  const root = resolve('examples/web-stage/living-lab-parity');
+  const raw = JSON.parse(await readFile(join(root, 'production.json'), 'utf8')) as unknown;
+  const result = await preflightProduction(raw, root, {
+    exists: async (file) => {
+      const target = resolveProductionAsset(root, file);
+      if (!target) return false;
+      try { return (await stat(target)).isFile(); } catch { return false; }
+    },
+  }, { allowCustomCode: false });
+  assert.equal(result.ok, true, JSON.stringify(result.findings));
+  const pages = result.production!.webStage!.pages;
+  assert.equal(pages.length, 4);
+  const living = pages.flatMap((page) => page.blocks.filter((block) => block.kind === 'living-scene'));
+  assert.equal(living.length, 4);
+  assert.deepEqual(living.map((block) => block.kind === 'living-scene' ? block.props.transition.style : ''), [
+    'living-morph', 'gravity-burst', 'star-dispersal', 'fractal-descent',
+  ]);
+});
+
 test('lab parity pack exposes its own 11-transition vocabulary (not the generic set)', () => {
   // The client renderer's eleven source transition names must be exactly what the
   // server validates against lab scenes; the generic fade/dissolve/vortex set must

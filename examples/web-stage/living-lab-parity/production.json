@@ -95,7 +95,7 @@
                 "continuity": true
               },
               "playback": { "playing": true, "speed": 1, "maxFps": 60, "seed": 1 },
-              "transition": { "style": "fade", "durationMs": 1200 }
+              "transition": { "style": "living-morph", "durationMs": 1200 }
             }
           }
         ]
@@ -131,7 +131,7 @@
               "background": "#05060c",
               "params": { "density": 100, "intensity": 75 },
               "playback": { "playing": true, "speed": 1, "maxFps": 60, "seed": 1 },
-              "transition": { "style": "vortex", "durationMs": 1800 }
+              "transition": { "style": "gravity-burst", "durationMs": 1800 }
             }
           }
         ]
@@ -167,7 +167,7 @@
               "background": "#05060c",
               "params": { "phrase": "STAGEMIND", "density": 100, "dispersion": 25 },
               "playback": { "playing": true, "speed": 1, "maxFps": 60, "seed": 1 },
-              "transition": { "style": "dissolve", "durationMs": 1800 }
+              "transition": { "style": "star-dispersal", "durationMs": 1800 }
             }
           }
         ]
@@ -210,7 +210,7 @@
                 "continuity": true
               },
               "playback": { "playing": true, "speed": 1, "maxFps": 60, "seed": 1 },
-              "transition": { "style": "none", "durationMs": 0 }
+              "transition": { "style": "fractal-descent", "durationMs": 1200 }
             }
           }
         ]
