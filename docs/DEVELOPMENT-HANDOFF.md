@@ -257,8 +257,9 @@ begin Mission 016 from this closeout.
 
 ## Current application version
 
-**0.9.0** — `package.json` is the single version source; the Director header and
-`/healthz` read it from there.
+**0.10.0** — `package.json` is the single version source; the Director header and
+`/healthz` read it from there. 0.10.0 adds the Living Lab parity renderer (#65)
+as a third trusted Living Worlds pack.
 
 ## Remaining known defects and limits
 

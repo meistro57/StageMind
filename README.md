@@ -9,7 +9,7 @@
 <p align="center">Run a presentation from your laptop. Keep notes and controls in Director while your audience sees the show. Rehearse offline, or invite AI to help draw and explain ideas live.</p>
 
 <p align="center">
-  <a href="https://github.com/meistro57/StageMind/releases"><img alt="Version 0.9.0" src="https://img.shields.io/badge/release-v0.9.0-167a8c" /></a>
+  <a href="https://github.com/meistro57/StageMind/releases"><img alt="Version 0.10.0" src="https://img.shields.io/badge/release-v0.10.0-167a8c" /></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-8264ba" /></a>
   <img alt="Node 24.15 or newer" src="https://img.shields.io/badge/Node.js-%E2%89%A524.15-397c45" />
   <img alt="Offline rehearsal" src="https://img.shields.io/badge/rehearsal-offline-167a8c" />
@@ -67,7 +67,7 @@ For a first rehearsal, advance a slide in Director and check that the audience w
 | Conversational canvas | Type a request in Director and review the draft privately before approving it. Requires an API key. |
 | Voice bench | Test microphone input and spoken replies separately from the show. Requires an API key. |
 
-**Rehearsal status for v0.9.0.** The stage, phone remote and local audio have been rehearsed on hardware. The full venue setup and live GPT-Live 1.2 session still need [physical verification](docs/REHEARSAL-CHECKLIST.md).
+**Rehearsal status for v0.10.0.** The stage, phone remote and local audio have been rehearsed on hardware. The living-lab parity renderer (#65) is integrated and awaiting physical projector/laptop visual approval. The full venue setup and live GPT-Live 1.2 session still need [physical verification](docs/REHEARSAL-CHECKLIST.md).
 
 ## Living Hive visual system (#52)
 
@@ -85,7 +85,7 @@ Classic slides work by default. Enable Live Web Stage to combine text, diagrams,
 | Conversational authoring | Typed page/block transactions, Director-private previews, exact-revision approval, undo and explicit Direct mode |
 | Live Sketch | Progressive canonical SVG drawings embedded alongside page content; inline/fullscreen focus without remounting the drawing |
 | Interactive 3D | Locally bundled Three.js, declarative geometry, lighting, cameras, animation, orbit/zoom and typed scene patches |
-| Living Worlds registry (slices 1–2) | Versioned declarative scene packs (7 worlds), persistent particle transformations, cinematic/overlay layouts, biology and particle typography, Director private preview/live controls and typed AI scene/presentation tools |
+| Living Worlds registry (slices 1–2) | Versioned declarative scene packs (10 worlds across 3 packs, incl. the faithful living-lab parity port), persistent particle transformations, cinematic/overlay layouts, biology and particle typography, Director private preview/live controls and typed AI scene/presentation tools |
 | Offline operation | Local assets and rendering, reduced-motion support and static fallback when WebGL is unavailable |
 | Safety controls | Shared STOP/blackout/Private precedence, revision and generation fencing, bounded resources and explicit disposal |
 
@@ -104,6 +104,7 @@ Open [Director](http://127.0.0.1:3000/director) → **Productions**. Choose a de
 | [`cosmos-to-consciousness`](examples/web-stage/cosmos-to-consciousness/) | Eleven visual cues built from seven reusable scene types, with particle transitions, captions and discussion prompts. |
 | [`awakening-minds`](examples/web-stage/awakening-minds/) | A presentation with an interactive spatial studio. |
 | [`web-stage-demo`](examples/web-stage/web-stage-demo/) | Explore modular pages and components. |
+| [`living-lab-parity`](examples/web-stage/living-lab-parity/) | The faithful original-Lab port: governing fields, gravity burst and particle typography (#65). |
 
 Use the **Web Stage** panel to navigate, focus a drawing or 3D scene, and review drafts. Pending changes stay private until you approve that exact revision. Direct mode is a separate opt-in. STOP and blackout still apply. Clearing STOP never resumes playback or animation automatically.
 
@@ -671,6 +672,7 @@ Stop the server before updating, then start it again using your usual launch com
 - [x] Integrated offline Awakening Minds rehearsal, 25-transition resource check, rollback guide and release gates
 - [x] Living Hive visual re-theme (#52): locally bundled honeycomb background, palette, fonts, reduced-motion/static/contrast controls and accessible Director workspace identities
 - [x] Living Worlds trusted-scene registry (#57 slices 1–2): core + biology packs, persistent transformations, cinematic/overlay layouts, particle typography, Director live controls and typed AI scene/presentation tools
+- [x] Living Lab parity renderer (#65): faithful port of the original Eli Effects Lab (governing fields, gravity burst, particle typography, eleven canvas transitions) into a third trusted pack, renderer dispatch, Director preview and demo cartridge — physical visual parity outstanding
 
 ### Live Web Stage ([epic #44](https://github.com/meistro57/StageMind/issues/44))
 

@@ -23,7 +23,7 @@ validated.
 | Field | Meaning |
 | --- | --- |
 | `registryVersion` | `1` — additive version for the scene manifest surface |
-| `packs` | `living-worlds-core` v1 and `living-worlds-biology` v1 |
+| `packs` | `living-worlds-core` v1, `living-worlds-biology` v1 and `living-lab-parity` v1 |
 | Stable `id` / `label` | Same IDs are mirrored by the trusted client renderer |
 | `parameters` | Bounded numbers, booleans, enums and palette colours with defaults |
 | `presets` | Named parameter bundles validated against the scene schema |
@@ -32,7 +32,7 @@ validated.
 | `transitions` | `fade`, `dissolve`, `crossfade`, `none`, `ease`, `attract`, `gather`, `expand`, `vortex`, `converge`; default `fade` 280 ms, bounded `0–8000 ms` |
 | `staticFallback` | Deterministic still frame for reduced motion / reduced-motion fallback |
 | `lifecycleHooks` | `mount`, `update`, `pause`, `resume`, `step`, `replay`, `reset`, `setFocused`, `unmount` |
-| `renderer` | Trusted local renderer id (`canvas-2d-pool-v2` client engine family) |
+| `renderer` | Trusted local renderer id (`canvas-2d-pool-v2` client engine family; `living-lab-renderer-v1` for the lab pack) |
 
 ### Core pack (`living-worlds-core`)
 
@@ -64,6 +64,34 @@ validated.
   (`client/fonts/fraunces-latin-var.woff2`), with `formation` and `dispersion`
   controls and gradual dissolution back into space. Presets: `curiosity`,
   `wonder`, `connection`.
+
+### Living Lab parity pack (`living-lab-parity`, issue #65)
+
+A faithful port of the original Eli Effects Lab renderer (pinned upstream blob
+`ec5a0ed5`), restored as a third trusted pack. It uses a larger persistent
+pool (6400 particles; 3000 bodies for gravity) over a Gray-Scott
+reaction-diffusion atmosphere with vivid additive compositing, the classic
+gravity N-body with a luminous burst exit, particle typography and the eleven
+canvas transitions. No upstream code or assets are copied (the upstream
+reference declares no licence file); this is an original MIT implementation
+matching the described fields and transitions.
+
+- `lab-fields` — governing fields (`stars`, `growth`, `orbit`, `blackhole`,
+  `waves`, `cymatics`, `em`, `network`, `mycelium`, `membrane`, `microbes`,
+  `glyph`, `fluid`, `fractal`, `aurora`) with `density`, `atmo`, `speed`,
+  `frequency` and `continuity` controls. Presets: `spiral-stars`,
+  `vivid-aurora`, `fractal-descent`.
+- `lab-gravity-burst` — classic gravity N-body collapse then burst.
+  Parameters: `density`, `intensity`. Preset: `collapse-burst`.
+- `lab-particle-text` — particles form an approved phrase then disperse.
+  Parameters: `phrase` (approved audience-safe enum incl. `STAGEMIND`),
+  `density`, `dispersion`. Preset: `formed`.
+
+Renderer dispatch (`client/living-worlds-renderers.js`) is the single source of
+truth: lab scene ids route to `living-lab-renderer-v1`; everything else stays on
+the bounded `canvas-2d-pool-v1` engine. Offline evidence is recorded in
+`docs/living-lab-parity-evidence.md`; physical projector/laptop visual parity is
+the remaining owner gate.
 
 Every scene declaration is metadata only. The closed trusted client renderer
 map in `client/living-scenes.js` mirrors the stable IDs; offline tests fail if
