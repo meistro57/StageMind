@@ -32,6 +32,8 @@ import {
   mountLivingSceneBlock,
   getLivingSceneTelemetry,
 } from './living-scenes.js';
+import { mountLivingLabBlock } from './living-lab.js';
+import { isLivingLabSceneId } from './living-worlds-renderers.js';
 
 export {
   TRUSTED_COMPONENT_REGISTRY,
@@ -525,7 +527,10 @@ export function createWebStageRenderer(container, doc = document) {
       };
     }
     if (block.kind === 'living-scene') {
-      const instance = mountLivingSceneBlock(doc, block, ctx);
+      const sceneId = block?.props?.sceneId;
+      const instance = isLivingLabSceneId(sceneId)
+        ? mountLivingLabBlock(doc, block, ctx)
+        : mountLivingSceneBlock(doc, block, ctx);
       return {
         id: block.id,
         kind: block.kind,

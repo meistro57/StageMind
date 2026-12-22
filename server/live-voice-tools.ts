@@ -7,6 +7,7 @@ import {
 import type { LiveSafety, LiveScope } from './live-visual.ts';
 import {
   boundToolResult,
+  MAX_TOOL_RESULT_BYTES,
   type ShowToolDeps,
   type ShowToolDispatchInput,
   type ShowToolRegistry,
@@ -156,7 +157,7 @@ export function createLiveVoiceToolAdapter(options: LiveVoiceAdapterOptions) {
       ...(result.pendingRevision !== undefined ? { pendingRevision: result.pendingRevision } : {}),
       ...(result.direct !== undefined ? { direct: result.direct } : {}),
       ...(result.approvalRequired !== undefined ? { approvalRequired: result.approvalRequired } : {}),
-    }, 6000);
+    }, MAX_TOOL_RESULT_BYTES);
     try {
       options.onToolResult?.({
         callId: call.call_id,

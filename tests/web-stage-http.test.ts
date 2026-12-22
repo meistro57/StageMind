@@ -480,11 +480,11 @@ test('Living Worlds scenes expose catalog, pending preview approval, STOP fencin
       assert.equal(catalogRes.status, 200);
       const catalog = await catalogRes.json() as { registryVersion: number; scenes: Array<{ id: string; parameters: Array<{ key: string }>; presets: unknown[] }>; packs: unknown[] };
       assert.equal(catalog.registryVersion, 1);
-      assert.equal(catalog.scenes.length, 7);
-      assert.equal((catalog as unknown as { packs: unknown[] }).packs.length, 2);
+      assert.equal(catalog.scenes.length, 10);
+      assert.equal((catalog as unknown as { packs: unknown[] }).packs.length, 3);
       assert.deepEqual(
         catalog.scenes.map((scene) => scene.id).sort(),
-        ['cellular-membrane', 'cosmic-gravity', 'emergent-network', 'microbial-world', 'mycelium', 'particle-typography', 'resonance-field'],
+        ['cellular-membrane', 'cosmic-gravity', 'emergent-network', 'lab-fields', 'lab-gravity-burst', 'lab-particle-text', 'microbial-world', 'mycelium', 'particle-typography', 'resonance-field'],
       );
       assert.ok(catalog.scenes.find((scene) => scene.id === 'cosmic-gravity')?.parameters.some((param) => param.key === 'gravity'));
       assert.doesNotMatch(JSON.stringify(catalog), /DIRECTOR-ONLY/);

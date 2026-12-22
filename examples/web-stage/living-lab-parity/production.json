@@ -1,0 +1,220 @@
+{
+  "id": "living-lab-parity",
+  "revision": 1,
+  "title": "Living Lab Parity Demo",
+  "scenes": [
+    {
+      "id": "lab-fields",
+      "title": "01 · Original Governing Fields",
+      "body": "The faithful port's 6400-particle persistent pool over a Gray-Scott reaction-diffusion atmosphere, switching between the original governing fields.",
+      "notes": "DIRECTOR-ONLY: This is the original Eli Effects Lab renderer (faithful parity port), not the legacy bounded-pool engine. Restores the 6400-particle pool, reaction-diffusion background and vivid additive glow."
+    },
+    {
+      "id": "lab-gravity",
+      "title": "02 · Gravity Burst",
+      "body": "The classic gravity N-body field, then a luminous snapshot burst.",
+      "notes": "DIRECTOR-ONLY: Show the gravity field collapse, then trigger the gravity-burst transition."
+    },
+    {
+      "id": "lab-text",
+      "title": "03 · Particle Typography",
+      "body": "Particles form a phrase, then disperse into cosmic dust.",
+      "notes": "DIRECTOR-ONLY: The persistent population forms the approved phrase, then dissolves."
+    },
+    {
+      "id": "lab-fractal",
+      "title": "04 · Fractal Descent",
+      "body": "A bounded Mandelbrot descent atmosphere.",
+      "notes": "DIRECTOR-ONLY: Bounded Mandelbrot zoom as the living background."
+    }
+  ],
+  "visuals": [],
+  "cues": [
+    { "name": "01 Governing Fields", "action": { "verb": "goto", "sceneId": "lab-fields" } },
+    { "name": "02 Gravity Burst", "action": { "verb": "goto", "sceneId": "lab-gravity" } },
+    { "name": "03 Particle Typography", "action": { "verb": "goto", "sceneId": "lab-text" } },
+    { "name": "04 Fractal Descent", "action": { "verb": "goto", "sceneId": "lab-fractal" } }
+  ],
+  "briefing": "# DIRECTOR-ONLY BRIEFING — Living Lab Parity Demo\nA faithful port of the original Eli Effects Lab renderer (issue #65 visual-fidelity blocker). Illustrative local render; no provider use. STOP, blackout and Private remain available.",
+  "directorNotes": "DIRECTOR-ONLY NOTES: This cartridge demonstrates the parity port's governing fields, gravity N-body with burst exit, particle typography with cosmic dust dispersal, and fractal descent.",
+  "media": [],
+  "references": [],
+  "webStage": {
+    "version": 1,
+    "brand": {
+      "mark": "LAB",
+      "name": "Living Lab Parity",
+      "tagline": "Original Eli Effects Lab renderer · faithful port"
+    },
+    "theme": {
+      "preset": "awakening-dusk",
+      "accent": "cyan",
+      "density": "comfortable",
+      "surface": "glass",
+      "typography": "editorial",
+      "motion": "smooth",
+      "radius": "soft"
+    },
+    "initialPageId": "lab-fields",
+    "pages": [
+      {
+        "id": "lab-fields",
+        "sceneId": "lab-fields",
+        "eyebrow": "LIVING LAB PARITY · 01",
+        "title": "Original Governing Fields",
+        "subtitle": "6400-particle pool · Gray-Scott reaction-diffusion · vivid additive glow",
+        "layout": "focus-stage",
+        "presentation": {
+          "mode": "cinematic",
+          "title": "Original Governing Fields",
+          "subtitle": "Faithful port of the source renderer",
+          "caption": "Illustrative educational model",
+          "appearance": "fade",
+          "durationMs": 0,
+          "fadeMs": 1200
+        },
+        "blocks": [
+          {
+            "id": "lab-fields-block",
+            "kind": "living-scene",
+            "region": "main",
+            "props": {
+              "sceneId": "lab-fields",
+              "preset": "spiral-stars",
+              "title": "Original Governing Fields",
+              "caption": "Faithful port of the original Eli Effects Lab renderer",
+              "illustrative": true,
+              "aspectRatio": "16:9",
+              "background": "#05060c",
+              "params": {
+                "world": "stars",
+                "density": 100,
+                "atmo": 75,
+                "speed": 1,
+                "frequency": 180,
+                "continuity": true
+              },
+              "playback": { "playing": true, "speed": 1, "maxFps": 60, "seed": 1 },
+              "transition": { "style": "fade", "durationMs": 1200 }
+            }
+          }
+        ]
+      },
+      {
+        "id": "lab-gravity",
+        "sceneId": "lab-gravity",
+        "eyebrow": "LIVING LAB PARITY · 02",
+        "title": "Gravity Burst",
+        "subtitle": "Classic gravity N-body with luminous burst exit",
+        "layout": "focus-stage",
+        "presentation": {
+          "mode": "cinematic",
+          "title": "Gravity Burst",
+          "subtitle": "Classic N-body field, then a snapshot burst",
+          "caption": "Illustrative educational model",
+          "appearance": "fade",
+          "durationMs": 0,
+          "fadeMs": 1200
+        },
+        "blocks": [
+          {
+            "id": "lab-gravity-block",
+            "kind": "living-scene",
+            "region": "main",
+            "props": {
+              "sceneId": "lab-gravity-burst",
+              "preset": "collapse-burst",
+              "title": "Gravity Burst",
+              "caption": "Classic gravity field collapsing into a burst",
+              "illustrative": true,
+              "aspectRatio": "16:9",
+              "background": "#05060c",
+              "params": { "density": 100, "intensity": 75 },
+              "playback": { "playing": true, "speed": 1, "maxFps": 60, "seed": 1 },
+              "transition": { "style": "vortex", "durationMs": 1800 }
+            }
+          }
+        ]
+      },
+      {
+        "id": "lab-text",
+        "sceneId": "lab-text",
+        "eyebrow": "LIVING LAB PARITY · 03",
+        "title": "Particle Typography",
+        "subtitle": "Phrase formation, then cosmic dust dispersal",
+        "layout": "focus-stage",
+        "presentation": {
+          "mode": "cinematic",
+          "title": "Particle Typography",
+          "subtitle": "Particles form a phrase, then disperse",
+          "caption": "Illustrative educational model",
+          "appearance": "fade",
+          "durationMs": 0,
+          "fadeMs": 1200
+        },
+        "blocks": [
+          {
+            "id": "lab-text-block",
+            "kind": "living-scene",
+            "region": "main",
+            "props": {
+              "sceneId": "lab-particle-text",
+              "preset": "formed",
+              "title": "STAGEMIND",
+              "caption": "Particle typography with cosmic dust dispersal",
+              "illustrative": true,
+              "aspectRatio": "16:9",
+              "background": "#05060c",
+              "params": { "phrase": "STAGEMIND", "density": 100, "dispersion": 25 },
+              "playback": { "playing": true, "speed": 1, "maxFps": 60, "seed": 1 },
+              "transition": { "style": "dissolve", "durationMs": 1800 }
+            }
+          }
+        ]
+      },
+      {
+        "id": "lab-fractal",
+        "sceneId": "lab-fractal",
+        "eyebrow": "LIVING LAB PARITY · 04",
+        "title": "Fractal Descent",
+        "subtitle": "Bounded Mandelbrot descent atmosphere",
+        "layout": "focus-stage",
+        "presentation": {
+          "mode": "cinematic",
+          "title": "Fractal Descent",
+          "subtitle": "Bounded Mandelbrot zoom over the living field",
+          "caption": "Illustrative educational model",
+          "appearance": "fade",
+          "durationMs": 0,
+          "fadeMs": 1200
+        },
+        "blocks": [
+          {
+            "id": "lab-fractal-block",
+            "kind": "living-scene",
+            "region": "main",
+            "props": {
+              "sceneId": "lab-fields",
+              "preset": "fractal-descent",
+              "title": "Fractal Descent",
+              "caption": "Bounded Mandelbrot descent",
+              "illustrative": true,
+              "aspectRatio": "16:9",
+              "background": "#05060c",
+              "params": {
+                "world": "fractal",
+                "density": 100,
+                "atmo": 88,
+                "speed": 1,
+                "frequency": 180,
+                "continuity": true
+              },
+              "playback": { "playing": true, "speed": 1, "maxFps": 60, "seed": 1 },
+              "transition": { "style": "none", "durationMs": 0 }
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

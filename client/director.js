@@ -1,6 +1,8 @@
 import { renderVisual } from './visual.js';
 import { createLiveSpeechPlayer, liveSpeechAllowedState } from './live-speech-player.js';
 import { mountLivingSceneBlock } from './living-scenes.js';
+import { mountLivingLabBlock } from './living-lab.js';
+import { isLivingLabSceneId } from './living-worlds-renderers.js';
 
 // Director console. The only client that sends commands.
 //
@@ -3655,16 +3657,20 @@ function wsSceneTransitionLabel(style) {
 function populateSceneTransitions() {
   if (!wsSceneTransitionEl || !wsLivingCatalog) return;
   const current = wsSceneTransitionEl.value;
+  const scene = (wsLivingCatalog.scenes ?? []).find((entry) => entry.id === wsSelectedSceneId);
+  // A lab scene supports its own eleven-transition vocabulary; the generic set does
+  // not validate against it (and vice versa). Build the picker from the scene's own
+  // supported list so a lab scene can actually select and hold a lab transition.
+  const supported = scene?.transitions?.supported ?? wsLivingCatalog.transitions ?? [];
+  const fallback = scene?.transitions?.defaultStyle ?? 'fade';
   wsSceneTransitionEl.textContent = '';
-  for (const style of wsLivingCatalog.transitions ?? []) {
+  for (const style of supported) {
     const option = document.createElement('option');
     option.value = style;
     option.textContent = wsSceneTransitionLabel(style);
     wsSceneTransitionEl.appendChild(option);
   }
-  const scene = (wsLivingCatalog.scenes ?? []).find((entry) => entry.id === wsSelectedSceneId);
-  const fallback = scene?.transitions?.defaultStyle ?? 'fade';
-  wsSceneTransitionEl.value = current && (wsLivingCatalog.transitions ?? []).includes(current) ? current : fallback;
+  wsSceneTransitionEl.value = current && supported.includes(current) ? current : fallback;
 }
 
 function syncSceneAdvancedControls(scene) {
@@ -3715,7 +3721,8 @@ function updateLivingPreview() {
     window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   if (!wsScenePreviewInstance) {
     wsScenePreviewHostEl.textContent = '';
-    wsScenePreviewInstance = mountLivingSceneBlock(document, block, {
+    const mountFn = isLivingLabSceneId(block.props.sceneId) ? mountLivingLabBlock : mountLivingSceneBlock;
+    wsScenePreviewInstance = mountFn(document, block, {
       reducedMotion,
       suspended: false,
       animate: false,
@@ -4184,7 +4191,8 @@ initializePanel('web-stage', () => {
     updateLivingPreview();
   });
   wsSceneTransitionEl?.addEventListener('change', () => {
-    wsSceneTransition.style = wsSceneTransitionEl.value || 'fade';
+    const scene = (wsLivingCatalog?.scenes ?? []).find((entry) => entry.id === wsSelectedSceneId);
+    wsSceneTransition.style = wsSceneTransitionEl.value || scene?.transitions?.defaultStyle || 'fade';
     wsScenePendingAction = null;
     updateLivingPreview();
   });
