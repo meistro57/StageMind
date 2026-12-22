@@ -9,6 +9,7 @@ import {
   LIVING_SCENE_REGISTRY_VERSION,
   LIVING_SCENES_PACK_ID,
   LIVING_BIOLOGY_PACK_ID,
+  LIVING_LAB_PACK_ID,
   LIVING_SCENE_PACK_IDS,
   listLivingScenePacks,
   MAX_LIVING_SCENE_BLOCKS_PER_PAGE,
@@ -35,6 +36,12 @@ import {
   mountLivingSceneBlock,
   resetLivingSceneTelemetryForTests,
 } from '../client/living-scenes.js';
+import {
+  LIVING_LAB_SCENE_IDS,
+  LIVING_LAB_RENDERER,
+  isLivingLabSceneId,
+  rendererForSceneId,
+} from '../client/living-worlds-renderers.js';
 
 const BASE_SCOPE = {
   productionId: 'living-worlds',
@@ -91,9 +98,10 @@ test('Living Worlds registry is versioned, complete, portable and matches truste
   assert.equal(LIVING_SCENE_KIND, 'living-scene');
   const scenes = listLivingScenes();
   assert.ok(scenes.length >= 3);
+  const allClientRendererIds = [...listLivingSceneRendererIds(), ...LIVING_LAB_SCENE_IDS].sort();
   assert.deepEqual(
     scenes.map((scene) => scene.id).sort(),
-    listLivingSceneRendererIds().sort(),
+    allClientRendererIds,
     'server manifests and trusted client implementations must expose identical stable IDs',
   );
   for (const scene of scenes) {
@@ -102,7 +110,7 @@ test('Living Worlds registry is versioned, complete, portable and matches truste
     assert.ok(scene.label.length > 0);
     assert.ok(scene.description.length > 0);
     assert.equal(scene.provenance.illustrative, true);
-    assert.match(scene.provenance.upstreamCommit ?? '', /^93020bb/);
+    assert.match(scene.provenance.upstreamCommit ?? '', /^(93020bb|ec5a0ed5)/);
     assert.ok(scene.provenance.license.length > 0);
     assert.ok(scene.provenance.note.length > 0);
     for (const asset of scene.assets) {
@@ -114,7 +122,14 @@ test('Living Worlds registry is versioned, complete, portable and matches truste
     for (const hook of LIVING_SCENE_LIFECYCLE_HOOKS) {
       assert.ok((scene.lifecycleHooks as readonly string[]).includes(hook), `${scene.id} must declare lifecycle hook ${hook}`);
     }
-    assert.ok(scene.budgets.maxParticles > 0 && scene.budgets.maxParticles <= 900);
+    if (isLivingLabSceneId(scene.id)) {
+      // The faithful original-Lab port reasons over a larger persistent pool:
+      // 6400 for the fields/typography packs and 3000 for the gravity burst.
+      assert.ok([6400, 3000].includes(scene.budgets.maxParticles), `${scene.id} must declare a lab-budget particle pool`);
+      assert.equal(scene.renderer, LIVING_LAB_RENDERER);
+    } else {
+      assert.ok(scene.budgets.maxParticles > 0 && scene.budgets.maxParticles <= 900);
+    }
     assert.ok(scene.budgets.maxFps >= 15 && scene.budgets.maxFps <= 60);
     assert.equal(scene.budgets.maxBlocksPerPage, MAX_LIVING_SCENE_BLOCKS_PER_PAGE);
     assert.ok((scene.transitions.supported as readonly string[]).includes(scene.transitions.defaultStyle));
@@ -130,7 +145,7 @@ test('Living Worlds registry is versioned, complete, portable and matches truste
         assert.ok((param.values ?? []).includes(String(param.default)));
       }
     }
-    assert.ok(scene.presets.length >= 2);
+    assert.ok(scene.presets.length >= (isLivingLabSceneId(scene.id) ? 1 : 2));
     for (const preset of scene.presets) {
       const keys = new Set(scene.parameters.map((param) => param.key));
       for (const key of Object.keys(preset.params)) assert.ok(keys.has(key), `${scene.id}/${preset.id} unknown param ${key}`);
@@ -138,10 +153,11 @@ test('Living Worlds registry is versioned, complete, portable and matches truste
       assert.ok(resolved, `${scene.id}/${preset.id} must resolve`);
     }
   }
-  assert.ok(scenes.length >= 7);
+  assert.ok(scenes.length >= 10);
   assert.ok(scenes.some((scene) => scene.pack === LIVING_BIOLOGY_PACK_ID));
+  assert.ok(scenes.filter((scene) => scene.pack === LIVING_LAB_PACK_ID).length === LIVING_LAB_SCENE_IDS.length);
   const packs = listLivingScenePacks();
-  assert.equal(packs.length, 2);
+  assert.equal(packs.length, 3);
   assert.deepEqual(
     packs.flatMap((pack) => pack.sceneIds).sort(),
     scenes.map((scene) => scene.id).sort(),
@@ -149,7 +165,7 @@ test('Living Worlds registry is versioned, complete, portable and matches truste
   const catalog = livingSceneCatalog();
   assert.equal(catalog.registryVersion, 1);
   assert.equal(catalog.scenes.length, scenes.length);
-  assert.equal(catalog.packs.length, 2);
+  assert.equal(catalog.packs.length, 3);
   // Catalog copies are isolated from registry mutations.
   catalog.scenes[0].parameters[0].default = 999;
   assert.notEqual(getLivingScene('cosmic-gravity')!.parameters[0]!.default, 999);

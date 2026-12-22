@@ -1,6 +1,8 @@
 import { renderVisual } from './visual.js';
 import { createLiveSpeechPlayer, liveSpeechAllowedState } from './live-speech-player.js';
 import { mountLivingSceneBlock } from './living-scenes.js';
+import { mountLivingLabBlock } from './living-lab.js';
+import { isLivingLabSceneId } from './living-worlds-renderers.js';
 
 // Director console. The only client that sends commands.
 //
@@ -3715,7 +3717,8 @@ function updateLivingPreview() {
     window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   if (!wsScenePreviewInstance) {
     wsScenePreviewHostEl.textContent = '';
-    wsScenePreviewInstance = mountLivingSceneBlock(document, block, {
+    const mountFn = isLivingLabSceneId(block.props.sceneId) ? mountLivingLabBlock : mountLivingSceneBlock;
+    wsScenePreviewInstance = mountFn(document, block, {
       reducedMotion,
       suspended: false,
       animate: false,

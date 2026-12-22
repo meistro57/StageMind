@@ -17,8 +17,11 @@ export const LIVING_SCENES_PACK_ID = 'living-worlds-core';
 export const LIVING_SCENES_PACK_VERSION = 1 as const;
 export const LIVING_BIOLOGY_PACK_ID = 'living-worlds-biology';
 export const LIVING_BIOLOGY_PACK_VERSION = 1 as const;
-export const LIVING_SCENE_PACK_IDS = [LIVING_SCENES_PACK_ID, LIVING_BIOLOGY_PACK_ID] as const;
-export const LIVING_SCENE_PHRASES = ['CURIOSITY', 'WONDER', 'CONNECTION', 'EMERGENCE', 'RESONANCE', 'AWAKENING'] as const;
+export const LIVING_LAB_PACK_ID = 'living-lab-parity';
+export const LIVING_LAB_PACK_VERSION = 1 as const;
+export const LIVING_LAB_RENDERER = 'living-lab-renderer-v1' as const;
+export const LIVING_SCENE_PACK_IDS = [LIVING_SCENES_PACK_ID, LIVING_BIOLOGY_PACK_ID, LIVING_LAB_PACK_ID] as const;
+export const LIVING_SCENE_PHRASES = ['CURIOSITY', 'WONDER', 'CONNECTION', 'EMERGENCE', 'RESONANCE', 'AWAKENING', 'STAGEMIND'] as const;
 
 export const MAX_LIVING_SCENE_BLOCKS_PER_PAGE = 3;
 
@@ -238,6 +241,15 @@ function enumParam(
   return { key, label, type: 'enum', default: defaultValue, values, ...(description ? { description } : {}) };
 }
 
+function booleanParam(
+  key: string,
+  label: string,
+  defaultValue: boolean,
+  description?: string,
+): LivingSceneParameterSpec {
+  return { key, label, type: 'boolean', default: defaultValue, ...(description ? { description } : {}) };
+}
+
 function colorParam(key: string, label: string, defaultValue: LivingSceneColor, description?: string): LivingSceneParameterSpec {
   return {
     key,
@@ -294,6 +306,20 @@ const biologyProvenance = (label: string): LivingSceneProvenance => ({
   license: 'Original StageMind MIT implementation; conceptual reference only, no upstream code or assets copied.',
   illustrative: true,
   note: BIOLOGY_PROVENANCE_NOTE,
+});
+
+const LAB_PROVENANCE_NOTE =
+  'Faithful port of the original Eli Effects Lab renderer (stage-effects.html, GitHub blob ec5a0ed5). Restores the source 6400-particle persistent pool, Gray-Scott reaction-diffusion atmosphere, vivid additive glow compositing, classic gravity N-body with gravity-burst exit, particle typography and the eleven canvas transitions. Original StageMind implementation; upstream reference repository declares no licence file, so no upstream code or assets are copied.';
+
+const labProvenance = (label: string): LivingSceneProvenance => ({
+  pack: LIVING_LAB_PACK_ID,
+  packVersion: LIVING_LAB_PACK_VERSION,
+  source: `StageMind Living Worlds parity lab — ${label}`,
+  reference: 'Eli Effects Lab (stage-effects.html) — parsed fields, chemistry, gravity and transitions',
+  upstreamCommit: 'ec5a0ed5c2126354c15882c09697f91146ebe668',
+  license: 'Original StageMind MIT implementation; faithful port, no upstream code or assets copied.',
+  illustrative: true,
+  note: LAB_PROVENANCE_NOTE,
 });
 
 const SCENES: readonly LivingSceneDefinition[] = [
@@ -620,6 +646,82 @@ const SCENES: readonly LivingSceneDefinition[] = [
     renderer: 'canvas-2d-pool-v1',
     assets: ['client/fonts/fraunces-latin-var.woff2'],
   },
+  {
+    registryVersion: LIVING_SCENE_REGISTRY_VERSION,
+    id: 'lab-fields',
+    label: 'Living Lab Fields',
+    pack: LIVING_LAB_PACK_ID,
+    packVersion: LIVING_LAB_PACK_VERSION,
+    description: 'Faithful port of the original Eli Effects Lab governing fields: stars, growth, orbit, waves, network, fluid, fractal, aurora, cymatics, em and blackhole, rendered from a persistent 6400-particle pool over a Gray-Scott reaction-diffusion atmosphere.',
+    tags: ['lab', 'parity', 'fields', 'reaction-diffusion', 'gravity', 'additive'],
+    provenance: labProvenance('Governing fields'),
+    parameters: [
+      enumParam('world', 'Governing field', 'stars', ['stars', 'growth', 'orbit', 'blackhole', 'waves', 'cymatics', 'em', 'network', 'mycelium', 'membrane', 'microbes', 'glyph', 'fluid', 'fractal', 'aurora'], 'The governing field shaping the persistent particle population.'),
+      numberParam('density', 'Particle density', 100, 0, 100, 5, 'Percentage of the 6400-particle pool in use.'),
+      numberParam('atmo', 'Atmosphere strength', 75, 0, 100, 5, 'Vivid additive aurora/glow banding intensity.'),
+      numberParam('speed', 'Speed', 1, 0.15, 2, 0.05, 'Global animation time-scale multiplier.'),
+      numberParam('frequency', 'Field frequency', 180, 40, 360, 5, 'Governing field spatial frequency.'),
+      booleanParam('continuity', 'Preserve population', true, 'Keep the same persistent particle identities across field changes.'),
+    ],
+    presets: [
+      { id: 'spiral-stars', label: 'Spiral Stars', description: 'The classic three-arm star spiral with diffuse field.', params: { world: 'stars', density: 100, atmo: 75, speed: 1, frequency: 180, continuity: true } },
+      { id: 'vivid-aurora', label: 'Vivid Aurora', description: 'Aurora governing field with strong additive banding.', params: { world: 'aurora', density: 100, atmo: 92, speed: 1, frequency: 180, continuity: true } },
+      { id: 'fractal-descent', label: 'Fractal Descent', description: 'Bounded Mandelbrot atmosphere descent.', params: { world: 'fractal', density: 100, atmo: 88, speed: 1, frequency: 180, continuity: true } },
+    ],
+    budgets: sharedBudgets({ maxParticles: 6400, maxLinks: 0, maxFps: 60 }),
+    transitions: sharedTransition,
+    staticFallback: { mode: 'static-frame', label: 'Deterministic living-lab still frame', reducedMotionInstant: true },
+    lifecycleHooks: LIVING_SCENE_LIFECYCLE_HOOKS,
+    renderer: LIVING_LAB_RENDERER,
+    assets: [],
+  },
+  {
+    registryVersion: LIVING_SCENE_REGISTRY_VERSION,
+    id: 'lab-gravity-burst',
+    label: 'Gravity Burst',
+    pack: LIVING_LAB_PACK_ID,
+    packVersion: LIVING_LAB_PACK_VERSION,
+    description: 'The classic gravity N-body field (3000 bodies) collapsing and then bursting outward through a luminous snapshot burst — the original Lab exit transition.',
+    tags: ['lab', 'parity', 'gravity', 'n-body', 'burst', 'transition'],
+    provenance: labProvenance('Gravity burst'),
+    parameters: [
+      numberParam('density', 'Body population', 100, 0, 100, 5, 'Percentage of the 3000-body gravity field in use.'),
+      numberParam('intensity', 'Glow intensity', 75, 0, 100, 5),
+    ],
+    presets: [
+      { id: 'collapse-burst', label: 'Collapse & Burst', description: 'Full gravity field that collapses then bursts.', params: { density: 100, intensity: 75 } },
+    ],
+    budgets: sharedBudgets({ maxParticles: 3000, maxLinks: 0, maxFps: 60 }),
+    transitions: sharedTransition,
+    staticFallback: { mode: 'static-frame', label: 'Deterministic gravity still frame', reducedMotionInstant: true },
+    lifecycleHooks: LIVING_SCENE_LIFECYCLE_HOOKS,
+    renderer: LIVING_LAB_RENDERER,
+    assets: [],
+  },
+  {
+    registryVersion: LIVING_SCENE_REGISTRY_VERSION,
+    id: 'lab-particle-text',
+    label: 'Particle Typography',
+    pack: LIVING_LAB_PACK_ID,
+    packVersion: LIVING_LAB_PACK_VERSION,
+    description: 'Particle typography: the persistent population forms a phrase, then dissolves into cosmic dust dispersal — the original Lab glyph formation path.',
+    tags: ['lab', 'parity', 'typography', 'glyph', 'dust', 'dispersal'],
+    provenance: labProvenance('Particle typography'),
+    parameters: [
+      enumParam('phrase', 'Phrase', 'STAGEMIND', [...LIVING_SCENE_PHRASES], 'The phrase the particles form (approved audience-safe text only).'),
+      numberParam('density', 'Particle density', 100, 0, 100, 5),
+      numberParam('dispersion', 'Dispersion', 25, 0, 100, 5),
+    ],
+    presets: [
+      { id: 'formed', label: 'Formed', description: 'Particles form the phrase, then disperse.', params: { phrase: 'STAGEMIND', density: 100, dispersion: 25 } },
+    ],
+    budgets: sharedBudgets({ maxParticles: 6400, maxLinks: 0, maxFps: 60 }),
+    transitions: sharedTransition,
+    staticFallback: { mode: 'static-frame', label: 'Deterministic typography still frame', reducedMotionInstant: true },
+    lifecycleHooks: LIVING_SCENE_LIFECYCLE_HOOKS,
+    renderer: LIVING_LAB_RENDERER,
+    assets: [],
+  },
 ];
 
 const SCENES_BY_ID = new Map<string, LivingSceneDefinition>(SCENES.map((scene) => [scene.id, scene]));
@@ -652,6 +754,13 @@ export function listLivingScenePacks() {
       label: 'Living Worlds Biology',
       description: 'Illustrative biology teaching worlds (mycelium, membrane, microbes, particle typography) with bounded populations.',
       sceneIds: SCENES.filter((scene) => scene.pack === LIVING_BIOLOGY_PACK_ID).map((scene) => scene.id),
+    },
+    {
+      id: LIVING_LAB_PACK_ID,
+      version: LIVING_LAB_PACK_VERSION,
+      label: 'Living Lab Parity',
+      description: 'Faithful port of the original Eli Effects Lab renderer: 6400-particle pool, Gray-Scott reaction-diffusion, vivid additive compositing, classic gravity N-body with burst exit, particle typography and the eleven canvas transitions.',
+      sceneIds: SCENES.filter((scene) => scene.pack === LIVING_LAB_PACK_ID).map((scene) => scene.id),
     },
   ];
 }
