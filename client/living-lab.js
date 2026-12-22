@@ -139,7 +139,7 @@ export function hasLivingLabWorldField(field) {
  *   reducedMotion / suspended are honored from ctx first.
  */
 export function mountLivingLabBlock(doc, block, ctx = {}) {
-  const props = block?.props ?? {};
+  let props = block?.props ?? {};
   // Canonical knobs arrive as a flat `params` map (server/Director convention,
   // mirroring living-scenes.js `props.params`). Top-level props are honoured as
   // fallbacks for direct standalone mounts.
@@ -210,14 +210,14 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
   let lowPower = false;
 
   // Current look.
-  let worldField = firstWorld(knob('world')) || 'stars';
+  let worldField = sceneWorld(sceneIdProp, knob('world'));
   let continuity = knob('continuity') === true;
   let density = numProp(knob('density'), 100);
   let atmo = numProp(knob('atmo'), 75);
   let speed = numProp(knob('speed'), 1);
   let frequency = numProp(knob('frequency'), 180);
   let quality = typeof knob('quality') === 'string' ? knob('quality') : 'auto';
-  let title = typeof knob('title') === 'string' ? knob('title') : (typeof knob('phrase') === 'string' ? knob('phrase') : '');
+  let title = String(knob('phrase') ?? knob('title') ?? '');
   let transitionStyle = transitionIndex(knob('transition')?.style);
   let transitionDurationMs = numProp(knob('transition')?.durationMs, 1800);
   let transition = null;
@@ -684,8 +684,8 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
   // -------------------------------------------------------------------------
   function initGravity() {
     for (let i = 0; i < GNbody; i++) {
-      const a = Math.random() * Math.PI * 2;
-      const r = 0.1 + 0.85 * Math.sqrt(Math.random());
+      const a = hash(i + 0.25) * Math.PI * 2;
+      const r = 0.1 + 0.85 * Math.sqrt(hash(i + 18.9));
       const j = i * 4;
       bodies[j] = r * Math.cos(a);
       bodies[j + 1] = r * Math.sin(a);
@@ -839,7 +839,7 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
     const cx = -0.743643887037151;
     const cy = 0.13182590420533;
     const span = 3.1 / zoom;
-    const fade = Math.min(1, loop * 0.8, (12 - loop) * 0.75);
+    const fade = Math.max(0.58, Math.min(1, loop * 0.8, (12 - loop) * 0.75));
     for (let yy = 0; yy < hh; yy++) {
       for (let xx = 0; xx < ww; xx++) {
         const cr = cx + (xx / ww - 0.5) * span;
@@ -881,7 +881,9 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
     const source = doc.createElement('canvas');
     const measure = source.getContext('2d');
     if (!measure) return;
-    const lines = width < 560 * dpr ? ['A space', 'to explore…'] : [phrase];
+    const words = phrase.split(/\s+/);
+    const split = Math.ceil(words.length / 2);
+    const lines = width < 560 * dpr && words.length > 1 ? [words.slice(0, split).join(' '), words.slice(split).join(' ')] : [phrase];
     const fontSize = 160;
     const font = '700 ' + fontSize + 'px Georgia';
     measure.font = font;
@@ -1031,15 +1033,15 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
       drawOrganized();
       return;
     }
+    if (dustStart === Infinity) {
+      drawOrganized();
+      return;
+    }
     const elapsed = Math.max(0, time - dustStart);
     if (elapsed >= 10) {
       dustParticles = [];
       ctx.clearRect(0, 0, width, height);
       dustActive = false;
-      return;
-    }
-    if (dustStart === Infinity) {
-      drawOrganized();
       return;
     }
     const dt = Math.min(0.05, Math.max(0, time - dustLast));
@@ -1336,6 +1338,23 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
   // -------------------------------------------------------------------------
   // Resize / frame loop.
   // -------------------------------------------------------------------------
+  function renderWorld(dt = 0, snap = false) {
+    if (worldField === 'gravity') {
+      universe.getContext('2d').clearRect(0, 0, width, height);
+      drawAtmosphere(time, 'stars', snap);
+      gravityArt(dt);
+    } else {
+      art.getContext('2d').clearRect(0, 0, width, height);
+      renderUniverse(dt, snap);
+    }
+  }
+
+  function cancelLabTransition() {
+    transition = null;
+    delete section.dataset.transitioning;
+    cover.getContext('2d').clearRect(0, 0, width, height);
+  }
+
   function resize() {
     const rectW = Number(frameEl.clientWidth) || DEFAULT_WIDTH;
     const rectH = Number(frameEl.clientHeight) || DEFAULT_HEIGHT;
@@ -1355,7 +1374,7 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
     renderChem();
     if (!transition && dustActive) drawOrganized();
     else if (transition) drawCover(transition.progress);
-    renderUniverse(0, !worldInitialized || paused);
+    renderWorld(0, !worldInitialized || paused);
   }
 
   function frame(now) {
@@ -1377,6 +1396,7 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
     adaptive(raw);
     const dt = Math.min(0.06, raw) * speed;
     time += dt;
+    stepChem();
     renderChem();
     if (transition) {
       const p = Math.min(1, transition.progress + raw * 1000 / transition.durationMs);
@@ -1386,12 +1406,11 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
       }
       drawCover(p);
       if (p >= 1) {
-        transition = null;
+        cancelLabTransition();
         telemetry.transitionCompletions += 1;
-        if (section.dataset) delete section.dataset.transitioning;
       }
     }
-    renderUniverse(dt);
+    renderWorld(dt);
     renderDust();
   }
 
@@ -1399,22 +1418,29 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
   // Transition trigger.
   // -------------------------------------------------------------------------
   function beginTransition(nextField) {
-    drawAtmosphere(time, worldField, true);
-    const burst = (worldField === 'stars' && nextField) ? null : null; // burst reserved for explicit request
-    transition = {
-      durationMs: Math.max(1, transitionDurationMs),
-      elapsed: 0,
-      progress: 0,
-      mode: clamp(transitionStyle, 0, TRANSITION_STYLES.length - 1),
-      swapped: false,
-      burst: null,
-    };
-    if (worldField === 'aurora' && nextField) {
-      // Classic gravity burst exit is tiggered when leaving a gravity world;
-      // here we expose it via the explicit gravity-burst transition style.
+    cancelLabTransition();
+    // Burst uses an actual snapshot of the departing gravity scene.
+    const leavingGravity = worldField === 'gravity' && nextField !== 'gravity';
+    if (worldField === 'glyph' && nextField !== 'glyph' && !paused && !suspended && !reducedMotion) {
+      captureDust();
+      dustStart = time;
+    } else {
+      dustActive = false;
+      dustParticles = [];
+      dust.getContext('2d').clearRect(0, 0, width, height);
     }
-    if (transitionStyle === 6) transition.burst = snapshotBurst();
-    if (section.dataset) section.dataset.transitioning = 'true';
+    if (!paused && !suspended && !reducedMotion) {
+      transition = {
+        durationMs: Math.max(1, transitionDurationMs),
+        elapsed: 0,
+        progress: 0,
+        mode: leavingGravity ? 6 : transitionStyle === 6 ? 7 : clamp(transitionStyle, 0, TRANSITION_STYLES.length - 1),
+        swapped: false,
+        burst: leavingGravity ? snapshotBurst() : null,
+      };
+      section.dataset.transitioning = 'true';
+    }
+    if (nextField === 'gravity') gravityReady = false;
     worldField = nextField || worldField;
     worldAt();
     atmosphereTick = -100;
@@ -1431,17 +1457,22 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
     const p = newBlock?.props ?? {};
     const pp = (typeof p.params === 'object' && p.params !== null ? p.params : {});
     const upKnob = (topKey, paramKey = topKey) => (topKey in p ? p[topKey] : pp[paramKey]);
+    props = p;
     if (p.sceneId) section.dataset.sceneId = p.sceneId;
-    const nextWorld = upKnob('world');
-    if (typeof nextWorld === 'string' && hasLivingLabWorldField(nextWorld) && nextWorld !== worldField) {
-      beginTransition(nextWorld);
-    }
-    const nextTitle = upKnob('title') ?? upKnob('phrase');
-    if (typeof nextTitle === 'string' && nextTitle !== title) {
-      title = nextTitle;
-      titleEl.textContent = title;
-      if (title) captureDust();
-    }
+    suspended = newCtx.suspended === true;
+    const wasReduced = reducedMotion;
+    reducedMotion = newCtx.reducedMotion === true;
+    if (reducedMotion) {
+      paused = true;
+      cancelLabTransition();
+    } else if (wasReduced) paused = false;
+    const tr = upKnob('transition');
+    transitionStyle = transitionIndex(tr?.style);
+    transitionDurationMs = numProp(tr?.durationMs, 1800);
+    const nextWorld = sceneWorld(section.dataset.sceneId, upKnob('world'));
+    if (nextWorld !== worldField) beginTransition(nextWorld);
+    title = String(upKnob('phrase') ?? upKnob('title') ?? '');
+    titleEl.textContent = title;
     const d = upKnob('density');
     if (typeof d === 'number') density = clamp(d, 0, 100);
     const at = upKnob('atmo');
@@ -1454,12 +1485,7 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
     if (typeof q === 'string') quality = q;
     const cont = upKnob('continuity');
     if (typeof cont === 'boolean') continuity = cont;
-    const tr = upKnob('transition');
-    if (tr?.style) transitionStyle = transitionIndex(tr.style);
-    if (typeof tr?.durationMs === 'number') transitionDurationMs = tr.durationMs;
-    suspended = newCtx.suspended === true;
-    reducedMotion = newCtx.reducedMotion === true;
-    if (reducedMotion) paused = true;
+    if ((paused || reducedMotion) && !suspended) renderWorld(0, true);
     syncChrome();
     updateStatus();
   }
@@ -1497,7 +1523,7 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
 
   function worldLabel(field) {
     const labels = {
-      stars: 'Spiral stars', orbit: 'Orbital field', blackhole: 'Black hole / accretion',
+      gravity: 'Gravity field', stars: 'Spiral stars', orbit: 'Orbital field', blackhole: 'Black hole / accretion',
       growth: 'Branching emergence', waves: 'Interference field', em: 'Electromagnetic wave',
       network: 'Neighbour connections', mycelium: 'Mycelial networks', membrane: 'Living membranes',
       microbes: 'Microbial world', glyph: 'Particle typography', fluid: 'Liquid currents',
@@ -1507,10 +1533,11 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
   }
 
   function setFocused(f) {
-    focused = f;
+    section.dataset.focused = f === true ? 'true' : 'false';
   }
   function pause() {
     paused = true;
+    cancelLabTransition();
     updateStatus();
   }
   function resume(c = {}) {
@@ -1525,14 +1552,15 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
     if (paused || suspended || black) return;
     const dt = Math.min(0.06, deltaSeconds) * speed;
     time += dt;
+    stepChem();
     renderChem();
-    renderUniverse(dt, false);
+    renderWorld(dt, false);
     renderDust();
   }
   function replay() {
     worldInitialized = false;
     initWorld();
-    renderUniverse(0, true);
+    renderWorld(0, true);
   }
   function reset() {
     initChem();
@@ -1543,7 +1571,7 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
     dustActive = false;
     dust.getContext('2d').clearRect(0, 0, width, height);
     renderChem();
-    renderUniverse(0, true);
+    renderWorld(0, true);
   }
   function state() {
     return {
@@ -1558,9 +1586,10 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
     };
   }
   function positions(limit = 100) {
-    const n = Math.min(limit, MAX);
+    const source = worldField === 'gravity' ? bodies : P;
+    const n = Math.min(limit, source.length / 4);
     const out = [];
-    for (let i = 0; i < n; i++) out.push([P[i * 4], P[i * 4 + 1], P[i * 4 + 2]]);
+    for (let i = 0; i < n; i++) out.push([source[i * 4], source[i * 4 + 1], source[i * 4 + 2]]);
     return out;
   }
   function telemetryNow() {
@@ -1605,6 +1634,12 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
   worldAt();
   syncChrome();
   resize();
+  if (typeof win?.ResizeObserver === 'function') {
+    resizeObserver = new win.ResizeObserver(() => {
+      if (!destroyed && !suspended && frameEl.clientWidth && frameEl.clientHeight) resize();
+    });
+    resizeObserver.observe(frameEl);
+  }
   updateStatus();
   telemetry.mounts += 1;
   lastNow = globalThis.performance?.now?.() ?? Date.now();
@@ -1642,9 +1677,15 @@ function el(doc, tag, className, text) {
 
 function canvasOf(doc, cls) {
   const c = doc.createElement('canvas');
-  c.className = cls;
+  c.className = cls + ' ws-living-canvas';
   c.setAttribute('aria-hidden', 'true');
   return c;
+}
+
+function sceneWorld(sceneId, explicitWorld) {
+  if (sceneId === 'lab-gravity-burst') return 'gravity';
+  if (sceneId === 'lab-particle-text') return 'glyph';
+  return firstWorld(explicitWorld) || 'stars';
 }
 
 function firstWorld(v) {
@@ -1661,3 +1702,4 @@ function transitionIndex(style) {
   const i = TRANSITION_STYLES.indexOf(style);
   return i >= 0 ? i : 7;
 }
+

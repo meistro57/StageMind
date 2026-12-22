@@ -528,7 +528,8 @@ export function createWebStageRenderer(container, doc = document) {
     }
     if (block.kind === 'living-scene') {
       const sceneId = block?.props?.sceneId;
-      const instance = isLivingLabSceneId(sceneId)
+      const labRenderer = isLivingLabSceneId(sceneId);
+      const instance = labRenderer
         ? mountLivingLabBlock(doc, block, ctx)
         : mountLivingSceneBlock(doc, block, ctx);
       return {
@@ -539,6 +540,7 @@ export function createWebStageRenderer(container, doc = document) {
         element: instance.element,
         instance,
         descriptor: null,
+        labRenderer,
       };
     }
     const descriptor = TRUSTED_COMPONENT_REGISTRY[block.kind];
@@ -614,9 +616,13 @@ export function createWebStageRenderer(container, doc = document) {
         // morph particles instead of recreating the canvas.
         const incomingLiving = blocks.filter((block) => block.kind === 'living-scene');
         const oldLiving = [...mountedBlocks.values()].filter((rec) => rec.kind === 'living-scene');
-        const carriedLiving = oldLiving.slice(0, incomingLiving.length);
+        const carriedLiving = new Map();
+        for (const block of incomingLiving) {
+          const match = oldLiving.findIndex(rec => rec.labRenderer === isLivingLabSceneId(block.props?.sceneId));
+          if (match >= 0) carriedLiving.set(block.id, oldLiving.splice(match, 1)[0]);
+        }
         for (const rec of [...mountedBlocks.values()]) {
-          if (carriedLiving.includes(rec)) {
+          if ([...carriedLiving.values()].includes(rec)) {
             if (typeof rec.element?.remove === 'function') rec.element.remove();
             continue;
           }
@@ -640,13 +646,11 @@ export function createWebStageRenderer(container, doc = document) {
         const carriedUpdates = [];
         let mounted = 0;
         let preserved = 0;
-        let carriedIndex = 0;
 
         blocks.forEach((block, index) => {
           let rec = null;
-          if (block.kind === 'living-scene' && carriedIndex < carriedLiving.length) {
-            rec = carriedLiving[carriedIndex];
-            carriedIndex += 1;
+          if (block.kind === 'living-scene' && carriedLiving.has(block.id)) {
+            rec = carriedLiving.get(block.id);
             rec.id = block.id;
             rec.region = block.region ?? '';
             rec.signature = wsBlockSignature(block);
@@ -722,7 +726,7 @@ export function createWebStageRenderer(container, doc = document) {
           existing.instance?.setFocused?.(existing.id === focusedBlockId);
           rec = existing;
           preserved += 1;
-        } else if (existing && existing.kind === block.kind && typeof existing.instance?.update === 'function') {
+        } else if (existing && existing.kind === block.kind && (block.kind !== 'living-scene' || existing.labRenderer === isLivingLabSceneId(block.props?.sceneId)) && typeof existing.instance?.update === 'function') {
           // In-place update hook: mutate component metadata without unmounting
           // or losing internal state (e.g. embedded SVG / Live Sketch canvas).
           existing.instance.update(block, ctx);
@@ -843,3 +847,4 @@ export function renderWebStageInto(container, snapshot, doc = document, options 
   const res = renderer.reconcile(snapshot, options);
   return res.mode === 'page-switch' || res.mode === 'patch';
 }
+

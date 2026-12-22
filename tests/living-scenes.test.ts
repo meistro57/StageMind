@@ -1496,6 +1496,34 @@ test('client lab step() honors paused and reduced-motion (regression for BLOCK-3
   assert.notEqual(JSON.stringify(liveInst.positions(1)), beforeLive, 'un-paused step must advance particles');
 });
 
+test('lab renderer focus and demo scene routing do not throw during Web Stage reconciliation', () => {
+  const doc = makeMinimalLabDom();
+  const inst = mountLivingLabBlock(doc, { props: { sceneId: 'lab-fields', params: { world: 'stars' } } });
+  try {
+    inst.setFocused(false);
+    assert.equal(inst.element.dataset.focused, 'false');
+    inst.setFocused(true);
+    assert.equal(inst.element.dataset.focused, 'true');
+    inst.update({ props: { sceneId: 'lab-gravity-burst', transition: { style: 'gravity-burst' } } });
+    inst.step(0.016);
+    assert.equal(inst.state().world, 'gravity');
+    const beforeGravity = JSON.stringify(inst.positions(10));
+    inst.step(0.016);
+    assert.notEqual(JSON.stringify(inst.positions(10)), beforeGravity);
+    inst.update({ props: { sceneId: 'lab-particle-text', params: { phrase: 'STAGEMIND' } } });
+    assert.equal(inst.state().world, 'glyph');
+    assert.equal(inst.state().transition?.style, 'gravity-burst');
+    inst.update({ props: { sceneId: 'lab-fields', params: { world: 'fractal' }, transition: { style: 'fractal-descent' } } }, { reducedMotion: true });
+    assert.equal(inst.state().world, 'fractal');
+    assert.equal(inst.state().transition, null);
+    const still = JSON.stringify(inst.positions(10));
+    inst.step(0.016);
+    assert.equal(JSON.stringify(inst.positions(10)), still);
+  } finally {
+    inst.unmount();
+  }
+});
+
 function makeMinimalLabDom() {
   const mkCtx = () => ({
     createLinearGradient: () => ({ addColorStop() {} }),
@@ -1529,3 +1557,4 @@ function makeMinimalLabDom() {
     defaultView: win,
   };
 }
+
