@@ -4,6 +4,7 @@ import { CanvasStudioController, startCanvasStudio } from '../scripts/canvas-stu
 import { createSimulatorProvider, SIMULATOR_MODEL_ID } from '../server/conversation-simulator.ts';
 import { createRemoteTextProvider } from '../server/remote-text-provider.ts';
 import type { AiProvider, ProviderChatResponse } from '../server/ai-provider-types.ts';
+import { PROVIDER_ENV_KEYS, withoutEnv } from './helpers/test-env.ts';
 
 async function post(base: string, path: string, body: unknown, origin = base) {
   return fetch(base + path, {
@@ -20,6 +21,11 @@ function offlineProviders(): AiProvider[] {
 }
 
 test('studio conversation HTTP routes expose providers, chat, selection, approval, clear and stop behavior', async () => {
+  // Provider readiness is decided by the environment unless the controller is
+  // given explicit keys. Run this test against a controlled environment so a
+  // developer's .env (or CI with a dummy key) cannot flip 'not-configured' to
+  // 'ready' and turn a green suite into a false failure (issue #60 item 1).
+  await withoutEnv(PROVIDER_ENV_KEYS, async () => {
   const controller = new CanvasStudioController({ providers: offlineProviders(), defaultProviderId: 'simulator' });
   const studio = await startCanvasStudio({ port: 0, controller });
   const base = `http://127.0.0.1:${studio.port}`;
@@ -117,6 +123,7 @@ test('studio conversation HTTP routes expose providers, chat, selection, approva
   } finally {
     await studio.close();
   }
+  });
 });
 
 test('studio chat cancels an in-flight provider request and preserves provider errors for recovery', async () => {

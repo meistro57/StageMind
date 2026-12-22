@@ -186,7 +186,7 @@ const LANES = {
   // the check does not flag its own files as unclaimed (which it correctly did
   // on first run). Changes here still require the docs lane to be declared if
   // combined with product code.
-  'tooling': ['scripts/', 'tests/precommit-check.test.ts', 'tests/kiosk.test.ts', 'tests/canvas-playground.test.ts', 'tests/canvas-studio.test.ts', 'tests/living-hive.test.ts', 'tests/spatial.test.ts', 'tests/spatial-fixtures.ts', 'tests/spatial-semantic.test.ts', 'tests/spatial-corrections.test.ts', 'tests/spatial-intent.test.ts', 'tests/visual-animation.test.ts', 'tests/solar-system-inspection.ts', 'tests/solar-system-corrected.ts', 'tests/solar-system-corrected.test.ts', 'tests/solar-system-v2.ts', 'tests/solar-system-v2.test.ts', 'tests/helpers/', 'tests/lan-helper.test.ts', 'tests/lockordering.test.ts', 'tests/updater-cli-lock.test.ts', 'tests/admission.test.ts', 'tests/witness.test.ts'],
+  'tooling': ['scripts/', 'tests/precommit-check.test.ts', 'tests/kiosk.test.ts', 'tests/canvas-playground.test.ts', 'tests/canvas-studio.test.ts', 'tests/living-hive.test.ts', 'tests/spatial.test.ts', 'tests/spatial-fixtures.ts', 'tests/spatial-semantic.test.ts', 'tests/spatial-corrections.test.ts', 'tests/spatial-intent.test.ts', 'tests/visual-animation.test.ts', 'tests/solar-system-inspection.ts', 'tests/solar-system-corrected.ts', 'tests/solar-system-corrected.test.ts', 'tests/solar-system-v2.ts', 'tests/solar-system-v2.test.ts', 'tests/helpers/', 'tests/test-env.test.ts', 'tests/lan-helper.test.ts', 'tests/lockordering.test.ts', 'tests/updater-cli-lock.test.ts', 'tests/admission.test.ts', 'tests/witness.test.ts'],
 };
 
 // Any staged path under these roots must belong to a lane. Unclaimed paths
