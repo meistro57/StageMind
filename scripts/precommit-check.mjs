@@ -27,7 +27,10 @@ try {
   console.error('precommit-check: cannot run git diff --cached:', e.message);
   process.exit(1);
 }
-const staged = stagedRaw.split('\n').map((s) => s.trim()).filter(Boolean);
+const staged = stagedRaw
+  .split('\n')
+  .map((s) => s.trim())
+  .filter(Boolean);
 
 if (staged.length === 0) {
   console.error('precommit-check: nothing is staged. Refusing an empty commit.');
@@ -37,7 +40,7 @@ if (staged.length === 0) {
 // Lanes are path prefixes that belong to a distinct stream of work.
 // A commit touching more than one lane is legal, but the message must say so.
 const LANES = {
-  'remote': [
+  remote: [
     'client/',
     'server/pairing.ts',
     'server/remote.ts',
@@ -49,11 +52,8 @@ const LANES = {
     'tests/music-volume.test.ts',
     'tests/remote-volume.test.ts',
   ],
-  'host-guard': [
-    'server/http.ts',
-    'tests/stage-http.test.ts',
-  ],
-  'stage': [
+  'host-guard': ['server/http.ts', 'tests/stage-http.test.ts'],
+  stage: [
     'server/stage.ts',
     'server/stage-http.ts',
     'server/audio-state.ts',
@@ -76,7 +76,7 @@ const LANES = {
   // Provider credential settings (issue #41): the sanitised upstream diagnosis,
   // the SDK client factory, the metadata preflight/replacement service and its
   // offline tests.
-  'provider': [
+  provider: [
     'server/provider.ts',
     'server/openai.ts',
     'server/upstream.ts',
@@ -86,7 +86,7 @@ const LANES = {
   // Provider-independent continuity (parent #21): checkpoint contract/store,
   // bounded briefing, handoff state machine, director controls and the
   // two-hour endurance harness.
-  'continuity': [
+  continuity: [
     'server/context-contract.ts',
     'server/checkpoint-store.ts',
     'server/context-builder.ts',
@@ -105,7 +105,7 @@ const LANES = {
     'tests/rollover.test.ts',
     'tests/rollover-http.test.ts',
   ],
-  'production': [
+  production: [
     'server/production.ts',
     'server/production-runtime.ts',
     'server/production-http.ts',
@@ -141,7 +141,7 @@ const LANES = {
     'tests/rehearsal-http.test.ts',
   ],
   // Mission 011 conversational canvas and shared AI tool architecture.
-  'ai': [
+  ai: [
     'server/ai-conversation.ts',
     'server/ai-provider-types.ts',
     'server/conversation-simulator.ts',
@@ -160,10 +160,7 @@ const LANES = {
     'tests/gpt-live-1.2-audio.test.ts',
     'tests/http.test.ts',
   ],
-  'visual-memory': [
-    'server/visual-memory.ts',
-    'tests/visual-memory.test.ts',
-  ],
+  'visual-memory': ['server/visual-memory.ts', 'tests/visual-memory.test.ts'],
   // Epic #44 / Slices 1-6 (#45-#50): opt-in Live Web Stage contract, trusted
   // component registry, controller, conversational authoring, isolated custom-code
   // sandbox, embedded SVG/Live Sketch canvas, local Three.js 3D, HTTP routes and offline tests.
@@ -181,12 +178,39 @@ const LANES = {
     'tests/web-stage-3d.test.ts',
     'tests/web-stage-rehearsal.test.ts',
   ],
-  'docs': ['docs/', 'README.md'],
+  docs: ['docs/', 'README.md'],
   // The guard and its test are infrastructure, not a product lane. Claimed so
   // the check does not flag its own files as unclaimed (which it correctly did
   // on first run). Changes here still require the docs lane to be declared if
   // combined with product code.
-  'tooling': ['scripts/', 'tests/precommit-check.test.ts', 'tests/kiosk.test.ts', 'tests/canvas-playground.test.ts', 'tests/canvas-studio.test.ts', 'tests/living-hive.test.ts', 'tests/spatial.test.ts', 'tests/spatial-fixtures.ts', 'tests/spatial-semantic.test.ts', 'tests/spatial-corrections.test.ts', 'tests/spatial-intent.test.ts', 'tests/visual-animation.test.ts', 'tests/solar-system-inspection.ts', 'tests/solar-system-corrected.ts', 'tests/solar-system-corrected.test.ts', 'tests/solar-system-v2.ts', 'tests/solar-system-v2.test.ts', 'tests/helpers/', 'tests/test-env.test.ts', 'tests/lan-helper.test.ts', 'tests/lockordering.test.ts', 'tests/updater-cli-lock.test.ts', 'tests/admission.test.ts', 'tests/witness.test.ts'],
+  tooling: [
+    'scripts/',
+    'eslint.config.mjs',
+    '.prettierrc.json',
+    'tests/precommit-check.test.ts',
+    'tests/kiosk.test.ts',
+    'tests/canvas-playground.test.ts',
+    'tests/canvas-studio.test.ts',
+    'tests/living-hive.test.ts',
+    'tests/spatial.test.ts',
+    'tests/spatial-fixtures.ts',
+    'tests/spatial-semantic.test.ts',
+    'tests/spatial-corrections.test.ts',
+    'tests/spatial-intent.test.ts',
+    'tests/visual-animation.test.ts',
+    'tests/solar-system-inspection.ts',
+    'tests/solar-system-corrected.ts',
+    'tests/solar-system-corrected.test.ts',
+    'tests/solar-system-v2.ts',
+    'tests/solar-system-v2.test.ts',
+    'tests/helpers/',
+    'tests/test-env.test.ts',
+    'tests/lan-helper.test.ts',
+    'tests/lockordering.test.ts',
+    'tests/updater-cli-lock.test.ts',
+    'tests/admission.test.ts',
+    'tests/witness.test.ts',
+  ],
 };
 
 // Any staged path under these roots must belong to a lane. Unclaimed paths
@@ -237,18 +261,14 @@ function declaredLanes(text) {
 }
 
 const declared = declaredLanes(message);
-const sameSet = (a, b) =>
-  a.length === b.length && a.every((v, i) => v === b[i]);
+const sameSet = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
 
 if (unclassified.length > 0) {
-  problems.push(
-    'staged set contains path(s) under a code root that no lane claims: ' +
-    unclassified.join(', ')
-  );
+  problems.push('staged set contains path(s) under a code root that no lane claims: ' + unclassified.join(', '));
   problems.push(
     'Either add the path to a lane in this script, or move it out of the ' +
-    'code roots. An unclaimed path is not checked, and the incident shape ' +
-    'is a new file swept in beside a listed one.'
+      'code roots. An unclaimed path is not checked, and the incident shape ' +
+      'is a new file swept in beside a listed one.',
   );
 }
 
@@ -259,13 +279,13 @@ if (codeLanes.length > 1) {
   if (!declared) {
     problems.push(
       `staged set spans multiple code lanes (${codeLanes.join(', ')}); ` +
-      `commit message has no "lanes:" line declaring them.`
+        `commit message has no "lanes:" line declaring them.`,
     );
     for (const l of codeLanes) problems.push(`  [${l}] ${touched.get(l).join(', ')}`);
   } else if (!sameSet(declared, codeLanes)) {
     problems.push(
       `commit message declares lanes: ${declared.join(', ')} ` +
-      `but the staged set is: ${codeLanes.join(', ')}. They must match exactly.`
+        `but the staged set is: ${codeLanes.join(', ')}. They must match exactly.`,
     );
     for (const l of codeLanes) problems.push(`  [${l}] ${touched.get(l).join(', ')}`);
   }
@@ -279,10 +299,10 @@ if (touched.has('remote') && touched.has('host-guard')) {
   if (!authorised) {
     problems.push(
       'staged set contains BOTH the remote lane and the host-guard lane. ' +
-      'This is the exact shape of contaminated commit 945cf26. ' +
-      'Stage one lane, commit it, then stage the other. If genuinely ' +
-      'intentional, declare it on a "lanes:" line listing exactly the ' +
-      'staged code lanes.'
+        'This is the exact shape of contaminated commit 945cf26. ' +
+        'Stage one lane, commit it, then stage the other. If genuinely ' +
+        'intentional, declare it on a "lanes:" line listing exactly the ' +
+        'staged code lanes.',
     );
   }
 }
@@ -296,6 +316,6 @@ if (problems.length > 0) {
 
 console.log(
   `precommit-check: ok — ${staged.length} file(s) staged` +
-  (codeLanes.length ? `, lane(s): ${codeLanes.join(', ')}` : '')
+    (codeLanes.length ? `, lane(s): ${codeLanes.join(', ')}` : ''),
 );
 process.exit(0);

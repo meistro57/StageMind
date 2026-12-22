@@ -1,0 +1,12 @@
+node_modules/
+dist/
+coverage/
+releases/
+queue/
+narration/
+android/
+client/vendor/
+scripts/canvas-studio/
+*.min.js
+*.bundle.js
+package-lock.json
