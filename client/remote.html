@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="robots" content="noindex, nofollow" />
-    <meta name="theme-color" content="#0b0d10" />
+    <meta name="theme-color" content="#15120e" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -46,7 +46,7 @@
     <main id="remote" class="remote" hidden>
       <header class="topbar">
         <div class="state-line">
-          <span id="conn" class="dot" aria-label="connection"></span>
+          <span id="conn" class="dot" aria-label="connection"></span><span id="connection-text">Connecting</span>
           <span id="slide-info" class="slide-info">—</span>
         </div>
         <div class="badges" id="badges">
@@ -58,61 +58,64 @@
 
       <p id="status" class="status" role="status" aria-live="polite"></p>
 
-      <nav class="pad" aria-label="Stage controls">
-        <!-- Row 1: modes -->
-        <button class="key" data-cmd='{"type":"welcome"}' data-row="1">Welcome</button>
-        <button class="key" data-cmd='{"type":"present"}' data-mode="slides" data-row="1">Present</button>
-        <button class="key" data-cmd='{"type":"mode","mode":"discuss"}' data-mode="discuss" data-row="1">Discuss</button>
-        <button class="key" data-cmd='{"type":"mode","mode":"explore"}' data-mode="explore" data-row="1">Explore</button>
-        <button class="key" data-cmd='{"type":"private"}' data-row="1">Private</button>
-
-        <!-- Row 2: navigation and voice -->
+      <nav class="pad navigation-pad" aria-label="Slide navigation">
         <button class="key" data-cmd='{"type":"previous"}' data-row="2">Previous</button>
-        <button class="key go" data-cmd='{"type":"continue"}' data-row="2">Continue</button>
-        <button class="key" data-cmd='{"type":"mode","mode":"eli"}' data-mode="eli" data-row="2">Eli takeover</button>
-        <button class="key" data-cmd='{"type":"mode","mode":"demo"}' data-mode="demo" data-row="2">Demo</button>
-        <button class="key" data-cmd='{"type":"next"}' data-row="2" data-alias="next">Next</button>
-
-        <!-- Row 3: safety -->
-        <button class="key" data-cmd='{"type":"toggle-mute"}' data-row="3">Mute</button>
-        <button class="key" data-cmd='{"type":"mode","mode":"paused"}' data-mode="paused" data-row="3">Pause</button>
-        <button class="key" data-cmd='{"type":"mode","mode":"break"}' data-mode="break" data-row="3">Break</button>
-        <button class="key" data-cmd='{"type":"mode","mode":"blackout"}' data-mode="blackout" data-row="3">Blackout</button>
-        <button class="key stop" data-stop="1" data-row="3">STOP</button>
-
-        <!-- Row 4: audio. Separate from the stage keys on purpose: these move the
-             score, not the deck, and they are the only controls whose true state
-             lives in another browser. Their labels change to report what was
-             ACKNOWLEDGED, never what was merely pressed. -->
-        <button class="key music" data-music="play" data-row="4" aria-describedby="music-chip">Music on</button>
-        <button class="key music" data-music="stop" data-row="4" aria-describedby="music-chip">Music off</button>
-        <!-- Level, as a discrete pair rather than a slider (issue #11). One
-             press is one intent, so a late acknowledgement cannot fight the
-             operator's thumb and cannot echo a value they did not choose. The
-             server owns the resulting number; this page only asks for a step. -->
-        <button class="key music" data-music="volume-down" data-row="4" aria-describedby="music-chip" aria-label="Volume down">Vol −</button>
-        <button class="key music" data-music="volume-up" data-row="4" aria-describedby="music-chip" aria-label="Volume up">Vol +</button>
+        <button class="key next-key" data-cmd='{"type":"next"}' data-row="2" data-alias="next">Next</button>
       </nav>
 
-      <section id="production-panel" class="production-panel" hidden>
+      <section class="control-section" aria-labelledby="modes-title">
+        <h2 id="modes-title">Stage mode</h2>
+        <nav class="pad mode-pad" aria-label="Stage modes">
+          <button class="key" data-cmd='{"type":"welcome"}' data-row="1">Welcome</button>
+          <button class="key" data-cmd='{"type":"present"}' data-mode="slides" data-row="1">Present</button>
+          <button class="key" data-cmd='{"type":"mode","mode":"discuss"}' data-mode="discuss" data-row="1">Discuss</button>
+          <button class="key" data-cmd='{"type":"mode","mode":"explore"}' data-mode="explore" data-row="1">Explore</button>
+          <button class="key" data-cmd='{"type":"private"}' data-row="1">Private</button>
+          <button class="key" data-cmd='{"type":"mode","mode":"break"}' data-mode="break" data-row="3">Break</button>
+        </nav>
+      </section>
+
+      <section id="production-panel" class="control-section production-panel" hidden>
         <h2 id="production-title">Production cues</h2>
         <nav id="production-pad" class="pad production-pad" aria-label="Production cues"></nav>
         <p id="production-status" class="status" role="status" aria-live="polite"></p>
       </section>
 
-      <p id="music-chip" class="music-chip" role="status" aria-live="polite" hidden></p>
-      <!-- What a volume press ACTUALLY did: requested, and whether the room
-           would hear it. Kept separate from the chip because "Music playing"
-           and "stored, but silent because the stage is muted" are different
-           facts and an operator must never see one stated as the other. -->
-      <p id="volume-note" class="volume-note" role="status" aria-live="polite" hidden></p>
+      <section class="control-section" aria-labelledby="live-title">
+        <h2 id="live-title">Live controls</h2>
+        <nav class="pad live-pad" aria-label="Live controls">
+          <button class="key go" data-cmd='{"type":"continue"}' data-row="2">Continue</button>
+          <button class="key" data-cmd='{"type":"mode","mode":"eli"}' data-mode="eli" data-row="2">Eli takeover</button>
+          <button class="key" data-cmd='{"type":"mode","mode":"demo"}' data-mode="demo" data-row="2">Demo</button>
+          <button class="key" data-cmd='{"type":"mode","mode":"paused"}' data-mode="paused" data-row="3">Pause</button>
+        </nav>
+      </section>
 
-      <button id="live-clear" class="unpair" type="button">Clear live canvas</button>
-      <p id="live-clear-note" class="unpair-note" role="status" aria-live="polite" hidden></p>
-      <button id="unpair" class="unpair" type="button">Unpair this device</button>
-      <!-- An unpair that failed must say so here, on the remote screen, rather
-           than leaving the operator to infer it from a gate that did not close. -->
-      <p id="unpair-note" class="unpair-note" role="alert" hidden></p>
+      <section class="control-section" aria-labelledby="audio-title">
+        <h2 id="audio-title">Music</h2>
+        <nav class="pad audio-pad" aria-label="Music controls">
+          <button class="key music" data-music="play" data-row="4" aria-describedby="music-chip">Music on</button>
+          <button class="key music" data-music="stop" data-row="4" aria-describedby="music-chip">Music off</button>
+          <button class="key music" data-music="volume-down" data-row="4" aria-describedby="music-chip" aria-label="Volume down">Vol −</button>
+          <button class="key music" data-music="volume-up" data-row="4" aria-describedby="music-chip" aria-label="Volume up">Vol +</button>
+        </nav>
+        <p id="music-chip" class="music-chip" role="status" aria-live="polite" hidden></p>
+        <p id="volume-note" class="volume-note" role="status" aria-live="polite" hidden></p>
+      </section>
+
+      <div class="device-actions">
+        <button id="live-clear" class="unpair" type="button">Clear live canvas</button>
+        <p id="live-clear-note" class="unpair-note" role="status" aria-live="polite" hidden></p>
+        <button id="unpair" class="unpair" type="button">Unpair this device</button>
+        <!-- An unpair that failed must say so here, rather than leaving the
+             operator to infer it from a gate that did not close. -->
+        <p id="unpair-note" class="unpair-note" role="alert" hidden></p>
+      </div>
+      <nav class="pad safety-pad" aria-label="Safety controls">
+        <button class="key" data-cmd='{"type":"toggle-mute"}' data-row="3">Mute</button>
+        <button class="key" data-cmd='{"type":"mode","mode":"blackout"}' data-mode="blackout" data-row="3">Blackout</button>
+        <button class="key stop" data-stop="1" data-row="3">STOP</button>
+      </nav>
     </main>
 
     <script src="/remote.js" type="module"></script>

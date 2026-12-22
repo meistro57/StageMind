@@ -20,6 +20,7 @@ const el = {
   gateMsg: $('gate-msg'),
   remote: $('remote'),
   conn: $('conn'),
+  connectionText: $('connection-text'),
   slideInfo: $('slide-info'),
   status: $('status'),
   badges: $('badges'),
@@ -49,6 +50,7 @@ function setConn(kind, title) {
   el.conn.className = 'dot ' + kind;
   el.conn.title = title;
   el.conn.setAttribute('aria-label', title);
+  if (el.connectionText) el.connectionText.textContent = title;
 }
 
 function say(text, tone = '') {
@@ -71,9 +73,9 @@ function render(s) {
   el.badgeStopped.hidden = !s.stopped;
   el.badges.classList.toggle('has-stop', s.stopped);
 
-  for (const key of el.keys) {
+  for (const key of [...el.keys, ...(el.productionPad?.querySelectorAll('.key') ?? [])]) {
     const mode = key.dataset.mode;
-    const isActive = mode ? s.mode === mode : false;
+    const isActive = mode ? s.mode === mode : key.dataset.cmd === '{"type":"toggle-mute"}' && s.muted;
     key.classList.toggle('active', isActive);
     key.setAttribute('aria-pressed', isActive ? 'true' : 'false');
 
@@ -100,6 +102,8 @@ function render(s) {
   // Previous is meaningless on the first slide; the server refuses it too.
   const prev = el.keys.find((k) => k.dataset.cmd === '{"type":"previous"}');
   if (prev && !s.stopped) prev.disabled = s.slide <= 0;
+  const next = el.keys.find((k) => k.dataset.cmd === '{"type":"next"}');
+  if (next && !s.stopped) next.disabled = s.slide >= s.total - 1;
 }
 
 async function getJson(url, opts = {}) {
@@ -345,9 +349,14 @@ function renderLayout(layout) {
   el.productionPanel.hidden = false;
   if (el.productionTitle) el.productionTitle.textContent = `Production: ${layout.title ?? layout.productionId}`;
   const buttons = Array.isArray(layout.buttons) ? layout.buttons : [];
+  let visibleCount = 0;
   for (const entry of buttons) {
     const command = actionToCommand(entry.action);
     if (!command) continue;
+    // Identically labelled, generic navigation already has a permanent home.
+    // Keep custom-labelled cues and every scene-specific jump intact.
+    if (['next', 'previous'].includes(command.type) &&
+        String(entry.label ?? '').trim().toLowerCase() === command.type) continue;
     const button = document.createElement('button');
     button.className = 'key production-key';
     button.type = 'button';
@@ -362,8 +371,10 @@ function renderLayout(layout) {
       });
     });
     el.productionPad.appendChild(button);
+    visibleCount++;
   }
-  productionSay(buttons.length > 0 ? `${buttons.length} production cue${buttons.length === 1 ? '' : 's'} · revision ${layout.revision}` : 'This production declares no extra cues.');
+  productionSay(visibleCount > 0 ? `${visibleCount} production cue${visibleCount === 1 ? '' : 's'} · revision ${layout.revision}` : 'No additional production cues.');
+  if (state) render(state);
 }
 
 async function refreshLayout() {
