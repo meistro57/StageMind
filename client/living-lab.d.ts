@@ -26,3 +26,9 @@ export function mountLivingLabBlock(
   block: Record<string, any>,
   ctx?: { reducedMotion?: boolean; suspended?: boolean; animate?: boolean },
 ): LivingLabInstance;
+
+export function listLivingLabWorldFields(): string[];
+export function listLivingLabTransitionStyles(): string[];
+export function hasLivingLabWorldField(field: string): boolean;
+export function getLivingLabTelemetry(): Record<string, number>;
+export function resetLivingLabTelemetryForTests(): void;

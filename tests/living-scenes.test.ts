@@ -19,6 +19,7 @@ import {
   resolveLivingScenePreset,
   validateLivingSceneBlockProps,
   LIVING_SCENE_TRANSITIONS,
+  LIVING_LAB_TRANSITIONS,
 } from '../server/living-scenes.ts';
 import {
   WEB_STAGE_SCHEMA_VERSION,
@@ -42,6 +43,7 @@ import {
   isLivingLabSceneId,
   rendererForSceneId,
 } from '../client/living-worlds-renderers.js';
+import { listLivingLabTransitionStyles, listLivingLabWorldFields, mountLivingLabBlock } from '../client/living-lab.js';
 
 const BASE_SCOPE = {
   productionId: 'living-worlds',
@@ -1366,3 +1368,117 @@ test('client/living-scenes.js stays offline and free of executable injection pri
   const httpMatches = (src.match(/https?:\/\/[^\s'"`]+/g) ?? []).filter((u) => u === 'http://www.w3.org/2000/svg');
   assert.deepEqual(httpMatches, [], 'no external URLs');
 });
+
+test('lab parity pack exposes its own 11-transition vocabulary (not the generic set)', () => {
+  // The client renderer's eleven source transition names must be exactly what the
+  // server validates against lab scenes; the generic fade/dissolve/vortex set must
+  // NOT be accepted for a lab scene (regression for review blocker BLOCK-1).
+  const client = [...listLivingLabTransitionStyles()].sort();
+  const server = [...LIVING_LAB_TRANSITIONS].sort();
+  assert.deepEqual(client, server, 'server LIVING_LAB_TRANSITIONS must mirror client TRANSITION_STYLES');
+  assert.equal(client.length, 11, 'eleven canvas transitions');
+
+  for (const scene of listLivingScenes().filter((s) => isLivingLabSceneId(s.id))) {
+    assert.deepEqual(
+      [...scene.transitions.supported].sort(),
+      client,
+      `${scene.id} must support the eleven source transition names`,
+    );
+    assert.equal(scene.transitions.defaultStyle, 'living-morph', `${scene.id} default transition is living-morph`);
+    // Generic-only styles must be rejected for lab scenes.
+    for (const generic of ['fade', 'dissolve', 'vortex', 'ease']) {
+      const rejected = validateLivingSceneBlockProps({ sceneId: scene.id, transition: { style: generic } }, 'props');
+      assert.equal(rejected.ok, false, `${scene.id} must reject generic transition "${generic}"`);
+    }
+    // The eleven source names must validate.
+    for (const style of client) {
+      const accepted = validateLivingSceneBlockProps({ sceneId: scene.id, transition: { style } }, 'props');
+      assert.equal(accepted.ok, true, `${scene.id} must accept lab transition "${style}"`);
+    }
+  }
+});
+
+test('non-lab living scenes keep the generic transition vocabulary', () => {
+  // Regression guard: the widened LivingSceneTransitionPolicy union must not leak
+  // lab transition names into generic scenes.
+  const core = getLivingScene('cosmic-gravity');
+  assert.ok(core, 'cosmic-gravity exists');
+  const rejectLabStyle = validateLivingSceneBlockProps(
+    { sceneId: 'cosmic-gravity', transition: { style: 'honeycomb-bloom' } },
+    'props',
+  );
+  assert.equal(rejectLabStyle.ok, false, 'generic scene must reject a lab-only transition');
+});
+
+test('lab fields renderer branches every declared world (no inert world fallback)', () => {
+  // Regression for review blocker BLOCK-2: every world in the client WORLD_FIELDS
+  // list must be handled by a dedicated targetPoint branch, so the source declares
+  // BLACKHOLE / EM / CYMATICS / AURORA / MYCELIUM / MEMBRANE / MICROBES as distinct
+  // fields (they previously shared the default spiral). We assert the renderer
+  // source branches on each, rather than stubbing a full canvas pipeline.
+  const src = readFileSync(resolve('client/living-lab.js'), 'utf8');
+  for (const world of listLivingLabWorldFields()) {
+    assert.ok(
+      src.includes(`field === '${world}'`),
+      `client/living-lab.js must branch on "${world}" in targetPoint (no inert fallback)`,
+    );
+  }
+  assert.equal(listLivingLabWorldFields().length, 15, 'fifteen governing fields');
+});
+
+test('client lab step() honors paused and reduced-motion (regression for BLOCK-3)', () => {
+  // Minimal canvas stub so the lab renderer's step() guard runs normally.
+  const doc = makeMinimalLabDom();
+  const props = { sceneId: 'lab-fields', world: 'stars', density: 50, atmo: 50, speed: 1, frequency: 180, continuity: true };
+
+  const pausedInst = mountLivingLabBlock(doc, { props });
+  pausedInst.pause();
+  const before = JSON.stringify(pausedInst.positions(1));
+  pausedInst.step(0.016);
+  assert.equal(JSON.stringify(pausedInst.positions(1)), before, 'paused step must not advance particles');
+
+  const reducedInst = mountLivingLabBlock(doc, { props });
+  reducedInst.resume({ reducedMotion: true });
+  const beforeReduced = JSON.stringify(reducedInst.positions(1));
+  reducedInst.step(0.016);
+  assert.equal(JSON.stringify(reducedInst.positions(1)), beforeReduced, 'reduced-motion step must not advance particles');
+
+  const liveInst = mountLivingLabBlock(doc, { props });
+  const beforeLive = JSON.stringify(liveInst.positions(1));
+  liveInst.step(0.016);
+  assert.notEqual(JSON.stringify(liveInst.positions(1)), beforeLive, 'un-paused step must advance particles');
+});
+
+function makeMinimalLabDom() {
+  const mkCtx = () => ({
+    createLinearGradient: () => ({ addColorStop() {} }),
+    createRadialGradient: () => ({ addColorStop() {} }),
+    fillRect() {}, clearRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, arc() {}, rect() {}, closePath() {}, clip() {},
+    fill() {}, stroke() {}, fillText() {}, translate() {}, rotate() {}, scale() {}, save() {}, restore() {}, drawImage() {},
+    putImageData() {}, globalCompositeOperation: '', globalAlpha: 1, fillStyle: '', strokeStyle: '', lineWidth: 1, font: '',
+    measureText: (t: string) => ({ width: (t || '').length * 8 }),
+    getImageData: () => ({ data: new Uint8ClampedArray(4) }),
+    createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4), width: w, height: h }),
+  });
+  const mkEl = (tag: string): any => ({
+    tagName: String(tag).toUpperCase(), style: {}, dataset: {}, className: '', textContent: '',
+    setAttribute() {}, getAttribute: () => null, appendChild() {}, append() {}, remove() {},
+    querySelector: () => mkEl('span'), querySelectorAll: () => [], children: [],
+    classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+  });
+  const mkCanvas = () => ({ width: 800, height: 600, setAttribute() {}, getContext: () => mkCtx() });
+  const win = {
+    requestAnimationFrame: () => 0,
+    cancelAnimationFrame: () => {},
+    performance: { now: () => 0 },
+    devicePixelRatio: 1,
+  };
+  return {
+    createElement: (t: string) => (t === 'canvas' ? mkCanvas() : mkEl(t)),
+    createTextNode: () => ({}),
+    documentElement: mkEl('html'),
+    body: mkEl('body'),
+    querySelector: () => null,
+    defaultView: win,
+  };
+}

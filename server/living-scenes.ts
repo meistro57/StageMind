@@ -39,6 +39,24 @@ export const LIVING_SCENE_TRANSITIONS = [
 ] as const;
 export type LivingSceneTransition = (typeof LIVING_SCENE_TRANSITIONS)[number];
 
+// The eleven canvas transitions the Living Lab parity renderer (client/living-lab.js)
+// carries, in the original source ordering. These are a distinct vocabulary from the
+// generic living-scenes renderer and are validated against lab scenes only.
+export const LIVING_LAB_TRANSITIONS = [
+  'honeycomb-bloom',
+  'portal-iris',
+  'liquid-glass',
+  'prismatic-sweep',
+  'star-dispersal',
+  'depth-zoom',
+  'gravity-burst',
+  'living-morph',
+  'gravitational-portal',
+  'liquid-typography',
+  'fractal-descent',
+] as const;
+export type LivingLabTransition = (typeof LIVING_LAB_TRANSITIONS)[number];
+
 export const LIVING_SCENE_TRANSITION_LABELS: Record<LivingSceneTransition, string> = {
   fade: 'Soft fade',
   dissolve: 'Dissolution',
@@ -128,8 +146,8 @@ export interface LivingSceneBudgets {
 }
 
 export interface LivingSceneTransitionPolicy {
-  supported: readonly LivingSceneTransition[];
-  defaultStyle: LivingSceneTransition;
+  supported: readonly (LivingSceneTransition | LivingLabTransition)[];
+  defaultStyle: LivingSceneTransition | LivingLabTransition;
   defaultDurationMs: number;
   minDurationMs: number;
   maxDurationMs: number;
@@ -278,6 +296,17 @@ function sharedBudgets(overrides: Partial<LivingSceneBudgets> = {}): LivingScene
 const sharedTransition: LivingSceneTransitionPolicy = {
   supported: LIVING_SCENE_TRANSITIONS,
   defaultStyle: 'fade',
+  defaultDurationMs: 280,
+  minDurationMs: 0,
+  maxDurationMs: 8000,
+};
+
+// The lab parity pack uses its own eleven-source-name transition vocabulary
+// (mirrored in client/living-lab.js TRANSITION_STYLES) rather than the generic
+// living-scenes fade/dissolve/vortex set.
+const labTransition: LivingSceneTransitionPolicy = {
+  supported: LIVING_LAB_TRANSITIONS,
+  defaultStyle: 'living-morph',
   defaultDurationMs: 280,
   minDurationMs: 0,
   maxDurationMs: 8000,
@@ -669,7 +698,7 @@ const SCENES: readonly LivingSceneDefinition[] = [
       { id: 'fractal-descent', label: 'Fractal Descent', description: 'Bounded Mandelbrot atmosphere descent.', params: { world: 'fractal', density: 100, atmo: 88, speed: 1, frequency: 180, continuity: true } },
     ],
     budgets: sharedBudgets({ maxParticles: 6400, maxLinks: 0, maxFps: 60 }),
-    transitions: sharedTransition,
+    transitions: labTransition,
     staticFallback: { mode: 'static-frame', label: 'Deterministic living-lab still frame', reducedMotionInstant: true },
     lifecycleHooks: LIVING_SCENE_LIFECYCLE_HOOKS,
     renderer: LIVING_LAB_RENDERER,
@@ -692,7 +721,7 @@ const SCENES: readonly LivingSceneDefinition[] = [
       { id: 'collapse-burst', label: 'Collapse & Burst', description: 'Full gravity field that collapses then bursts.', params: { density: 100, intensity: 75 } },
     ],
     budgets: sharedBudgets({ maxParticles: 3000, maxLinks: 0, maxFps: 60 }),
-    transitions: sharedTransition,
+    transitions: labTransition,
     staticFallback: { mode: 'static-frame', label: 'Deterministic gravity still frame', reducedMotionInstant: true },
     lifecycleHooks: LIVING_SCENE_LIFECYCLE_HOOKS,
     renderer: LIVING_LAB_RENDERER,
@@ -716,7 +745,7 @@ const SCENES: readonly LivingSceneDefinition[] = [
       { id: 'formed', label: 'Formed', description: 'Particles form the phrase, then disperse.', params: { phrase: 'STAGEMIND', density: 100, dispersion: 25 } },
     ],
     budgets: sharedBudgets({ maxParticles: 6400, maxLinks: 0, maxFps: 60 }),
-    transitions: sharedTransition,
+    transitions: labTransition,
     staticFallback: { mode: 'static-frame', label: 'Deterministic typography still frame', reducedMotionInstant: true },
     lifecycleHooks: LIVING_SCENE_LIFECYCLE_HOOKS,
     renderer: LIVING_LAB_RENDERER,

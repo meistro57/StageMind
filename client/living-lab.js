@@ -446,8 +446,61 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
       const rr = Math.pow(u, 2.0) * 0.49;
       x = 0.5 + Math.cos(theta) * rr;
       y = 0.5 + Math.sin(theta) * rr * 0.84;
+    } else if (field === 'blackhole') {
+      // Accretion disc: dense inner ring, particles spiral inward with a photon ring.
+      const spin = a + tm * (0.05 + 0.22 / (r + 0.16));
+      const ring = 0.04 + 0.3 * r * r + 0.05 * Math.sin(v * 9 + tm * 0.6);
+      const flatten = 0.46 + 0.32 * r;
+      x = 0.5 + Math.cos(spin) * ring * Math.min(1, 1.65 / aspect);
+      y = 0.5 + Math.sin(spin) * ring * flatten;
+    } else if (field === 'em') {
+      // Field lines: quasi-periodic electromagnetic streamers along a dipole axis.
+      const col = u * 2 - 1;
+      const row = v * 2 - 1;
+      const w = Math.sin(col * (5 + p * 4) - tm * 2.0) * 0.4;
+      x = 0.5 + col * 0.48;
+      y = 0.5 + row * (0.10 + 0.34 * Math.abs(col)) + w * 0.05 * (1 - Math.abs(col));
+    } else if (field === 'cymatics') {
+      // Chladni-style nodal plate: standing-wave sand density from two source sums.
+      const col = u * 2 - 1;
+      const row = v * 2 - 1;
+      const rr2 = Math.hypot(col, row);
+      const radial = Math.cos(rr2 * (7 + p * 5) - tm * 1.2);
+      const angular = Math.sin(Math.atan2(row, col) * 6 + rr2 * 4);
+      const density = radial * angular;
+      x = 0.5 + col * (0.34 + 0.16 * Math.abs(density));
+      y = 0.5 + row * (0.34 + 0.16 * Math.abs(density));
+    } else if (field === 'aurora') {
+      // Vertical curtain bands with slow horizontal drift and layered intensity.
+      const band = Math.floor(v * 12);
+      const drift = Math.sin(band * 1.7 + tm * 0.5) * 0.16;
+      const curtain = Math.sin(band * 0.9 + tm * 0.8 + (q - 0.5) * 2.4);
+      x = 0.5 + (u - 0.5) * 0.9 + drift;
+      y = 0.5 + (v - 0.5) * 0.72 + curtain * 0.10;
+    } else if (field === 'mycelium') {
+      // Branching hyphae: radial tips that fork with a travelling growth pulse.
+      const branch = Math.floor(v * 13);
+      const l = Math.pow(u, 0.72);
+      const angle = (branch * TWO_PI) / 13 + Math.sin(a * 2 + branch) * 0.4;
+      const pulse = 0.5 + 0.5 * Math.sin(l * 9 - tm * 1.6 + branch);
+      x = 0.5 + Math.cos(angle) * l * (0.16 + 0.33 * pulse);
+      y = 0.5 + Math.sin(angle) * l * (0.14 + 0.30 * pulse);
+    } else if (field === 'membrane') {
+      // Flexible bilayer boundary with interior/exterior particles and bulging.
+      const theta = a + tm * 0.04;
+      const bulge = 1 + 0.10 * Math.sin(theta * 3 + tm * 0.9);
+      const layer = Math.floor(q * 2);
+      const rr2 = r * bulge;
+      x = 0.5 + Math.cos(theta) * rr2 * (layer === 0 ? 0.46 : 0.30);
+      y = 0.5 + Math.sin(theta) * rr2 * (layer === 0 ? 0.40 : 0.26);
+    } else if (field === 'microbes') {
+      // Independent swimmers: motile jitter with attraction/avoidance and depth.
+      const swim = a + tm * (0.10 + 0.30 * v) + Math.sin(tm * 3.0 + a) * 0.4;
+      const depth = 0.55 + 0.45 * q;
+      x = 0.5 + Math.cos(swim) * r * 0.44 * depth;
+      y = 0.5 + Math.sin(swim) * r * 0.40 * depth;
     } else {
-      // blackhole / em / cymatics / aurora / default spiral
+      // Default spiral (unreachable for known fields; defensive fallback).
       const theta = a + tm * 0.09;
       x = 0.5 + Math.cos(theta) * r * 0.46;
       y = 0.5 + Math.sin(theta) * r * 0.38;
@@ -1469,7 +1522,7 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
   }
   function step(deltaSeconds = 0.016) {
     // Deterministic single-frame advance for tests/captures.
-    if (suspended || black) return;
+    if (paused || suspended || black) return;
     const dt = Math.min(0.06, deltaSeconds) * speed;
     time += dt;
     renderChem();
