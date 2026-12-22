@@ -20,7 +20,12 @@
     "canvas:studio": "node --env-file-if-exists=.env scripts/canvas-studio.ts",
     "canvas:spatial-check": "node scripts/spatial-browser-check.ts",
     "check:staged": "node scripts/precommit-check.mjs",
-    "canvas:animation-check": "node scripts/animation-browser-check.ts"
+    "canvas:animation-check": "node scripts/animation-browser-check.ts",
+    "lint": "node scripts/lint-touched.mjs",
+    "lint:fix": "node scripts/lint-touched.mjs --fix",
+    "format": "node scripts/format-touched.mjs",
+    "format:fix": "node scripts/format-touched.mjs --write",
+    "format:check": "node scripts/format-touched.mjs"
   },
   "dependencies": {
     "openai": "7.9.0",
@@ -29,9 +34,14 @@
     "yazl": "^3.3.1"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@types/node": "24.12.2",
     "@types/yauzl": "^3.4.0",
     "@types/yazl": "^3.3.1",
-    "typescript": "5.9.3"
+    "eslint": "^10.17.0",
+    "globals": "^17.15.1",
+    "prettier": "^3.10.3",
+    "typescript": "5.9.3",
+    "typescript-eslint": "^8.77.0"
   }
 }
