@@ -43,6 +43,7 @@ const LANES = {
     'server/remote.ts',
     'server/events.ts',
     'tests/remote.test.ts',
+    'tests/remote-layout.test.ts',
     // Issue #11: the remote's volume pair. Its gate/acknowledgement logic is a
     // helper the remote route owns, not stage state, so it belongs here.
     'server/music-volume.ts',
