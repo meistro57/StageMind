@@ -70,6 +70,22 @@ export const LIVING_SCENE_TRANSITION_LABELS: Record<LivingSceneTransition, strin
   converge: 'Controlled convergence',
 };
 
+// Human-readable labels for the Living Lab parity transitions so the Director
+// transition picker reads naturally for lab scenes (kepler review C1).
+export const LIVING_LAB_TRANSITION_LABELS: Record<LivingLabTransition, string> = {
+  'honeycomb-bloom': 'Honeycomb bloom',
+  'portal-iris': 'Portal iris',
+  'liquid-glass': 'Liquid glass',
+  'prismatic-sweep': 'Prismatic sweep',
+  'star-dispersal': 'Star dispersal',
+  'depth-zoom': 'Depth zoom',
+  'gravity-burst': 'Gravity burst',
+  'living-morph': 'Living morph',
+  'gravitational-portal': 'Gravitational portal',
+  'liquid-typography': 'Liquid typography',
+  'fractal-descent': 'Fractal descent',
+};
+
 export const LIVING_SCENE_COLORS = [
   'honey',
   'amber',
@@ -801,7 +817,7 @@ export function livingSceneCatalog() {
     pack: { id: LIVING_SCENES_PACK_ID, version: LIVING_SCENES_PACK_VERSION },
     packs: listLivingScenePacks(),
     transitions: [...LIVING_SCENE_TRANSITIONS],
-    transitionLabels: { ...LIVING_SCENE_TRANSITION_LABELS },
+    transitionLabels: { ...LIVING_SCENE_TRANSITION_LABELS, ...LIVING_LAB_TRANSITION_LABELS },
     transitionDurationMs: { default: 280, min: 0, max: 8000 },
     controlVerbs: [...LIVING_SCENE_CONTROL_VERBS],
     colors: [...LIVING_SCENE_COLORS],

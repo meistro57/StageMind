@@ -29,7 +29,7 @@ validated.
 | `presets` | Named parameter bundles validated against the scene schema |
 | `provenance` | Pack, source, reference, upstream concept commit, original MIT implementation and illustrative flag |
 | `budgets` | Particle/link caps, fps ceiling, canvas pixel and DPR caps, max 3 blocks per page |
-| `transitions` | `fade`, `dissolve`, `crossfade`, `none`, `ease`, `attract`, `gather`, `expand`, `vortex`, `converge`; default `fade` 280 ms, bounded `0–8000 ms` |
+| `transitions` | Generic set (`fade`, `dissolve`, `crossfade`, `none`, `ease`, `attract`, `gather`, `expand`, `vortex`, `converge`; default `fade` 280 ms, bounded `0–8000 ms`). The lab pack exposes its own eleven canvas transitions (e.g. `honeycomb-bloom`, `portal-iris`, `gravity-burst`, `living-morph`), default `living-morph`, validated per scene via `transitions.supported`. |
 | `staticFallback` | Deterministic still frame for reduced motion / reduced-motion fallback |
 | `lifecycleHooks` | `mount`, `update`, `pause`, `resume`, `step`, `replay`, `reset`, `setFocused`, `unmount` |
 | `renderer` | Trusted local renderer id (`canvas-2d-pool-v2` client engine family; `living-lab-renderer-v1` for the lab pack) |

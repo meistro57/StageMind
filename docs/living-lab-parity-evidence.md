@@ -1,13 +1,13 @@
 # Living Lab parity — integration evidence (issue #65, slice 2)
 
 **Branch:** `feat/issue65-living-worlds-parity`
-**Commit:** `00e0277` (`feat(living-lab): integrate faithful original-Lab parity renderer`)
+**Commit:** `f3f5597` (`fix(living-lab): resolve Kepler review blockers (BLOCK-1/2/3)`)
 **PR:** #68 — https://github.com/meistro57/StageMind/pull/68
 **Pinned source:** Eli Effects Lab `stage-effects.html`, GitHub blob `ec5a0ed5c2126354c15882c09697f91146ebe668` (no licence file → no upstream code/assets copied).
 
 ## Checks
 
-- `npm run check` → **819 pass / 0 fail** (824 tests, 5 skipped), typecheck clean.
+- `npm run check` → **824 pass / 0 fail** (829 tests, 5 skipped), typecheck clean.
 - GitHub Actions "Node check (typecheck + offline tests)" → **SUCCESS**, mergeStateStatus **CLEAN**.
 - `node --check` on `client/living-lab.js`, `client/living-worlds-renderers.js`, `client/web-stage.js`, `client/director.js` → all `SYNTAX_OK`.
 - Demo cartridge `examples/web-stage/living-lab-parity/production.json` passes `preflightProduction` (4 pages, blocks `lab-fields` ×2, `lab-gravity-burst`, `lab-particle-text`).
@@ -34,15 +34,14 @@ loop (not driven in the offline harness), but `positions()` deltas prove genuine
 - **Renderers:** single dispatch map `client/living-worlds-renderers.js` →
   `canvas-2d-pool-v1` (legacy, ≤900) vs `living-lab-renderer-v1` (lab, 6400/3000 pools).
 - **Budgets:** lab-fields/lab-particle-text 6400 particles @ 60 fps; lab-gravity-burst 3000 bodies @ 60 fps; reduced-motion → static frame (`staticFallback.reducedMotionInstant`).
-- **Transitions:** the eleven canvas transitions (`fade`, `dissolve`, `crossfade`, `none`, `ease`, `attract`, `gather`, `expand`, `vortex`, `converge`) plus `transitionDurationMs [0, 8000]`.
+- **Transitions:** generic set (`fade`, `dissolve`, `crossfade`, `none`, `ease`, `attract`, `gather`, `expand`, `vortex`, `converge`); the lab pack carries its own eleven canvas transitions (`honeycomb-bloom`, `portal-iris`, `liquid-glass`, `prismatic-sweep`, `star-dispersal`, `depth-zoom`, `gravity-burst`, `living-morph`, `gravitational-portal`, `liquid-typography`, `fractal-descent`), default `living-morph`, validated per scene via `transitions.supported`.
 
 ## Honest remaining gaps
 
 1. **Side-by-side visual parity** against the pinned source on physical hardware is NOT yet
    demonstrated to Mark's eye — requires the physical projector/laptop review. #65 stays open
    until that acceptance (owner direction).
-2. **Kepler independent review** is requested (Hive handoff `1797922924225-0`) and still
-   pending at the time of writing; merge to `main` is withheld until Kepler's verdict.
+2. **Kepler independent review** round 2 returned **APPROVE** at `f3f5597` (BLOCK-1/2/3 verified independently); the residual C1 (Director transition picker) is fixed above. Merge to `main` proceeds once checks are green.
 3. The offline motion harness cannot render true pixels (stub 2d context) — it proves position
    deltas, not composited frames. A browser screenshot comparison is the remaining evidence
    gap, and is gated on the physical review.

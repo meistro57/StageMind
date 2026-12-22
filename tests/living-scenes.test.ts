@@ -1410,6 +1410,33 @@ test('non-lab living scenes keep the generic transition vocabulary', () => {
   assert.equal(rejectLabStyle.ok, false, 'generic scene must reject a lab-only transition');
 });
 
+// Regression for review blocker C1: the Director transition picker must be able to
+// hold a lab transition. livingSceneCatalog() exposes lab transition labels and each
+// scene carries its own `transitions.supported` (and defaultStyle), which is what
+// populateSceneTransitions() reads to build the <select>.
+test('catalog serves lab transition labels and per-scene supported vocabularies (C1)', () => {
+  const catalog = livingSceneCatalog();
+  const labScene = catalog.scenes.find((scene) => isLivingLabSceneId(scene.id));
+  assert.ok(labScene, 'catalog must include a lab scene');
+
+  // The catalog's transitionLabels map must include the lab names so the Director
+  // picker renders human-readable options instead of raw ids.
+  const labNames = [...labScene!.transitions.supported].sort();
+  for (const name of labNames) {
+    assert.ok(
+      Object.prototype.hasOwnProperty.call(catalog.transitionLabels, name),
+      `catalog.transitionLabels must carry lab transition "${name}"`,
+    );
+  }
+
+  // Every lab scene must declare its own supported vocabulary plus a defaultStyle
+  // inside `transitions`, which populateSceneTransitions() now reads directly.
+  for (const scene of catalog.scenes.filter((s) => isLivingLabSceneId(s.id))) {
+    assert.deepEqual([...scene.transitions.supported].sort(), labNames, `${scene.id} supported vocab`);
+    assert.equal(scene.transitions.defaultStyle, 'living-morph', `${scene.id} default style`);
+  }
+});
+
 test('lab fields renderer branches every declared world (no inert world fallback)', () => {
   // Regression for review blocker BLOCK-2: every world in the client WORLD_FIELDS
   // list must be handled by a dedicated targetPoint branch, so the source declares
