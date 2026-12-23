@@ -513,6 +513,18 @@ off; clearing safety never auto-resumes old audio. Approval of a drawing only
 applies the exact-revision canvas change and never changes output ownership or
 starts speech.
 
+Since Mission 024 the shared player streams ordered PCM chunks into a dedicated
+AudioWorklet ring buffer (`client/pcm-ring-player.worklet.js`) when available,
+with startup prebuffer, low/high-water thresholds, adaptive jitter buffering,
+24 kHz-to-context resampling, bounded overrun, starvation recovery and short
+gain ramps. If AudioWorklet module loading is unavailable or fails, it keeps the
+whole-utterance `AudioBufferSourceNode` fallback and reports worklet-only
+counters as unavailable. The Director **Voice Lab** workspace surfaces measured
+buffer, jitter, drift, interruption, owner/generation, latency, waveform and
+main-thread/rendering correlation values; see `docs/AUDIO-INTEGRITY.md`.
+GPT-Live typed-session handshake/connection errors are classified and
+sanitized without exposing API keys or authorization headers.
+
 Production operation requires Node.js 24+, a browser, internet access to
 `api.openai.com` for GPT-Live (server-side `OPENAI_API_KEY`), microphone
 (optional existing WebRTC voice workflow), projector and speakers. Ollama,

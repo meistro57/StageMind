@@ -257,12 +257,21 @@ begin Mission 016 from this closeout.
 
 ## Current application version
 
-**0.10.0** — `package.json` is the single version source; the Director header and
-`/healthz` read it from there. 0.10.0 adds the Living Lab parity renderer (#65)
-as a third trusted Living Worlds pack.
+**0.11.0** - `package.json` is the single version source; the Director header and
+`/healthz` read it from there. 0.11.0 adds the Mission 024 audio-integrity
+investigation, AudioWorklet ring-buffer PCM playback, Voice Diagnostics Lab,
+future channel-mixing foundations and classified GPT-Live WebSocket handshake
+error reporting. Physical PipeWire/HDMI speaker verification and live GPT-Live
+1.2 audio remain owner-run checks in the Voice Lab and rehearsal checklist.
 
 ## Remaining known defects and limits
 
+- Physical audio output on the presentation laptop (Chrome/PipeWire/HDMI) still
+  needs owner measurement in the Voice Diagnostics Lab; offline model evidence
+  proves buffer behavior and counters, not physical speaker dropouts.
+- Live voice PCM uses an AudioWorklet ring buffer where available and a
+  whole-utterance fallback otherwise. Fallback mode reports worklet-only
+  counters as unavailable, not measured.
 - Live canvas, Live Sketch animation queues, pending drafts and conversational
   session state are in memory only. A server restart does not restore approved
   live artwork, in-flight reveals or drafts; durable production cartridge

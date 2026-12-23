@@ -331,6 +331,33 @@ Then verify on the physical laptop with the projector/TV, phone and room audio:
    `showcase`); the audience returns cleanly to classic slides/SVG/Live Sketch.
    Restarting without `WEB_STAGE_ENABLED` preserves legacy operation.
 
+## Voice Diagnostics Lab (Mission 024 physical gate)
+
+Run `npm run audio:integrity` first and confirm the offline evidence is written.
+Then on the projector laptop with Chrome/PipeWire/HDMI:
+
+1. Open Director `#voice-lab`. Confirm all unsupported values read
+   `(unavailable)` and no fabricated numbers appear before a test.
+2. Start the local 60-second sine test tone. Confirm audio is continuous, watch
+   occupancy/underrun/overrun/peak/RMS/waveform, and confirm `AudioContext` state
+   and sample rate match the device.
+3. Start the synthetic PCM streaming test with jitter 0, then 120 ms, then 280 ms
+   and adjust prebuffer. Record underruns, drift, chunk intervals, jitter and
+   interruption reason/component.
+4. Start the rendering stress test and repeat the PCM test with Effects Lab or a
+   Living Worlds scene active. Record FPS, frame time, event-loop lag, long tasks
+   and frame-time/underrun correlation.
+5. Run the prerecorded narration fixture and confirm no `media-waiting` or
+   `media-stalled` interruption is recorded; press Stop and confirm the counted
+   reason/component.
+6. Confirm STOP, mute and blackout/Private still cancel live speech and tests
+   immediately, and clearing STOP does not auto-resume audio.
+7. Optional microphone loopback: confirm explicit click opens the USB microphone,
+   input level appears, and Stop releases the track.
+8. Export the Voice Lab JSON report and store it with the physical rehearsal
+   evidence. With Mark's explicit approval only, run the opt-in live GPT-Live
+   test and record the observed stream; do not run it from automated tests.
+
 ## Remaining limitations
 
 - Live GPT-Live tool use and session rollover are not verified offline.
