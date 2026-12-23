@@ -104,7 +104,7 @@ function integratedPageHtml(origin: string) {
     .stage{width:${STAGE_WIDTH}px;height:${STAGE_HEIGHT}px;position:relative;overflow:hidden;background:#080710;isolation:isolate}
     .stage .ws-block-living-scene{position:absolute;inset:0;padding:0;border:0;margin:0;display:block;background:#080710;max-height:none;min-height:0}
     .stage .ws-living-header,.stage .ws-living-caption{display:none}
-    .stage .ws-living-frame{position:absolute;inset:0;width:100%;height:100%;border:0;border-radius:0;background:#080710;aspect-ratio:auto}
+    .stage .ws-living-frame{position:absolute;inset:0;width:100%;height:100%;border:0;border-radius:0;background:var(--lab-world-bg,#080710);aspect-ratio:auto}
   </style></head><body><div class="stage" id="stage"></div>
   <script type="module">
     import { mountLivingLabBlock } from '${origin}/living-lab.js';
@@ -339,6 +339,9 @@ async function startStageMindServer(productionSource: string) {
 
   return {
     handler: stageMindHandler,
+    setPort(port: number) {
+      settings.port = port;
+    },
     async close() {
       await productionConversation.shutdown();
       bus.closeAll();
@@ -396,6 +399,7 @@ async function main() {
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   const port = (server.address() as { port: number }).port;
   origin = `http://127.0.0.1:${port}`;
+  stageMind.setPort(port);
 
   const { browser } = await launchChromium();
   const evidence: Record<string, unknown> = {
@@ -517,48 +521,100 @@ async function main() {
     await audiencePage.waitForSelector('#web-stage[data-page-id="welcome"]:not([hidden])');
     await audiencePage.waitForSelector('#web-stage .ws-block-living-lab .ws-living-frame canvas.lab-transition');
 
-    const audiencePages = ['welcome', 'black-hole', 'cymatics', 'electromagnetic', 'farewell'];
+    const audiencePages = ['welcome', 'black-hole', 'gravity', 'cymatics', 'electromagnetic', 'farewell'] as const;
+    const expectedWorld: Record<string, { world: string; universe?: string }> = {
+      welcome: { world: 'stars', universe: 'true' },
+      'black-hole': { world: 'blackhole', universe: 'true' },
+      gravity: { world: 'gravity', universe: 'false' },
+      cymatics: { world: 'cymatics', universe: 'true' },
+      electromagnetic: { world: 'em', universe: 'true' },
+      farewell: { world: 'glyph', universe: 'true' },
+    };
     const audienceEvidence: Record<string, unknown> = { pages: {}, screenshots: [] };
     for (const pageId of audiencePages) {
       const nav = await postJson(origin, '/api/web-stage/navigate', { pageId });
       if (nav.status !== 200) throw new Error(`navigate ${pageId} failed: ${nav.status}`);
       await audiencePage.waitForSelector(`#web-stage[data-page-id="${pageId}"]:not([hidden])`);
-      await audiencePage.waitForTimeout(350);
+      const want = expectedWorld[pageId]!;
+      await audiencePage.waitForFunction((expected: { world: string; universe?: string }) => {
+        const block = document.querySelector('#web-stage .ws-block-living-lab') as HTMLElement | null;
+        return Boolean(block && block.dataset.world === expected.world && (!expected.universe || block.dataset.universe === expected.universe));
+      }, want, { timeout: 6000 });
+      await audiencePage.waitForTimeout(650);
       const metrics = await audiencePage.evaluate(() => {
         const block = document.querySelector('#web-stage .ws-block-living-lab') as HTMLElement | null;
         const frame = block?.querySelector('.ws-living-frame') as HTMLElement | null;
         if (!block || !frame) return null;
         const frameRect = frame.getBoundingClientRect();
+        const frameStyle = getComputedStyle(frame);
         const canvases = [...frame.querySelectorAll('canvas')].map((canvas) => {
           const el = canvas as HTMLCanvasElement;
-          const rect = el.getBoundingClientRect();
           const style = getComputedStyle(el);
           return {
             className: el.className,
             position: style.position,
             zIndex: style.zIndex,
             display: style.display,
-            left: Math.round(rect.left - frameRect.left),
-            top: Math.round(rect.top - frameRect.top),
-            width: Math.round(rect.width),
-            height: Math.round(rect.height),
+            top: style.top,
+            right: style.right,
+            bottom: style.bottom,
+            left: style.left,
+            offsetWidth: el.offsetWidth,
+            offsetHeight: el.offsetHeight,
           };
         });
+        const overlay = document.querySelector('#web-stage .ws-presentation-overlay') as HTMLElement | null;
+        const vignetteOpacity = getComputedStyle(frame, '::after').opacity;
+        const universeCanvas = frame.querySelector('canvas.lab-universe') as HTMLCanvasElement | null;
+        let universeAlpha = null;
+        if (universeCanvas) {
+          const ctx = universeCanvas.getContext('2d');
+          universeAlpha = ctx ? ctx.getImageData(Math.floor(universeCanvas.width / 2), Math.floor(universeCanvas.height / 2), 1, 1).data[3] : null;
+        }
         return {
           sceneId: block.dataset.sceneId,
           world: block.dataset.world,
+          art: block.dataset.art,
           universe: block.dataset.universe,
           frame: { width: Math.round(frameRect.width), height: Math.round(frameRect.height) },
+          frameBackground: frameStyle.backgroundImage !== 'none' ? frameStyle.backgroundImage : frameStyle.backgroundColor,
+          vignetteOpacity,
+          overlayOpacity: overlay ? getComputedStyle(overlay).opacity : null,
+          overlayHidden: overlay ? overlay.hidden : null,
+          universeAlpha,
           canvases,
         };
       });
       if (!metrics) throw new Error(`audience route missing living-lab block on ${pageId}`);
       const stacked = metrics.canvases.length === 8
         && metrics.canvases.every((c) => c.position === 'absolute'
-          && c.left === 0 && c.top === 0
-          && Math.abs(c.width - metrics.frame.width) <= 1
-          && Math.abs(c.height - metrics.frame.height) <= 1);
+          && c.top === '0px' && c.right === '0px' && c.bottom === '0px' && c.left === '0px'
+          && (c.display === 'none'
+            || (Math.abs(c.offsetWidth - metrics.frame.width) <= 1
+              && Math.abs(c.offsetHeight - metrics.frame.height) <= 1)));
       if (!stacked) throw new Error(`audience route canvases are not stacked on ${pageId}: ${JSON.stringify(metrics)}`);
+      if (pageId === 'gravity') {
+        const hidden = metrics.canvases.filter((c) => c.display === 'none').map((c) => c.className);
+        if (metrics.universe !== 'false' || metrics.art !== 'gravity') {
+          throw new Error(`gravity must enter classic art mode: ${JSON.stringify(metrics)}`);
+        }
+        if (!hidden.includes('lab-universe') || !hidden.includes('lab-atmosphere')) {
+          throw new Error(`gravity must hide inactive universe/atmosphere layers: ${JSON.stringify(hidden)}`);
+        }
+        if (metrics.universeAlpha !== 0) {
+          throw new Error(`gravity retained stale universe pixels (alpha ${metrics.universeAlpha})`);
+        }
+      }
+      if (pageId === 'farewell') {
+        if (metrics.world !== 'glyph' || metrics.overlayOpacity !== '0') {
+          throw new Error(`farewell particle typography must suppress the ordinary title: ${JSON.stringify(metrics)}`);
+        }
+      }
+      if (pageId === 'cymatics') {
+        if (metrics.world !== 'cymatics' || !/rgb\(33, 24, 14\)/.test(String(metrics.frameBackground))) {
+          throw new Error(`cymatics must restore its warm source background and vignette: ${JSON.stringify(metrics)}`);
+        }
+      }
       const frameLocator = audiencePage.locator('#web-stage .ws-block-living-lab .ws-living-frame');
       const shot = join(SHOT_DIR, `audience-${pageId}.png`);
       await frameLocator.screenshot({ path: shot });
@@ -566,6 +622,81 @@ async function main() {
       (audienceEvidence.screenshots as unknown[]).push({ pageId, path: shot });
     }
     evidence.audienceRoute = audienceEvidence;
+
+    // Exercise the real Director Effects Lab panel (private preview only):
+    // collapsible controls, saved look persistence, replay and measured metrics.
+    const directorPage = await context.newPage();
+    const directorErrors: string[] = [];
+    directorPage.on('pageerror', (error: Error) => directorErrors.push(String(error)));
+    await directorPage.setViewportSize({ width: 1366, height: 900 });
+    await directorPage.goto(`${origin}/director`, { waitUntil: 'domcontentloaded' });
+    await directorPage.waitForSelector('#web-stage-panel:not([hidden])');
+    await directorPage.waitForSelector('.ws-scene-card[data-ws-scene-id="lab-fields"]', { state: 'attached' });
+    await directorPage.click('#ws-dir-worlds summary');
+    await directorPage.click('.ws-scene-card[data-ws-scene-id="lab-fields"]');
+    await directorPage.waitForSelector('#ws-dir-lab-panel:not([hidden])');
+    const initiallyCollapsed = await directorPage.evaluate(() => {
+      const panel = document.getElementById('ws-dir-lab-panel') as HTMLDetailsElement | null;
+      return panel ? !panel.open : false;
+    });
+    if (!initiallyCollapsed) throw new Error('Director Effects Lab panel must start collapsed');
+    await directorPage.locator('#ws-dir-lab-panel summary').click();
+    const controlIds = [
+      'ws-dir-lab-world', 'ws-dir-lab-transition', 'ws-dir-lab-duration', 'ws-dir-lab-density',
+      'ws-dir-lab-speed', 'ws-dir-lab-atmo', 'ws-dir-lab-frequency', 'ws-dir-lab-spectrum',
+      'ws-dir-lab-preset', 'ws-dir-lab-quality', 'ws-dir-lab-luminosity', 'ws-dir-lab-trail',
+      'ws-dir-lab-reset', 'ws-dir-lab-save', 'ws-dir-lab-load', 'ws-dir-lab-replay',
+    ];
+    await directorPage.selectOption('#ws-dir-lab-world', 'cymatics');
+    await directorPage.selectOption('#ws-dir-lab-quality', 'high');
+    await directorPage.fill('#ws-dir-lab-look-name', 'Browser look');
+    await directorPage.click('#ws-dir-lab-save');
+    await directorPage.waitForTimeout(600);
+    await directorPage.click('#ws-dir-lab-replay');
+    await directorPage.waitForTimeout(1200);
+    const directorEvidence = await directorPage.evaluate((ids) => {
+      const panel = document.getElementById('ws-dir-lab-panel') as HTMLDetailsElement | null;
+      const preview = document.querySelector('#ws-dir-scene-live-preview .ws-block-living-lab') as HTMLElement | null;
+      const diagnostics = document.getElementById('ws-dir-lab-diagnostics') as HTMLElement | null;
+      const stored = localStorage.getItem('stagemind.effects-lab-looks.v1');
+      return {
+        panelOpen: Boolean(panel?.open),
+        controlsPresent: ids.filter((id) => !document.getElementById(id)),
+        previewWorld: preview?.dataset.world ?? null,
+        previewUniverse: preview?.dataset.universe ?? null,
+        diagnostics: diagnostics?.textContent ?? '',
+        diagnosticsData: {
+          fps: diagnostics?.dataset.fps ?? '',
+          frameTimeMs: diagnostics?.dataset.frameTimeMs ?? '',
+          renderedParticles: diagnostics?.dataset.renderedParticles ?? '',
+          adaptiveQuality: diagnostics?.dataset.adaptiveQuality ?? '',
+          quality: diagnostics?.dataset.quality ?? '',
+        },
+        savedLookNames: stored ? Object.keys(JSON.parse(stored)) : [],
+      };
+    }, controlIds);
+    if (directorEvidence.controlsPresent.length > 0) {
+      throw new Error(`Director Effects Lab panel is missing controls: ${directorEvidence.controlsPresent.join(', ')}`);
+    }
+    if (directorEvidence.previewWorld !== 'cymatics') {
+      throw new Error(`Director Replay Transition should reveal the selected governing field: ${JSON.stringify(directorEvidence)}`);
+    }
+    if (!directorEvidence.savedLookNames.includes('Browser look')) {
+      throw new Error(`Director saved look did not persist locally: ${JSON.stringify(directorEvidence.savedLookNames)}`);
+    }
+    if (!directorEvidence.diagnosticsData.renderedParticles || directorEvidence.diagnosticsData.renderedParticles === 'NaN') {
+      throw new Error(`Director diagnostics have no rendered particle measurement: ${JSON.stringify(directorEvidence)}`);
+    }
+    if (directorEvidence.diagnosticsData.adaptiveQuality !== 'fixed-high') {
+      throw new Error(`Director diagnostics should report High quality without adaptive reduction: ${JSON.stringify(directorEvidence)}`);
+    }
+    if (directorErrors.length > 0) {
+      throw new Error(`Director Effects Lab panel raised browser errors: ${directorErrors.join('; ')}`);
+    }
+    const directorShot = join(SHOT_DIR, 'audience-director-effects-lab.png');
+    await directorPage.screenshot({ path: directorShot });
+    evidence.directorRoute = { ...directorEvidence, screenshot: directorShot, pageErrors: directorErrors };
+    await directorPage.close();
 
     await writeFile(join(EVIDENCE_DIR, 'comparison-evidence.json'), JSON.stringify(evidence, null, 2));
     console.log(`Comparison evidence written to ${EVIDENCE_DIR}`);

@@ -30,6 +30,7 @@ import {
   getLivingScene,
   livingSceneCatalog,
   validateLivingSceneBlockProps,
+  validateLivingSceneLooks,
 } from './living-scenes.ts';
 import { validatePresentationSpec } from './web-stage-registry.ts';
 
@@ -531,6 +532,82 @@ export async function handleWebStageRoute(
         direct: false,
         ...(previewPresentation ? { presentation: previewPresentation } : {}),
       },
+      result,
+      state: { ...webStage.directorState(), safety: safety() },
+    });
+    return { handled: true };
+  }
+
+  if (path === '/api/web-stage/looks') {
+    if (req.method !== 'POST') {
+      json(res, 405, { error: 'POST only.' });
+      return { handled: true };
+    }
+    let payload: unknown;
+    try {
+      payload = await readJson(req, 32768);
+    } catch (error) {
+      json(res, error instanceof BodyTooLarge ? 413 : 400, {
+        error: error instanceof BodyTooLarge ? 'Saved looks request exceeds 32 KiB.' : 'A JSON body is required.',
+      });
+      return { handled: true };
+    }
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      json(res, 400, { error: 'A JSON object is required.' });
+      return { handled: true };
+    }
+    const body = payload as Record<string, unknown>;
+    for (const key of Object.keys(body)) {
+      if (key !== 'looks') {
+        json(res, 400, { error: `Unknown field "${key}".` });
+        return { handled: true };
+      }
+    }
+    const checked = validateLivingSceneLooks(body.looks, 'looks');
+    if (!checked.ok) {
+      json(res, 400, {
+        ok: false,
+        error: checked.findings.map((finding) => finding.message).join('; '),
+        findings: checked.findings,
+      });
+      return { handled: true };
+    }
+    const currentSafety = safety();
+    if (!webStage.enabled()) {
+      json(res, 409, { ok: false, code: 'disabled', error: 'Web Stage is disabled (set WEB_STAGE_ENABLED=1).' });
+      return { handled: true };
+    }
+    if (!webStage.active()) {
+      json(res, 409, { ok: false, code: 'inactive', error: 'No Web Stage production is active.' });
+      return { handled: true };
+    }
+    if (currentSafety.stopped) {
+      json(res, 409, { ok: false, code: 'stopped', error: 'Emergency STOP is latched.' });
+      return { handled: true };
+    }
+    const state = webStage.directorState();
+    if (!state.document) {
+      json(res, 409, { ok: false, code: 'inactive', error: 'No Web Stage document is active.' });
+      return { handled: true };
+    }
+    const baseRevision =
+      state.pendingDocument && state.pendingRevision !== null ? state.pendingRevision : state.approvedRevision;
+    const result = webStage.applyPreviewTransaction(
+      {
+        transactionId: `director-looks-${randomBytes(8).toString('hex')}`,
+        baseRevision,
+        scope: webStage.scope(),
+        ops: [{ op: 'set-looks', looks: checked.looks }],
+      },
+      currentSafety,
+    );
+    if (!result.ok) {
+      json(res, 409, result);
+      return { handled: true };
+    }
+    json(res, 200, {
+      ok: true,
+      looks: checked.looks,
       result,
       state: { ...webStage.directorState(), safety: safety() },
     });

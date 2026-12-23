@@ -519,15 +519,31 @@
       }
       .ws-scene-live-preview .ws-block-living-scene {
         position: absolute; inset: 0; padding: 0; border: 0; margin: 0;
-        display: block; background: #000;
+        display: block; background: var(--lab-world-bg, #000);
       }
       .ws-scene-live-preview .ws-living-header,
       .ws-scene-live-preview .ws-living-caption { display: none; }
       .ws-scene-live-preview .ws-living-frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; border-radius: 0; }
       .ws-scene-live-preview .ws-living-canvas { width: 100%; height: 100%; display: block; }
+      .ws-scene-live-preview .ws-block-living-lab { --lab-world-bg: #080710; }
+      .ws-scene-live-preview .ws-block-living-lab[data-world="mycelium"] { --lab-world-bg: radial-gradient(ellipse at 50% 72%, #172921, #070d10 72%); }
+      .ws-scene-live-preview .ws-block-living-lab[data-world="membrane"] { --lab-world-bg: radial-gradient(ellipse at 50% 66%, #123544, #050d18 70%); }
+      .ws-scene-live-preview .ws-block-living-lab[data-world="microbes"] { --lab-world-bg: radial-gradient(ellipse at 50% 64%, #18362b, #080e19 75%); }
+      .ws-scene-live-preview .ws-block-living-lab[data-world="blackhole"] { --lab-world-bg: radial-gradient(ellipse at 50% 70%, #1e0b08 0%, #06060d 52%, #020308 100%); }
+      .ws-scene-live-preview .ws-block-living-lab[data-world="em"] { --lab-world-bg: radial-gradient(ellipse at 50% 64%, #091b33 0%, #050716 65%); }
+      .ws-scene-live-preview .ws-block-living-lab[data-world="cymatics"] { --lab-world-bg: radial-gradient(ellipse at 50% 66%, #21180e 0%, #08080e 68%); }
+      .ws-scene-live-preview .ws-block-living-lab .ws-living-frame {
+        position: relative; isolation: isolate; background: var(--lab-world-bg, #080710);
+      }
       .ws-scene-live-preview .ws-block-living-lab .ws-living-frame canvas {
         position: absolute; inset: 0; width: 100%; height: 100%;
         display: block; pointer-events: none;
+      }
+      .ws-scene-live-preview .ws-block-living-lab .ws-living-frame::after {
+        content: '';
+        position: absolute; inset: 0; z-index: 2; pointer-events: none;
+        background: radial-gradient(ellipse at center, #08071000 10%, #0705104d 53%, #06040aaf 100%);
+        opacity: 1;
       }
       .ws-scene-live-preview .ws-block-living-lab .ws-living-frame .lab-chem {
         z-index: 0; opacity: .84; filter: blur(2.2px); transform: scale(1.018);
@@ -540,13 +556,50 @@
       .ws-scene-live-preview .ws-block-living-lab .ws-living-frame .lab-horizon { z-index: 1; }
       .ws-scene-live-preview .ws-block-living-lab .ws-living-frame .lab-dust { z-index: 4; }
       .ws-scene-live-preview .ws-block-living-lab .ws-living-frame .lab-transition { z-index: 5; }
+      .ws-scene-live-preview .ws-block-living-lab[data-universe="false"] .ws-living-frame .lab-universe,
+      .ws-scene-live-preview .ws-block-living-lab[data-universe="false"] .ws-living-frame .lab-atmosphere { display: none; }
       .ws-scene-live-preview .ws-block-living-lab[data-universe="true"] .ws-living-frame .lab-art,
       .ws-scene-live-preview .ws-block-living-lab[data-universe="true"] .ws-living-frame .lab-dust { display: none; }
+      .ws-scene-live-preview .ws-block-living-lab[data-art="gravity"] .ws-living-frame .lab-chem { opacity: .25; }
+      .ws-scene-live-preview .ws-block-living-lab[data-art="wave"] .ws-living-frame .lab-chem { opacity: .07; transition: opacity .3s ease; }
+      .ws-scene-live-preview .ws-block-living-lab[data-art="wave"] .ws-living-frame .lab-art { opacity: 1; }
+      .ws-scene-live-preview .ws-block-living-lab[data-art="wave"] .ws-living-frame::after { opacity: .55; }
+      .ws-scene-live-preview .ws-block-living-lab[data-dust="organized"] .ws-living-frame .lab-chem { opacity: .42; }
+      .ws-scene-live-preview .ws-block-living-lab[data-dust="active"] .ws-living-frame .lab-chem { opacity: .28; }
+      .ws-scene-live-preview .ws-block-living-lab[data-dust="active"] .ws-living-frame::after { opacity: .7; }
       .ws-scene-live-preview .ws-block-living-lab[data-universe="true"] .ws-living-frame .lab-chem { opacity: .18; filter: blur(3px); }
       .ws-scene-live-preview .ws-block-living-lab[data-universe="true"][data-world="fractal"] .ws-living-frame .lab-chem { opacity: .025; }
+      .ws-scene-live-preview .ws-block-living-lab[data-universe="true"] .ws-living-frame::after { opacity: .70; }
+      .ws-scene-live-preview .ws-block-living-lab[data-universe="true"][data-world="glyph"] .ws-living-frame::after { opacity: .56; }
+      .ws-scene-live-preview .ws-block-living-lab[data-world="mycelium"] .ws-living-frame .lab-chem,
+      .ws-scene-live-preview .ws-block-living-lab[data-world="membrane"] .ws-living-frame .lab-chem,
+      .ws-scene-live-preview .ws-block-living-lab[data-world="microbes"] .ws-living-frame .lab-chem,
       .ws-scene-live-preview .ws-block-living-lab[data-world="blackhole"] .ws-living-frame .lab-chem,
       .ws-scene-live-preview .ws-block-living-lab[data-world="em"] .ws-living-frame .lab-chem,
+      .ws-scene-live-preview .ws-block-living-lab[data-world="cymatics"] .ws-living-frame .lab-chem { opacity: .055; filter: blur(5px); }
+      .ws-scene-live-preview .ws-block-living-lab[data-world="blackhole"] .ws-living-frame .lab-chem { opacity: .035; }
+      .ws-scene-live-preview .ws-block-living-lab[data-world="em"] .ws-living-frame .lab-chem,
       .ws-scene-live-preview .ws-block-living-lab[data-world="cymatics"] .ws-living-frame .lab-chem { opacity: .035; }
+      .ws-scene-live-preview .ws-block-living-lab[data-world="mycelium"] .ws-living-frame::after,
+      .ws-scene-live-preview .ws-block-living-lab[data-world="membrane"] .ws-living-frame::after,
+      .ws-scene-live-preview .ws-block-living-lab[data-world="microbes"] .ws-living-frame::after,
+      .ws-scene-live-preview .ws-block-living-lab[data-world="blackhole"] .ws-living-frame::after,
+      .ws-scene-live-preview .ws-block-living-lab[data-world="em"] .ws-living-frame::after,
+      .ws-scene-live-preview .ws-block-living-lab[data-world="cymatics"] .ws-living-frame::after { opacity: .45; }
+      .ws-scene-live-preview .ws-block-living-lab[data-world="blackhole"] .ws-living-frame::after { opacity: .27; }
+      .ws-scene-live-preview .ws-block-living-lab[data-world="em"] .ws-living-frame::after,
+      .ws-scene-live-preview .ws-block-living-lab[data-world="cymatics"] .ws-living-frame::after { opacity: .26; }
+      .ws-lab-panel { margin-top: .55rem; }
+      .ws-lab-panel[hidden] { display: none !important; }
+      .ws-lab-panel .ws-lab-row { display: grid; gap: .35rem; margin-top: .45rem; }
+      .ws-lab-panel select, .ws-lab-panel input[type="text"] { width: 100%; }
+      .ws-lab-panel input[type="range"] { width: 100%; accent-color: var(--hive-honey); }
+      .ws-lab-panel .ws-lab-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
+      .ws-lab-diagnostics {
+        margin-top: .5rem; padding: .45rem .55rem; border-radius: 8px;
+        border: 1px solid var(--hive-line); font-family: var(--hive-font-mono);
+        font-size: .68rem; color: var(--hive-honey-bright);
+      }
       .ws-scene-advanced { margin-top: .55rem; }
       .ws-scene-advanced summary { cursor: pointer; color: var(--hive-ink-soft); font-size: .78rem; }
       .ws-scene-control-grid { display: grid; gap: .35rem; margin-top: .45rem; }
@@ -762,6 +815,100 @@
                     <select id="ws-dir-scene-preset"></select>
                     <div id="ws-dir-scene-live-preview" class="ws-scene-live-preview" aria-label="Private Living Worlds preview"></div>
                     <div class="pair-ttl" id="ws-dir-scene-live-note">Immediate private preview (Director only, never sent to the audience).</div>
+                    <details id="ws-dir-lab-panel" class="ws-scene-advanced ws-lab-panel" hidden>
+                      <summary>Effects Lab controls</summary>
+                      <div class="ws-lab-row">
+                        <label class="pair-hint" for="ws-dir-lab-world">Governing field</label>
+                        <select id="ws-dir-lab-world" aria-label="Governing field">
+                          <option value="stars">Spiral stars</option>
+                          <option value="orbit">Orbital field</option>
+                          <option value="blackhole">Black hole / accretion</option>
+                          <option value="growth">Branching emergence</option>
+                          <option value="waves">Interference field</option>
+                          <option value="em">Electromagnetic wave</option>
+                          <option value="network">Neighbour connections</option>
+                          <option value="mycelium">Mycelial networks</option>
+                          <option value="membrane">Living membranes</option>
+                          <option value="microbes">Microbial world</option>
+                          <option value="glyph">Particle typography</option>
+                          <option value="fluid">Liquid currents</option>
+                          <option value="cymatics">Cymatics / vibrating plate</option>
+                          <option value="fractal">Fractal descent</option>
+                          <option value="aurora">Aurora atmosphere</option>
+                        </select>
+                        <label class="pair-hint" for="ws-dir-lab-transition">Transition effect</label>
+                        <select id="ws-dir-lab-transition" aria-label="Transition effect">
+                          <option value="honeycomb-bloom">Honeycomb bloom</option>
+                          <option value="portal-iris">Portal iris</option>
+                          <option value="liquid-glass">Liquid glass</option>
+                          <option value="prismatic-sweep">Prismatic sweep</option>
+                          <option value="star-dispersal">Star dispersal</option>
+                          <option value="depth-zoom">Depth zoom</option>
+                          <option value="gravity-burst">Gravity burst</option>
+                          <option value="living-morph">Living morph</option>
+                          <option value="gravitational-portal">Gravitational portal</option>
+                          <option value="liquid-typography">Liquid typography</option>
+                          <option value="fractal-descent">Fractal descent</option>
+                        </select>
+                        <label class="pair-hint" for="ws-dir-lab-duration">Transition duration <output id="ws-dir-lab-duration-out">1.80 s</output></label>
+                        <input id="ws-dir-lab-duration" type="range" min="500" max="4000" step="100" value="1800" aria-label="Transition duration">
+                        <label class="pair-hint" for="ws-dir-lab-density">Particle density <output id="ws-dir-lab-density-out">100%</output></label>
+                        <input id="ws-dir-lab-density" type="range" min="0" max="100" step="1" value="100" aria-label="Particle density">
+                        <label class="pair-hint" for="ws-dir-lab-speed">Motion speed <output id="ws-dir-lab-speed-out">1.00×</output></label>
+                        <input id="ws-dir-lab-speed" type="range" min="0.15" max="2" step="0.05" value="1" aria-label="Motion speed">
+                        <label class="pair-hint" for="ws-dir-lab-atmo">Atmosphere <output id="ws-dir-lab-atmo-out">75%</output></label>
+                        <input id="ws-dir-lab-atmo" type="range" min="0" max="100" step="1" value="75" aria-label="Atmosphere">
+                        <label class="pair-hint" for="ws-dir-lab-frequency">Frequency <output id="ws-dir-lab-frequency-out">180 Hz</output></label>
+                        <input id="ws-dir-lab-frequency" type="range" min="40" max="360" step="5" value="180" aria-label="Frequency">
+                        <div class="ws-lab-pair">
+                          <div class="ws-lab-row">
+                            <label class="pair-hint" for="ws-dir-lab-spectrum">Spectrum hue</label>
+                            <select id="ws-dir-lab-spectrum" aria-label="Spectrum hue">
+                              <option value="amber">Amber / gold</option>
+                              <option value="cyan">Bioluminescent cyan</option>
+                              <option value="violet">Ultraviolet</option>
+                              <option value="rose">Rose plasma</option>
+                            </select>
+                          </div>
+                          <div class="ws-lab-row">
+                            <label class="pair-hint" for="ws-dir-lab-preset">Diffusion preset</label>
+                            <select id="ws-dir-lab-preset" aria-label="Diffusion preset">
+                              <option value="maze">Living labyrinth</option>
+                              <option value="pearls">Amber pearls</option>
+                              <option value="coral">Coral growth</option>
+                              <option value="spots">Spots</option>
+                            </select>
+                          </div>
+                        </div>
+                        <label class="pair-hint" for="ws-dir-lab-quality">Render quality</label>
+                        <select id="ws-dir-lab-quality" aria-label="Render quality">
+                          <option value="auto">Auto</option>
+                          <option value="high">High</option>
+                          <option value="low">Low</option>
+                        </select>
+                        <label class="pair-hint" for="ws-dir-lab-luminosity">Luminosity <output id="ws-dir-lab-luminosity-out">50</output></label>
+                        <input id="ws-dir-lab-luminosity" type="range" min="0" max="100" step="1" value="50" aria-label="Luminosity">
+                        <label class="pair-hint" for="ws-dir-lab-trail">Trail intensity <output id="ws-dir-lab-trail-out">50</output></label>
+                        <input id="ws-dir-lab-trail" type="range" min="0" max="100" step="1" value="50" aria-label="Trail intensity">
+                      </div>
+                      <div class="row" role="group" aria-label="Effect look controls" style="margin-top:.5rem">
+                        <button id="ws-dir-lab-reset" type="button">Reset to Original</button>
+                        <button id="ws-dir-lab-replay" type="button">Replay Transition</button>
+                      </div>
+                      <div class="ws-lab-row">
+                        <label class="pair-hint" for="ws-dir-lab-look-name">Look name</label>
+                        <input id="ws-dir-lab-look-name" type="text" maxlength="40" placeholder="e.g. Midnight nebula" aria-label="Look name">
+                        <div class="row" style="margin-top:.15rem">
+                          <button id="ws-dir-lab-save" type="button">Save Look</button>
+                          <button id="ws-dir-lab-load" type="button">Load Look</button>
+                          <button id="ws-dir-lab-delete" type="button">Delete Look</button>
+                        </div>
+                        <label class="pair-hint" for="ws-dir-lab-looks">Saved looks</label>
+                        <select id="ws-dir-lab-looks" aria-label="Saved looks"></select>
+                        <div id="ws-dir-lab-status" class="pair-ttl" role="status" aria-live="polite">Saved looks persist locally and travel with the cartridge.</div>
+                      </div>
+                      <div id="ws-dir-lab-diagnostics" class="ws-lab-diagnostics" aria-live="off">FPS — · Frame — ms · Particles — · Adaptive —</div>
+                    </details>
                     <div id="ws-dir-scene-params" class="ws-scene-params"></div>
                     <details id="ws-dir-scene-advanced" class="ws-scene-advanced">
                       <summary>Advanced environment controls</summary>

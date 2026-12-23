@@ -217,6 +217,15 @@ export interface LivingSceneTransitionSpec {
   durationMs: number;
 }
 
+export const LIVING_SCENE_MAX_LOOKS = 20;
+
+export interface LivingSceneLook {
+  name: string;
+  sceneId: string;
+  params: Record<string, LivingSceneParamValue>;
+  transition?: LivingSceneTransitionSpec;
+}
+
 export interface LivingSceneBlockProps {
   sceneId: string;
   preset?: string;
@@ -323,7 +332,7 @@ const sharedTransition: LivingSceneTransitionPolicy = {
 const labTransition: LivingSceneTransitionPolicy = {
   supported: LIVING_LAB_TRANSITIONS,
   defaultStyle: 'living-morph',
-  defaultDurationMs: 280,
+  defaultDurationMs: 1800,
   minDurationMs: 0,
   maxDurationMs: 8000,
 };
@@ -706,6 +715,8 @@ const SCENES: readonly LivingSceneDefinition[] = [
       numberParam('atmo', 'Atmosphere strength', 75, 0, 100, 5, 'Vivid additive aurora/glow banding intensity.'),
       numberParam('speed', 'Speed', 1, 0.15, 2, 0.05, 'Global animation time-scale multiplier.'),
       numberParam('frequency', 'Field frequency', 180, 40, 360, 5, 'Governing field spatial frequency.'),
+      numberParam('luminosity', 'Luminosity', 50, 0, 100, 1, 'Additive glow and bloom brightness around the source default (50 = original).'),
+      numberParam('trail', 'Trail intensity', 50, 0, 100, 1, 'Luminous persistence of trajectories around the source default (50 = original).'),
       booleanParam('continuity', 'Preserve population', true, 'Keep the same persistent particle identities across field changes.'),
       enumParam('quality', 'Render budget', 'auto', ['auto', 'high', 'low'], 'Adaptive quality scales the particle pool to the measured frame rate on lower-powered GPUs.'),
       enumParam('spectrum', 'Diffusion spectrum', 'cyan', ['amber', 'cyan', 'violet', 'rose'], 'The reaction-diffusion background hue.'),
@@ -738,6 +749,12 @@ const SCENES: readonly LivingSceneDefinition[] = [
     parameters: [
       numberParam('density', 'Body population', 100, 0, 100, 5, 'Percentage of the 3000-body gravity field in use.'),
       numberParam('intensity', 'Glow intensity', 75, 0, 100, 5),
+      numberParam('speed', 'Speed', 1, 0.15, 2, 0.05, 'Global animation time-scale multiplier.'),
+      numberParam('atmo', 'Atmosphere strength', 75, 0, 100, 5, 'Available to shared Effects Lab looks; classic gravity does not draw the atmosphere canvas.'),
+      numberParam('frequency', 'Field frequency', 180, 40, 360, 5, 'Available to shared Effects Lab looks.'),
+      numberParam('luminosity', 'Luminosity', 50, 0, 100, 1, 'Additive glow brightness around the source default (50 = original).'),
+      numberParam('trail', 'Trail intensity', 50, 0, 100, 1, 'Luminous persistence of gravity trajectories around the source default (50 = original).'),
+      enumParam('quality', 'Render budget', 'auto', ['auto', 'high', 'low'], 'Adaptive quality mode. High never silently reduces the pool.'),
       enumParam('spectrum', 'Diffusion spectrum', 'violet', ['amber', 'cyan', 'violet', 'rose'], 'The reaction-diffusion background hue.'),
       enumParam('preset', 'Diffusion preset', 'coral', ['maze', 'pearls', 'coral', 'spots'], 'The reaction-diffusion feed/kill/diffusion preset.'),
     ],
@@ -764,6 +781,12 @@ const SCENES: readonly LivingSceneDefinition[] = [
       enumParam('phrase', 'Phrase', 'STAGEMIND', [...LIVING_SCENE_PHRASES], 'The phrase the particles form (approved audience-safe text only).'),
       numberParam('density', 'Particle density', 100, 0, 100, 5),
       numberParam('dispersion', 'Dispersion', 25, 0, 100, 5),
+      numberParam('atmo', 'Atmosphere strength', 75, 0, 100, 5, 'Vivid additive aurora/glow banding intensity.'),
+      numberParam('speed', 'Speed', 1, 0.15, 2, 0.05, 'Global animation time-scale multiplier.'),
+      numberParam('frequency', 'Field frequency', 180, 40, 360, 5, 'Governing field spatial frequency.'),
+      numberParam('luminosity', 'Luminosity', 50, 0, 100, 1, 'Additive glow brightness around the source default (50 = original).'),
+      numberParam('trail', 'Trail intensity', 50, 0, 100, 1, 'Luminous persistence of typography trails around the source default (50 = original).'),
+      enumParam('quality', 'Render budget', 'auto', ['auto', 'high', 'low'], 'Adaptive quality mode. High never silently reduces the pool.'),
       enumParam('spectrum', 'Diffusion spectrum', 'violet', ['amber', 'cyan', 'violet', 'rose'], 'The reaction-diffusion background hue.'),
       enumParam('preset', 'Diffusion preset', 'maze', ['maze', 'pearls', 'coral', 'spots'], 'The reaction-diffusion feed/kill/diffusion preset.'),
     ],
@@ -1083,6 +1106,82 @@ function resolveTransition(
     return null;
   }
   return { style: style as LivingSceneTransition, durationMs };
+}
+
+const LOOK_NAME_FORBIDDEN = new Set(['__proto__', 'constructor', 'prototype']);
+
+export function validateLivingSceneLook(
+  raw: unknown,
+  path: string,
+): { ok: true; look: LivingSceneLook } | { ok: false; findings: LivingSceneFinding[] } {
+  const findings: LivingSceneFinding[] = [];
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return { ok: false, findings: [{ code: 'webstage.invalid_scene_params', path, message: `${path} must be a look object.` }] };
+  }
+  const input = raw as Record<string, unknown>;
+  for (const key of Object.keys(input)) {
+    if (!['name', 'sceneId', 'params', 'transition'].includes(key)) {
+      findings.push({ code: 'webstage.invalid_scene_params', path: `${path}.${key}`, message: `Unknown look field "${key}".` });
+      return { ok: false, findings };
+    }
+  }
+  if (typeof input.name !== 'string') {
+    findings.push({ code: 'webstage.invalid_scene_params', path: `${path}.name`, message: 'look.name must be a string.' });
+    return { ok: false, findings };
+  }
+  const name = input.name.trim();
+  if (!name || name.length > 40 || name.includes('\0') || LOOK_NAME_FORBIDDEN.has(name)) {
+    findings.push({ code: 'webstage.invalid_scene_params', path: `${path}.name`, message: 'look.name must be 1..40 safe characters.' });
+    return { ok: false, findings };
+  }
+  const sceneId = typeof input.sceneId === 'string' ? input.sceneId : '';
+  if (!ID_PATTERN.test(sceneId)) {
+    findings.push({ code: 'webstage.invalid_scene_params', path: `${path}.sceneId`, message: 'look.sceneId must be a valid Living Worlds scene id.' });
+    return { ok: false, findings };
+  }
+  const scene = SCENES_BY_ID.get(sceneId);
+  if (!scene) {
+    findings.push({ code: 'webstage.unknown_living_scene', path: `${path}.sceneId`, message: `Unknown Living Worlds scene "${sceneId}".` });
+    return { ok: false, findings };
+  }
+  if (input.params !== undefined && (typeof input.params !== 'object' || input.params === null || Array.isArray(input.params))) {
+    findings.push({ code: 'webstage.invalid_scene_params', path: `${path}.params`, message: 'look.params must be a plain object.' });
+    return { ok: false, findings };
+  }
+  const params = resolveLivingSceneParams(sceneId, input.params, findings, { path: `${path}.params` });
+  if (!params) return { ok: false, findings };
+  let transition: LivingSceneTransitionSpec | undefined;
+  if (input.transition !== undefined) {
+    const parsed = resolveTransition(scene, input.transition, `${path}.transition`, findings);
+    if (!parsed) return { ok: false, findings };
+    transition = parsed;
+  }
+  return { ok: true, look: { name, sceneId, params, ...(transition ? { transition } : {}) } };
+}
+
+export function validateLivingSceneLooks(
+  raw: unknown,
+  path: string,
+): { ok: true; looks: LivingSceneLook[] } | { ok: false; findings: LivingSceneFinding[] } {
+  if (raw === undefined) return { ok: true, looks: [] };
+  if (!Array.isArray(raw)) {
+    return { ok: false, findings: [{ code: 'webstage.invalid_scene_params', path, message: `${path} must be an array of saved looks.` }] };
+  }
+  if (raw.length > LIVING_SCENE_MAX_LOOKS) {
+    return { ok: false, findings: [{ code: 'webstage.invalid_scene_params', path, message: `${path} may contain at most ${LIVING_SCENE_MAX_LOOKS} saved looks.` }] };
+  }
+  const looks: LivingSceneLook[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < raw.length; i += 1) {
+    const checked = validateLivingSceneLook(raw[i], `${path}[${i}]`);
+    if (!checked.ok) return { ok: false, findings: checked.findings };
+    if (seen.has(checked.look.name)) {
+      return { ok: false, findings: [{ code: 'webstage.invalid_scene_params', path: `${path}[${i}].name`, message: `Duplicate saved look name "${checked.look.name}".` }] };
+    }
+    seen.add(checked.look.name);
+    looks.push(checked.look);
+  }
+  return { ok: true, looks };
 }
 
 export function validateLivingSceneBlockProps(

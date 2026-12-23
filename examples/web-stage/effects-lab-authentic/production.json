@@ -389,6 +389,26 @@
           }
         ]
       }
+    ],
+    "looks": [
+      {
+        "name": "Warm cymatics",
+        "sceneId": "lab-fields",
+        "params": {
+          "world": "cymatics",
+          "density": 100,
+          "atmo": 60,
+          "speed": 1,
+          "frequency": 180,
+          "continuity": true,
+          "quality": "auto",
+          "spectrum": "amber",
+          "preset": "pearls",
+          "luminosity": 65,
+          "trail": 40
+        },
+        "transition": { "style": "star-dispersal", "durationMs": 1800 }
+      }
     ]
   }
 }

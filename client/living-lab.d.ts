@@ -14,10 +14,11 @@ export interface LivingLabInstance {
   resume(ctx?: { reducedMotion?: boolean; suspended?: boolean }): void;
   step(deltaSeconds?: number): void;
   replay(): void;
+  replayTransition(): void;
   reset(): void;
   state(): Record<string, any>;
   positions(limit?: number): Array<[number, number, number]>;
-  telemetry(): Record<string, number>;
+  telemetry(): Record<string, any>;
   unmount(): void;
 }
 

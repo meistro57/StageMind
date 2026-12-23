@@ -1,7 +1,27 @@
       /* Authentic Effects Lab multi-canvas stack (mirrors the source layers). */
+      .ws-block-living-lab {
+        --lab-world-bg: #080710;
+      }
+      .ws-block-living-lab[data-world="mycelium"] { --lab-world-bg: radial-gradient(ellipse at 50% 72%, #172921, #070d10 72%); }
+      .ws-block-living-lab[data-world="membrane"] { --lab-world-bg: radial-gradient(ellipse at 50% 66%, #123544, #050d18 70%); }
+      .ws-block-living-lab[data-world="microbes"] { --lab-world-bg: radial-gradient(ellipse at 50% 64%, #18362b, #080e19 75%); }
+      .ws-block-living-lab[data-world="blackhole"] { --lab-world-bg: radial-gradient(ellipse at 50% 70%, #1e0b08 0%, #06060d 52%, #020308 100%); }
+      .ws-block-living-lab[data-world="em"] { --lab-world-bg: radial-gradient(ellipse at 50% 64%, #091b33 0%, #050716 65%); }
+      .ws-block-living-lab[data-world="cymatics"] { --lab-world-bg: radial-gradient(ellipse at 50% 66%, #21180e 0%, #08080e 68%); }
+      .ws-block-living-lab .ws-living-frame {
+        position: relative;
+        isolation: isolate;
+        background: var(--lab-world-bg, #080710);
+      }
       .ws-block-living-lab .ws-living-frame canvas {
         position: absolute; inset: 0; width: 100%; height: 100%;
         display: block; pointer-events: none;
+      }
+      .ws-block-living-lab .ws-living-frame::after {
+        content: '';
+        position: absolute; inset: 0; z-index: 2; pointer-events: none;
+        background: radial-gradient(ellipse at center, #08071000 10%, #0705104d 53%, #06040aaf 100%);
+        opacity: 1;
       }
       .ws-block-living-lab .ws-living-frame .lab-chem {
         z-index: 0; opacity: .84; filter: blur(2.2px); transform: scale(1.018);
@@ -14,13 +34,49 @@
       .ws-block-living-lab .ws-living-frame .lab-horizon { z-index: 1; }
       .ws-block-living-lab .ws-living-frame .lab-dust { z-index: 4; }
       .ws-block-living-lab .ws-living-frame .lab-transition { z-index: 5; }
+      .ws-block-living-lab[data-universe="false"] .ws-living-frame .lab-universe,
+      .ws-block-living-lab[data-universe="false"] .ws-living-frame .lab-atmosphere { display: none; }
       .ws-block-living-lab[data-universe="true"] .ws-living-frame .lab-art,
       .ws-block-living-lab[data-universe="true"] .ws-living-frame .lab-dust { display: none; }
+      .ws-block-living-lab .ws-living-frame .lab-chem { opacity: .84; filter: blur(2.2px); }
+      .ws-block-living-lab[data-art="gravity"] .ws-living-frame .lab-chem { opacity: .25; }
+      .ws-block-living-lab[data-art="wave"] .ws-living-frame .lab-chem { opacity: .07; transition: opacity .3s ease; }
+      .ws-block-living-lab[data-art="wave"] .ws-living-frame .lab-art { opacity: 1; }
+      .ws-block-living-lab[data-art="wave"] .ws-living-frame::after { opacity: .55; }
+      .ws-block-living-lab[data-dust="organized"] .ws-living-frame .lab-chem { opacity: .42; }
+      .ws-block-living-lab[data-dust="active"] .ws-living-frame .lab-chem { opacity: .28; }
+      .ws-block-living-lab[data-dust="active"] .ws-living-frame::after { opacity: .7; }
       .ws-block-living-lab[data-universe="true"] .ws-living-frame .lab-chem { opacity: .18; filter: blur(3px); }
       .ws-block-living-lab[data-universe="true"][data-world="fractal"] .ws-living-frame .lab-chem { opacity: .025; }
+      .ws-block-living-lab[data-universe="true"] .ws-living-frame::after { opacity: .70; }
+      .ws-block-living-lab[data-universe="true"][data-world="glyph"] .ws-living-frame::after { opacity: .56; }
+      .ws-block-living-lab[data-world="mycelium"] .ws-living-frame .lab-chem,
+      .ws-block-living-lab[data-world="membrane"] .ws-living-frame .lab-chem,
+      .ws-block-living-lab[data-world="microbes"] .ws-living-frame .lab-chem,
       .ws-block-living-lab[data-world="blackhole"] .ws-living-frame .lab-chem,
       .ws-block-living-lab[data-world="em"] .ws-living-frame .lab-chem,
+      .ws-block-living-lab[data-world="cymatics"] .ws-living-frame .lab-chem { opacity: .055; filter: blur(5px); }
+      .ws-block-living-lab[data-world="blackhole"] .ws-living-frame .lab-chem { opacity: .035; }
+      .ws-block-living-lab[data-world="em"] .ws-living-frame .lab-chem,
       .ws-block-living-lab[data-world="cymatics"] .ws-living-frame .lab-chem { opacity: .035; }
+      .ws-block-living-lab[data-world="mycelium"] .ws-living-frame::after,
+      .ws-block-living-lab[data-world="membrane"] .ws-living-frame::after,
+      .ws-block-living-lab[data-world="microbes"] .ws-living-frame::after,
+      .ws-block-living-lab[data-world="blackhole"] .ws-living-frame::after,
+      .ws-block-living-lab[data-world="em"] .ws-living-frame::after,
+      .ws-block-living-lab[data-world="cymatics"] .ws-living-frame::after { opacity: .45; }
+      .ws-block-living-lab[data-world="blackhole"] .ws-living-frame::after { opacity: .27; }
+      .ws-block-living-lab[data-world="em"] .ws-living-frame::after,
+      .ws-block-living-lab[data-world="cymatics"] .ws-living-frame::after { opacity: .26; }
+      @media (prefers-reduced-motion: reduce) {
+        .ws-block-living-lab .ws-living-frame .lab-chem { transition: none !important; }
+      }
+      /* Suppress the ordinary presentation title while particle typography
+         forms and disperses, just as the original stage hides its scene title. */
+      #web-stage:has(.ws-block-living-lab[data-world="glyph"][data-universe="true"]) .ws-presentation-overlay {
+        opacity: 0;
+        transition: opacity .45s ease;
+      }
       /* Cinematic and overlay presentation modes (Living Worlds slice 2).
          Showcase remains the existing educational layout. */
       #web-stage[data-presentation-mode="cinematic"],
@@ -49,7 +105,7 @@
       #web-stage[data-presentation-mode="cinematic"] .ws-block-living-scene,
       #web-stage[data-presentation-mode="overlay"] .ws-block-living-scene {
         position: absolute; inset: 0; width: 100%; height: 100%;
-        padding: 0; gap: 0; border: 0; border-radius: 0; background: #000;
+        padding: 0; gap: 0; border: 0; border-radius: 0; background: var(--lab-world-bg, #000);
         max-height: none; min-height: 0;
         box-shadow: none;
       }

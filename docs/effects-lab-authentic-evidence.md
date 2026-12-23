@@ -103,3 +103,109 @@ differences to inspect honestly include source scene/vignette text overlays, sou
 spectrum/preset swaps mid-transition, adaptive quality sampling, and canvas text
 font availability. Visual parity is a release gate that only Mark's eye can close on
 his Pop!_OS laptop. Passing `npm run check` does not establish parity.
+
+## Mission 023 slice 3 — cinematic polish
+
+### Rendering corrections
+
+- **Inactive canvas layers:** switching between continuity particles and classic
+  art now clears the inactive universe / atmosphere / biology / horizon layers
+  and sets `data-universe`, `data-world` and `data-art` from the renderer, and the
+  production CSS hides the inactive layers. This removes the stale Emergence
+  geometry that previously remained visible behind classic Gravity.
+- **Cymatics parity:** the showcase stylesheet had dropped the source stage's
+  warm per-world backgrounds and vignette layer, so Cymatics (whose chemistry
+  layer is intentionally dimmed to `0.035`) had nothing bright behind its
+  concentrated plate. The authentic `data-world` radial backgrounds, vignette,
+  `blur(5px)` biology chemistry, and dust/art opacity rules are restored in both
+  audience and Director preview CSS. The comparison harness now captures matched
+  original/integrated Cymatics frames; measured mean luminance is 24.1 vs 23.9
+  (progress 0) and 27.1 vs 28.7 (progress 1).
+- **Particle continuity:** the persistent `P` pool survives mode switches and
+  interrupted transitions while inactive layers are cleared and the stale cover
+  is discarded. Rapid scene changes restart the transition from the currently
+  visible field without leaving old cover pixels or rescaling the pool.
+- **Glyph title suppression:** the ordinary presentation overlay is suppressed
+  while particle typography forms and disperses (`world="glyph"`), matching the
+  source stage's hidden scene title; the renderer header does the same.
+
+### Cinematic fidelity
+
+- Restored the source layered compositing rules: per-world backgrounds, vignette
+  overlay, chemistry blur/opacity variants, dust state opacities and the source
+  `blur(2.2px) / scale(1.018)` background treatment in the audience and Director
+  previews.
+- Preserved the eleven transition drawings, timings, midpoint scene swap and
+  duration/easing, including the source's clear-each-frame behavior for active
+  world mode 6 and gravity-burst exits. The lab transition default duration is
+  the original **1800 ms**.
+- Added **luminosity** and **trail intensity** controls as enhancements layered
+  on top of the untouched source default (50 = exactly the original renderer;
+  brightness factor 1 and unchanged fade retention). Numeric controls tween
+  exponentially instead of jumping.
+
+### Director visual controls and diagnostics
+
+`client/director.html` + `client/director.js` now include a collapsible Effects
+Lab panel (Director only, never loaded by `/stage`) with:
+
+- Governing field (all 15), transition effect (all 11), transition duration,
+  particle density, motion speed, atmosphere, frequency, spectrum hue, diffusion
+  preset, render quality (Auto / High / Low), luminosity and trail intensity.
+- **Reset to Original**, **Save Look**, **Load Look**, Delete Look and **Replay
+  Transition**. Looks persist in `localStorage` (`stagemind.effects-lab-looks.v1`)
+  and are staged into the Web Stage document as `webStage.looks`; the schema
+  validates up to 20 named looks and cartridge export/preflight preserves them,
+  so a cartridge carrying looks repopulates the Director picker offline (the
+  showcase cartridge ships a `Warm cymatics` look as an example).
+- Measured diagnostics: actual frame-rate / frame-time smoothing from the
+  private preview's animation frames, rendered particle count, and adaptive
+  quality state (`fixed-high`, `fixed-low`, or `auto` active/reduced). High mode
+  is reported and rendered at the full 6,400 pool and is never silently reduced.
+- The Director preview now unmounts and remounts when switching between renderer
+  families (pooled Living Worlds vs authentic Effects Lab) instead of asking the
+  pooled renderer to update into a lab scene.
+
+### Real-browser verification
+
+Run with Chromium 1243 through the shipped Playwright module (offline, loopback
+only):
+
+```sh
+PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs \
+CHROMIUM_EXECUTABLE_PATH=/path/to/chrome \
+node scripts/effects-lab-comparison-check.ts
+```
+
+The harness now fixes its ephemeral-port host check, renders all 10 comparison
+cases (42 matched original/integrated screenshots across worlds and transition
+progress), exercises the real `/stage` route for welcome, black-hole, gravity,
+cymatics, electromagnetic and farewell, and then drives the real Director panel.
+Assertions verified in the browser run:
+
+- every audience page stacks all eight canvases with `inset: 0` (hidden inactive
+  layers are allowed by intentional `display: none`);
+- Gravity enters `universe="false"`, `art="gravity"`, hides universe/atmosphere
+  and has **alpha 0** in the cleared universe canvas (no retained geometry);
+- Cymatics reports its warm `rgb(33, 24, 14)` source background;
+- farewell particle typography hides the ordinary presentation overlay
+  (`opacity: 0`);
+- Director panel starts collapsed, exposes every control, reports measured
+  FPS/frame time/rendered particles/quality, persists a saved look in
+  `localStorage`, and Replay Transition reveals the selected governing field.
+
+Evidence is written to `.stagemind/effects-lab/comparison-evidence.json` with
+screenshots under `.stagemind/effects-lab/screenshots/`. The automated browser
+run is a regression check; Mark's eye on the physical laptop remains the final
+visual gate.
+
+### Test results
+
+- `npm run check` (with `STAGEMIND_TEST_LAN_IP=192.168.1.129`) → **853 tests,
+  848 pass, 5 named skips, 0 fail, typecheck clean**.
+- Added regressions for: inactive-layer clearing and Gravity dataset/alpha,
+  authentic Cymatics/vignette CSS, glyph title suppression, smooth numeric
+  tweening, measured diagnostics and High-mode non-reduction, interrupted and
+  rapidly retargeted transitions, transition replay, luminosity/trail schema,
+  saved-look validation/Web Stage staging/production portability, the collapsible
+  Director panel and its absence from the audience page.

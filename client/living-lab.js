@@ -212,10 +212,22 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
   // Current look.
   let worldField = firstWorld(knob('world')) || 'stars';
   let continuity = typeof knob('continuity') === 'boolean' ? knob('continuity') : sceneIdProp !== 'lab-gravity-burst';
-  let density = numProp(knob('density'), 100);
-  let atmo = numProp(knob('atmo'), 75);
-  let speed = numProp(knob('speed'), 1);
-  let frequency = numProp(knob('frequency'), 180);
+  let density = clamp(numProp(knob('density'), 100), 0, 100);
+  let densityTarget = density;
+  let atmo = clamp(numProp(knob('atmo'), 75), 0, 100);
+  let atmoTarget = atmo;
+  let speed = clamp(numProp(knob('speed'), 1), 0.15, 2);
+  let speedTarget = speed;
+  let frequency = clamp(numProp(knob('frequency'), 180), 40, 360);
+  let frequencyTarget = frequency;
+  let luminosity = clamp(numProp(knob('luminosity'), 50), 0, 100);
+  let luminosityTarget = luminosity;
+  let trail = clamp(numProp(knob('trail'), 50), 0, 100);
+  let trailTarget = trail;
+  let measuredFps = 0;
+  let frameTimeMs = 0;
+  let renderedParticles = 0;
+  let adaptiveReduced = false;
   let quality = typeof knob('quality') === 'string' ? knob('quality') : 'auto';
   let spectrum = typeof knob('spectrum') === 'string' && PALETTE[knob('spectrum')] ? knob('spectrum') : 'cyan';
   let preset = diffusionPresetOf(props, params) ?? 'maze';
@@ -223,6 +235,90 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
   let transitionStyle = transitionIndex(knob('transition')?.style);
   let transitionDurationMs = numProp(knob('transition')?.durationMs, 1800);
   let transition = null;
+
+  function applyLuminosity() {
+    const factor = 0.4 + (luminosity / 100) * 1.2;
+    if (section.style) {
+      if (typeof section.style.setProperty === 'function') section.style.setProperty('--lab-luminosity', factor.toFixed(3));
+      else section.style['--lab-luminosity'] = factor.toFixed(3);
+    }
+    if (frameEl.style) {
+      frameEl.style.filter = Math.abs(factor - 1) < 0.004 ? '' : 'brightness(' + factor.toFixed(3) + ')';
+    }
+  }
+
+  function tweenControls(rawDt) {
+    const dt = Math.min(0.1, Math.max(0, rawDt));
+    if (dt <= 0) return;
+    const k = 1 - Math.exp(-dt * 6);
+    density += (densityTarget - density) * k;
+    atmo += (atmoTarget - atmo) * k;
+    speed += (speedTarget - speed) * k;
+    frequency += (frequencyTarget - frequency) * k;
+    luminosity += (luminosityTarget - luminosity) * k;
+    trail += (trailTarget - trail) * k;
+    if (Math.abs(densityTarget - density) < 0.001) density = densityTarget;
+    if (Math.abs(atmoTarget - atmo) < 0.001) atmo = atmoTarget;
+    if (Math.abs(speedTarget - speed) < 0.001) speed = speedTarget;
+    if (Math.abs(frequencyTarget - frequency) < 0.01) frequency = frequencyTarget;
+    if (Math.abs(luminosityTarget - luminosity) < 0.001) luminosity = luminosityTarget;
+    if (Math.abs(trailTarget - trail) < 0.001) trail = trailTarget;
+    applyLuminosity();
+  }
+
+  function snapControls() {
+    density = densityTarget;
+    atmo = atmoTarget;
+    speed = speedTarget;
+    frequency = frequencyTarget;
+    luminosity = luminosityTarget;
+    trail = trailTarget;
+    applyLuminosity();
+  }
+
+  function setDatasetWorld() {
+    if (!section.dataset) return;
+    const active = activeWorld();
+    const field = active ? currentWorldField() : artField();
+    section.dataset.world = field;
+    section.dataset.universe = String(active);
+    section.dataset.art = active ? '' : field;
+  }
+
+  function syncTitleVisibility() {
+    if (!titleEl.style) return;
+    if (activeWorld() && worldField === 'glyph') {
+      titleEl.style.opacity = '0';
+    } else if (dustStart === Infinity && !dustParticles.length) {
+      titleEl.style.opacity = '';
+    }
+  }
+
+  function clearInactiveLayers(enteringUniverse) {
+    if (enteringUniverse) {
+      artCtx.clearRect(0, 0, width, height);
+      bioCtx.clearRect(0, 0, width, height);
+      horizonCtx.clearRect(0, 0, width, height);
+      bioLast = '';
+      bioTick = -100;
+      dustParticles = [];
+      dustStart = Infinity;
+      dustAt = Infinity;
+      dustCtx.clearRect(0, 0, width, height);
+      if (section.dataset) section.dataset.dust = '';
+    } else {
+      universeCtx.clearRect(0, 0, width, height);
+      atmosCtx.clearRect(0, 0, width, height);
+      horizonCtx.clearRect(0, 0, width, height);
+      bioCtx.clearRect(0, 0, width, height);
+      bioLast = '';
+      bioTick = -100;
+      atmosphereTick = -100;
+      atmosphereField = '';
+      renderedParticles = 0;
+    }
+    syncTitleVisibility();
+  }
 
   // -------------------------------------------------------------------------
   // Reaction-diffusion background.
@@ -1467,9 +1563,14 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
     const intensity = density / 100;
     const tm = time;
     section.dataset.world = field;
-    if (section.dataset) section.dataset.universe = 'true';
+    if (section.dataset) {
+      section.dataset.universe = 'true';
+      section.dataset.art = '';
+    }
+    syncTitleVisibility();
     const maxQuality = quality === 'high' ? MAX : quality === 'low' ? LOW_PARTICLES : qualityCount;
     const count = Math.max(MIN_PARTICLES, Math.min(MAX, Math.floor(maxQuality * (0.5 + intensity * 0.5))));
+    renderedParticles = count;
     if (count > telemetry.particlePeak) telemetry.particlePeak = count;
     for (let i = 0; i < 4; i++) dots[i].length = 0;
 
@@ -1481,7 +1582,8 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
       universeCtx.clearRect(0, 0, width, height);
     } else {
       universeCtx.globalCompositeOperation = 'destination-out';
-      const fadePow = field === 'glyph' ? 0.32 : field === 'cymatics' ? 0.48 : field === 'em' ? 0.61 : field === 'fluid' ? 0.88 : field === 'orbit' ? 0.83 : 0.77;
+      const baseFade = field === 'glyph' ? 0.32 : field === 'cymatics' ? 0.48 : field === 'em' ? 0.61 : field === 'fluid' ? 0.88 : field === 'orbit' ? 0.83 : 0.77;
+      const fadePow = clamp(baseFade + (trail - 50) * 0.004, 0.12, 0.985);
       universeCtx.fillStyle = 'rgba(0,0,0,' + (1 - Math.pow(fadePow, Math.min(dt, 0.05) * 60)) + ')';
       universeCtx.fillRect(0, 0, width, height);
     }
@@ -1607,8 +1709,16 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
     qualityFrames++;
     if (qualityClock < 2) return;
     const fps = qualityFrames / Math.max(0.1, qualitySum);
-    if (fps < 42) qualityCount = Math.max(1800, Math.floor(qualityCount * 0.82));
-    else if (fps > 56) qualityCount = Math.min(MAX, qualityCount + 320);
+    if (fps < 42) {
+      const next = Math.max(1800, Math.floor(qualityCount * 0.82));
+      if (next < qualityCount) {
+        qualityCount = next;
+        adaptiveReduced = true;
+      }
+    } else if (fps > 56) {
+      qualityCount = Math.min(MAX, qualityCount + 320);
+      if (qualityCount >= MAX) adaptiveReduced = false;
+    }
     qualityClock = qualitySum = qualityFrames = 0;
   }
 
@@ -1631,13 +1741,18 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
   function tint(a = 1) {
     return 'rgba(' + hue.map((v) => Math.round(v * 255)).join(',') + ',' + a + ')';
   }
+  function gravityBodyCount() {
+    return Math.max(1, Math.min(GNbody, Math.floor(GNbody * (density / 100))));
+  }
   function gravityArt(dt) {
     if (!gravityReady) initGravity();
+    const bodyCount = gravityBodyCount();
+    renderedParticles = bodyCount;
     if (dt <= 0) {
       const scale = Math.min(width, height) * 0.46 * 1.3;
       artCtx.clearRect(0, 0, width, height);
       artCtx.fillStyle = tint(0.7);
-      for (let i = 0; i < GNbody; i++) {
+      for (let i = 0; i < bodyCount; i++) {
         const j = i * 4;
         artCtx.fillRect(width / 2 + bodies[j] * scale, height / 2 + bodies[j + 1] * scale, 1.2 * dpr, 1.2 * dpr);
       }
@@ -1645,12 +1760,13 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
     }
     const scale = Math.min(width, height) * 0.46 * 1.3;
     const step = dt * 60;
+    const gravityRetention = clamp(0.92 + (trail - 50) * 0.001, 0.7, 0.99);
     artCtx.save();
     artCtx.globalCompositeOperation = 'destination-out';
-    artCtx.fillStyle = 'rgba(0,0,0,' + (1 - Math.pow(0.92, step)) + ')';
+    artCtx.fillStyle = 'rgba(0,0,0,' + (1 - Math.pow(gravityRetention, step)) + ')';
     artCtx.fillRect(0, 0, width, height);
     artCtx.globalCompositeOperation = 'lighter';
-    for (let i = 0; i < GNbody; i++) {
+    for (let i = 0; i < bodyCount; i++) {
       const j = i * 4;
       let x = bodies[j];
       let y = bodies[j + 1];
@@ -1689,7 +1805,8 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
     if (!gravityReady) initGravity();
     const scale = Math.min(width, height) * 0.46 * 1.3;
     const swarm = [];
-    for (let i = 0; i < GNbody; i++) {
+    const bodyCount = gravityBodyCount();
+    for (let i = 0; i < bodyCount; i++) {
       const j = i * 4;
       const x = bodies[j];
       const y = bodies[j + 1];
@@ -1724,6 +1841,7 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
     drawBiology(time, mode, dt === 0);
     if (bioField(mode)) {
       artCtx.clearRect(0, 0, width, height);
+      renderedParticles = 0;
       return;
     }
     if (mode === 'gravity') {
@@ -1731,6 +1849,7 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
       return;
     }
     artCtx.clearRect(0, 0, width, height);
+    renderedParticles = 0;
     if (mode === 'none') return;
     const cx = width * 0.5;
     const cy = height * 0.5;
@@ -2045,7 +2164,8 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
     const dprL = dpr;
     dustCtx.save();
     dustCtx.globalCompositeOperation = 'destination-out';
-    dustCtx.fillStyle = 'rgba(0,0,0,' + (1 - Math.pow(0.9, dt * 60)) + ')';
+    const dustRetention = clamp(0.9 + (trail - 50) * 0.001, 0.7, 0.985);
+    dustCtx.fillStyle = 'rgba(0,0,0,' + (1 - Math.pow(dustRetention, dt * 60)) + ')';
     dustCtx.fillRect(0, 0, width, height);
     dustCtx.globalCompositeOperation = 'lighter';
     const hues = ['255,193,104', '255,244,213', '167,139,255'];
@@ -2259,7 +2379,7 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
 
   function drawCover(p) {
     if (!transition) return;
-    if (transition.mode !== 6) coverCtx.clearRect(0, 0, width, height);
+    if (transition.mode !== 6 || activeWorld()) coverCtx.clearRect(0, 0, width, height);
     const m = transition.mode;
     const strength = Math.sin(Math.PI * p);
     const phase = p < 0.5 ? p * 2 : (1 - p) * 2;
@@ -2367,6 +2487,8 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
       : (activeWorld() ? currentWorldField() : null);
     let burst = options.burst ?? null;
     if (mode === 6 && burst === null && !activeWorld()) burst = snapshotBurst();
+    clearDust(false);
+    coverCtx.clearRect(0, 0, width, height);
     transition = {
       dur: Math.max(1, transitionDurationMs),
       elapsed: 0,
@@ -2380,6 +2502,7 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
       burst,
     };
     if (section.dataset) section.dataset.transitioning = 'true';
+    syncTitleVisibility();
   }
 
   function setProgress(p, seek = false) {
@@ -2393,9 +2516,10 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
         if (transition.toWorld) {
           worldField = transition.toWorld;
           if (worldField === 'glyph' && glyphLeave) worldAt = time;
-          if (section.dataset) section.dataset.world = worldField;
         }
         title = transition.toTitle ?? title;
+        setDatasetWorld();
+        syncTitleVisibility();
       }
     }
     if (seek && activeWorld()) renderUniverse(0, true);
@@ -2407,6 +2531,8 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
     coverCtx.clearRect(0, 0, width, height);
     titleEl.style.opacity = '';
     delete section.dataset.transitioning;
+    setDatasetWorld();
+    syncTitleVisibility();
   }
 
   // -------------------------------------------------------------------------
@@ -2475,7 +2601,10 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
       telemetry.staticFrames += 1;
       return;
     }
+    frameTimeMs = frameTimeMs > 0 ? frameTimeMs + (raw * 1000 - frameTimeMs) * 0.15 : raw * 1000;
+    measuredFps = frameTimeMs > 0 ? 1000 / frameTimeMs : 0;
     telemetry.frames += 1;
+    tweenControls(raw);
     adaptive(raw);
     const dt = Math.min(0.06, raw) * speed;
     time += dt;
@@ -2517,10 +2646,17 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
     const upKnob = (topKey, paramKey = topKey) => (topKey in p ? p[topKey] : pp[paramKey]);
     const prevSceneId = sceneIdProp;
     const newSceneId = typeof p.sceneId === 'string' ? p.sceneId : prevSceneId;
+    const sceneChanged = newSceneId !== prevSceneId;
     const prevWorld = worldField;
     const prevActive = activeWorld();
+    const prevArt = artField();
     const hadTransition = transition !== null;
-    const leavingGravity = prevSceneId === 'lab-gravity-burst' && newSceneId !== 'lab-gravity-burst' && !hadTransition;
+    const runningFrom = transition ? (transition.fromWorld ?? null) : null;
+    const runningTarget = transition ? (transition.toWorld ?? null) : null;
+    const runningEffective = transition
+      ? (transition.progress < 0.5 ? runningFrom : runningTarget)
+      : (prevActive ? prevWorld : null);
+    const leavingGravity = prevSceneId === 'lab-gravity-burst' && newSceneId !== 'lab-gravity-burst';
     // Snapshot while the gravity N-body state is still intact; the transition
     // itself starts only after the complete incoming configuration is applied.
     const gravityBurst = leavingGravity ? snapshotBurst() : null;
@@ -2541,13 +2677,17 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
     }
 
     const d = upKnob('density');
-    if (typeof d === 'number') density = clamp(d, 0, 100);
+    if (typeof d === 'number') densityTarget = clamp(d, 0, 100);
     const at = upKnob('atmo');
-    if (typeof at === 'number') atmo = clamp(at, 0, 100);
+    if (typeof at === 'number') atmoTarget = clamp(at, 0, 100);
     const sp = upKnob('speed');
-    if (typeof sp === 'number') speed = clamp(sp, 0.15, 2);
+    if (typeof sp === 'number') speedTarget = clamp(sp, 0.15, 2);
     const fr = upKnob('frequency');
-    if (typeof fr === 'number') frequency = clamp(fr, 40, 360);
+    if (typeof fr === 'number') frequencyTarget = clamp(fr, 40, 360);
+    const lum = upKnob('luminosity');
+    if (typeof lum === 'number') luminosityTarget = clamp(lum, 0, 100);
+    const tl = upKnob('trail');
+    if (typeof tl === 'number') trailTarget = clamp(tl, 0, 100);
     const q = upKnob('quality');
     if (typeof q === 'string') quality = q;
     const spec = upKnob('spectrum');
@@ -2580,24 +2720,62 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
       glyphLeave = false;
     }
 
-    // 3. Start the intended transition only after the full incoming scene
-    // configuration (including its transition style and duration) is applied.
-    if (leavingGravity) {
-      beginTransition(null, title, {
+    const nowActive = activeWorld();
+    const targetWorld = nowActive ? (desiredWorld ?? worldField) : null;
+    const incomingArt = artField();
+    const modeSwitched = prevActive !== nowActive;
+    if (modeSwitched) {
+      clearInactiveLayers(nowActive);
+    } else if (sceneChanged && !nowActive && prevArt !== incomingArt) {
+      artCtx.clearRect(0, 0, width, height);
+      if (bioLast) {
+        bioCtx.clearRect(0, 0, width, height);
+        bioLast = '';
+      }
+      renderedParticles = 0;
+    }
+
+    // 3. Start or replace the intended transition only after the full incoming
+    // scene configuration (including its transition style and duration) is
+    // applied. Rapid scene changes cancel the stale cover and start a fresh
+    // transition from the currently visible field while preserving particles.
+    const fieldChanged = nowActive ? targetWorld !== prevWorld : modeSwitched || prevArt !== incomingArt;
+    const shouldTransition = sceneChanged || modeSwitched || fieldChanged;
+    if (hadTransition) {
+      const sameTarget = !leavingGravity && targetWorld === runningTarget && !sceneChanged && !modeSwitched;
+      if (!sameTarget) {
+        transition = null;
+        if (coverCtx.clearRect) coverCtx.clearRect(0, 0, width, height);
+        delete section.dataset.transitioning;
+        if (leavingGravity) {
+          beginTransition(targetWorld, title, {
+            forceGravityBurst: true,
+            fromWorld: prevActive ? prevWorld : null,
+            burst: gravityBurst,
+          });
+        } else if (shouldTransition) {
+          beginTransition(targetWorld, title, {
+            fromWorld: runningEffective ?? (prevActive ? prevWorld : null),
+          });
+        }
+      }
+    } else if (leavingGravity) {
+      beginTransition(targetWorld, title, {
         forceGravityBurst: true,
         fromWorld: prevActive ? prevWorld : null,
         burst: gravityBurst,
       });
-      if (desiredWorld) worldField = desiredWorld;
-    } else if (!hadTransition && desiredWorld && desiredWorld !== prevWorld) {
-      beginTransition(desiredWorld, title, { fromWorld: prevActive ? prevWorld : null });
-    } else if (hadTransition && desiredWorld && newSceneId !== 'lab-particle-text') {
-      worldField = desiredWorld;
+    } else if (shouldTransition) {
+      beginTransition(targetWorld, title, { fromWorld: prevActive ? prevWorld : null });
     }
 
-    if (section.dataset) {
-      section.dataset.world = worldField;
-      section.dataset.universe = String(activeWorld());
+    if (!transition && nowActive && desiredWorld && worldField !== desiredWorld) worldField = desiredWorld;
+    setDatasetWorld();
+    syncTitleVisibility();
+    if (paused || reducedMotion) {
+      snapControls();
+      if (nowActive) renderUniverse(0, true);
+      else renderArt(0);
     }
     syncChrome();
     updateStatus();
@@ -2676,7 +2854,13 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
   }
   function step(deltaSeconds = 0.016) {
     if (paused || suspended || black) return;
-    const dt = Math.min(0.06, deltaSeconds) * speed;
+    const raw = Math.min(0.06, Math.max(0, deltaSeconds));
+    if (raw > 0) {
+      frameTimeMs = frameTimeMs > 0 ? frameTimeMs + (raw * 1000 - frameTimeMs) * 0.15 : raw * 1000;
+      measuredFps = frameTimeMs > 0 ? 1000 / frameTimeMs : 0;
+    }
+    tweenControls(raw);
+    const dt = raw * speed;
     time += dt;
     renderChem();
     if (transition) {
@@ -2698,6 +2882,28 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
     initWorld();
     renderUniverse(0, true);
   }
+  function replayTransition() {
+    if (destroyed) return;
+    if (transition) {
+      const from = transition.fromWorld ?? null;
+      const to = transition.toWorld ?? null;
+      const mode = transition.mode;
+      const dur = transition.dur;
+      transition = null;
+      if (coverCtx.clearRect) coverCtx.clearRect(0, 0, width, height);
+      delete section.dataset.transitioning;
+      const savedStyle = transitionStyle;
+      const savedDuration = transitionDurationMs;
+      transitionStyle = mode;
+      transitionDurationMs = dur;
+      beginTransition(to, title, { fromWorld: from });
+      transitionStyle = savedStyle;
+      transitionDurationMs = savedDuration;
+      return;
+    }
+    const targetWorld = activeWorld() ? worldField : null;
+    beginTransition(targetWorld, title, { fromWorld: activeWorld() ? worldField : null });
+  }
   function reset() {
     initChem();
     for (let i = 0; i < 600; i++) stepChem();
@@ -2709,15 +2915,51 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
     renderUniverse(0, true);
   }
   function state() {
+    const factor = 0.4 + (luminosity / 100) * 1.2;
+    const particleBudget = quality === 'high' ? MAX : quality === 'low' ? LOW_PARTICLES : qualityCount;
     return {
       rendererVersion: RENDERER_VERSION,
       sceneId: section.dataset.sceneId,
-      world: worldField,
+      world: activeWorld() ? worldField : artField(),
+      governingField: worldField,
+      art: activeWorld() ? null : artField(),
       spectrum,
       preset,
       diffusionWeights: chemTarget.slice(),
       quality,
-      particles: qualityCount,
+      particles: particleBudget,
+      renderedParticles,
+      fps: measuredFps,
+      frameTimeMs,
+      luminosity,
+      trail,
+      luminosityTarget,
+      trailTarget,
+      brightness: factor,
+      controls: {
+        density,
+        atmo,
+        speed,
+        frequency,
+        luminosity,
+        trail,
+      },
+      targets: {
+        density: densityTarget,
+        atmo: atmoTarget,
+        speed: speedTarget,
+        frequency: frequencyTarget,
+        luminosity: luminosityTarget,
+        trail: trailTarget,
+      },
+      adaptiveQuality: {
+        mode: quality,
+        adaptive: quality === 'auto',
+        reduced: adaptiveReduced,
+        lowPower,
+        particleBudget,
+        renderedParticles,
+      },
       paused,
       suspended,
       reducedMotion,
@@ -2742,8 +2984,19 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
     return out;
   }
   function telemetryNow() {
+    const particleBudget = quality === 'high' ? MAX : quality === 'low' ? LOW_PARTICLES : qualityCount;
     return {
-      particles: qualityCount,
+      particles: particleBudget,
+      renderedParticles,
+      fps: measuredFps,
+      frameTimeMs,
+      adaptiveQuality: {
+        mode: quality,
+        adaptive: quality === 'auto',
+        reduced: adaptiveReduced,
+        lowPower,
+        particleBudget,
+      },
       particlePeak: telemetry.particlePeak,
       frames: telemetry.frames,
       staticFrames: telemetry.staticFrames,
@@ -2791,6 +3044,7 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
     if ((Number.isFinite(cores) && cores > 0 && cores <= 2) || (Number.isFinite(memory) && memory > 0 && memory <= 2)) {
       lowPower = true;
       qualityCount = LOW_PARTICLES;
+      adaptiveReduced = true;
       telemetry.lowPowerMounts += 1;
     }
   }
@@ -2800,10 +3054,11 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
     continuity = true;
     worldField = 'glyph';
   }
-  section.dataset.world = worldField;
-  section.dataset.universe = String(activeWorld());
+  applyLuminosity();
+  setDatasetWorld();
   section.dataset.focused = 'false';
   syncChrome();
+  syncTitleVisibility();
   resize();
   attachResizeHandling();
   updateStatus();
@@ -2823,6 +3078,7 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
     resume,
     step,
     replay,
+    replayTransition,
     reset,
     state,
     positions,
