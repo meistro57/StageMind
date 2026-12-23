@@ -1,0 +1,394 @@
+{
+  "id": "effects-lab-authentic",
+  "revision": 1,
+  "title": "Effects Lab — Authentic Showcase",
+  "scenes": [
+    { "id": "welcome", "title": "Welcome", "body": "Spiral stars over the Gray-Scott reaction-diffusion background." },
+    { "id": "emergence", "title": "Emergence", "body": "Branching emergence over living chemistry." },
+    { "id": "gravity", "title": "Gravity", "body": "Classic gravity N-body field with a luminous burst exit." },
+    { "id": "black-hole", "title": "Black Hole", "body": "Illustrative accretion and lensing." },
+    { "id": "resonance", "title": "Resonance", "body": "Interference field." },
+    { "id": "cymatics", "title": "Cymatics", "body": "Grains collect along real nodal contours." },
+    { "id": "electromagnetic", "title": "Electromagnetic", "body": "Two perpendicular oscillating field planes." },
+    { "id": "connection", "title": "Connection", "body": "Neighbour connections." },
+    { "id": "mycelium", "title": "Mycelium", "body": "Branching filaments and resource pathways." },
+    { "id": "membranes", "title": "Membranes", "body": "A lipid bilayer with selective transport channels." },
+    { "id": "microbes", "title": "Microbes", "body": "Microbial shapes, movement and division." },
+    { "id": "farewell", "title": "Farewell", "body": "Particle typography, then cosmic-dust dispersal." }
+  ],
+  "visuals": [],
+  "cues": [
+    { "name": "01 Welcome", "action": { "verb": "goto", "sceneId": "welcome" } },
+    { "name": "02 Emergence", "action": { "verb": "goto", "sceneId": "emergence" } },
+    { "name": "03 Gravity", "action": { "verb": "goto", "sceneId": "gravity" } },
+    { "name": "04 Black Hole", "action": { "verb": "goto", "sceneId": "black-hole" } },
+    { "name": "05 Resonance", "action": { "verb": "goto", "sceneId": "resonance" } },
+    { "name": "06 Cymatics", "action": { "verb": "goto", "sceneId": "cymatics" } },
+    { "name": "07 Electromagnetic", "action": { "verb": "goto", "sceneId": "electromagnetic" } },
+    { "name": "08 Connection", "action": { "verb": "goto", "sceneId": "connection" } },
+    { "name": "09 Mycelium", "action": { "verb": "goto", "sceneId": "mycelium" } },
+    { "name": "10 Membranes", "action": { "verb": "goto", "sceneId": "membranes" } },
+    { "name": "11 Microbes", "action": { "verb": "goto", "sceneId": "microbes" } },
+    { "name": "12 Farewell", "action": { "verb": "goto", "sceneId": "farewell" } }
+  ],
+  "briefing": "# DIRECTOR-ONLY BRIEFING — Effects Lab (authentic)\nA near-verbatim extraction of the original Eli Effects Lab renderer, reproducing the source twelve-scene visual sequence: Gray-Scott reaction-diffusion background, 6400-particle persistent pool, governing fields (stars, growth, orbit, black hole, waves, cymatics, EM, network, mycelium, membranes, microbes, glyph, fluid, fractal, aurora), the illustrative biology layer, classic gravity with burst exit, particle typography with cosmic-dust dispersal, and the eleven canvas transitions. Illustrative local render; no provider use. STOP, blackout and Private remain available.",
+  "directorNotes": "DIRECTOR-ONLY NOTES: This cartridge reproduces the original Effects Lab sequence. Adaptive quality scales the particle pool on lower-powered GPUs; High mode never silently reduces the pool. The Director exposes governing field, density, atmosphere, speed, frequency, continuity, render budget, diffusion spectrum and diffusion preset per scene.",
+  "media": [],
+  "references": [],
+  "webStage": {
+    "version": 1,
+    "brand": {
+      "mark": "LAB",
+      "name": "Effects Lab",
+      "tagline": "The original Eli Effects Lab, inside StageMind"
+    },
+    "theme": {
+      "preset": "awakening-dusk",
+      "accent": "cyan",
+      "density": "comfortable",
+      "surface": "glass",
+      "typography": "editorial",
+      "motion": "smooth",
+      "radius": "soft"
+    },
+    "initialPageId": "welcome",
+    "pages": [
+      {
+        "id": "welcome",
+        "sceneId": "welcome",
+        "eyebrow": "AWAKENING MINDS",
+        "title": "A space to explore.",
+        "subtitle": "Bring your curiosity. Leave with better questions.",
+        "layout": "focus-stage",
+        "presentation": { "mode": "cinematic", "title": "A space to explore.", "subtitle": "One living universe", "caption": "Illustrative educational model", "appearance": "fade", "durationMs": 0, "fadeMs": 1200 },
+        "blocks": [
+          {
+            "id": "welcome-block",
+            "kind": "living-scene",
+            "region": "main",
+            "props": {
+              "sceneId": "lab-fields",
+              "preset": "spiral-stars",
+              "title": "A space to explore.",
+              "caption": "Spiral stars over the Gray-Scott reaction-diffusion background",
+              "illustrative": true,
+              "aspectRatio": "16:9",
+              "background": "#05060c",
+              "params": { "world": "stars", "density": 100, "atmo": 75, "speed": 1, "frequency": 180, "continuity": true, "quality": "auto", "spectrum": "cyan", "preset": "maze" },
+              "playback": { "playing": true, "speed": 1, "maxFps": 60, "seed": 1 },
+              "transition": { "style": "honeycomb-bloom", "durationMs": 1800 }
+            }
+          }
+        ]
+      },
+      {
+        "id": "emergence",
+        "sceneId": "emergence",
+        "eyebrow": "ONE RULE. INFINITE FORMS.",
+        "title": "Order from chaos.",
+        "subtitle": "Local interactions become the patterns we see.",
+        "layout": "focus-stage",
+        "presentation": { "mode": "cinematic", "title": "Order from chaos.", "subtitle": "Branching emergence", "caption": "Illustrative educational model", "appearance": "fade", "durationMs": 0, "fadeMs": 1200 },
+        "blocks": [
+          {
+            "id": "emergence-block",
+            "kind": "living-scene",
+            "region": "main",
+            "props": {
+              "sceneId": "lab-fields",
+              "preset": "spiral-stars",
+              "title": "Order from chaos.",
+              "caption": "Branching emergence over living chemistry",
+              "illustrative": true,
+              "aspectRatio": "16:9",
+              "background": "#05060c",
+              "params": { "world": "growth", "density": 100, "atmo": 70, "speed": 1, "frequency": 180, "continuity": true, "quality": "auto", "spectrum": "amber", "preset": "pearls" },
+              "playback": { "playing": true, "speed": 1, "maxFps": 60, "seed": 1 },
+              "transition": { "style": "portal-iris", "durationMs": 1800 }
+            }
+          }
+        ]
+      },
+      {
+        "id": "gravity",
+        "sceneId": "gravity",
+        "eyebrow": "MOTION & RELATIONSHIP",
+        "title": "Everything moves.",
+        "subtitle": "A small shift can change an entire system.",
+        "layout": "focus-stage",
+        "presentation": { "mode": "cinematic", "title": "Everything moves.", "subtitle": "Classic gravity N-body field", "caption": "Illustrative educational model", "appearance": "fade", "durationMs": 0, "fadeMs": 1200 },
+        "blocks": [
+          {
+            "id": "gravity-block",
+            "kind": "living-scene",
+            "region": "main",
+            "props": {
+              "sceneId": "lab-gravity-burst",
+              "preset": "collapse-burst",
+              "title": "Everything moves.",
+              "caption": "Classic gravity N-body field with luminous burst exit",
+              "illustrative": true,
+              "aspectRatio": "16:9",
+              "background": "#05060c",
+              "params": { "density": 100, "intensity": 75, "spectrum": "violet", "preset": "coral" },
+              "playback": { "playing": true, "speed": 1, "maxFps": 60, "seed": 1 },
+              "transition": { "style": "gravity-burst", "durationMs": 1800 }
+            }
+          }
+        ]
+      },
+      {
+        "id": "black-hole",
+        "sceneId": "black-hole",
+        "eyebrow": "BEYOND THE EVENT HORIZON",
+        "title": "When light bends.",
+        "subtitle": "Accretion, a dark horizon and warped light.",
+        "layout": "focus-stage",
+        "presentation": { "mode": "cinematic", "title": "When light bends.", "subtitle": "Illustrative accretion and lensing", "caption": "Illustrative educational model", "appearance": "fade", "durationMs": 0, "fadeMs": 1200 },
+        "blocks": [
+          {
+            "id": "black-hole-block",
+            "kind": "living-scene",
+            "region": "main",
+            "props": {
+              "sceneId": "lab-fields",
+              "preset": "black-hole-accretion",
+              "title": "When light bends.",
+              "caption": "Illustrative black-hole accretion and lensing",
+              "illustrative": true,
+              "aspectRatio": "16:9",
+              "background": "#05060c",
+              "params": { "world": "blackhole", "density": 100, "atmo": 60, "speed": 1, "frequency": 180, "continuity": true, "quality": "auto", "spectrum": "amber", "preset": "spots" },
+              "playback": { "playing": true, "speed": 1, "maxFps": 60, "seed": 1 },
+              "transition": { "style": "liquid-glass", "durationMs": 1800 }
+            }
+          }
+        ]
+      },
+      {
+        "id": "resonance",
+        "sceneId": "resonance",
+        "eyebrow": "SOUND & INTERFERENCE",
+        "title": "What is a wave?",
+        "subtitle": "Patterns appear when signals meet.",
+        "layout": "focus-stage",
+        "presentation": { "mode": "cinematic", "title": "What is a wave?", "subtitle": "Interference field", "caption": "Illustrative educational model", "appearance": "fade", "durationMs": 0, "fadeMs": 1200 },
+        "blocks": [
+          {
+            "id": "resonance-block",
+            "kind": "living-scene",
+            "region": "main",
+            "props": {
+              "sceneId": "lab-fields",
+              "preset": "spiral-stars",
+              "title": "What is a wave?",
+              "caption": "Interference field",
+              "illustrative": true,
+              "aspectRatio": "16:9",
+              "background": "#05060c",
+              "params": { "world": "waves", "density": 100, "atmo": 70, "speed": 1, "frequency": 180, "continuity": true, "quality": "auto", "spectrum": "cyan", "preset": "maze" },
+              "playback": { "playing": true, "speed": 1, "maxFps": 60, "seed": 1 },
+              "transition": { "style": "prismatic-sweep", "durationMs": 1800 }
+            }
+          }
+        ]
+      },
+      {
+        "id": "cymatics",
+        "sceneId": "cymatics",
+        "eyebrow": "VIBRATION BECOMES FORM",
+        "title": "The shape of sound.",
+        "subtitle": "Grains collect along nodal contours.",
+        "layout": "focus-stage",
+        "presentation": { "mode": "cinematic", "title": "The shape of sound.", "subtitle": "Cymatics / vibrating plate", "caption": "Illustrative educational model", "appearance": "fade", "durationMs": 0, "fadeMs": 1200 },
+        "blocks": [
+          {
+            "id": "cymatics-block",
+            "kind": "living-scene",
+            "region": "main",
+            "props": {
+              "sceneId": "lab-fields",
+              "preset": "cymatic-plate",
+              "title": "The shape of sound.",
+              "caption": "Grains collect along real nodal contours",
+              "illustrative": true,
+              "aspectRatio": "16:9",
+              "background": "#05060c",
+              "params": { "world": "cymatics", "density": 100, "atmo": 60, "speed": 1, "frequency": 180, "continuity": true, "quality": "auto", "spectrum": "amber", "preset": "pearls" },
+              "playback": { "playing": true, "speed": 1, "maxFps": 60, "seed": 1 },
+              "transition": { "style": "star-dispersal", "durationMs": 1800 }
+            }
+          }
+        ]
+      },
+      {
+        "id": "electromagnetic",
+        "sceneId": "electromagnetic",
+        "eyebrow": "ELECTRICITY & MAGNETISM",
+        "title": "Light in motion.",
+        "subtitle": "Two perpendicular fields, oscillating in phase.",
+        "layout": "focus-stage",
+        "presentation": { "mode": "cinematic", "title": "Light in motion.", "subtitle": "Electromagnetic wave", "caption": "Illustrative educational model", "appearance": "fade", "durationMs": 0, "fadeMs": 1200 },
+        "blocks": [
+          {
+            "id": "electromagnetic-block",
+            "kind": "living-scene",
+            "region": "main",
+            "props": {
+              "sceneId": "lab-fields",
+              "preset": "electromagnetic-wave",
+              "title": "Light in motion.",
+              "caption": "Two perpendicular oscillating field planes",
+              "illustrative": true,
+              "aspectRatio": "16:9",
+              "background": "#05060c",
+              "params": { "world": "em", "density": 100, "atmo": 55, "speed": 1, "frequency": 180, "continuity": true, "quality": "auto", "spectrum": "cyan", "preset": "maze" },
+              "playback": { "playing": true, "speed": 1, "maxFps": 60, "seed": 1 },
+              "transition": { "style": "depth-zoom", "durationMs": 1800 }
+            }
+          }
+        ]
+      },
+      {
+        "id": "connection",
+        "sceneId": "connection",
+        "eyebrow": "ONE QUESTION LEADS TO ANOTHER",
+        "title": "Follow the connections.",
+        "subtitle": "A world of possibilities, still unfolding.",
+        "layout": "focus-stage",
+        "presentation": { "mode": "cinematic", "title": "Follow the connections.", "subtitle": "Neighbour connections", "caption": "Illustrative educational model", "appearance": "fade", "durationMs": 0, "fadeMs": 1200 },
+        "blocks": [
+          {
+            "id": "connection-block",
+            "kind": "living-scene",
+            "region": "main",
+            "props": {
+              "sceneId": "lab-fields",
+              "preset": "spiral-stars",
+              "title": "Follow the connections.",
+              "caption": "Neighbour connections",
+              "illustrative": true,
+              "aspectRatio": "16:9",
+              "background": "#05060c",
+              "params": { "world": "network", "density": 100, "atmo": 65, "speed": 1, "frequency": 180, "continuity": true, "quality": "auto", "spectrum": "rose", "preset": "spots" },
+              "playback": { "playing": true, "speed": 1, "maxFps": 60, "seed": 1 },
+              "transition": { "style": "living-morph", "durationMs": 1800 }
+            }
+          }
+        ]
+      },
+      {
+        "id": "mycelium",
+        "sceneId": "mycelium",
+        "eyebrow": "THE HIDDEN NETWORK",
+        "title": "Life connects.",
+        "subtitle": "Branching filaments and resource pathways.",
+        "layout": "focus-stage",
+        "presentation": { "mode": "cinematic", "title": "Life connects.", "subtitle": "Mycelial networks", "caption": "Illustrative educational model", "appearance": "fade", "durationMs": 0, "fadeMs": 1200 },
+        "blocks": [
+          {
+            "id": "mycelium-block",
+            "kind": "living-scene",
+            "region": "main",
+            "props": {
+              "sceneId": "lab-fields",
+              "preset": "spiral-stars",
+              "title": "Life connects.",
+              "caption": "Branching filaments and resource pathways",
+              "illustrative": true,
+              "aspectRatio": "16:9",
+              "background": "#05060c",
+              "params": { "world": "mycelium", "density": 100, "atmo": 60, "speed": 1, "frequency": 180, "continuity": true, "quality": "auto", "spectrum": "amber", "preset": "coral" },
+              "playback": { "playing": true, "speed": 1, "maxFps": 60, "seed": 1 },
+              "transition": { "style": "gravitational-portal", "durationMs": 1800 }
+            }
+          }
+        ]
+      },
+      {
+        "id": "membranes",
+        "sceneId": "membranes",
+        "eyebrow": "THE LIVING BOUNDARY",
+        "title": "Life has boundaries.",
+        "subtitle": "A lipid bilayer with selective transport channels.",
+        "layout": "focus-stage",
+        "presentation": { "mode": "cinematic", "title": "Life has boundaries.", "subtitle": "Living membranes", "caption": "Illustrative educational model", "appearance": "fade", "durationMs": 0, "fadeMs": 1200 },
+        "blocks": [
+          {
+            "id": "membranes-block",
+            "kind": "living-scene",
+            "region": "main",
+            "props": {
+              "sceneId": "lab-fields",
+              "preset": "spiral-stars",
+              "title": "Life has boundaries.",
+              "caption": "A lipid bilayer with selective transport channels",
+              "illustrative": true,
+              "aspectRatio": "16:9",
+              "background": "#05060c",
+              "params": { "world": "membrane", "density": 100, "atmo": 60, "speed": 1, "frequency": 180, "continuity": true, "quality": "auto", "spectrum": "cyan", "preset": "pearls" },
+              "playback": { "playing": true, "speed": 1, "maxFps": 60, "seed": 1 },
+              "transition": { "style": "liquid-typography", "durationMs": 1800 }
+            }
+          }
+        ]
+      },
+      {
+        "id": "microbes",
+        "sceneId": "microbes",
+        "eyebrow": "THE MICROSCOPIC WORLD",
+        "title": "Life in motion.",
+        "subtitle": "Microbial shapes, movement and division.",
+        "layout": "focus-stage",
+        "presentation": { "mode": "cinematic", "title": "Life in motion.", "subtitle": "Microbial world", "caption": "Illustrative educational model", "appearance": "fade", "durationMs": 0, "fadeMs": 1200 },
+        "blocks": [
+          {
+            "id": "microbes-block",
+            "kind": "living-scene",
+            "region": "main",
+            "props": {
+              "sceneId": "lab-fields",
+              "preset": "spiral-stars",
+              "title": "Life in motion.",
+              "caption": "Microbial shapes, movement and division",
+              "illustrative": true,
+              "aspectRatio": "16:9",
+              "background": "#05060c",
+              "params": { "world": "microbes", "density": 100, "atmo": 60, "speed": 1, "frequency": 180, "continuity": true, "quality": "auto", "spectrum": "cyan", "preset": "spots" },
+              "playback": { "playing": true, "speed": 1, "maxFps": 60, "seed": 1 },
+              "transition": { "style": "fractal-descent", "durationMs": 1800 }
+            }
+          }
+        ]
+      },
+      {
+        "id": "farewell",
+        "sceneId": "farewell",
+        "eyebrow": "AWAKENING MINDS",
+        "title": "A space to explore…",
+        "subtitle": "Stay curious.",
+        "layout": "focus-stage",
+        "presentation": { "mode": "cinematic", "title": "A space to explore…", "subtitle": "Particle typography and cosmic-dust dispersal", "caption": "Illustrative educational model", "appearance": "fade", "durationMs": 0, "fadeMs": 1200 },
+        "blocks": [
+          {
+            "id": "farewell-block",
+            "kind": "living-scene",
+            "region": "main",
+            "props": {
+              "sceneId": "lab-particle-text",
+              "preset": "formed",
+              "title": "A space to explore…",
+              "caption": "Particles form a phrase, then dissolve into cosmic dust",
+              "illustrative": true,
+              "aspectRatio": "16:9",
+              "background": "#05060c",
+              "params": { "phrase": "A space to explore…", "density": 100, "dispersion": 25, "spectrum": "violet", "preset": "maze" },
+              "playback": { "playing": true, "speed": 1, "maxFps": 60, "seed": 1 },
+              "transition": { "style": "star-dispersal", "durationMs": 1800 }
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

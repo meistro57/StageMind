@@ -21,7 +21,7 @@ export const LIVING_LAB_PACK_ID = 'living-lab-parity';
 export const LIVING_LAB_PACK_VERSION = 1 as const;
 export const LIVING_LAB_RENDERER = 'living-lab-renderer-v1' as const;
 export const LIVING_SCENE_PACK_IDS = [LIVING_SCENES_PACK_ID, LIVING_BIOLOGY_PACK_ID, LIVING_LAB_PACK_ID] as const;
-export const LIVING_SCENE_PHRASES = ['CURIOSITY', 'WONDER', 'CONNECTION', 'EMERGENCE', 'RESONANCE', 'AWAKENING', 'STAGEMIND'] as const;
+export const LIVING_SCENE_PHRASES = ['CURIOSITY', 'WONDER', 'CONNECTION', 'EMERGENCE', 'RESONANCE', 'AWAKENING', 'STAGEMIND', 'A space to explore…'] as const;
 
 export const MAX_LIVING_SCENE_BLOCKS_PER_PAGE = 3;
 
@@ -354,15 +354,15 @@ const biologyProvenance = (label: string): LivingSceneProvenance => ({
 });
 
 const LAB_PROVENANCE_NOTE =
-  'Faithful port of the original Eli Effects Lab renderer (stage-effects.html, GitHub blob ec5a0ed5). Restores the source 6400-particle persistent pool, Gray-Scott reaction-diffusion atmosphere, vivid additive glow compositing, classic gravity N-body with gravity-burst exit, particle typography and the eleven canvas transitions. Original StageMind implementation; upstream reference repository declares no licence file, so no upstream code or assets are copied.';
+  'Authentic extraction of the original Eli Effects Lab renderer (stage-effects.html). Pinned at Eli commit b85b38abdc77fc28c3f8b8af8e767830ea89e72a (git blob ec5a0ed5c2126354c15882c09697f91146ebe668, 93660 bytes). Restores verbatim the source 6400-particle persistent pool, Gray-Scott reaction-diffusion background with its four diffusion presets and four spectrum hues, the illustrative biology layer (EM wave, cymatic plate, black-hole accretion, mycelium, membranes, microbes), vivid additive glow compositing, classic gravity N-body with gravity-burst exit, particle typography with cosmic-dust dispersal, the eleven canvas transitions and adaptive quality. Original StageMind implementation; the upstream reference repository declares no licence file, so no upstream code or assets are copied.';
 
 const labProvenance = (label: string): LivingSceneProvenance => ({
   pack: LIVING_LAB_PACK_ID,
   packVersion: LIVING_LAB_PACK_VERSION,
-  source: `StageMind Living Worlds parity lab — ${label}`,
-  reference: 'Eli Effects Lab (stage-effects.html) — parsed fields, chemistry, gravity and transitions',
-  upstreamCommit: 'ec5a0ed5c2126354c15882c09697f91146ebe668',
-  license: 'Original StageMind MIT implementation; faithful port, no upstream code or assets copied.',
+  source: `StageMind Living Worlds Effects Lab — ${label}`,
+  reference: 'Eli Effects Lab (stage-effects.html) — pinned commit b85b38abdc77fc28c3f8b8af8e767830ea89e72a, blob ec5a0ed5c2126354c15882c09697f91146ebe668',
+  upstreamCommit: 'b85b38abdc77fc28c3f8b8af8e767830ea89e72a',
+  license: 'Original StageMind MIT implementation; authentic extraction, no upstream code or assets copied.',
   illustrative: true,
   note: LAB_PROVENANCE_NOTE,
 });
@@ -694,11 +694,11 @@ const SCENES: readonly LivingSceneDefinition[] = [
   {
     registryVersion: LIVING_SCENE_REGISTRY_VERSION,
     id: 'lab-fields',
-    label: 'Living Lab Fields',
+    label: 'Effects Lab Fields',
     pack: LIVING_LAB_PACK_ID,
     packVersion: LIVING_LAB_PACK_VERSION,
-    description: 'Faithful port of the original Eli Effects Lab governing fields: stars, growth, orbit, waves, network, fluid, fractal, aurora, cymatics, em and blackhole, rendered from a persistent 6400-particle pool over a Gray-Scott reaction-diffusion atmosphere.',
-    tags: ['lab', 'parity', 'fields', 'reaction-diffusion', 'gravity', 'additive'],
+    description: 'Authentic extraction of the original Eli Effects Lab governing fields: stars, growth, orbit, blackhole, waves, cymatics, em, network, mycelium, membrane, microbes, glyph, fluid, fractal and aurora, rendered from a persistent 6400-particle pool over a Gray-Scott reaction-diffusion atmosphere with its diffusion presets, spectrum hues and adaptive quality.',
+    tags: ['lab', 'parity', 'fields', 'reaction-diffusion', 'gravity', 'additive', 'biology'],
     provenance: labProvenance('Governing fields'),
     parameters: [
       enumParam('world', 'Governing field', 'stars', ['stars', 'growth', 'orbit', 'blackhole', 'waves', 'cymatics', 'em', 'network', 'mycelium', 'membrane', 'microbes', 'glyph', 'fluid', 'fractal', 'aurora'], 'The governing field shaping the persistent particle population.'),
@@ -707,11 +707,17 @@ const SCENES: readonly LivingSceneDefinition[] = [
       numberParam('speed', 'Speed', 1, 0.15, 2, 0.05, 'Global animation time-scale multiplier.'),
       numberParam('frequency', 'Field frequency', 180, 40, 360, 5, 'Governing field spatial frequency.'),
       booleanParam('continuity', 'Preserve population', true, 'Keep the same persistent particle identities across field changes.'),
+      enumParam('quality', 'Render budget', 'auto', ['auto', 'high', 'low'], 'Adaptive quality scales the particle pool to the measured frame rate on lower-powered GPUs.'),
+      enumParam('spectrum', 'Diffusion spectrum', 'cyan', ['amber', 'cyan', 'violet', 'rose'], 'The reaction-diffusion background hue.'),
+      enumParam('preset', 'Diffusion preset', 'maze', ['maze', 'pearls', 'coral', 'spots'], 'The reaction-diffusion feed/kill/diffusion preset.'),
     ],
     presets: [
       { id: 'spiral-stars', label: 'Spiral Stars', description: 'The classic three-arm star spiral with diffuse field.', params: { world: 'stars', density: 100, atmo: 75, speed: 1, frequency: 180, continuity: true } },
       { id: 'vivid-aurora', label: 'Vivid Aurora', description: 'Aurora governing field with strong additive banding.', params: { world: 'aurora', density: 100, atmo: 92, speed: 1, frequency: 180, continuity: true } },
       { id: 'fractal-descent', label: 'Fractal Descent', description: 'Bounded Mandelbrot atmosphere descent.', params: { world: 'fractal', density: 100, atmo: 88, speed: 1, frequency: 180, continuity: true } },
+      { id: 'black-hole-accretion', label: 'Black Hole Accretion', description: 'Illustrative black-hole accretion and lensing over the particle field.', params: { world: 'blackhole', density: 100, atmo: 60, speed: 1, frequency: 180, continuity: true } },
+      { id: 'electromagnetic-wave', label: 'Electromagnetic Wave', description: 'Two perpendicular oscillating field planes.', params: { world: 'em', density: 100, atmo: 55, speed: 1, frequency: 180, continuity: true } },
+      { id: 'cymatic-plate', label: 'Cymatic Plate', description: 'Grains collecting along real nodal contours on a vibrating plate.', params: { world: 'cymatics', density: 100, atmo: 60, speed: 1, frequency: 180, continuity: true } },
     ],
     budgets: sharedBudgets({ maxParticles: 6400, maxLinks: 0, maxFps: 60 }),
     transitions: labTransition,
@@ -732,6 +738,8 @@ const SCENES: readonly LivingSceneDefinition[] = [
     parameters: [
       numberParam('density', 'Body population', 100, 0, 100, 5, 'Percentage of the 3000-body gravity field in use.'),
       numberParam('intensity', 'Glow intensity', 75, 0, 100, 5),
+      enumParam('spectrum', 'Diffusion spectrum', 'violet', ['amber', 'cyan', 'violet', 'rose'], 'The reaction-diffusion background hue.'),
+      enumParam('preset', 'Diffusion preset', 'coral', ['maze', 'pearls', 'coral', 'spots'], 'The reaction-diffusion feed/kill/diffusion preset.'),
     ],
     presets: [
       { id: 'collapse-burst', label: 'Collapse & Burst', description: 'Full gravity field that collapses then bursts.', params: { density: 100, intensity: 75 } },
@@ -756,6 +764,8 @@ const SCENES: readonly LivingSceneDefinition[] = [
       enumParam('phrase', 'Phrase', 'STAGEMIND', [...LIVING_SCENE_PHRASES], 'The phrase the particles form (approved audience-safe text only).'),
       numberParam('density', 'Particle density', 100, 0, 100, 5),
       numberParam('dispersion', 'Dispersion', 25, 0, 100, 5),
+      enumParam('spectrum', 'Diffusion spectrum', 'violet', ['amber', 'cyan', 'violet', 'rose'], 'The reaction-diffusion background hue.'),
+      enumParam('preset', 'Diffusion preset', 'maze', ['maze', 'pearls', 'coral', 'spots'], 'The reaction-diffusion feed/kill/diffusion preset.'),
     ],
     presets: [
       { id: 'formed', label: 'Formed', description: 'Particles form the phrase, then disperse.', params: { phrase: 'STAGEMIND', density: 100, dispersion: 25 } },

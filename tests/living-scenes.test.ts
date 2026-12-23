@@ -112,7 +112,7 @@ test('Living Worlds registry is versioned, complete, portable and matches truste
     assert.ok(scene.label.length > 0);
     assert.ok(scene.description.length > 0);
     assert.equal(scene.provenance.illustrative, true);
-    assert.match(scene.provenance.upstreamCommit ?? '', /^(93020bb|ec5a0ed5)/);
+    assert.match(scene.provenance.upstreamCommit ?? '', /^(93020bb|ec5a0ed5|b85b38a)/);
     assert.ok(scene.provenance.license.length > 0);
     assert.ok(scene.provenance.note.length > 0);
     for (const asset of scene.assets) {
@@ -1389,6 +1389,39 @@ test('the shipped Living Lab Parity Demo passes the same offline preflight as th
   ]);
 });
 
+test('the authentic Effects Lab showcase preflights with the original twelve-scene sequence', async () => {
+  const root = resolve('examples/web-stage/effects-lab-authentic');
+  const raw = JSON.parse(await readFile(join(root, 'production.json'), 'utf8')) as unknown;
+  const result = await preflightProduction(raw, root, {
+    exists: async (file) => {
+      const target = resolveProductionAsset(root, file);
+      if (!target) return false;
+      try { return (await stat(target)).isFile(); } catch { return false; }
+    },
+  }, { allowCustomCode: false });
+  assert.equal(result.ok, true, JSON.stringify(result.findings));
+  const pages = result.production!.webStage!.pages;
+  assert.equal(pages.length, 12, 'twelve-scene source sequence');
+  const living = pages.flatMap((page) => page.blocks.filter((block) => block.kind === 'living-scene'));
+  assert.equal(living.length, 12);
+  // Every block binds a registry lab scene id, and the governing fields span the
+  // source sequence including the specialised biology/black-hole/EM/cymatics fields.
+  for (const block of living) {
+    assert.ok(isLivingLabSceneId(block.props.sceneId), `block sceneId ${block.props.sceneId} must be a lab scene`);
+  }
+  const worlds = living
+    .filter((block) => block.props.sceneId === 'lab-fields')
+    .map((block) => block.props.params?.world)
+    .filter((w) => typeof w === 'string');
+  assert.deepEqual(worlds, [
+    'stars', 'growth', 'blackhole', 'waves', 'cymatics', 'em', 'network',
+    'mycelium', 'membrane', 'microbes',
+  ], 'the showcase walks the source governing-field sequence');
+  // The showcase demonstrates the full eleven-transition vocabulary.
+  const styles = living.map((block) => block.props.transition?.style);
+  assert.deepEqual(new Set(styles), new Set(listLivingLabTransitionStyles()));
+});
+
 test('lab parity pack exposes its own 11-transition vocabulary (not the generic set)', () => {
   // The client renderer's eleven source transition names must be exactly what the
   // server validates against lab scenes; the generic fade/dissolve/vortex set must
@@ -1457,20 +1490,29 @@ test('catalog serves lab transition labels and per-scene supported vocabularies 
   }
 });
 
-test('lab fields renderer branches every declared world (no inert world fallback)', () => {
-  // Regression for review blocker BLOCK-2: every world in the client WORLD_FIELDS
-  // list must be handled by a dedicated targetPoint branch, so the source declares
-  // BLACKHOLE / EM / CYMATICS / AURORA / MYCELIUM / MEMBRANE / MICROBES as distinct
-  // fields (they previously shared the default spiral). We assert the renderer
-  // source branches on each, rather than stubbing a full canvas pipeline.
+test('lab fields renderer restores the source specialized fields (no inert world fallback)', () => {
+  // Regression for review blocker BLOCK-2, now asserted against the authentic
+  // source dispatch: the three specialized particle fields (EM / cymatics /
+  // blackhole) route to their own particle functions, the three biology fields
+  // flow through bioField -> bioParticle, and the remaining governing fields keep
+  // explicit targetPoint branches. Aurora and fractal are atmosphere fields
+  // dispatched in drawAtmosphere, exactly as in the original source.
   const src = readFileSync(resolve('client/living-lab.js'), 'utf8');
-  for (const world of listLivingLabWorldFields()) {
-    assert.ok(
-      src.includes(`field === '${world}'`),
-      `client/living-lab.js must branch on "${world}" in targetPoint (no inert fallback)`,
-    );
-  }
   assert.equal(listLivingLabWorldFields().length, 15, 'fifteen governing fields');
+  for (const world of ['em', 'cymatics', 'blackhole']) {
+    assert.ok(src.includes(`field === '${world}'`), `targetPoint must dispatch "${world}"`);
+  }
+  assert.ok(src.includes("field === 'mycelium'"), 'bioParticle must branch mycelium');
+  assert.ok(src.includes("field === 'membrane'"), 'bioParticle must branch membrane');
+  assert.ok(src.includes("new Set(['mycelium', 'membrane', 'microbes'])"), 'BIO set must carry the three biology fields');
+  for (const world of ['stars', 'growth', 'orbit', 'waves', 'network', 'glyph', 'fluid', 'fractal']) {
+    assert.ok(src.includes(`field === '${world}'`), `targetPoint must branch "${world}"`);
+  }
+  assert.ok(src.includes("field === 'aurora'"), 'drawAtmosphere must branch aurora');
+  assert.ok(src.includes("field === 'fractal'"), 'drawAtmosphere must branch fractal');
+  for (const fn of ['drawEM', 'drawCymaticPlate', 'drawBlackHole', 'drawMycelium', 'drawMembrane', 'drawMicrobes']) {
+    assert.ok(src.includes(`function ${fn}`), `must include the ${fn} biology drawing`);
+  }
 });
 
 test('client lab step() honors paused and reduced-motion (regression for BLOCK-3)', () => {
@@ -1496,13 +1538,37 @@ test('client lab step() honors paused and reduced-motion (regression for BLOCK-3
   assert.notEqual(JSON.stringify(liveInst.positions(1)), beforeLive, 'un-paused step must advance particles');
 });
 
+test('every governing field, including the biology layer, steps without throwing', () => {
+  // The authentic renderer routes em / cymatics / blackhole to their own particle
+  // functions and mycelium / membrane / microbes through the biology drawing layer.
+  // A minimal DOM stub exercises all fifteen fields (and the gravity art mode) so a
+  // regression that references a missing Canvas 2D method surfaces immediately.
+  const doc = makeMinimalLabDom();
+  for (const world of listLivingLabWorldFields()) {
+    const inst = mountLivingLabBlock(doc, { props: { sceneId: 'lab-fields', world, density: 100, atmo: 60, speed: 1, frequency: 180, continuity: true } });
+    assert.doesNotThrow(() => {
+      inst.step(0.016);
+      inst.step(0.016);
+    }, `world "${world}" must step`);
+    assert.equal(inst.state().world, world);
+  }
+  // Gravity art mode (lab-gravity-burst) also steps without throwing.
+  const gravity = mountLivingLabBlock(doc, { props: { sceneId: 'lab-gravity-burst', density: 100, intensity: 75 } });
+  assert.doesNotThrow(() => {
+    gravity.step(0.016);
+    gravity.step(0.016);
+  });
+});
+
 function makeMinimalLabDom() {
   const mkCtx = () => ({
     createLinearGradient: () => ({ addColorStop() {} }),
     createRadialGradient: () => ({ addColorStop() {} }),
     fillRect() {}, clearRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, arc() {}, rect() {}, closePath() {}, clip() {},
+    ellipse() {}, quadraticCurveTo() {}, bezierCurveTo() {}, setLineDash() {}, getLineDash: () => [],
     fill() {}, stroke() {}, fillText() {}, translate() {}, rotate() {}, scale() {}, save() {}, restore() {}, drawImage() {},
     putImageData() {}, globalCompositeOperation: '', globalAlpha: 1, fillStyle: '', strokeStyle: '', lineWidth: 1, font: '',
+    shadowBlur: 0, shadowColor: '', lineCap: '', lineJoin: '', textAlign: '', textBaseline: '',
     measureText: (t: string) => ({ width: (t || '').length * 8 }),
     getImageData: () => ({ data: new Uint8ClampedArray(4) }),
     createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4), width: w, height: h }),
