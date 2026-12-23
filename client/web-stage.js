@@ -272,6 +272,10 @@ function wsPickToken(value, fallback, allowSet, defaultValue) {
   return defaultValue;
 }
 
+function wsLivingRendererFamily(block) {
+  return isLivingLabSceneId(block?.props?.sceneId) ? 'living-lab' : 'pool';
+}
+
 /**
  * Stateful keyed DOM reconciler for Web Stage.
  * Keeps unchanged blocks mounted across partial updates & reorders, runs
@@ -528,13 +532,15 @@ export function createWebStageRenderer(container, doc = document) {
     }
     if (block.kind === 'living-scene') {
       const sceneId = block?.props?.sceneId;
-      const instance = isLivingLabSceneId(sceneId)
+      const lab = isLivingLabSceneId(sceneId);
+      const instance = lab
         ? mountLivingLabBlock(doc, block, ctx)
         : mountLivingSceneBlock(doc, block, ctx);
       return {
         id: block.id,
         kind: block.kind,
         region: block.region ?? '',
+        rendererFamily: wsLivingRendererFamily(block),
         signature: wsBlockSignature(block),
         element: instance.element,
         instance,
@@ -612,11 +618,26 @@ export function createWebStageRenderer(container, doc = document) {
         // Preserve a compatible living-scene renderer, canvas and particle
         // pool across page-level world transformations so cinematic journeys
         // morph particles instead of recreating the canvas.
-        const incomingLiving = blocks.filter((block) => block.kind === 'living-scene');
         const oldLiving = [...mountedBlocks.values()].filter((rec) => rec.kind === 'living-scene');
-        const carriedLiving = oldLiving.slice(0, incomingLiving.length);
+        // Carry a living-scene instance across a page switch only when the
+        // incoming block belongs to the same renderer family. A lab scene must
+        // never inherit a pooled renderer (or vice versa); an incompatible
+        // pairing is unmounted and mounted fresh.
+        const carriedByBlock = new Map();
+        const carriedSet = new Set();
+        for (const block of blocks) {
+          if (block.kind !== 'living-scene') continue;
+          const family = wsLivingRendererFamily(block);
+          const match = oldLiving.find(
+            (rec) => !carriedSet.has(rec) && rec.rendererFamily === family && typeof rec.instance?.update === 'function',
+          );
+          if (match) {
+            carriedSet.add(match);
+            carriedByBlock.set(block, match);
+          }
+        }
         for (const rec of [...mountedBlocks.values()]) {
-          if (carriedLiving.includes(rec)) {
+          if (carriedSet.has(rec)) {
             if (typeof rec.element?.remove === 'function') rec.element.remove();
             continue;
           }
@@ -640,13 +661,11 @@ export function createWebStageRenderer(container, doc = document) {
         const carriedUpdates = [];
         let mounted = 0;
         let preserved = 0;
-        let carriedIndex = 0;
 
         blocks.forEach((block, index) => {
-          let rec = null;
-          if (block.kind === 'living-scene' && carriedIndex < carriedLiving.length) {
-            rec = carriedLiving[carriedIndex];
-            carriedIndex += 1;
+          let rec;
+          if (block.kind === 'living-scene' && carriedByBlock.has(block)) {
+            rec = carriedByBlock.get(block);
             rec.id = block.id;
             rec.region = block.region ?? '';
             rec.signature = wsBlockSignature(block);

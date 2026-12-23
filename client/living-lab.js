@@ -142,7 +142,11 @@ export function hasLivingLabWorldField(field) {
  *   density/atmo/speed/frequency — 0..100 style source sliders.
  *   quality      — 'auto' | 'high' | 'low'.
  *   spectrum     — 'amber' | 'cyan' | 'violet' | 'rose' (diffusion hue).
- *   preset       — 'maze' | 'pearls' | 'coral' | 'spots' (diffusion preset).
+ *   params.preset — 'maze' | 'pearls' | 'coral' | 'spots' (reaction-diffusion
+ *                  preset). A top-level `props.preset` is the outer scene preset
+ *                  id selected by the registry/showcase and is not a diffusion
+ *                  preset; only nested `params.preset` (or an explicit
+ *                  `props.diffusionPreset`) selects the chemistry weights.
  *   transition   — { style, durationMs } selecting a TRANSITION_STYLES entry.
  *   reducedMotion / suspended are honored from ctx first.
  */
@@ -194,6 +198,9 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
   let lastNow = 0;
   let rafId = null;
   let resizeObserver = null;
+  let windowResizeBound = false;
+  let focusTimer = null;
+  let focused = false;
   let drag = false;
   let pointerX = 0.5;
   let pointerY = 0.5;
@@ -211,7 +218,7 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
   let frequency = numProp(knob('frequency'), 180);
   let quality = typeof knob('quality') === 'string' ? knob('quality') : 'auto';
   let spectrum = typeof knob('spectrum') === 'string' && PALETTE[knob('spectrum')] ? knob('spectrum') : 'cyan';
-  let preset = typeof knob('preset') === 'string' && PRESETS[knob('preset')] ? knob('preset') : 'maze';
+  let preset = diffusionPresetOf(props, params) ?? 'maze';
   let title = typeof knob('title') === 'string' ? knob('title') : (typeof knob('phrase') === 'string' ? knob('phrase') : '');
   let transitionStyle = transitionIndex(knob('transition')?.style);
   let transitionDurationMs = numProp(knob('transition')?.durationMs, 1800);
@@ -1303,7 +1310,7 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
       const baseY = 0.5 + (dot[1] - 0.5) * Math.min(0.43, 0.29 * aspect);
       const driftX = 0.56 + Math.cos(a + tm * 0.45) * 0.46;
       const driftY = 0.48 + Math.sin(a + tm * 0.36) * 0.37;
-      const leave = glyphLeave ? smooth(clamp((tm - worldAt) / 7, 0, 1)) : 0;
+      const leave = glyphLeave ? smooth(clamp((tm - worldAt - 4.5) / 7, 0, 1)) : 0;
       x = mix(baseX, driftX, leave);
       y = mix(baseY, driftY, leave);
     } else if (field === 'fluid') {
@@ -1460,6 +1467,7 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
     const intensity = density / 100;
     const tm = time;
     section.dataset.world = field;
+    if (section.dataset) section.dataset.universe = 'true';
     const maxQuality = quality === 'high' ? MAX : quality === 'low' ? LOW_PARTICLES : qualityCount;
     const count = Math.max(MIN_PARTICLES, Math.min(MAX, Math.floor(maxQuality * (0.5 + intensity * 0.5))));
     if (count > telemetry.particlePeak) telemetry.particlePeak = count;
@@ -2351,10 +2359,14 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
     return sceneIdProp === 'lab-gravity-burst' ? 'gravity' : 'none';
   }
 
-  function beginTransition(nextWorld, nextTitle, forceGravityBurst = false) {
-    const gravityExit = forceGravityBurst || (artField() === 'gravity' && nextWorld !== null);
+  function beginTransition(nextWorld, nextTitle, options = {}) {
+    const gravityExit = options.forceGravityBurst === true || (artField() === 'gravity' && nextWorld !== null);
     const mode = gravityExit ? 6 : clamp(transitionStyle, 0, TRANSITION_STYLES.length - 1);
-    const fromWorld = activeWorld() ? currentWorldField() : null;
+    const fromWorld = options.fromWorld !== undefined
+      ? options.fromWorld
+      : (activeWorld() ? currentWorldField() : null);
+    let burst = options.burst ?? null;
+    if (mode === 6 && burst === null && !activeWorld()) burst = snapshotBurst();
     transition = {
       dur: Math.max(1, transitionDurationMs),
       elapsed: 0,
@@ -2365,7 +2377,7 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
       mode,
       swapped: false,
       progress: 0,
-      burst: mode === 6 && !activeWorld() ? snapshotBurst() : null,
+      burst,
     };
     if (section.dataset) section.dataset.transitioning = 'true';
   }
@@ -2378,7 +2390,11 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
     if (desired !== transition.swapped) {
       transition.swapped = desired;
       if (desired) {
-        if (transition.toWorld) worldField = transition.toWorld;
+        if (transition.toWorld) {
+          worldField = transition.toWorld;
+          if (worldField === 'glyph' && glyphLeave) worldAt = time;
+          if (section.dataset) section.dataset.world = worldField;
+        }
         title = transition.toTitle ?? title;
       }
     }
@@ -2397,6 +2413,7 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
   // Resize / frame loop.
   // -------------------------------------------------------------------------
   function resize() {
+    if (destroyed) return;
     const rectW = Number(frameEl.clientWidth) || DEFAULT_WIDTH;
     const rectH = Number(frameEl.clientHeight) || DEFAULT_HEIGHT;
     const desiredDpr = Number(win?.devicePixelRatio) || 1;
@@ -2419,6 +2436,27 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
       }
     } else {
       drawCover(transition.progress);
+    }
+  }
+
+  function onWindowResize() {
+    if (destroyed || suspended) return;
+    if (doc.hidden === true) return;
+    resize();
+  }
+
+  function attachResizeHandling() {
+    if (destroyed) return;
+    if (typeof win?.ResizeObserver === 'function') {
+      resizeObserver = new win.ResizeObserver(() => {
+        if (destroyed || suspended) return;
+        if (doc.hidden === true) return;
+        resize();
+      });
+      resizeObserver.observe?.(frameEl);
+    } else if (typeof win?.addEventListener === 'function') {
+      win.addEventListener('resize', onWindowResize);
+      windowResizeBound = true;
     }
   }
 
@@ -2473,32 +2511,28 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
   // Public API (mirrors LivingSceneInstance).
   // -------------------------------------------------------------------------
   function update(newBlock, newCtx = {}) {
+    if (destroyed) return;
     const p = newBlock?.props ?? {};
     const pp = (typeof p.params === 'object' && p.params !== null ? p.params : {});
     const upKnob = (topKey, paramKey = topKey) => (topKey in p ? p[topKey] : pp[paramKey]);
     const prevSceneId = sceneIdProp;
     const newSceneId = typeof p.sceneId === 'string' ? p.sceneId : prevSceneId;
+    const prevWorld = worldField;
+    const prevActive = activeWorld();
+    const hadTransition = transition !== null;
+    const leavingGravity = prevSceneId === 'lab-gravity-burst' && newSceneId !== 'lab-gravity-burst' && !hadTransition;
+    // Snapshot while the gravity N-body state is still intact; the transition
+    // itself starts only after the complete incoming configuration is applied.
+    const gravityBurst = leavingGravity ? snapshotBurst() : null;
 
-    // Leaving the gravity art mode snaps its luminous burst on the way out, while
-    // the gravity N-body state is still intact for snapshotBurst().
-    if (prevSceneId === 'lab-gravity-burst' && newSceneId !== 'lab-gravity-burst' && !transition) {
-      beginTransition(null, upKnob('title') ?? upKnob('phrase') ?? title, true);
-    }
-
+    // 1. Resolve the complete incoming scene configuration before touching any
+    // transition state, so a new transition uses the incoming style, duration,
+    // title and destination rather than the previous scene's values.
     sceneIdProp = newSceneId;
     if (newSceneId) section.dataset.sceneId = newSceneId;
     // Gravity-burst is art mode; the other lab scenes are continuity (universe) mode.
     const cont = upKnob('continuity');
     continuity = typeof cont === 'boolean' ? cont : newSceneId !== 'lab-gravity-burst';
-    glyphLeave = newSceneId === 'lab-particle-text';
-    if (glyphLeave && !transition && !hasLivingLabWorldField(worldField)) worldField = 'glyph';
-
-    const nextWorld = upKnob('world');
-    if (!transition && typeof nextWorld === 'string' && hasLivingLabWorldField(nextWorld) && nextWorld !== worldField) {
-      beginTransition(nextWorld, upKnob('title') ?? upKnob('phrase') ?? title);
-    } else if (typeof nextWorld === 'string' && hasLivingLabWorldField(nextWorld)) {
-      worldField = nextWorld;
-    }
 
     const nextTitle = upKnob('title') ?? upKnob('phrase');
     if (typeof nextTitle === 'string' && nextTitle !== title) {
@@ -2518,8 +2552,8 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
     if (typeof q === 'string') quality = q;
     const spec = upKnob('spectrum');
     if (typeof spec === 'string' && PALETTE[spec]) setHue(spec);
-    const pre = upKnob('preset');
-    if (typeof pre === 'string' && PRESETS[pre]) setPreset(pre);
+    const pre = diffusionPresetOf(p, pp);
+    if (pre) setPreset(pre);
     const tr = upKnob('transition');
     if (tr?.style) transitionStyle = transitionIndex(tr.style);
     if (typeof tr?.durationMs === 'number') transitionDurationMs = tr.durationMs;
@@ -2527,6 +2561,44 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
     suspended = newCtx.suspended === true;
     reducedMotion = newCtx.reducedMotion === true;
     if (reducedMotion) paused = true;
+
+    // 2. Resolve the incoming governing field. Entering lab-particle-text always
+    // selects the glyph field and restarts its scene-relative timing so
+    // formation and dispersal run from the moment the finale arrives.
+    const nextWorld = upKnob('world');
+    let desiredWorld = typeof nextWorld === 'string' && hasLivingLabWorldField(nextWorld) ? nextWorld : null;
+    const enteringParticleText = newSceneId === 'lab-particle-text' && prevSceneId !== 'lab-particle-text';
+    if (newSceneId === 'lab-particle-text') {
+      continuity = true;
+      glyphLeave = true;
+      desiredWorld = 'glyph';
+      if (enteringParticleText || worldField !== 'glyph') {
+        worldField = 'glyph';
+        worldAt = time;
+      }
+    } else {
+      glyphLeave = false;
+    }
+
+    // 3. Start the intended transition only after the full incoming scene
+    // configuration (including its transition style and duration) is applied.
+    if (leavingGravity) {
+      beginTransition(null, title, {
+        forceGravityBurst: true,
+        fromWorld: prevActive ? prevWorld : null,
+        burst: gravityBurst,
+      });
+      if (desiredWorld) worldField = desiredWorld;
+    } else if (!hadTransition && desiredWorld && desiredWorld !== prevWorld) {
+      beginTransition(desiredWorld, title, { fromWorld: prevActive ? prevWorld : null });
+    } else if (hadTransition && desiredWorld && newSceneId !== 'lab-particle-text') {
+      worldField = desiredWorld;
+    }
+
+    if (section.dataset) {
+      section.dataset.world = worldField;
+      section.dataset.universe = String(activeWorld());
+    }
     syncChrome();
     updateStatus();
   }
@@ -2576,7 +2648,21 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
     return labels[field] || 'Effects Lab';
   }
 
-  function setFocused() {}
+  function setFocused(nextFocused) {
+    focused = nextFocused === true;
+    if (section.dataset) section.dataset.focused = focused ? 'true' : 'false';
+    if (focusTimer !== null) {
+      clearTimeout(focusTimer);
+      focusTimer = null;
+    }
+    if (destroyed) return;
+    focusTimer = setTimeout(() => {
+      focusTimer = null;
+      if (destroyed || suspended) return;
+      resize();
+    }, 20);
+    if (focusTimer && typeof focusTimer.unref === 'function') focusTimer.unref();
+  }
   function pause() {
     paused = true;
     updateStatus();
@@ -2627,11 +2713,26 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
       rendererVersion: RENDERER_VERSION,
       sceneId: section.dataset.sceneId,
       world: worldField,
+      spectrum,
+      preset,
+      diffusionWeights: chemTarget.slice(),
+      quality,
       particles: qualityCount,
       paused,
       suspended,
       reducedMotion,
-      transition: transition ? { style: TRANSITION_STYLES[transition.mode], progress: transition.progress } : null,
+      focused,
+      width,
+      height,
+      transition: transition
+        ? {
+            style: TRANSITION_STYLES[transition.mode],
+            progress: transition.progress,
+            fromWorld: transition.fromWorld,
+            toWorld: transition.toWorld,
+            durationMs: transition.dur,
+          }
+        : null,
     };
   }
   function positions(limit = 100) {
@@ -2650,6 +2751,7 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
     };
   }
   function unmount() {
+    if (destroyed) return;
     destroyed = true;
     if (rafId !== null) {
       try {
@@ -2659,9 +2761,21 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
       }
       rafId = null;
     }
+    if (focusTimer !== null) {
+      clearTimeout(focusTimer);
+      focusTimer = null;
+    }
     if (resizeObserver) {
-      resizeObserver.disconnect();
+      try {
+        resizeObserver.disconnect?.();
+      } catch {
+        /* ignore */
+      }
       resizeObserver = null;
+    }
+    if (windowResizeBound) {
+      win?.removeEventListener?.('resize', onWindowResize);
+      windowResizeBound = false;
     }
     telemetry.unmounts += 1;
   }
@@ -2687,8 +2801,11 @@ export function mountLivingLabBlock(doc, block, ctx = {}) {
     worldField = 'glyph';
   }
   section.dataset.world = worldField;
+  section.dataset.universe = String(activeWorld());
+  section.dataset.focused = 'false';
   syncChrome();
   resize();
+  attachResizeHandling();
   updateStatus();
   telemetry.mounts += 1;
   lastNow = globalThis.performance?.now?.() ?? Date.now();
@@ -2734,6 +2851,17 @@ function canvasOf(doc, cls) {
 function firstWorld(v) {
   if (typeof v === 'string' && hasLivingLabWorldField(v)) return v;
   return null;
+}
+
+// The outer scene preset (block.props.preset, e.g. "spiral-stars") and the inner
+// reaction-diffusion preset (block.props.params.preset, e.g. "coral") share a
+// key name. Only the nested parameter (or an explicit diffusionPreset) selects
+// the Gray-Scott chemistry weights.
+function diffusionPresetOf(sourceProps, sourceParams) {
+  const nested = sourceParams && typeof sourceParams.preset === 'string' ? sourceParams.preset : null;
+  const explicit = sourceProps && typeof sourceProps.diffusionPreset === 'string' ? sourceProps.diffusionPreset : null;
+  const candidate = nested ?? explicit;
+  return typeof candidate === 'string' && Object.prototype.hasOwnProperty.call(PRESETS, candidate) ? candidate : null;
 }
 
 function numProp(v, fallback) {

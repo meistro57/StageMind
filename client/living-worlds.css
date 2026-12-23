@@ -1,3 +1,26 @@
+      /* Authentic Effects Lab multi-canvas stack (mirrors the source layers). */
+      .ws-block-living-lab .ws-living-frame canvas {
+        position: absolute; inset: 0; width: 100%; height: 100%;
+        display: block; pointer-events: none;
+      }
+      .ws-block-living-lab .ws-living-frame .lab-chem {
+        z-index: 0; opacity: .84; filter: blur(2.2px); transform: scale(1.018);
+        transition: opacity 1.2s ease;
+      }
+      .ws-block-living-lab .ws-living-frame .lab-atmosphere { z-index: 0; opacity: .88; }
+      .ws-block-living-lab .ws-living-frame .lab-art { z-index: 1; opacity: .95; }
+      .ws-block-living-lab .ws-living-frame .lab-bio { z-index: 1; }
+      .ws-block-living-lab .ws-living-frame .lab-universe { z-index: 1; }
+      .ws-block-living-lab .ws-living-frame .lab-horizon { z-index: 1; }
+      .ws-block-living-lab .ws-living-frame .lab-dust { z-index: 4; }
+      .ws-block-living-lab .ws-living-frame .lab-transition { z-index: 5; }
+      .ws-block-living-lab[data-universe="true"] .ws-living-frame .lab-art,
+      .ws-block-living-lab[data-universe="true"] .ws-living-frame .lab-dust { display: none; }
+      .ws-block-living-lab[data-universe="true"] .ws-living-frame .lab-chem { opacity: .18; filter: blur(3px); }
+      .ws-block-living-lab[data-universe="true"][data-world="fractal"] .ws-living-frame .lab-chem { opacity: .025; }
+      .ws-block-living-lab[data-world="blackhole"] .ws-living-frame .lab-chem,
+      .ws-block-living-lab[data-world="em"] .ws-living-frame .lab-chem,
+      .ws-block-living-lab[data-world="cymatics"] .ws-living-frame .lab-chem { opacity: .035; }
       /* Cinematic and overlay presentation modes (Living Worlds slice 2).
          Showcase remains the existing educational layout. */
       #web-stage[data-presentation-mode="cinematic"],

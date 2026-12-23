@@ -354,7 +354,7 @@ const biologyProvenance = (label: string): LivingSceneProvenance => ({
 });
 
 const LAB_PROVENANCE_NOTE =
-  'Authentic extraction of the original Eli Effects Lab renderer (stage-effects.html). Pinned at Eli commit b85b38abdc77fc28c3f8b8af8e767830ea89e72a (git blob ec5a0ed5c2126354c15882c09697f91146ebe668, 93660 bytes). Restores verbatim the source 6400-particle persistent pool, Gray-Scott reaction-diffusion background with its four diffusion presets and four spectrum hues, the illustrative biology layer (EM wave, cymatic plate, black-hole accretion, mycelium, membranes, microbes), vivid additive glow compositing, classic gravity N-body with gravity-burst exit, particle typography with cosmic-dust dispersal, the eleven canvas transitions and adaptive quality. Original StageMind implementation; the upstream reference repository declares no licence file, so no upstream code or assets are copied.';
+  'Derived near-verbatim from the original Eli Effects Lab renderer (stage-effects.html), pinned at Eli commit b85b38abdc77fc28c3f8b8af8e767830ea89e72a (git blob ec5a0ed5c2126354c15882c09697f91146ebe668, 93660 bytes). Reproduces the source 6400-particle persistent pool, Gray-Scott reaction-diffusion background with its four diffusion presets and four spectrum hues, the illustrative biology layer (EM wave, cymatic plate, black-hole accretion, mycelium, membranes, microbes), vivid additive glow compositing, classic gravity N-body with gravity-burst exit, particle typography with cosmic-dust dispersal, the eleven canvas transitions and adaptive quality. This is a near-verbatim port adapted to StageMind\'s renderer interface, not a clean-room rewrite. The upstream repository declares no licence file; no upstream assets are vendored and the pinned HTML is kept locally only as a comparison reference.';
 
 const labProvenance = (label: string): LivingSceneProvenance => ({
   pack: LIVING_LAB_PACK_ID,
@@ -362,7 +362,7 @@ const labProvenance = (label: string): LivingSceneProvenance => ({
   source: `StageMind Living Worlds Effects Lab — ${label}`,
   reference: 'Eli Effects Lab (stage-effects.html) — pinned commit b85b38abdc77fc28c3f8b8af8e767830ea89e72a, blob ec5a0ed5c2126354c15882c09697f91146ebe668',
   upstreamCommit: 'b85b38abdc77fc28c3f8b8af8e767830ea89e72a',
-  license: 'Original StageMind MIT implementation; authentic extraction, no upstream code or assets copied.',
+  license: 'Near-verbatim derivation from Eli stage-effects.html at b85b38a; upstream repository declares no licence file, so reuse terms are unresolved. Not a clean-room rewrite; no upstream assets are vendored.',
   illustrative: true,
   note: LAB_PROVENANCE_NOTE,
 });

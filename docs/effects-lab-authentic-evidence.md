@@ -19,10 +19,11 @@ extracts the actual original renderer instead.
 - **Raw SHA-1:** `3c07602b4bddb82b7227be43a46dddf9ea039a43`
 - **Local pinned copy:** `.stagemind/effects-lab/stage-effects.html` (gitignored).
 
-**Reuse permission:** the upstream repository declares no licence file. The StageMind
-renderer is an original implementation that reproduces the source algorithms and
-parameters verbatim; no upstream code or assets are copied into the repository. The
-pinned HTML is used only as a local reference for the comparison harness.
+**Reuse permission and provenance:** the upstream repository declares no licence file,
+so reuse terms are unresolved. This is a near-verbatim derivation of the pinned source,
+adapted to StageMind's renderer interface; it is not a clean-room implementation and
+does not claim that no upstream code was used. No upstream assets are vendored, and the
+pinned HTML is kept only as a local reference for the comparison harness.
 
 ## What was extracted (verbatim, minimal modification)
 
@@ -77,20 +78,28 @@ and all eleven transitions. It preflights cleanly with 12 pages.
 
 ## Test results
 
-- `npm run check` → **830 pass / 0 fail** (835 tests, 5 skipped), typecheck clean.
+- `npm run check` → **838 pass / 0 fail** (843 tests, 5 skipped), typecheck clean.
 - New/updated tests cover: the source specialized-field dispatch, the showcase
-  cartridge preflight, and a stepping smoke test across all fifteen governing fields
-  plus the gravity art mode (proving the biology layer does not reference a missing
-  Canvas 2D method).
+  cartridge preflight, a stepping smoke test across all fifteen governing fields
+  plus the gravity art mode, and regressions for the review corrections: production
+  canvas-layer stacking, incoming transition ordering, finale glyph selection and
+  timing, resize/focus lifecycle cleanup, outer-vs-inner preset separation,
+  renderer-family carryover, matched comparison configuration, and honest
+  provenance wording.
 
 ## Comparison harness and remaining gaps
 
 `scripts/effects-lab-comparison-check.ts` renders the pinned original and the
-integrated renderer side by side at 1280×720, drives each to the same governing
-field/quality, and captures screenshots at equivalent transition stages
-(0/25/50/75/100%) plus motion evidence into `.stagemind/effects-lab/`.
+integrated renderer side by side from equal 960×540 stage regions, driving both to
+the same governing field, quality (`high`), transition source/destination, transition
+mode and progress (0/25/50/75/100%) with `living-morph`. It also activates the real
+`effects-lab-authentic` production through the StageMind server and exercises `/stage`,
+verifying that the eight Effects Lab canvases are composited as a stack by production
+CSS and capturing audience-route screenshots into `.stagemind/effects-lab/`.
 
 **Honest gap:** this execution environment has no Chromium/Playwright installation, so
-the browser harness has not run and no screenshots were produced. Visual parity is a
-release gate that only Mark's eye can close on his Pop!_OS laptop. Passing
-`npm run check` does not establish parity.
+the browser harness has not run and no screenshots were produced. Remaining visual
+differences to inspect honestly include source scene/vignette text overlays, source
+spectrum/preset swaps mid-transition, adaptive quality sampling, and canvas text
+font availability. Visual parity is a release gate that only Mark's eye can close on
+his Pop!_OS laptop. Passing `npm run check` does not establish parity.
