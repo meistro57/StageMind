@@ -218,7 +218,13 @@ function bootStage(options: { fetch?: (url: string) => Promise<{ ok: boolean; st
   // `export` keywords. The shipped files are otherwise run verbatim.
   const rules = readFileSync(resolve('client/narration-rules.js'), 'utf8')
     .replace(/^export\s+/gm, '');
+  const audioDiagnostics = readFileSync(resolve('client/audio-diagnostics.js'), 'utf8')
+    .replace(/^export\s+/gm, '');
+  const audioEngine = readFileSync(resolve('client/audio-engine.js'), 'utf8')
+    .replace(/^\s*import\s+[^;]+;\s*$/gm, '')
+    .replace(/^export\s+/gm, '');
   const liveSpeech = readFileSync(resolve('client/live-speech-player.js'), 'utf8')
+    .replace(/^\s*import\s+[^;]+;\s*$/gm, '')
     .replace(/^export\s+/gm, '');
   const visual = readFileSync(resolve('client/visual.js'), 'utf8')
     .replace(/^export\s+/gm, '');
@@ -233,7 +239,7 @@ function bootStage(options: { fetch?: (url: string) => Promise<{ ok: boolean; st
   const stage = readFileSync(resolve('client/stage.js'), 'utf8')
     .replace(/^\s*import\s+[^;]+;\s*$/gm, '');
   // Expose narration for assertions; otherwise it is module-private.
-  const code = rules + '\n' + liveSpeech + '\n' + visual + '\n' + liveSketch + '\n' + webStageRegistry + '\n' + webStage + '\n' + stage + '\n;globalThis.__narration = narration; globalThis.__narrationCtl = { play: playSlide, cancel: cancelClip }; globalThis.__music = { state: music, start: startMusic, stop: stopMusic }; globalThis.__applyMusicGain = applyMusicGain; globalThis.__setSlide = (n) => { narration.playingSlide = n; }; globalThis.__forceGain = () => musicGain({ volume: music.volume, ducking: shouldDuck(narration.playingSlide >= 0 && !AUDIO.paused), duckDepth: DUCK_DEPTH }); globalThis.musicGain = musicGain; globalThis.shouldDuck = shouldDuck;';
+  const code = rules + '\n' + audioDiagnostics + '\n' + audioEngine + '\n' + liveSpeech + '\n' + visual + '\n' + liveSketch + '\n' + webStageRegistry + '\n' + webStage + '\n' + stage + '\n;globalThis.__narration = narration; globalThis.__narrationCtl = { play: playSlide, cancel: cancelClip }; globalThis.__music = { state: music, start: startMusic, stop: stopMusic }; globalThis.__applyMusicGain = applyMusicGain; globalThis.__setSlide = (n) => { narration.playingSlide = n; }; globalThis.__forceGain = () => musicGain({ volume: music.volume, ducking: shouldDuck(narration.playingSlide >= 0 && !AUDIO.paused), duckDepth: DUCK_DEPTH }); globalThis.musicGain = musicGain; globalThis.shouldDuck = shouldDuck;';
   try {
     vm.runInContext(code, ctx);
   } catch (err) {
@@ -1587,11 +1593,17 @@ function bootDirector(options: { omitIds?: string[]; failUrls?: Record<string, n
     clearInterval: win.clearInterval,
   });
 
+  const audioDiagnostics = readFileSync(resolve('client/audio-diagnostics.js'), 'utf8')
+    .replace(/^export\s+/gm, '');
+  const audioEngine = readFileSync(resolve('client/audio-engine.js'), 'utf8')
+    .replace(/^\s*import\s+[^;]+;\s*$/gm, '')
+    .replace(/^export\s+/gm, '');
   const liveSpeech = readFileSync(resolve('client/live-speech-player.js'), 'utf8')
+    .replace(/^\s*import\s+[^;]+;\s*$/gm, '')
     .replace(/^export\s+/gm, '');
   const source = readFileSync(resolve('client/director.js'), 'utf8')
     .replace(/^\s*import\s+[^;]+;\s*$/gm, '');
-  vm.runInContext(`const renderVisual = () => '';\n${liveSpeech}\n${source}`, ctx);
+  vm.runInContext(`const renderVisual = () => '';\nconst mountVoiceLab = () => null;\n${audioDiagnostics}\n${audioEngine}\n${liveSpeech}\n${source}`, ctx);
 
   return { byId, commands, sources, providerRequests };
 }
@@ -1649,7 +1661,7 @@ test('director ships task-based workspaces with unique ids and a persistent safe
   assert.deepEqual(duplicates, [], 'director.html must not duplicate element ids');
 
   const nav = [...html.matchAll(/data-workspace-link="([^"]+)"/g)].map((match) => match[1]!);
-  assert.deepEqual(nav, ['show', 'conversation', 'productions', 'rehearsal', 'setup', 'diagnostics']);
+  assert.deepEqual(nav, ['show', 'conversation', 'productions', 'rehearsal', 'setup', 'voice-lab', 'diagnostics']);
   const sections = [...html.matchAll(/data-workspace="([^"]+)"/g)].map((match) => match[1]!);
   for (const workspace of nav) {
     assert.ok(sections.includes(workspace), `missing workspace section for ${workspace}`);
@@ -2155,4 +2167,56 @@ test('stage.js subscribes to web-stage, hides #web-stage on STOP/blackout and re
   await new Promise((r) => setTimeout(r, 25));
   assert.equal(resyncCalls, 1, 'sequence gap must fetch authoritative /api/stage/web/state');
   assert.equal(wsEl.dataset.pageId, 'roadmap');
+});
+
+test('Director Voice Diagnostics Lab exposes the required metrics, controls and honey-themed workspace', () => {
+  const html = readFileSync(resolve('client/director.html'), 'utf8');
+  const js = readFileSync(resolve('client/director.js'), 'utf8');
+  const stageHtml = readFileSync(resolve('client/stage.html'), 'utf8');
+  assert.match(html, /<section class="workspace" data-workspace="voice-lab"/);
+  assert.match(html, /id="voice-lab-root"/);
+  assert.match(html, /id="workspace-voice-lab-title"[^>]*>Voice Diagnostics Lab</);
+  assert.match(js, /import \{ mountVoiceLab \} from '\.\/voice-lab\.js'/);
+  assert.match(js, /mountVoiceLab\(/);
+  assert.match(js, /'voice-lab'/);
+
+  for (const id of [
+    'voice-lab-waveform', 'voice-lab-status', 'voice-lab-jitter', 'voice-lab-jitter-output',
+    'voice-lab-buffer', 'voice-lab-buffer-output', 'voice-lab-stress-canvas', 'voice-lab-stress-toggle',
+    'voice-lab-stress-intensity', 'voice-lab-stress-intensity-output', 'voice-lab-mic-start',
+    'voice-lab-mic-stop', 'voice-lab-mic-status', 'voice-lab-tone-start', 'voice-lab-tone-stop',
+    'voice-lab-narration-start', 'voice-lab-narration-stop', 'voice-lab-pcm-start', 'voice-lab-pcm-stop',
+    'voice-lab-cancel', 'voice-lab-reset', 'voice-lab-export', 'voice-lab-live-consent',
+    'voice-lab-live-test', 'voice-lab-live-status',
+  ]) {
+    assert.ok(html.includes(`id="${id}"`), `Voice Lab missing control #${id}`);
+    assert.ok(!stageHtml.includes(`id="${id}"`), `audience stage must not expose Voice Lab #${id}`);
+  }
+
+  for (const metricName of [
+    'occupancy', 'underruns', 'overruns', 'chunk-interval', 'jitter', 'drift', 'context-state',
+    'context-sample-rate', 'input-sample-rate', 'output-sample-rate', 'dropped-chunks',
+    'duplicate-chunks', 'interruption-count', 'interruption-reason', 'interruption-component',
+    'speech-owner', 'speech-generation', 'speech-utterance', 'speech-playing', 'fps',
+    'frame-avg', 'frame-max', 'event-loop-lag', 'long-tasks', 'audio-frame-correlation',
+    'latency-base', 'latency-output', 'latency-queue', 'latency-total', 'latency-chunk-playback',
+    'peak', 'rms',
+  ]) {
+    assert.ok(html.includes(`data-voice-lab-metric="${metricName}"`), `Voice Lab missing metric ${metricName}`);
+  }
+  for (const label of [
+    'Output waveform', 'Buffer occupancy', 'Buffer underruns', 'Buffer overruns',
+    'PCM chunk arrival intervals', 'Network jitter', 'Playback scheduling drift',
+    'AudioContext state', 'AudioContext sample rate', 'Incoming audio sample rate',
+    'Dropped chunks', 'Duplicate chunks', 'Playback interruption count',
+    'Last interruption reason', 'Originating component', 'Speech output owner',
+    'Session generation', 'Rendering FPS', 'Frame time / underrun correlation',
+    'AudioContext base latency', 'Output peak', 'Output RMS', 'Local test tone (60 s sine)',
+    'Prerecorded narration test', 'Synthetic PCM streaming test', 'Simulated network jitter',
+    'Playback prebuffer', 'Rendering stress test', 'microphone loopback',
+    'Optional live GPT-Live test (paid, opt-in)', 'Reset diagnostics', 'Export diagnostic report (JSON)',
+  ]) {
+    assert.ok(html.includes(label), `Voice Lab missing label "${label}"`);
+  }
+  assert.ok(!stageHtml.includes('Voice Diagnostics Lab'), 'Voice Lab stays Director-only');
 });

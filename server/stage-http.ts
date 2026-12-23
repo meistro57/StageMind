@@ -1175,9 +1175,22 @@ export async function handleStageRoute(
     res.end(js);
     return { handled: true };
   }
-  if (req.method === 'GET' && path === '/live-speech-player.js') {
-    const js = await readFile(resolve(root, 'client/live-speech-player.js'), 'utf8');
-    res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' });
+  if (req.method === 'GET' && (
+    path === '/live-speech-player.js'
+    || path === '/audio-engine.js'
+    || path === '/audio-fixtures.js'
+    || path === '/audio-diagnostics.js'
+    || path === '/audio-mixer.js'
+    || path === '/audio-simulator.js'
+    || path === '/voice-lab.js'
+    || path === '/pcm-ring-player.worklet.js'
+  )) {
+    const js = await readFile(resolve(root, 'client', path.slice(1)), 'utf8');
+    res.writeHead(200, {
+      'content-type': 'text/javascript; charset=utf-8',
+      'cache-control': 'no-store',
+      'x-content-type-options': 'nosniff',
+    });
     res.end(js);
     return { handled: true };
   }

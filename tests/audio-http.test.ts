@@ -55,3 +55,29 @@ test('the audience document reports arming, blocking and playback honestly', asy
     await app.close();
   }
 });
+
+test('Voice Lab audio modules and the PCM AudioWorklet are served by exact local routes', async () => {
+  const app = await start();
+  try {
+    for (const [path, expected] of [
+      ['/live-speech-player.js', /createLiveSpeechPlayer/],
+      ['/audio-engine.js', /createAudioEngine/],
+      ['/audio-fixtures.js', /createSyntheticPcmChunks/],
+      ['/audio-diagnostics.js', /createAudioDiagnostics/],
+      ['/audio-mixer.js', /createChannelMixPlan/],
+      ['/audio-simulator.js', /simulatePcmPlayback/],
+      ['/voice-lab.js', /mountVoiceLab/],
+      ['/pcm-ring-player.worklet.js', /registerProcessor\('stagemind-pcm-ring-player'/],
+    ] as Array<[string, RegExp]>) {
+      const response = await fetch(app.base + path);
+      assert.equal(response.status, 200, `${path} must be served`);
+      assert.match(response.headers.get('content-type') ?? '', /javascript/);
+      assert.equal(response.headers.get('cache-control'), 'no-store');
+      assert.match(await response.text(), expected);
+    }
+    const missing = await fetch(app.base + '/audio-unknown.js');
+    assert.equal(missing.status, 404);
+  } finally {
+    await app.close();
+  }
+});

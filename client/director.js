@@ -1,5 +1,6 @@
 import { renderVisual } from './visual.js';
 import { createLiveSpeechPlayer, liveSpeechAllowedState } from './live-speech-player.js';
+import { mountVoiceLab } from './voice-lab.js';
 import { mountLivingSceneBlock } from './living-scenes.js';
 import { mountLivingLabBlock } from './living-lab.js';
 import { isLivingLabSceneId } from './living-worlds-renderers.js';
@@ -3234,7 +3235,7 @@ initializePanel('live-memory', () => {
 // workspace sections so STOP, mute, blackout, navigation and the live link
 // cannot be hidden by a workspace or a failed panel.
 
-const WORKSPACES = ['show', 'conversation', 'productions', 'rehearsal', 'setup', 'diagnostics'];
+const WORKSPACES = ['show', 'conversation', 'productions', 'rehearsal', 'setup', 'voice-lab', 'diagnostics'];
 let activeWorkspace = 'show';
 let firstRunDismissed = false;
 try {
@@ -3496,6 +3497,19 @@ function setupConversationResize() {
 }
 
 initializePanel('conversation-resize', setupConversationResize);
+
+initializePanel('voice-lab', () => {
+  const root = document.getElementById('voice-lab-root');
+  if (!root) return null;
+  const controller = mountVoiceLab({
+    root,
+    liveSpeechPlayer: directorLiveSpeech,
+    diagnostics: directorLiveSpeech.diagnostics,
+    appVersion: document.querySelector?.('#app-version')?.textContent ?? null,
+  });
+  window.__voiceLab = controller;
+  return controller;
+});
 
 initializePanel('workspaces', () => {
   for (const button of workspaceLinks()) {

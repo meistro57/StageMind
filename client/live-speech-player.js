@@ -4,6 +4,14 @@
 // constructs a player with its own owner and ignores frames for any other role.
 // Playback is gated by live presentation safety (STOP, mute, blackout/private)
 // and cancelled on interrupt, owner/session change, stream loss or late frames.
+//
+// Mission 024: PCM chunks are streamed in sequence into a dedicated AudioWorklet
+// ring-buffer engine when available (independent of main-thread rendering);
+// browsers without AudioWorklet keep the whole-utterance AudioBuffer fallback.
+// Both paths report real diagnostics and null for unmeasurable counters.
+
+import { createAudioEngine, normalizeEngineConfig } from './audio-engine.js';
+import { getSharedAudioDiagnostics } from './audio-diagnostics.js';
 
 export function liveSpeechAllowedState(state) {
   if (!state || typeof state !== 'object') return false;
@@ -11,36 +19,42 @@ export function liveSpeechAllowedState(state) {
   return ['slides', 'discuss', 'explore', 'break', 'demo', 'eli'].includes(state.mode ?? '');
 }
 
-function decodeBase64Pcm16(chunks) {
-  const buffers = [];
-  let totalSamples = 0;
-  for (const chunk of chunks) {
-    if (typeof chunk !== 'string' || !chunk) continue;
-    const binary = atob(chunk);
-    const bytes = new Uint8Array(binary.length);
-    for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
-    const sampleBytes = bytes.length - (bytes.length % 2);
-    if (sampleBytes <= 0) continue;
-    const samples = new Int16Array(bytes.buffer, 0, sampleBytes / 2);
-    buffers.push(samples);
-    totalSamples += samples.length;
+function decodeBase64Pcm16Chunk(chunk) {
+  if (typeof chunk !== 'string' || !chunk) return null;
+  let binary;
+  try {
+    binary = atob(chunk);
+  } catch {
+    return null;
   }
-  if (totalSamples === 0) return null;
-  const output = new Float32Array(totalSamples);
-  let offset = 0;
-  for (const samples of buffers) {
-    for (let index = 0; index < samples.length; index += 1) output[offset + index] = samples[index] / 32768;
-    offset += samples.length;
-  }
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  const sampleBytes = bytes.length - (bytes.length % 2);
+  if (sampleBytes <= 0) return null;
+  const samples = new Int16Array(bytes.buffer, 0, sampleBytes / 2);
+  const output = new Float32Array(samples.length);
+  for (let index = 0; index < samples.length; index += 1) output[index] = samples[index] / 32768;
   return output;
 }
 
 export function createLiveSpeechPlayer(options = {}) {
   const owner = options.owner === 'director' || options.owner === 'stage' ? options.owner : null;
+  const diagnostics = options.diagnostics ?? getSharedAudioDiagnostics();
+  const now = options.now ?? (() => (typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now()));
   let allowed = false;
-  let context = options.audioContext ?? null;
+  let context = null;
+  let engine = null;
   let current = null;
   let playing = null;
+  const initialConfig = normalizeEngineConfig({
+    ...(options.engineConfig ?? {}),
+    ...(options.prebufferMs !== undefined ? { prebufferMs: options.prebufferMs } : {}),
+    ...(options.lowWaterMs !== undefined ? { lowWaterMs: options.lowWaterMs } : {}),
+    ...(options.highWaterMs !== undefined ? { highWaterMs: options.highWaterMs } : {}),
+    ...(options.capacityMs !== undefined ? { capacityMs: options.capacityMs } : {}),
+    ...(options.inputSampleRate !== undefined ? { inputSampleRate: options.inputSampleRate } : {}),
+  });
+  let engineConfig = { ...initialConfig };
   const stats = {
     started: 0,
     played: 0,
@@ -56,6 +70,18 @@ export function createLiveSpeechPlayer(options = {}) {
 
   function getContext() {
     if (context) return context;
+    if (typeof options.audioContext === 'function') {
+      try {
+        context = options.audioContext() ?? null;
+      } catch {
+        context = null;
+      }
+      return context;
+    }
+    if (options.audioContext && typeof options.audioContext === 'object') {
+      context = options.audioContext;
+      return context;
+    }
     const Ctor = typeof globalThis !== 'undefined' ? (globalThis.AudioContext || globalThis.webkitAudioContext) : null;
     if (!Ctor) return null;
     try {
@@ -66,75 +92,92 @@ export function createLiveSpeechPlayer(options = {}) {
     return context;
   }
 
-  function arm() {
-    const ctx = getContext();
-    if (ctx && typeof ctx.resume === 'function') {
-      try {
-        const started = ctx.resume();
-        if (started && typeof started.catch === 'function') started.catch(() => {});
-      } catch {
-        // Autoplay policy may still refuse until a later gesture.
-      }
-    }
+  function getEngine() {
+    if (engine) return engine;
+    engine = createAudioEngine({
+      audioContext: () => getContext(),
+      config: engineConfig,
+      diagnostics,
+      now,
+      onPlaybackStart: ({ utteranceId, at }) => {
+        playing = { utteranceId };
+        stats.played += 1;
+        stats.lastUtteranceId = utteranceId;
+        stats.lastReason = '';
+        diagnostics.setOwnership({
+          owner,
+          utteranceId,
+          playing: true,
+          allowed,
+          lastReason: '',
+          updatedAt: at,
+        });
+      },
+      onPlaybackEnd: ({ utteranceId, at }) => {
+        if (playing && playing.utteranceId === utteranceId) playing = null;
+        diagnostics.setOwnership({
+          owner,
+          utteranceId,
+          playing: false,
+          allowed,
+          updatedAt: at,
+        });
+      },
+      onStats: () => {
+        // The engine publishes its own diagnostics snapshot; the player does not
+        // duplicate or invent values.
+      },
+    });
+    return engine;
   }
 
-  function stopSource() {
-    if (playing) {
-      try {
-        playing.source.stop();
-      } catch {
-        // already stopped
-      }
-      playing = null;
+  function arm() {
+    const ctx = getContext();
+    if (!ctx) return;
+    try {
+      getEngine().arm();
+    } catch {
+      // Autoplay policy may still refuse until a later gesture.
     }
   }
 
   function cancelCurrent(reason) {
     const had = Boolean(current || playing);
+    const utteranceId = current?.utteranceId ?? playing?.utteranceId ?? null;
     current = null;
-    stopSource();
+    if (had && engine) engine.flush(reason);
+    playing = null;
     if (had) {
       stats.cancelled += 1;
       stats.lastReason = reason;
+      diagnostics.recordInterruption({ at: now(), reason, component: 'live-speech-player', utteranceId });
     }
+    diagnostics.setOwnership({ owner, allowed, playing: false, lastReason: had ? reason : diagnostics.snapshot().ownership.lastReason, updatedAt: now() });
     return had;
   }
 
-  function playChunks(utteranceId, chunks, rate, transcript) {
-    const ctx = getContext();
-    if (!ctx) {
-      stats.blocked += 1;
-      stats.lastReason = 'no-audio-context';
-      return false;
+  function pushOrderedSamples(utterance, seq, data) {
+    const samples = decodeBase64Pcm16Chunk(data);
+    if (!samples) return false;
+    if (!utterance.engineStarted) {
+      const started = getEngine().startUtterance({
+        utteranceId: utterance.utteranceId,
+        inputSampleRate: utterance.rate,
+      });
+      utterance.engineStarted = started;
     }
-    const samples = decodeBase64Pcm16(chunks);
-    if (!samples) {
-      stats.blocked += 1;
-      stats.lastReason = 'empty-audio';
-      return false;
-    }
-    try {
-      const audioBuffer = ctx.createBuffer(1, samples.length, rate);
-      const channel = audioBuffer.getChannelData(0);
-      channel.set(samples);
-      const source = ctx.createBufferSource();
-      source.buffer = audioBuffer;
-      source.connect(ctx.destination);
-      source.onended = () => {
-        if (playing && playing.utteranceId === utteranceId) playing = null;
-      };
-      source.start();
-      playing = { utteranceId, source };
-      stats.played += 1;
-      stats.lastUtteranceId = utteranceId;
-      stats.lastTranscript = typeof transcript === 'string' ? transcript : '';
-      stats.lastChunks = chunks.length;
-      stats.lastReason = '';
-      return true;
-    } catch {
-      stats.blocked += 1;
-      stats.lastReason = 'playback-failed';
-      return false;
+    if (utterance.engineStarted) getEngine().pushPcm(samples);
+    utterance.pushed += 1;
+    return true;
+  }
+
+  function drainReadyChunks(utterance) {
+    while (utterance.nextSeq < 400 && utterance.chunks.has(utterance.nextSeq)) {
+      const seq = utterance.nextSeq;
+      const data = utterance.chunks.get(seq);
+      utterance.nextSeq += 1;
+      if (typeof data !== 'string') continue;
+      pushOrderedSamples(utterance, seq, data);
     }
   }
 
@@ -150,22 +193,48 @@ export function createLiveSpeechPlayer(options = {}) {
       if (!allowed) {
         stats.blocked += 1;
         stats.lastReason = 'safety';
+        diagnostics.recordInterruption({ at: now(), reason: 'safety', component: 'live-speech-player', utteranceId: typeof payload.utteranceId === 'string' ? payload.utteranceId : null });
+        diagnostics.setOwnership({ owner, allowed, utteranceId: payload.utteranceId ?? null, sessionGeneration: Number.isInteger(payload.sessionGeneration) ? payload.sessionGeneration : null, playing: false, lastReason: 'safety', updatedAt: now() });
         return;
       }
-      if (current || playing) stopSource();
+      if (current || playing) {
+        const previousId = current?.utteranceId ?? playing?.utteranceId ?? null;
+        current = null;
+        if (engine) engine.flush('superseded');
+        playing = null;
+        diagnostics.recordInterruption({ at: now(), reason: 'superseded', component: 'live-speech-player', utteranceId: previousId });
+      }
       stats.started += 1;
+      const utteranceId = typeof payload.utteranceId === 'string' ? payload.utteranceId : '';
+      const rate = Number.isFinite(payload.rate) && payload.rate > 0 ? payload.rate : 24000;
       current = {
-        utteranceId: String(payload.utteranceId ?? ''),
+        utteranceId,
         owner: payload.owner ?? null,
         sessionGeneration: Number.isInteger(payload.sessionGeneration) ? payload.sessionGeneration : 0,
         format: payload.format === 'audio/pcm' ? 'audio/pcm' : 'audio/pcm',
-        rate: Number.isFinite(payload.rate) && payload.rate > 0 ? payload.rate : 24000,
+        rate,
         chunkCount: Number.isInteger(payload.chunkCount) ? payload.chunkCount : 0,
         chunks: new Map(),
+        nextSeq: 0,
         ended: false,
         transcript: typeof payload.transcript === 'string' ? payload.transcript : '',
+        engineStarted: false,
+        pushed: 0,
+        arrivedAt: now(),
       };
-      if (!current.utteranceId) current = null;
+      if (!utteranceId) {
+        current = null;
+        return;
+      }
+      diagnostics.setOwnership({
+        owner,
+        sessionGeneration: current.sessionGeneration,
+        utteranceId,
+        playing: false,
+        allowed,
+        lastReason: '',
+        updatedAt: now(),
+      });
       return;
     }
     if (action === 'chunk') {
@@ -180,12 +249,23 @@ export function createLiveSpeechPlayer(options = {}) {
         return;
       }
       const seq = payload.seq;
-      if (!Number.isInteger(seq) || seq < 0 || seq >= 400 || typeof payload.data !== 'string' || current.chunks.has(seq)) {
+      const bytes = typeof payload.data === 'string' ? Math.floor((payload.data.length * 3) / 4) : 0;
+      const duplicate = Number.isInteger(seq) && current.chunks.has(seq);
+      if (!Number.isInteger(seq) || seq < 0 || seq >= 400 || typeof payload.data !== 'string' || duplicate) {
         stats.ignoredLate += 1;
         stats.lastReason = 'invalid-or-duplicate-chunk';
+        diagnostics.recordChunkArrival({
+          at: now(),
+          seq: Number.isInteger(seq) ? seq : null,
+          bytes,
+          utteranceId: current.utteranceId,
+          duplicate,
+        });
         return;
       }
       current.chunks.set(seq, payload.data);
+      diagnostics.recordChunkArrival({ at: now(), seq, bytes, utteranceId: current.utteranceId });
+      drainReadyChunks(current);
       return;
     }
     if (action === 'end') {
@@ -203,29 +283,46 @@ export function createLiveSpeechPlayer(options = {}) {
       const finished = current;
       finished.ended = true;
       current = null;
-      const ordered = [...finished.chunks.entries()].sort((left, right) => left[0] - right[0]).map((entry) => entry[1]);
-      if (ordered.length === 0) {
+      if (typeof payload.transcript === 'string' && payload.transcript) finished.transcript = payload.transcript;
+      const orderedSeqs = [...finished.chunks.keys()].sort((left, right) => left - right);
+      for (const seq of orderedSeqs) {
+        if (seq < finished.nextSeq) continue;
+        const data = finished.chunks.get(seq);
+        if (typeof data !== 'string') continue;
+        finished.nextSeq = seq + 1;
+        pushOrderedSamples(finished, seq, data);
+      }
+      if (orderedSeqs.length === 0 || !finished.engineStarted) {
         stats.blocked += 1;
-        stats.lastReason = 'no-chunks';
+        stats.lastReason = orderedSeqs.length === 0 ? 'no-chunks' : 'no-audio-context';
+        diagnostics.setOwnership({ owner, allowed, utteranceId: finished.utteranceId, playing: false, lastReason: stats.lastReason, updatedAt: now() });
         return;
       }
-      if (typeof payload.transcript === 'string' && payload.transcript) finished.transcript = payload.transcript;
-      playChunks(finished.utteranceId, ordered, finished.rate, finished.transcript);
+      stats.lastUtteranceId = finished.utteranceId;
+      stats.lastTranscript = typeof finished.transcript === 'string' ? finished.transcript : '';
+      stats.lastChunks = finished.chunks.size;
+      getEngine().finishUtterance();
+      playing = { utteranceId: finished.utteranceId };
+      diagnostics.setOwnership({ owner, sessionGeneration: finished.sessionGeneration, utteranceId: finished.utteranceId, playing: true, allowed, lastReason: '', updatedAt: now() });
       return;
     }
     if (action === 'cancel') {
       const id = typeof payload.utteranceId === 'string' ? payload.utteranceId : null;
+      const reason = typeof payload.reason === 'string' ? payload.reason : 'cancelled';
       if (!id) {
-        cancelCurrent(typeof payload.reason === 'string' ? payload.reason : 'cancelled');
+        cancelCurrent(reason);
         return;
       }
       const matchesCurrent = current && current.utteranceId === id;
       const matchesPlaying = playing && playing.utteranceId === id;
       if (matchesCurrent) current = null;
-      if (matchesPlaying) stopSource();
+      if (matchesPlaying) playing = null;
       if (matchesCurrent || matchesPlaying) {
+        if (engine) engine.flush(reason);
         stats.cancelled += 1;
-        stats.lastReason = typeof payload.reason === 'string' ? payload.reason : 'cancelled';
+        stats.lastReason = reason;
+        diagnostics.recordInterruption({ at: now(), reason, component: 'live-speech-player', utteranceId: id });
+        diagnostics.setOwnership({ owner, allowed, utteranceId: id, playing: false, lastReason: reason, updatedAt: now() });
       } else {
         stats.ignoredLate += 1;
         stats.lastReason = 'late-cancel';
@@ -236,17 +333,34 @@ export function createLiveSpeechPlayer(options = {}) {
 
   function setAllowed(next) {
     allowed = Boolean(next);
+    diagnostics.setOwnership({ owner, allowed, updatedAt: now() });
     if (!allowed && (current || playing)) cancelCurrent('safety');
   }
 
   function stop(reason = 'stopped') {
     const had = Boolean(current || playing);
+    const utteranceId = current?.utteranceId ?? playing?.utteranceId ?? null;
     current = null;
-    stopSource();
+    playing = null;
+    if (had && engine) engine.flush(reason);
     if (had) {
       stats.stopped += 1;
       stats.lastReason = reason;
+      diagnostics.recordInterruption({ at: now(), reason, component: 'live-speech-player', utteranceId });
     }
+    diagnostics.setOwnership({ owner, allowed, playing: false, lastReason: had ? reason : diagnostics.snapshot().ownership.lastReason, updatedAt: now() });
+  }
+
+  function configure(next = {}) {
+    const merged = normalizeEngineConfig({ ...engineConfig, ...next }, engineConfig);
+    engineConfig = merged;
+    if (engine) engine.configure(merged);
+    return { ...engineConfig };
+  }
+
+  function resetStats() {
+    if (engine && typeof engine.resetStats === 'function') engine.resetStats();
+    return true;
   }
 
   return {
@@ -256,12 +370,22 @@ export function createLiveSpeechPlayer(options = {}) {
     setAllowed,
     stop,
     cancel: cancelCurrent,
+    configure,
+    resetStats,
+    getConfig: () => ({ ...engineConfig }),
+    getEngineStats: () => (engine ? engine.getStats() : null),
+    getContextState: () => (context ? { state: context.state ?? null, sampleRate: Number.isFinite(context.sampleRate) ? context.sampleRate : null } : null),
+    diagnostics,
     setAllowedForTest: setAllowed,
-    stats: () => ({
-      ...stats,
-      allowed,
-      activeUtteranceId: current ? current.utteranceId : null,
-      playingUtteranceId: playing ? playing.utteranceId : null,
-    }),
+    stats: () => {
+      const engineStats = engine ? engine.getStats() : null;
+      return {
+        ...stats,
+        allowed,
+        activeUtteranceId: current ? current.utteranceId : null,
+        playingUtteranceId: playing ? playing.utteranceId : null,
+        engine: engineStats,
+      };
+    },
   };
 }
