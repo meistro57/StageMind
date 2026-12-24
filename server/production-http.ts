@@ -6,6 +6,7 @@ import type { Stage } from './stage-http.ts';
 import { SHOW_TOOL_NAMES, createShowToolRegistry, type ShowToolDeps, type ShowToolRegistry, type ShowToolResult } from './show-tools.ts';
 import type { LiveCanvasController, LiveSafety } from './live-visual.ts';
 import type { WebStageController } from './web-stage.ts';
+import { buildAudioPlan } from './soundstage.ts';
 
 export interface ProductionRouteDeps {
   runtime: ProductionRuntime;
@@ -150,6 +151,109 @@ export async function handleProductionRoute(
   }
   if (req.method === 'GET' && path === '/api/production/active') {
     json(res, 200, { active: runtime.summary() });
+    return { handled: true };
+  }
+
+
+  if (req.method === 'GET' && path === '/api/production/audio/plan') {
+    const active = runtime.active();
+    json(res, 200, {
+      active: Boolean(active?.audio),
+      productionId: active?.id ?? null,
+      productionRevision: active?.revision ?? null,
+      title: active?.title ?? null,
+      plan: buildAudioPlan(active),
+      audio: active?.audio ?? null,
+    });
+    return { handled: true };
+  }
+  if (req.method === 'POST' && path === '/api/production/audio/save') {
+    let payload: unknown = null;
+    try {
+      payload = await readJson(req, 256 * 1024);
+    } catch (error) {
+      json(res, error instanceof BodyTooLarge ? 413 : 400, {
+        error: error instanceof BodyTooLarge ? 'Audio plan exceeds the 256 KiB limit.' : 'A JSON body is required.',
+      });
+      return { handled: true };
+    }
+    const record = (payload ?? {}) as { id?: unknown; expectedRevision?: unknown; audio?: unknown };
+    const id = typeof record.id === 'string' ? record.id : '';
+    if (!id) {
+      json(res, 400, { error: 'id is required.' });
+      return { handled: true };
+    }
+    if (!runtime.saveAudioConfig) {
+      json(res, 501, { error: 'Audio config save is not available.' });
+      return { handled: true };
+    }
+    const expectedRevision = typeof record.expectedRevision === 'number' && Number.isInteger(record.expectedRevision)
+      ? record.expectedRevision
+      : undefined;
+    const result = await runtime.saveAudioConfig(id, record.audio as Record<string, unknown>, expectedRevision);
+    if (!result.ok) {
+      json(res, result.conflict ? 409 : 422, result);
+      return { handled: true };
+    }
+    json(res, 200, {
+      ok: true,
+      id: result.id,
+      revision: result.revision,
+      active: result.active,
+      message: result.active
+        ? `Audio plan saved at revision ${result.revision}; the active show audio plan updated without moving the deck.`
+        : `Audio plan saved at revision ${result.revision}.`,
+      plan: buildAudioPlan(result.production),
+    });
+    return { handled: true };
+  }
+  if (req.method === 'POST' && path === '/api/production/audio/import') {
+    const id = typeof url.searchParams.get('id') === 'string' ? url.searchParams.get('id')!.trim() : '';
+    const filename = typeof url.searchParams.get('filename') === 'string' ? url.searchParams.get('filename')!.trim() : '';
+    if (!id || !filename) {
+      json(res, 400, { error: 'id and filename query parameters are required.' });
+      return { handled: true };
+    }
+    if (!runtime.importAudioAsset) {
+      json(res, 501, { error: 'Audio import is not available.' });
+      return { handled: true };
+    }
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let tooLarge = false;
+    try {
+      for await (const chunk of req) {
+        const buffer = chunk as Buffer;
+        size += buffer.length;
+        if (size > 32 * 1024 * 1024) {
+          tooLarge = true;
+          break;
+        }
+        chunks.push(buffer);
+      }
+    } catch {
+      json(res, 400, { error: 'Could not read the audio upload.' });
+      return { handled: true };
+    }
+    if (tooLarge) {
+      json(res, 413, { error: 'The audio upload exceeds the 32 MiB limit.' });
+      return { handled: true };
+    }
+    const label = typeof url.searchParams.get('label') === 'string' ? url.searchParams.get('label')! : undefined;
+    const result = await runtime.importAudioAsset(id, filename, Buffer.concat(chunks), label ? { label } : {});
+    if (!result.ok) {
+      json(res, 422, result);
+      return { handled: true };
+    }
+    json(res, 200, {
+      ok: true,
+      id: result.id,
+      revision: result.revision,
+      active: result.active,
+      asset: result.asset,
+      file: result.file,
+      message: `Imported ${result.asset.label ?? result.asset.id} at revision ${result.revision}.`,
+    });
     return { handled: true };
   }
 

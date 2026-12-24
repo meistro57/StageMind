@@ -15,6 +15,7 @@ import { AUDIENCE_COOKIE, type AdmissionDesk } from './audience-admission.ts';
 import { readCookie } from './pairing.ts';
 import { narrateInfo, resolveTrack, loadNarration, servedName } from './narration.ts';
 import { loadMusic, resolveMusic, musicExists, musicContentType } from './music.ts';
+import { resolveProductionAsset } from './production.ts';
 import {
   applyMusicEvent,
   INITIAL_MUSIC,
@@ -25,6 +26,7 @@ import {
 } from './music-state.ts';
 import type { Bus } from './events.ts';
 import { audioView, type AudioHolder } from './audio-state.ts';
+import { audioAssetContentType, buildAudioPlan, findAudioAsset, type SoundstageHolder } from './soundstage.ts';
 import type { ProductionRuntime } from './production-runtime.ts';
 import { LIVE_VISUAL_ID, publicLiveSketchScope, type LiveCanvasController } from './live-visual.ts';
 import type { WebStageController } from './web-stage.ts';
@@ -297,6 +299,7 @@ export async function handleStageRoute(
     runtime,
     liveCanvas,
     webStage,
+    soundstage,
   }: {
     stage: Stage;
     bus: Bus;
@@ -330,6 +333,7 @@ export async function handleStageRoute(
     runtime?: ProductionRuntime;
     liveCanvas?: LiveCanvasController;
     webStage?: WebStageController;
+    soundstage?: SoundstageHolder;
   },
 ): Promise<StageRouteResult> {
   const url = new URL(req.url ?? '/', 'http://127.0.0.1');
@@ -970,6 +974,24 @@ export async function handleStageRoute(
         );
       }
     }
+    // The active production's public audio plan, if any, plus current show
+    // audio safety/ownership state. This is sent per subscriber so a late Stage
+    // or Director tab gets the same transport-independent plan.
+    if (runtime) {
+      const plan = buildAudioPlan(runtime.active());
+      if (plan) {
+        res.write(`event: audio-plan\ndata: ${JSON.stringify({ type: 'audio-plan', payload: plan })}\n\n`);
+      }
+    }
+    if (soundstage) {
+      const state = soundstage.state();
+      if (state.emergencyMuted) {
+        res.write(`event: audio-command\ndata: ${JSON.stringify({ type: 'audio-command', payload: { action: 'emergency-mute', revision: state.revision } })}\n\n`);
+      }
+      if (state.playbackOwner) {
+        res.write(`event: audio-owner\ndata: ${JSON.stringify({ type: 'audio-owner', payload: { owner: state.playbackOwner, ...(state.playbackRole ? { role: state.playbackRole } : {}), revision: state.revision } })}\n\n`);
+      }
+    }
     return { handled: true };
   }
 
@@ -1051,6 +1073,181 @@ export async function handleStageRoute(
       'cache-control': 'no-store',
     });
     res.end(audio);
+    return { handled: true };
+  }
+
+
+  // --- Soundstage production audio plan and control: director only ----------
+  if (path === '/api/stage/audio/plan') {
+    if (req.method !== 'GET') {
+      json(res, 405, { error: 'GET only.' });
+      return { handled: true };
+    }
+    if (authorizeDirector({ token: settings.directorToken, loopback, authorization: req.headers.authorization }) !== 'director') {
+      json(res, 401, { error: 'Director authentication required.' });
+      return { handled: true };
+    }
+    const active = runtime?.active() ?? null;
+    const plan = buildAudioPlan(active);
+    json(res, 200, {
+      active: Boolean(plan),
+      productionId: active?.id ?? null,
+      productionRevision: active?.revision ?? null,
+      title: active?.title ?? null,
+      plan,
+      audio: active?.audio ?? null,
+      soundstage: soundstage ? soundstage.snapshot() : null,
+    });
+    return { handled: true };
+  }
+
+  if (path === '/api/stage/audio/control') {
+    if (req.method !== 'POST') {
+      json(res, 405, { error: 'POST only.' });
+      return { handled: true };
+    }
+    if (authorizeDirector({ token: settings.directorToken, loopback, authorization: req.headers.authorization }) !== 'director') {
+      json(res, 401, { error: 'Director authentication required.' });
+      return { handled: true };
+    }
+    if (!soundstage) {
+      json(res, 503, { error: 'Soundstage control is not wired on this server.' });
+      return { handled: true };
+    }
+    let payload: unknown;
+    try {
+      payload = await readJson(req, 1024);
+    } catch {
+      json(res, 400, { error: 'A JSON body is required.' });
+      return { handled: true };
+    }
+    const body = payload as { action?: unknown; cueId?: unknown; reason?: unknown };
+    const action = body?.action;
+    let outcome;
+    if (action === 'emergency-mute') outcome = soundstage.apply({ kind: 'emergency-mute' });
+    else if (action === 'clear-emergency-mute') outcome = soundstage.apply({ kind: 'clear-emergency-mute' });
+    else if (action === 'stop-all') outcome = soundstage.apply({ kind: 'stop-all', ...(typeof body.reason === 'string' ? { reason: body.reason } : {}) });
+    else if (action === 'cue') {
+      if (typeof body.cueId !== 'string' || !body.cueId) {
+        json(res, 400, { error: 'cue requires a cueId.' });
+        return { handled: true };
+      }
+      const activePlan = buildAudioPlan(runtime?.active() ?? null);
+      if (!activePlan || !activePlan.cues.some((cue) => cue.id === body.cueId)) {
+        json(res, 404, { error: 'No such audio cue in the active production.' });
+        return { handled: true };
+      }
+      outcome = soundstage.apply({ kind: 'trigger-cue', cueId: body.cueId });
+    } else {
+      json(res, 400, { error: 'action must be emergency-mute, clear-emergency-mute, cue or stop-all.' });
+      return { handled: true };
+    }
+    json(res, outcome.refused ? 409 : 200, {
+      ok: !outcome.refused,
+      ...(outcome.refused ? { error: outcome.refused } : {}),
+      changed: outcome.changed,
+      state: outcome.state,
+    });
+    return { handled: true };
+  }
+
+  // --- show-audio playback ownership: admitted audience stage only ----------
+  if (path === '/api/stage/audio/owner') {
+    if (req.method !== 'POST') {
+      json(res, 405, { error: 'POST only.' });
+      return { handled: true };
+    }
+    if (!soundstage) {
+      json(res, 503, { error: 'Soundstage control is not wired on this server.' });
+      return { handled: true };
+    }
+    if (witness) {
+      if (admission && !audienceAdmitted()) {
+        json(res, 403, { error: 'This browser is not admitted to the audience seat.' });
+        return { handled: true };
+      }
+      const presentedToken = req.headers['x-stage-witness'];
+      const presented = Array.isArray(presentedToken) ? presentedToken[0] : presentedToken;
+      if (!witness.check(presented).ok) {
+        json(res, 401, { error: 'A valid witness credential is required to claim show audio.' });
+        return { handled: true };
+      }
+    }
+    let payload: unknown;
+    try {
+      payload = await readJson(req, 512);
+    } catch {
+      json(res, 400, { error: 'A JSON body is required.' });
+      return { handled: true };
+    }
+    const body = payload as { clientId?: unknown; role?: unknown; release?: unknown };
+    if (typeof body?.clientId !== 'string' || !/^[a-zA-Z0-9._:-]{4,80}$/.test(body.clientId)) {
+      json(res, 400, { error: 'clientId is required.' });
+      return { handled: true };
+    }
+    if (body.release === true) {
+      const outcome = soundstage.apply({ kind: 'release-owner', clientId: body.clientId });
+      json(res, 200, { ok: true, changed: outcome.changed, state: outcome.state, owns: false });
+      return { handled: true };
+    }
+    if (body.role !== undefined && body.role !== 'stage') {
+      json(res, 403, { error: 'Only the audience Stage window may own show audio playback.' });
+      return { handled: true };
+    }
+    const outcome = soundstage.apply({ kind: 'claim-owner', role: 'stage', clientId: body.clientId });
+    if (outcome.refused) {
+      json(res, 409, { ok: false, error: outcome.refused, state: outcome.state });
+      return { handled: true };
+    }
+    json(res, 200, {
+      ok: true,
+      changed: outcome.changed,
+      owns: soundstage.isOwner(body.clientId),
+      state: outcome.state,
+    });
+    return { handled: true };
+  }
+
+  // --- active production audio asset: selected by safe asset id --------------
+  if (path.startsWith('/api/stage/production/audio/')) {
+    if (req.method !== 'GET') {
+      json(res, 405, { error: 'GET only.' });
+      return { handled: true };
+    }
+    let assetId: string;
+    try {
+      assetId = decodeURIComponent(path.slice('/api/stage/production/audio/'.length));
+    } catch {
+      json(res, 400, { error: 'Malformed audio asset id.' });
+      return { handled: true };
+    }
+    const production = runtime?.active() ?? null;
+    const asset = findAudioAsset(production, assetId);
+    const rootDir = runtime?.activeDir() ?? null;
+    if (!production || !asset || !rootDir) {
+      json(res, 404, { error: 'No such audio asset in the active production.' });
+      return { handled: true };
+    }
+    const safePath = resolveProductionAsset(rootDir, asset.file);
+    if (!safePath) {
+      json(res, 404, { error: 'That audio asset is not available.' });
+      return { handled: true };
+    }
+    let body: Buffer;
+    try {
+      body = await readFile(safePath);
+    } catch {
+      json(res, 404, { error: 'That audio asset is missing from disk.' });
+      return { handled: true };
+    }
+    res.writeHead(200, {
+      'content-type': audioAssetContentType(asset.file),
+      'content-length': body.length,
+      'cache-control': 'no-store',
+      'x-content-type-options': 'nosniff',
+      'accept-ranges': 'none',
+    });
+    res.end(body);
     return { handled: true };
   }
 
@@ -1183,6 +1380,7 @@ export async function handleStageRoute(
     || path === '/audio-mixer.js'
     || path === '/audio-simulator.js'
     || path === '/voice-lab.js'
+    || path === '/soundstage.js'
     || path === '/pcm-ring-player.worklet.js'
   )) {
     const js = await readFile(resolve(root, 'client', path.slice(1)), 'utf8');

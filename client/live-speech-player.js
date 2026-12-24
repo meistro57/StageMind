@@ -44,6 +44,7 @@ export function createLiveSpeechPlayer(options = {}) {
   let allowed = false;
   let context = null;
   let engine = null;
+  let outputGain = 1;
   let current = null;
   let playing = null;
   const initialConfig = normalizeEngineConfig({
@@ -128,6 +129,7 @@ export function createLiveSpeechPlayer(options = {}) {
         // duplicate or invent values.
       },
     });
+    if (outputGain !== 1) engine.setGain(outputGain);
     return engine;
   }
 
@@ -358,6 +360,14 @@ export function createLiveSpeechPlayer(options = {}) {
     return { ...engineConfig };
   }
 
+  function setGain(gain) {
+    const value = Number(gain);
+    if (!Number.isFinite(value)) return false;
+    outputGain = Math.min(1, Math.max(0, value));
+    if (engine) engine.setGain(outputGain);
+    return true;
+  }
+
   function resetStats() {
     if (engine && typeof engine.resetStats === 'function') engine.resetStats();
     return true;
@@ -371,6 +381,8 @@ export function createLiveSpeechPlayer(options = {}) {
     stop,
     cancel: cancelCurrent,
     configure,
+    setGain,
+    getGain: () => outputGain,
     resetStats,
     getConfig: () => ({ ...engineConfig }),
     getEngineStats: () => (engine ? engine.getStats() : null),

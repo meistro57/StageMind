@@ -5,6 +5,7 @@
 // live. The revision is tracked so a late or out-of-order render is ignored.
 
 import { mayPlayNarration, onPlayResolved, mayMakeSound, shouldDuck, musicGain } from './narration-rules.js';
+import { createChannelMixPlan, fadeCurve, normalizeMixerPreset, normalizeTransitionConfig } from './audio-mixer.js';
 import { renderVisual, mountVisual } from './visual.js';
 import { createLiveSketchEngine } from './live-sketch.js';
 import { createLiveSpeechPlayer, liveSpeechAllowedState } from './live-speech-player.js';
@@ -79,6 +80,9 @@ function render(state) {
   // so a STOP can never close the gate for one stream and leave the other
   // sounding. This call is the reason the gate is shared.
   applyMusicState();
+  // Production scene audio uses the same authoritative state and the same
+  // permission gate. It never touches narration or live-speech ownership.
+  applySoundstageState(state);
 }
 
 function syncLiveSpeechGate() {
@@ -846,11 +850,12 @@ function musicAllowed() {
 
 /** Ramp the element toward the gain the rules say is correct. */
 function applyMusicGain(immediate) {
-  const target = musicGain({
-    volume: music.volume,
-    ducking: shouldDuck(narration.playingSlide >= 0 && !AUDIO.paused),
-    duckDepth: DUCK_DEPTH,
-  });
+  const legacyDuck = showAudio.plan ? showAudio.duckAmount : (shouldDuck(narration.playingSlide >= 0 && !AUDIO.paused) ? 1 : 0);
+  mixPlan.setDuckEnvelope(legacyDuck, { depth: DUCK_DEPTH });
+  const mixGain = mixPlan.effectiveGains().music * mixPlan.masterGain();
+  const target = mixGain <= 0
+    ? 0
+    : musicGain({ volume: music.volume, ducking: false, duckDepth: DUCK_DEPTH }) * mixGain;
 
   if (musicRamp) clearInterval(musicRamp);
   if (immediate) {
@@ -993,6 +998,597 @@ function setMusicVolume(v) {
   if (music.playing) applyMusicGain(false);
 }
 
+
+// --- production soundstage: scene audio, crossfades, cues and ducking ------
+//
+// The audience Stage is the single show-audio playback owner. The Director
+// Soundstage previews assets in its own element and never claims ownership, so
+// two windows cannot double-play show tracks. All fades/ducking use wall-clock
+// time, never animation frames, so visual frame rate cannot change audio timing.
+
+const showAudio = {
+  plan: null,
+  assets: new Map(),
+  planKey: null,
+  planEpoch: 0,
+  current: null,
+  outgoing: new Set(),
+  sfx: new Set(),
+  timers: new Set(),
+  ticker: null,
+  lastSceneId: null,
+  lastVisualId: null,
+  blockedSceneKey: null,
+  duckAmount: 0,
+  emergencyMuted: false,
+  ownerState: 'unknown',
+  clientId: `stage-${Math.random().toString(36).slice(2, 10)}`,
+  mixerVoice: 1,
+};
+
+const mixPlan = createChannelMixPlan();
+let showGainListenerBound = false;
+
+function showAudioNow() {
+  return typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now();
+}
+
+function showAudioAllowed() {
+  return mayMakeSound(narration) && !showAudio.emergencyMuted && !mixPlan.emergencyMuted();
+}
+
+function showAudioOwnsPlayback() {
+  return showAudio.ownerState !== 'yielded';
+}
+
+function clampGain(value) {
+  return Math.min(1, Math.max(0, Number.isFinite(value) ? value : 0));
+}
+
+function trackVolume(track) {
+  const gains = mixPlan.effectiveGains();
+  const channelGain = gains[track.channel] ?? 0;
+  return clampGain(channelGain * mixPlan.masterGain() * track.baseVolume * track.envelope);
+}
+
+function applyTrackVolume(track) {
+  try {
+    track.audio.volume = trackVolume(track);
+  } catch {
+    // A detached element may refuse volume writes; nothing else to do.
+  }
+}
+
+function applyShowAudioGains() {
+  if (showAudio.current) applyTrackVolume(showAudio.current);
+  for (const track of showAudio.outgoing) applyTrackVolume(track);
+  for (const track of showAudio.sfx) applyTrackVolume(track);
+  const narrationGain = clampGain(mixPlan.effectiveGains().narration * mixPlan.masterGain());
+  try {
+    AUDIO.volume = narrationGain;
+  } catch {
+    // ignore
+  }
+  const voiceGain = clampGain(mixPlan.effectiveGains().voice * mixPlan.masterGain());
+  if (Math.abs(voiceGain - showAudio.mixerVoice) > 1e-4) {
+    showAudio.mixerVoice = voiceGain;
+    if (typeof liveSpeechPlayer.setGain === 'function') liveSpeechPlayer.setGain(voiceGain);
+  }
+}
+
+function bindShowGainListener() {
+  if (showGainListenerBound) return;
+  showGainListenerBound = true;
+  mixPlan.subscribe(() => applyShowAudioGains());
+}
+
+function cleanupTrack(track) {
+  if (!track || track.cleaned) return;
+  track.cleaned = true;
+  try {
+    if (!track.audio.paused) track.audio.pause();
+  } catch {
+    // ignore
+  }
+  try {
+    track.audio.removeAttribute?.('src');
+    track.audio.load?.();
+  } catch {
+    // ignore
+  }
+}
+
+function clearShowTimers() {
+  for (const id of showAudio.timers) clearTimeout(id);
+  showAudio.timers.clear();
+}
+
+function scheduleShowTimer(fn, delayMs) {
+  const id = setTimeout(() => {
+    showAudio.timers.delete(id);
+    fn();
+  }, Math.max(0, delayMs));
+  id?.unref?.();
+  showAudio.timers.add(id);
+  return id;
+}
+
+function stopShowAudio(_immediate = true, reason = 'stop') {
+  clearShowTimers();
+  const all = [];
+  if (showAudio.current) all.push(showAudio.current);
+  for (const track of showAudio.outgoing) all.push(track);
+  for (const track of showAudio.sfx) all.push(track);
+  showAudio.current = null;
+  showAudio.outgoing.clear();
+  showAudio.sfx.clear();
+  for (const track of all) cleanupTrack(track);
+  void reason;
+  ensureShowTicker();
+}
+
+function createShowTrack(asset, options = {}) {
+  const audio = document.createElement('audio');
+  audio.preload = 'auto';
+  audio.loop = Boolean(options.loop);
+  audio.src = asset.url;
+  audio.volume = 0;
+  if (typeof audio.addEventListener === 'function') {
+    audio.addEventListener('ended', () => {
+      if (options.onEnded) options.onEnded();
+    });
+  }
+  return audio;
+}
+
+function fadeEnvelope(from, to, durationMs, curve) {
+  const duration = Math.max(0, Number.isFinite(durationMs) ? durationMs : 0);
+  return {
+    from,
+    to,
+    start: showAudioNow(),
+    duration,
+    curve: curve || 'equal-power',
+  };
+}
+
+function updateEnvelope(track, now) {
+  const fade = track.fade;
+  if (!fade) {
+    track.envelope = 1;
+    return true;
+  }
+  const progress = fade.duration <= 0 ? 1 : Math.min(1, Math.max(0, (now - fade.start) / fade.duration));
+  const shaped = fadeCurve(fade.curve, progress);
+  track.envelope = fade.from + (fade.to - fade.from) * shaped;
+  if (progress >= 1) {
+    track.envelope = fade.to;
+    track.fade = null;
+    return true;
+  }
+  return false;
+}
+
+function ensureShowTicker() {
+  if (showAudio.ticker !== null) return;
+  if (!showAudio.plan && !showAudio.current && showAudio.outgoing.size === 0 && showAudio.sfx.size === 0) return;
+  const timer = setTimeout(showAudioTick, 50);
+  timer?.unref?.();
+  showAudio.ticker = timer;
+}
+
+function speechLevelNow() {
+  let level = 0;
+  try {
+    const speech = liveSpeechPlayer.stats();
+    const active = Boolean(speech?.activeUtteranceId || speech?.playingUtteranceId || speech?.engine?.state === 'playing');
+    if (active) {
+      const peak = speech?.engine?.peak;
+      level = Math.max(level, Number.isFinite(peak) && peak > 0 ? peak : 1);
+    }
+  } catch {
+    // Diagnostics absence is not evidence of speech.
+  }
+  if (narration.playingSlide >= 0 && !AUDIO.paused) level = Math.max(level, 1);
+  return level;
+}
+
+function showAudioTick() {
+  showAudio.ticker = null;
+  const now = showAudioNow();
+  let anyActive = false;
+
+  if (showAudio.current) {
+    updateEnvelope(showAudio.current, now);
+    applyTrackVolume(showAudio.current);
+    anyActive = true;
+  }
+  for (const track of [...showAudio.outgoing]) {
+    const done = updateEnvelope(track, now);
+    applyTrackVolume(track);
+    if (done && track.envelope <= 1e-4) {
+      showAudio.outgoing.delete(track);
+      cleanupTrack(track);
+    } else {
+      anyActive = true;
+    }
+  }
+  for (const track of [...showAudio.sfx]) {
+    const done = updateEnvelope(track, now);
+    applyTrackVolume(track);
+    if (done && track.fade && track.fade.to === 0) {
+      showAudio.sfx.delete(track);
+      cleanupTrack(track);
+    } else {
+      anyActive = true;
+    }
+  }
+
+  const level = showAudio.plan ? speechLevelNow() : 0;
+  const ducking = mixPlan.snapshot().ducking.state;
+  if (showAudio.plan && (level > 0 || ducking.active || ducking.mode !== 'idle')) {
+    const envelope = mixPlan.updateDuckEnvelope(level, now);
+    showAudio.duckAmount = envelope.amount;
+    if (music.playing) applyMusicGain(false);
+    applyShowAudioGains();
+  }
+
+  if (anyActive || (showAudio.plan && speechLevelNow() > 0)) ensureShowTicker();
+}
+
+function claimShowAudioOwner() {
+  if (!narration.unlocked) return;
+  if (showAudio.ownerState === 'owner') return;
+  fetch('/api/stage/audio/owner', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...witnessHeaders() },
+    body: JSON.stringify({ clientId: showAudio.clientId, role: 'stage' }),
+  }).then((res) => {
+    if (!res?.ok) return;
+    return res.json().then((data) => {
+      if (data?.owns === true) showAudio.ownerState = 'owner';
+      else if (data?.state?.playbackOwner && data.state.playbackOwner !== showAudio.clientId) {
+        showAudio.ownerState = 'yielded';
+        stopShowAudio(true, 'yielded');
+      }
+      body.dataset.audioOwner = showAudio.ownerState;
+    });
+  }).catch(() => {
+    // Ownership is a duplicate-playback guard, not a playback prerequisite.
+  });
+}
+
+function releaseShowAudioOwner() {
+  if (showAudio.ownerState !== 'owner') return;
+  showAudio.ownerState = 'unknown';
+  try {
+    fetch('/api/stage/audio/owner', {
+      method: 'POST',
+      keepalive: true,
+      headers: { 'content-type': 'application/json', ...witnessHeaders() },
+      body: JSON.stringify({ clientId: showAudio.clientId, release: true }),
+    }).catch(() => {});
+  } catch {
+    // ignore
+  }
+}
+
+function startShowMusic(assetId, assignment, sceneId) {
+  const asset = showAudio.assets.get(assetId);
+  if (!asset) return null;
+  if (showAudio.current && showAudio.current.assetId === assetId) {
+    if (assignment?.persistent !== undefined) showAudio.current.persistent = assignment.persistent === true;
+    if (assignment?.volume !== undefined) showAudio.current.baseVolume = assignment.volume;
+    return showAudio.current;
+  }
+  const transitions = normalizeTransitionConfig(showAudio.plan?.transitions ?? showAudio.plan?.mixer?.transitions ?? {});
+  const crossfadeMs = assignment?.crossfadeMs ?? asset.crossfadeMs ?? transitions.crossfadeMs;
+  const fadeInMs = assignment?.fadeInMs ?? asset.fadeInMs ?? transitions.durationMs;
+  const curve = assignment?.fadeCurve ?? asset.fadeCurve ?? transitions.curve;
+  if (showAudio.current) {
+    const previous = showAudio.current;
+    previous.fade = fadeEnvelope(previous.envelope, 0, crossfadeMs, curve);
+    showAudio.outgoing.add(previous);
+    showAudio.current = null;
+  }
+  const audio = createShowTrack(asset, { loop: assignment?.loop !== false && asset.loop !== false });
+  const track = {
+    assetId,
+    url: asset.url,
+    audio,
+    channel: 'music',
+    baseVolume: clampGain(assignment?.volume ?? asset.volume ?? 0.7),
+    persistent: assignment?.persistent === true,
+    sceneId,
+    envelope: 0,
+    fade: fadeEnvelope(0, 1, fadeInMs, curve),
+  };
+  showAudio.current = track;
+  const started = audio.play();
+  if (started && typeof started.catch === 'function') started.catch(() => {
+    if (showAudio.current === track) showAudio.current = null;
+    cleanupTrack(track);
+  });
+  ensureShowTicker();
+  applyShowAudioGains();
+  return track;
+}
+
+function stopShowMusic(fadeMs = 0, curve = 'equal-power') {
+  if (!showAudio.current) return;
+  const current = showAudio.current;
+  if (fadeMs > 0) {
+    current.fade = fadeEnvelope(current.envelope, 0, fadeMs, curve);
+    showAudio.outgoing.add(current);
+    showAudio.current = null;
+    ensureShowTicker();
+  } else {
+    showAudio.current = null;
+    cleanupTrack(current);
+    ensureShowTicker();
+  }
+}
+
+function playShowSfx(assetId, options = {}) {
+  const asset = showAudio.assets.get(assetId);
+  if (!asset) return null;
+  const channel = options.channel === 'narration' ? 'narration' : 'sfx';
+  const fadeMs = options.fadeMs ?? asset.fadeInMs ?? 0;
+  const curve = options.fadeCurve ?? asset.fadeCurve ?? 'equal-power';
+  const audio = createShowTrack(asset, { loop: options.loop === true || asset.loop === true });
+  if (options.loop !== true && asset.kind !== 'music') audio.loop = false;
+  const track = {
+    assetId,
+    url: asset.url,
+    audio,
+    channel,
+    baseVolume: clampGain(options.volume ?? asset.volume ?? 0.8),
+    envelope: 0,
+    fade: fadeEnvelope(0, 1, fadeMs, curve),
+    loop: audio.loop,
+  };
+  showAudio.sfx.add(track);
+  if (typeof audio.addEventListener === 'function') {
+    audio.addEventListener('ended', () => {
+      if (!track.loop) {
+        showAudio.sfx.delete(track);
+        cleanupTrack(track);
+        ensureShowTicker();
+      }
+    });
+  }
+  const started = audio.play();
+  if (started && typeof started.catch === 'function') started.catch(() => {
+    showAudio.sfx.delete(track);
+    cleanupTrack(track);
+  });
+  ensureShowTicker();
+  applyShowAudioGains();
+  return track;
+}
+
+function playShowCue(cue) {
+  if (!cue || !showAudio.plan || !showAudioAllowed() || !showAudioOwnsPlayback()) return;
+  const asset = showAudio.assets.get(cue.asset);
+  if (!asset) return;
+  if (cue.action === 'stop') {
+    stopShowAudio(true, `cue:${cue.id}`);
+    return;
+  }
+  if (cue.action === 'duck') {
+    mixPlan.duckMusic(true, { depth: cue.volume ?? mixPlan.duckingConfig().depth, amount: 1 });
+    return;
+  }
+  if (cue.channel === 'music' && cue.action !== 'stop') {
+    if (cue.action === 'crossfade') {
+      startShowMusic(cue.asset, {
+        volume: cue.volume,
+        loop: cue.loop,
+        crossfadeMs: cue.fadeMs,
+        fadeInMs: cue.fadeMs,
+        fadeCurve: cue.fadeCurve,
+      }, showAudio.lastSceneId);
+    } else {
+      startShowMusic(cue.asset, {
+        volume: cue.volume,
+        loop: cue.loop,
+        fadeInMs: cue.fadeMs,
+        fadeCurve: cue.fadeCurve,
+      }, showAudio.lastSceneId);
+    }
+    return;
+  }
+  playShowSfx(cue.asset, {
+    channel: cue.channel === 'narration' ? 'narration' : 'sfx',
+    volume: cue.volume,
+    fadeMs: cue.fadeMs,
+    fadeCurve: cue.fadeCurve,
+    loop: cue.loop === true,
+  });
+}
+
+function fireAudioCues(sceneId, trigger, visualId = null) {
+  if (!showAudio.plan) return;
+  const cues = showAudio.plan.cues.filter((cue) => cue.sceneId === sceneId && cue.trigger === trigger);
+  for (const cue of cues) {
+    if (trigger === 'visual' && cue.syncTo && visualId && cue.syncTo !== visualId) continue;
+    if (cue.offsetMs > 0) scheduleShowTimer(() => playShowCue(cue), cue.offsetMs);
+    else playShowCue(cue);
+  }
+}
+
+function applyShowSceneAssignment(sceneId) {
+  if (!showAudio.plan) return;
+  const assignment = showAudio.plan.scenes?.[sceneId] ?? null;
+  if (assignment?.intermission) {
+    // Music-only intermission: suppress narration/SFX, keep the bed.
+    if (narration.playingSlide !== -1) cancelClip();
+  }
+  const desired = assignment?.music ?? (showAudio.current?.persistent ? showAudio.current.assetId : null);
+  if (desired) {
+    startShowMusic(desired, assignment, sceneId);
+  } else if (showAudio.current && !showAudio.current.persistent) {
+    const transitions = normalizeTransitionConfig(showAudio.plan?.transitions ?? showAudio.plan?.mixer?.transitions ?? {});
+    const fadeOutMs = assignment?.fadeOutMs ?? transitions.durationMs;
+    const curve = assignment?.fadeCurve ?? transitions.curve;
+    stopShowMusic(fadeOutMs, curve);
+  }
+  if (!assignment?.intermission) {
+    for (const assetId of assignment?.sfx ?? []) playShowSfx(assetId);
+    fireAudioCues(sceneId, 'scene-enter');
+  }
+}
+
+function applySoundstageState(state) {
+  if (!showAudio.plan) {
+    if (showAudio.current || showAudio.outgoing.size || showAudio.sfx.size) stopShowAudio(true, 'no-plan');
+    return;
+  }
+  const sceneId = typeof state?.sceneId === 'string' ? state.sceneId : null;
+  const visualId = typeof state?.visualId === 'string' ? state.visualId : null;
+  const sceneKey = `${showAudio.plan.productionId}#${showAudio.plan.productionRevision}#${sceneId ?? ''}`;
+  if (!showAudioAllowed()) {
+    if (sceneId && showAudio.blockedSceneKey !== sceneKey) showAudio.blockedSceneKey = sceneKey;
+    if (showAudio.current || showAudio.outgoing.size || showAudio.sfx.size) stopShowAudio(true, 'gate');
+    return;
+  }
+  if (!showAudioOwnsPlayback()) {
+    if (showAudio.current || showAudio.outgoing.size || showAudio.sfx.size) stopShowAudio(true, 'yielded');
+    return;
+  }
+  if (showAudio.blockedSceneKey === sceneKey) return;
+  if (showAudio.blockedSceneKey && showAudio.blockedSceneKey !== sceneKey) showAudio.blockedSceneKey = null;
+
+  const sceneChanged = sceneId !== showAudio.lastSceneId;
+  const visualChanged = visualId !== showAudio.lastVisualId;
+
+  if (sceneChanged) {
+    if (showAudio.lastSceneId) fireAudioCues(showAudio.lastSceneId, 'scene-exit');
+    clearShowTimers();
+    applyShowSceneAssignment(sceneId);
+  } else if (showAudio.planEpoch !== showAudio.appliedEpoch) {
+    applyShowSceneAssignment(sceneId);
+  } else if (!showAudio.current && showAudio.plan.scenes?.[sceneId]?.music) {
+    const assignment = showAudio.plan.scenes[sceneId];
+    if (assignment.music) startShowMusic(assignment.music, assignment, sceneId);
+  }
+  if (sceneChanged || visualChanged) {
+    if (sceneId && !showAudio.plan.scenes?.[sceneId]?.intermission) fireAudioCues(sceneId, 'visual', visualId);
+  }
+  showAudio.lastSceneId = sceneId;
+  showAudio.lastVisualId = visualId;
+  showAudio.appliedEpoch = showAudio.planEpoch;
+  body.dataset.soundstage = showAudio.current ? 'playing' : showAudio.plan ? 'ready' : 'idle';
+  ensureShowTicker();
+}
+
+function applyAudioPlan(plan) {
+  if (!plan || plan.active === false) {
+    stopShowAudio(true, 'plan-cleared');
+    showAudio.plan = null;
+    showAudio.assets.clear();
+    showAudio.planKey = null;
+    showAudio.planEpoch += 1;
+    showAudio.lastSceneId = null;
+    showAudio.lastVisualId = null;
+    showAudio.blockedSceneKey = null;
+    body.dataset.soundstage = 'idle';
+    return;
+  }
+  const key = `${plan.productionId}#${plan.productionRevision}`;
+  if (showAudio.planKey === key) {
+    showAudio.plan = plan;
+    return;
+  }
+  stopShowAudio(true, 'plan-changed');
+  showAudio.plan = plan;
+  showAudio.planKey = key;
+  showAudio.planEpoch += 1;
+  showAudio.lastSceneId = null;
+  showAudio.lastVisualId = null;
+  showAudio.blockedSceneKey = null;
+  showAudio.assets.clear();
+  for (const asset of plan.assets ?? []) {
+    if (asset && typeof asset.id === 'string' && typeof asset.url === 'string') showAudio.assets.set(asset.id, asset);
+  }
+  if (plan.mixer) {
+    const preset = normalizeMixerPreset({
+      ...plan.mixer,
+      master: { ...(plan.mixer.master ?? {}), emergencyMuted: undefined },
+    });
+    mixPlan.applyPreset(preset);
+  }
+  if (plan.ducking) mixPlan.configureDucking(plan.ducking);
+  if (plan.transitions) mixPlan.setTransitions(plan.transitions);
+  body.dataset.soundstage = 'ready';
+  bindShowGainListener();
+  applyShowAudioGains();
+  if (lastState) applySoundstageState(lastState);
+}
+
+function blockShowSceneForSafety() {
+  if (showAudio.plan && lastState) {
+    const sceneId = typeof lastState.sceneId === 'string' ? lastState.sceneId : '';
+    showAudio.blockedSceneKey = `${showAudio.plan.productionId}#${showAudio.plan.productionRevision}#${sceneId}`;
+  }
+}
+
+function applyAudioCommand(payload) {
+  if (!payload || typeof payload !== 'object') return;
+  if (payload.action === 'emergency-mute') {
+    showAudio.emergencyMuted = true;
+    mixPlan.setEmergencyMute(true);
+    invalidateMusicRequest();
+    stopMusic(true);
+    blockShowSceneForSafety();
+    stopShowAudio(true, 'emergency-mute');
+    liveSpeechPlayer.stop('emergency-mute');
+    if (narration.playingSlide !== -1) cancelClip();
+    body.dataset.emergencyMute = 'true';
+    return;
+  }
+  if (payload.action === 'clear-emergency-mute') {
+    showAudio.emergencyMuted = false;
+    mixPlan.clearEmergencyMute();
+    body.dataset.emergencyMute = 'false';
+    if (lastState) applySoundstageState(lastState);
+    return;
+  }
+  if (payload.action === 'stop-all') {
+    invalidateMusicRequest();
+    stopMusic(true);
+    blockShowSceneForSafety();
+    stopShowAudio(true, 'stop-all');
+    liveSpeechPlayer.stop('stop-all');
+    if (narration.playingSlide !== -1) cancelClip();
+    return;
+  }
+  if (payload.action === 'cue' && typeof payload.cueId === 'string' && showAudio.plan) {
+    const cue = showAudio.plan.cues.find((entry) => entry.id === payload.cueId);
+    if (cue) playShowCue(cue);
+  }
+}
+
+function applyAudioOwner(payload) {
+  if (!payload || typeof payload !== 'object') return;
+  if (payload.owner && payload.owner !== showAudio.clientId) {
+    showAudio.ownerState = 'yielded';
+    stopShowAudio(true, 'yielded');
+    body.dataset.audioOwner = 'yielded';
+    return;
+  }
+  if (payload.owner === showAudio.clientId) {
+    showAudio.ownerState = 'owner';
+    body.dataset.audioOwner = 'owner';
+    if (lastState) applySoundstageState(lastState);
+    return;
+  }
+  showAudio.ownerState = 'unknown';
+  body.dataset.audioOwner = 'unknown';
+}
+
+bindShowGainListener();
+
 // --- pre-show audio preparation -------------------------------------------
 //
 // Browser autoplay is document-specific: a director click in another window
@@ -1046,8 +1642,11 @@ function ensureAudioPrep() {
       stopMusic(true);
       reportMusic();
     }
+    stopShowAudio(true, 'unlock');
+    showAudio.blockedSceneKey = null;
     liveSpeechPlayer.arm();
     syncLiveSpeechGate();
+    claimShowAudioOwner();
     reportAudio('armed', 'pre-show gesture accepted');
   };
   document.addEventListener('pointerdown', unlock, { once: true, capture: true });
@@ -1294,6 +1893,15 @@ window.__liveSpeech = liveSpeechPlayer;
 window.__syncLiveSpeechGate = syncLiveSpeechGate;
 ensureAudioPrep();
 window.__music = { state: music, start: startMusic, stop: stopMusic, setVolume: setMusicVolume };
+window.__soundstage = {
+  state: () => showAudio,
+  mixer: mixPlan,
+  plan: () => showAudio.plan,
+  applyPlan: applyAudioPlan,
+  command: applyAudioCommand,
+  tick: showAudioTick,
+  stop: () => stopShowAudio(true, 'operator'),
+};
 window.__liveSketch = { engine: liveSketchEngine, snapshot: () => liveSketchEngine.snapshot(), finish: () => liveSketchEngine.finishNow(), isEnabled: () => liveSketchEngine.isEnabled(), isPaused: () => liveSketchEngine.isPaused(), hasQueue: () => liveSketchEngine.hasQueue() };
 window.__webStage = { client: webStageClient, renderer: webStageRenderer, state: () => webStageClient.state(), stats: () => webStageRenderer?.stats() ?? null, resync: () => resyncWebStage(), handlePayload: (p) => handleWebStagePayload(p) };
 window.__applyMusicGain = applyMusicGain;
@@ -1304,6 +1912,7 @@ function connect() {
   source.addEventListener('open', () => {
     body.dataset.link = 'live';
     syncLiveSpeechGate();
+    claimShowAudioOwner();
     if (webStageClient.state().hasBaseline) void resyncWebStage();
   });
   source.addEventListener('state', (event) => {
@@ -1371,6 +1980,27 @@ function connect() {
       if (typeof payload.action === 'string') applyMusicCommand(payload.action);
     } catch {
       // Ignore; a bad verb must not throw inside the stream handler.
+    }
+  });
+  source.addEventListener('audio-plan', (event) => {
+    try {
+      applyAudioPlan(JSON.parse(event.data)?.payload ?? null);
+    } catch {
+      // A malformed plan must not break the stage stream.
+    }
+  });
+  source.addEventListener('audio-command', (event) => {
+    try {
+      applyAudioCommand(JSON.parse(event.data)?.payload ?? {});
+    } catch {
+      // A malformed control verb is ignored.
+    }
+  });
+  source.addEventListener('audio-owner', (event) => {
+    try {
+      applyAudioOwner(JSON.parse(event.data)?.payload ?? {});
+    } catch {
+      // ignore malformed ownership metadata
     }
   });
   source.addEventListener('live-speech', (event) => {
@@ -1441,4 +2071,8 @@ window.addEventListener('focus', () => {
 
 // Best-effort cleanup on unload. The server drops a subscriber whose socket
 // closes, so a missed call here leaks nothing.
-window.addEventListener('pagehide', () => source.close());
+window.addEventListener('pagehide', () => {
+  releaseShowAudioOwner();
+  stopShowAudio(true, 'pagehide');
+  source.close();
+});

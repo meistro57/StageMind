@@ -1,6 +1,7 @@
 import { renderVisual } from './visual.js';
 import { createLiveSpeechPlayer, liveSpeechAllowedState } from './live-speech-player.js';
 import { mountVoiceLab } from './voice-lab.js';
+import { mountSoundstage } from './soundstage.js';
 import { mountLivingSceneBlock } from './living-scenes.js';
 import { mountLivingLabBlock } from './living-lab.js';
 import { isLivingLabSceneId } from './living-worlds-renderers.js';
@@ -530,6 +531,20 @@ function connect() {
       renderAudio(JSON.parse(event.data).payload);
     } catch {
       // ignore a malformed frame; the panel keeps its last honest status
+    }
+  });
+  source.addEventListener('audio-command', (event) => {
+    try {
+      window.__soundstage?.handleCommand?.(JSON.parse(event.data)?.payload ?? {});
+    } catch {
+      // ignore a malformed audio control frame
+    }
+  });
+  source.addEventListener('audio-plan', (event) => {
+    try {
+      window.__soundstage?.handlePlan?.(JSON.parse(event.data)?.payload ?? null);
+    } catch {
+      // ignore a malformed audio plan frame
     }
   });
   source.addEventListener('production', () => {
@@ -3235,7 +3250,7 @@ initializePanel('live-memory', () => {
 // workspace sections so STOP, mute, blackout, navigation and the live link
 // cannot be hidden by a workspace or a failed panel.
 
-const WORKSPACES = ['show', 'conversation', 'productions', 'rehearsal', 'setup', 'voice-lab', 'diagnostics'];
+const WORKSPACES = ['show', 'conversation', 'productions', 'rehearsal', 'setup', 'voice-lab', 'soundstage', 'diagnostics'];
 let activeWorkspace = 'show';
 let firstRunDismissed = false;
 try {
@@ -3508,6 +3523,19 @@ initializePanel('voice-lab', () => {
     appVersion: document.querySelector?.('#app-version')?.textContent ?? null,
   });
   window.__voiceLab = controller;
+  return controller;
+});
+
+initializePanel('soundstage', () => {
+  const root = document.getElementById('soundstage-root');
+  if (!root || typeof mountSoundstage !== 'function') return null;
+  const controller = mountSoundstage({
+    root,
+    document,
+    diagnostics: directorLiveSpeech?.diagnostics ?? null,
+    appVersion: document.querySelector?.('#app-version')?.textContent ?? null,
+  });
+  window.__soundstage = controller;
   return controller;
 });
 

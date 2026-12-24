@@ -19,7 +19,7 @@
 //     verb here, so an unknown action is a validation finding -- never a dead
 //     button on a paired phone.
 
-import { resolve, sep, relative, isAbsolute } from 'node:path';
+import { resolve, sep, relative, isAbsolute, extname } from 'node:path';
 import { validateVisual, type VisualDocument } from './visual.ts';
 import { validateWebStageDocument, type WebStageDocument } from './web-stage.ts';
 
@@ -46,6 +46,108 @@ export const REDUCER_VERBS = [
 
 export type ReducerVerb = (typeof REDUCER_VERBS)[number];
 
+/** Fade curves shared by crossfades, scene music and timed cues. */
+export type FadeCurve = 'linear' | 'equal-power' | 'exponential';
+
+export type AudioAssetKind = 'music' | 'sfx' | 'narration';
+
+/** A production-contained audio file. `file` is manifest-relative. */
+export interface AudioAsset {
+  id: string;
+  file: string;
+  label?: string;
+  kind: AudioAssetKind;
+  loop?: boolean;
+  volume?: number;
+  fadeInMs?: number;
+  fadeOutMs?: number;
+  crossfadeMs?: number;
+  fadeCurve?: FadeCurve;
+  license?: string;
+  description?: string;
+}
+
+export interface AudioDuckingSettings {
+  enabled: boolean;
+  depth: number;
+  thresholdDb: number;
+  attackMs: number;
+  holdMs: number;
+  releaseMs: number;
+}
+
+export interface AudioTransitionSettings {
+  durationMs: number;
+  crossfadeMs: number;
+  curve: FadeCurve;
+}
+
+export interface AudioMixerChannelSettings {
+  gain: number;
+  muted: boolean;
+  solo: boolean;
+}
+
+export interface AudioMixerSettings {
+  name?: string;
+  master: { gain: number; muted: boolean };
+  channels: {
+    voice: AudioMixerChannelSettings;
+    narration: AudioMixerChannelSettings;
+    music: AudioMixerChannelSettings;
+    sfx: AudioMixerChannelSettings;
+  };
+  ducking: AudioDuckingSettings;
+  transitions: AudioTransitionSettings;
+}
+
+export interface AudioMixerPreset extends AudioMixerSettings {
+  name: string;
+}
+
+/** Per-scene audio assignment. References use audio asset ids, never paths. */
+export interface SceneAudioAssignment {
+  music?: string;
+  loop?: boolean;
+  persistent?: boolean;
+  intermission?: boolean;
+  volume?: number;
+  fadeInMs?: number;
+  fadeOutMs?: number;
+  crossfadeMs?: number;
+  fadeCurve?: FadeCurve;
+  sfx?: string[];
+}
+
+export type AudioCueTrigger = 'scene-enter' | 'scene-exit' | 'visual' | 'manual';
+export type AudioCueActionName = 'play' | 'stop' | 'crossfade' | 'duck';
+
+/** A timed or manually triggered audio cue from the cartridge. */
+export interface AudioCue {
+  id: string;
+  name?: string;
+  asset: string;
+  channel: 'music' | 'sfx' | 'narration';
+  sceneId?: string;
+  offsetMs: number;
+  trigger: AudioCueTrigger;
+  action: AudioCueActionName;
+  loop?: boolean;
+  volume?: number;
+  fadeMs?: number;
+  fadeCurve?: FadeCurve;
+  syncTo?: string;
+}
+
+export interface ProductionAudio {
+  assets: AudioAsset[];
+  mixer?: AudioMixerSettings;
+  presets: AudioMixerPreset[];
+  scenes: Record<string, SceneAudioAssignment>;
+  cues: AudioCue[];
+  transitions?: AudioTransitionSettings;
+}
+
 /** A scene is a slide plus a stable slug. The slug never renumbers. */
 export interface Scene extends SlideLike {
   /** Stable identifier. Never an array index; never renumbered on reorder. */
@@ -58,6 +160,8 @@ export interface Scene extends SlideLike {
     audio?: string;
     audioState?: 'current' | 'stale' | 'missing';
   };
+  /** Optional inline audio assignment (equivalent to audio.scenes[sceneId]). */
+  audio?: SceneAudioAssignment;
 }
 
 // A scene carries the same fields as a deck slide (title/body/notes). Re-using
@@ -129,6 +233,8 @@ export interface Production {
   references: string[];
   /** Optional opt-in Live Web Stage declarative pages (v1, Slice 1 / #45). */
   webStage?: WebStageDocument;
+  /** Optional audio assets, mixer presets, scene assignments and timed cues. */
+  audio?: ProductionAudio;
 }
 
 /** A single named validation finding. Each distinct failure has its own code. */
@@ -155,7 +261,8 @@ export interface Finding {
     | 'asset.missing'
     | 'asset.escape'
     | 'reference.escape'
-    | 'webstage.invalid';
+    | 'webstage.invalid'
+    | 'audio.invalid';
   /** Human-readable explanation; safe to show an operator, never a stack trace. */
   message: string;
 }
@@ -200,6 +307,7 @@ interface RawProduction {
   media?: unknown;
   references?: unknown;
   webStage?: unknown;
+  audio?: unknown;
 }
 
 const ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
@@ -222,6 +330,161 @@ function isSafeRelativePath(file: string): boolean {
   const parts = file.split('/');
   if (parts.some((p) => p === '..')) return false;
   return true;
+}
+
+
+const AUDIO_EXTENSIONS = new Set(['.wav', '.mp3', '.m4a', '.ogg', '.opus', '.aac', '.flac']);
+const AUDIO_ASSET_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+const FADE_CURVES = ['linear', 'equal-power', 'exponential'] as const;
+const AUDIO_CHANNELS = ['voice', 'narration', 'music', 'sfx'] as const;
+
+function clampNumber(value: unknown, fallback: number, min: number, max: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : fallback;
+}
+
+function normalizeFadeCurve(value: unknown, fallback: FadeCurve = 'equal-power'): FadeCurve {
+  return typeof value === 'string' && (FADE_CURVES as readonly string[]).includes(value) ? (value as FadeCurve) : fallback;
+}
+
+function parseDucking(value: unknown): AudioDuckingSettings {
+  const raw = isPlainObject(value) ? value : {};
+  return {
+    enabled: raw.enabled === undefined ? true : raw.enabled !== false,
+    depth: clampNumber(raw.depth, 0.25, 0, 1),
+    thresholdDb: clampNumber(raw.thresholdDb, -35, -90, 0),
+    attackMs: clampNumber(raw.attackMs, 80, 0, 5000),
+    holdMs: clampNumber(raw.holdMs, 250, 0, 5000),
+    releaseMs: clampNumber(raw.releaseMs, 650, 0, 10000),
+  };
+}
+
+function parseTransitions(value: unknown): AudioTransitionSettings {
+  const raw = isPlainObject(value) ? value : {};
+  const durationMs = clampNumber(raw.durationMs, 1200, 0, 30000);
+  return {
+    durationMs,
+    crossfadeMs: clampNumber(raw.crossfadeMs, Math.max(1200, durationMs), 0, 30000),
+    curve: normalizeFadeCurve(raw.curve),
+  };
+}
+
+function parseMixerSettings(value: unknown): AudioMixerSettings | undefined {
+  if (!isPlainObject(value)) return undefined;
+  const raw = value as Record<string, unknown>;
+  const rawMaster = isPlainObject(raw.master) ? raw.master : {};
+  const rawChannels = isPlainObject(raw.channels) ? raw.channels : {};
+  const channels = {} as AudioMixerSettings['channels'];
+  for (const channel of AUDIO_CHANNELS) {
+    const entry = isPlainObject((rawChannels as Record<string, unknown>)[channel])
+      ? ((rawChannels as Record<string, unknown>)[channel] as Record<string, unknown>)
+      : {};
+    channels[channel] = {
+      gain: clampNumber(entry.gain, 1, 0, 1),
+      muted: entry.muted === true,
+      solo: entry.solo === true,
+    };
+  }
+  const mixer: AudioMixerSettings = {
+    master: {
+      gain: clampNumber(rawMaster.gain, 1, 0, 1),
+      muted: rawMaster.muted === true,
+    },
+    channels,
+    ducking: parseDucking(raw.ducking),
+    transitions: parseTransitions(raw.transitions ?? raw.transition),
+  };
+  if (typeof raw.name === 'string' && raw.name.trim()) mixer.name = raw.name.trim().slice(0, 80);
+  return mixer;
+}
+
+function parseSceneAudioAssignment(value: unknown): SceneAudioAssignment | null {
+  if (!isPlainObject(value)) return null;
+  const raw = value as Record<string, unknown>;
+  const assignment: SceneAudioAssignment = {};
+  const music = typeof raw.music === 'string' ? raw.music : typeof raw.atmosphere === 'string' ? raw.atmosphere : undefined;
+  if (music !== undefined) {
+    if (!music) return null;
+    assignment.music = music;
+  }
+  if (raw.loop === true || raw.loop === false) assignment.loop = raw.loop;
+  if (raw.persistent === true || raw.persistent === false) assignment.persistent = raw.persistent;
+  if (raw.intermission === true || raw.intermission === false) assignment.intermission = raw.intermission;
+  if (typeof raw.volume === 'number' && Number.isFinite(raw.volume)) assignment.volume = Math.min(1, Math.max(0, raw.volume));
+  for (const field of ['fadeInMs', 'fadeOutMs', 'crossfadeMs'] as const) {
+    if (typeof raw[field] === 'number' && Number.isFinite(raw[field])) {
+      assignment[field] = Math.min(30000, Math.max(0, raw[field] as number));
+    }
+  }
+  if (raw.fadeCurve !== undefined) assignment.fadeCurve = normalizeFadeCurve(raw.fadeCurve);
+  if (Array.isArray(raw.sfx)) {
+    const sfx = raw.sfx.filter((entry): entry is string => typeof entry === 'string' && entry.length > 0);
+    if (sfx.length > 0) assignment.sfx = sfx;
+  }
+  return assignment;
+}
+
+function parseAudioAsset(value: unknown): AudioAsset | null {
+  if (!isPlainObject(value)) return null;
+  const raw = value as Record<string, unknown>;
+  if (typeof raw.id !== 'string' || !AUDIO_ASSET_ID_PATTERN.test(raw.id)) return null;
+  if (typeof raw.file !== 'string' || raw.file.length === 0) return null;
+  const asset: AudioAsset = {
+    id: raw.id,
+    file: raw.file,
+    kind: raw.kind === 'sfx' || raw.kind === 'narration' || raw.kind === 'music' ? raw.kind : 'music',
+  };
+  if (typeof raw.label === 'string' && raw.label.trim()) asset.label = raw.label.trim().slice(0, 80);
+  if (raw.loop === true || raw.loop === false) asset.loop = raw.loop;
+  if (typeof raw.volume === 'number' && Number.isFinite(raw.volume)) asset.volume = Math.min(1, Math.max(0, raw.volume));
+  for (const field of ['fadeInMs', 'fadeOutMs', 'crossfadeMs'] as const) {
+    if (typeof raw[field] === 'number' && Number.isFinite(raw[field])) {
+      asset[field] = Math.min(30000, Math.max(0, raw[field] as number));
+    }
+  }
+  if (raw.fadeCurve !== undefined) asset.fadeCurve = normalizeFadeCurve(raw.fadeCurve);
+  if (typeof raw.license === 'string' && raw.license.trim()) asset.license = raw.license.trim().slice(0, 160);
+  if (typeof raw.description === 'string' && raw.description.trim()) asset.description = raw.description.trim().slice(0, 240);
+  return asset;
+}
+
+function parseAudioCue(value: unknown): AudioCue | null {
+  if (!isPlainObject(value)) return null;
+  const raw = value as Record<string, unknown>;
+  if (typeof raw.id !== 'string' || !AUDIO_ASSET_ID_PATTERN.test(raw.id)) return null;
+  if (typeof raw.asset !== 'string' || raw.asset.length === 0) return null;
+  const cue: AudioCue = {
+    id: raw.id,
+    asset: raw.asset,
+    channel: raw.channel === 'music' || raw.channel === 'narration' || raw.channel === 'sfx' ? raw.channel : 'sfx',
+    offsetMs: clampNumber(raw.offsetMs, 0, 0, 600000),
+    trigger: raw.trigger === 'scene-exit' || raw.trigger === 'visual' || raw.trigger === 'manual'
+      ? raw.trigger
+      : 'scene-enter',
+    action: raw.action === 'stop' || raw.action === 'crossfade' || raw.action === 'duck' || raw.action === 'play'
+      ? raw.action
+      : 'play',
+  };
+  if (typeof raw.name === 'string' && raw.name.trim()) cue.name = raw.name.trim().slice(0, 80);
+  if (typeof raw.sceneId === 'string' && raw.sceneId.length > 0) cue.sceneId = raw.sceneId;
+  if (raw.loop === true || raw.loop === false) cue.loop = raw.loop;
+  if (typeof raw.volume === 'number' && Number.isFinite(raw.volume)) cue.volume = Math.min(1, Math.max(0, raw.volume));
+  if (typeof raw.fadeMs === 'number' && Number.isFinite(raw.fadeMs)) cue.fadeMs = Math.min(30000, Math.max(0, raw.fadeMs));
+  if (raw.fadeCurve !== undefined) cue.fadeCurve = normalizeFadeCurve(raw.fadeCurve);
+  if (typeof raw.syncTo === 'string' && raw.syncTo.length > 0) cue.syncTo = raw.syncTo;
+  return cue;
+}
+
+function parsePresets(value: unknown): AudioMixerPreset[] {
+  if (!Array.isArray(value)) return [];
+  const presets: AudioMixerPreset[] = [];
+  for (const entry of value) {
+    if (!isPlainObject(entry)) continue;
+    const parsed = parseMixerSettings(entry);
+    if (!parsed) continue;
+    const name = typeof entry.name === 'string' && entry.name.trim() ? entry.name.trim().slice(0, 80) : `Preset ${presets.length + 1}`;
+    presets.push({ ...parsed, name });
+  }
+  return presets;
 }
 
 /** Parse a cue action from untrusted JSON, or null when it is not an action. */
@@ -358,7 +621,7 @@ export async function preflightProduction(
         });
         return;
       }
-      const s = entry as { id?: unknown; title?: unknown; body?: unknown; notes?: unknown; visual?: unknown; narration?: unknown };
+      const s = entry as { id?: unknown; title?: unknown; body?: unknown; notes?: unknown; visual?: unknown; narration?: unknown; audio?: unknown };
       if (typeof s.id !== 'string' || s.id.length === 0) {
         findings.push({ code: 'scene.missing_id', message: `scene ${index} has no stable "id"` });
         return;
@@ -397,6 +660,14 @@ export async function preflightProduction(
           return;
         }
         scene.visual = s.visual;
+      }
+      if (s.audio !== undefined) {
+        const assignment = parseSceneAudioAssignment(s.audio);
+        if (!assignment) {
+          findings.push({ code: 'audio.invalid', message: `scene "${s.id}" audio assignment is not valid` });
+        } else if (Object.keys(assignment).length > 0) {
+          scene.audio = assignment;
+        }
       }
       scenes.push(scene);
     });
@@ -503,12 +774,160 @@ export async function preflightProduction(
   const briefing = typeof raw.briefing === 'string' ? raw.briefing : '';
   const directorNotes = typeof raw.directorNotes === 'string' ? raw.directorNotes : '';
 
+
+  // -- audio: assets, mixer presets, scene assignments and timed cues ----
+  let audio: ProductionAudio | undefined;
+  const audioFiles: string[] = [];
+  const audioAssetIds = new Set<string>();
+  if (raw.audio !== undefined) {
+    if (!isPlainObject(raw.audio)) {
+      findings.push({ code: 'audio.invalid', message: '"audio" must be an object' });
+    } else {
+      const rawAudio = raw.audio as Record<string, unknown>;
+      const assets: AudioAsset[] = [];
+      if (rawAudio.assets !== undefined) {
+        if (!Array.isArray(rawAudio.assets)) {
+          findings.push({ code: 'audio.invalid', message: '"audio.assets" must be an array' });
+        } else {
+          rawAudio.assets.forEach((entry, index) => {
+            const asset = parseAudioAsset(entry);
+            if (!asset) {
+              findings.push({ code: 'audio.invalid', message: `audio asset ${index} needs a safe id and a file` });
+              return;
+            }
+            if (audioAssetIds.has(asset.id)) {
+              findings.push({ code: 'audio.invalid', message: `audio asset id "${asset.id}" is declared more than once` });
+              return;
+            }
+            if (!isSafeRelativePath(asset.file)) {
+              findings.push({ code: 'asset.escape', message: `audio asset "${asset.id}" file escapes the production directory` });
+              return;
+            }
+            if (!AUDIO_EXTENSIONS.has(extname(asset.file).toLowerCase())) {
+              findings.push({ code: 'audio.invalid', message: `audio asset "${asset.id}" file type is not supported` });
+              return;
+            }
+            audioAssetIds.add(asset.id);
+            audioFiles.push(asset.file);
+            assets.push(asset);
+          });
+        }
+      }
+      let mixer: AudioMixerSettings | undefined;
+      if (rawAudio.mixer !== undefined) {
+        mixer = parseMixerSettings(rawAudio.mixer);
+        if (!mixer) findings.push({ code: 'audio.invalid', message: '"audio.mixer" must be an object' });
+      }
+      if (rawAudio.ducking !== undefined && !isPlainObject(rawAudio.ducking)) {
+        findings.push({ code: 'audio.invalid', message: '"audio.ducking" must be an object' });
+      }
+      if (rawAudio.transitions !== undefined && !isPlainObject(rawAudio.transitions)) {
+        findings.push({ code: 'audio.invalid', message: '"audio.transitions" must be an object' });
+      }
+      if (rawAudio.transitions !== undefined && isPlainObject(rawAudio.transitions) && rawAudio.mixer === undefined) {
+        // Keep top-level transitions accessible even without a mixer block.
+      }
+      const audioTransitions = rawAudio.transitions !== undefined && isPlainObject(rawAudio.transitions)
+        ? parseTransitions(rawAudio.transitions)
+        : undefined;
+      if (audioTransitions && mixer) {
+        mixer.transitions = audioTransitions;
+      }
+      if (rawAudio.ducking !== undefined && isPlainObject(rawAudio.ducking)) {
+        const ducking = parseDucking(rawAudio.ducking);
+        if (mixer) mixer.ducking = ducking;
+        else mixer = parseMixerSettings({ ducking: rawAudio.ducking });
+      }
+      if (rawAudio.transitions !== undefined && isPlainObject(rawAudio.transitions) && !mixer) {
+        mixer = parseMixerSettings({ transitions: rawAudio.transitions });
+      }
+      const presets = parsePresets(rawAudio.presets);
+      const scenesAudio: Record<string, SceneAudioAssignment> = {};
+      if (rawAudio.scenes !== undefined) {
+        if (!isPlainObject(rawAudio.scenes)) {
+          findings.push({ code: 'audio.invalid', message: '"audio.scenes" must be an object keyed by scene id' });
+        } else {
+          for (const [sceneId, value] of Object.entries(rawAudio.scenes as Record<string, unknown>)) {
+            if (!sceneIds.has(sceneId)) {
+              findings.push({ code: 'audio.invalid', message: `audio scene assignment names unknown scene "${sceneId}"` });
+              continue;
+            }
+            const assignment = parseSceneAudioAssignment(value);
+            if (!assignment) {
+              findings.push({ code: 'audio.invalid', message: `audio assignment for scene "${sceneId}" is not valid` });
+              continue;
+            }
+            if (Object.keys(assignment).length > 0) scenesAudio[sceneId] = assignment;
+          }
+        }
+      }
+      const audioCues: AudioCue[] = [];
+      if (rawAudio.cues !== undefined) {
+        if (!Array.isArray(rawAudio.cues)) {
+          findings.push({ code: 'audio.invalid', message: '"audio.cues" must be an array' });
+        } else {
+          const seenCueIds = new Set<string>();
+          rawAudio.cues.forEach((entry, index) => {
+            const cue = parseAudioCue(entry);
+            if (!cue) {
+              findings.push({ code: 'audio.invalid', message: `audio cue ${index} needs a safe id and an asset` });
+              return;
+            }
+            if (seenCueIds.has(cue.id)) {
+              findings.push({ code: 'audio.invalid', message: `audio cue id "${cue.id}" is declared more than once` });
+              return;
+            }
+            seenCueIds.add(cue.id);
+            audioCues.push(cue);
+          });
+        }
+      }
+      audio = {
+        assets,
+        ...(mixer ? { mixer } : {}),
+        presets,
+        scenes: scenesAudio,
+        cues: audioCues,
+        ...(mixer ? { transitions: mixer.transitions } : audioTransitions ? { transitions: audioTransitions } : {}),
+      };
+    }
+  }
+
+  // Validate every audio reference after assets and scenes are known.
+  const validateAssignmentRefs = (sceneId: string, assignment: SceneAudioAssignment) => {
+    if (assignment.music && !audioAssetIds.has(assignment.music)) {
+      findings.push({ code: 'audio.invalid', message: `scene "${sceneId}" audio names unknown asset "${assignment.music}"` });
+    }
+    for (const sfx of assignment.sfx ?? []) {
+      if (!audioAssetIds.has(sfx)) {
+        findings.push({ code: 'audio.invalid', message: `scene "${sceneId}" audio names unknown sfx asset "${sfx}"` });
+      }
+    }
+  };
+  for (const scene of scenes) {
+    if (scene.audio) validateAssignmentRefs(scene.id, scene.audio);
+  }
+  if (audio) {
+    for (const [sceneId, assignment] of Object.entries(audio.scenes)) validateAssignmentRefs(sceneId, assignment);
+    for (const cue of audio.cues) {
+      if (!audioAssetIds.has(cue.asset)) {
+        findings.push({ code: 'audio.invalid', message: `audio cue "${cue.id}" names unknown asset "${cue.asset}"` });
+      }
+      if (cue.sceneId && !sceneIds.has(cue.sceneId)) {
+        findings.push({ code: 'audio.invalid', message: `audio cue "${cue.id}" names unknown scene "${cue.sceneId}"` });
+      }
+      if (cue.syncTo && !visualIds.has(cue.syncTo)) {
+        findings.push({ code: 'audio.invalid', message: `audio cue "${cue.id}" names unknown visual "${cue.syncTo}"` });
+      }
+    }
+  }
+
   // -- media / references: names, not reads ------------------------------
   const media = stringArray(raw.media, 'media');
   const references = stringArray(raw.references, 'references');
 
   // Every asset path must be a safe relative path AND stay inside root.
-  const assets: string[] = [...narrationAudio];
+  const assets: string[] = [...narrationAudio, ...audioFiles];
   for (const file of media) {
     if (!isSafeRelativePath(file)) {
       findings.push({ code: 'asset.escape', message: `media file "${file}" escapes the production directory` });
@@ -527,7 +946,7 @@ export async function preflightProduction(
   // Every media asset must actually exist (through the resolver, so it is
   // offline-testable). Missing references are tolerated (they are scoped
   // research, not show-critical); missing media is a hard finding.
-  for (const file of assets) {
+  for (const file of new Set(assets)) {
     const safe = await safeExists(resolver, file);
     if (!safe) {
       findings.push({ code: 'asset.missing', message: `media file "${file}" is listed but not present` });
@@ -568,9 +987,10 @@ export async function preflightProduction(
         visuals,
         briefing,
         directorNotes,
-        media: assets,
+        media: [...new Set(assets)],
         references,
         ...(webStage ? { webStage } : {}),
+        ...(audio ? { audio } : {}),
       }
     : undefined;
 

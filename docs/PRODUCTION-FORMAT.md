@@ -210,3 +210,60 @@ enforced from ZIP metadata and streamed entry sizes before any file is installed
   inline visuals and no media files.
 - Live provider AI control, physical projector output and Android hardware are
   not verified by the offline suite.
+
+## Optional audio block (v0.12.0 / Mission 025)
+
+Productions may optionally declare scene audio, mixer presets, audio assets and
+timed cues. Existing manifests without `audio` are unchanged.
+
+```json
+{
+  "audio": {
+    "assets": [
+      { "id": "bed", "file": "media/audio/bed.wav", "label": "Bed", "kind": "music", "loop": true, "volume": 0.6, "license": "Original" }
+    ],
+    "mixer": {
+      "name": "Show mix",
+      "master": { "gain": 0.9, "muted": false },
+      "channels": {
+        "voice": { "gain": 1, "muted": false, "solo": false },
+        "narration": { "gain": 0.9, "muted": false, "solo": false },
+        "music": { "gain": 0.65, "muted": false, "solo": false },
+        "sfx": { "gain": 0.8, "muted": false, "solo": false }
+      },
+      "ducking": { "enabled": true, "depth": 0.25, "thresholdDb": -35, "attackMs": 80, "holdMs": 250, "releaseMs": 650 },
+      "transitions": { "durationMs": 1200, "crossfadeMs": 1600, "curve": "equal-power" }
+    },
+    "presets": [{ "name": "Show mix", "master": { "gain": 0.9 }, "channels": { "music": { "gain": 0.65 } } }],
+    "scenes": {
+      "opening": { "music": "bed", "loop": true, "persistent": true, "volume": 0.55, "crossfadeMs": 1200, "fadeCurve": "equal-power", "sfx": [] }
+    },
+    "cues": [
+      { "id": "chime-cue", "asset": "chime", "channel": "sfx", "sceneId": "opening", "offsetMs": 0, "trigger": "scene-enter", "action": "play", "volume": 0.6, "fadeMs": 40, "fadeCurve": "equal-power" }
+    ],
+    "transitions": { "durationMs": 1200, "crossfadeMs": 1600, "curve": "equal-power" }
+  }
+}
+```
+
+- `assets[].file` uses a safe production-relative path with an allowed browser
+  audio extension (`.wav`, `.mp3`, `.m4a`, `.ogg`, `.opus`, `.aac`, `.flac`).
+  Assets are validated by preflight and packaged in `.stagemind` cartridges.
+- Asset/scene/cue references use asset ids, never filenames or URLs. Only the
+  safe id is used by `GET /api/stage/production/audio/<assetId>`.
+- `scenes.<sceneId>` and the inline `scene.audio` accept `music` (asset id),
+  `loop`, `persistent`, `intermission` (music-only), `volume`, fade/crossfade
+  durations and `fadeCurve`, plus `sfx` asset id list.
+- `cues[]` supports `trigger`: `scene-enter`, `scene-exit`, `visual` (optional
+  `syncTo` visual document id) or `manual`; `action`: `play`, `stop`,
+  `crossfade`, `duck`; `offsetMs`, `channel` (`music`/`sfx`/`narration`),
+  `loop`, `volume`, `fadeMs` and `fadeCurve`.
+- `ducking` configures speech-triggered music reduction (depth, threshold dB,
+  attack, hold, release). `presets[]` are named mixer presets exposed in the
+  Director Soundstage workspace. The workspace also stores operator-saved
+  presets locally in the browser.
+- Audio plans are exposed to the audience only through the `audio-plan` SSE
+  event and contain no briefing, director notes or scene notes. The Director
+  workspace reads `GET /api/stage/audio/plan`; emergency master mute and cue
+  triggers use director-only `POST /api/stage/audio/control`; show-audio
+  ownership uses `POST /api/stage/audio/owner`.

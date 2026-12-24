@@ -131,6 +131,35 @@ export type StageEvent =
   | {
       type: 'music-available';
       payload: { available: boolean; url?: string; volume?: number; label?: string; problem?: string };
+    }
+  /**
+   * Audience-safe audio plan for the active production: declared audio asset
+   * URLs (selected by safe asset id), scene assignments, timed cues and mixer
+   * presets. Never carries briefing, director notes or scene notes.
+   */
+  | {
+      type: 'audio-plan';
+      payload: import('./soundstage.ts').SoundstageAudioPlan | { active: false };
+    }
+  /** Fixed-verb show audio control, broadcast to the Stage and Director. */
+  | {
+      type: 'audio-command';
+      payload: {
+        action: 'emergency-mute' | 'clear-emergency-mute' | 'cue' | 'stop-all';
+        cueId?: string;
+        reason?: string;
+        revision?: number;
+      };
+    }
+  /** Show-audio playback ownership, so two Stage windows never double-play. */
+  | {
+      type: 'audio-owner';
+      payload: {
+        owner: string | null;
+        role?: 'stage' | 'director';
+        previous?: string | null;
+        revision: number;
+      };
     };
 
 /**
@@ -163,6 +192,13 @@ const AUDIENCE_VISIBLE: Record<StageEvent['type'], boolean> = {
   'music-command': true,
   'music-available': true,
   'music-state': true,
+  // Structurally safe: only declared audio asset metadata, scene ids, bounded
+  // cue timing and mixer settings. No briefing, notes or file paths outside the
+  // production's declared audio assets.
+  'audio-plan': true,
+  // Structurally safe fixed verb union plus optional cue id.
+  'audio-command': true,
+  'audio-owner': true,
   // Audio readiness is for the director console, not the room. The audience
   // client owns the report; the director decides what to tell the operator.
   'audio-state': false,

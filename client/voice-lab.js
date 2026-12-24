@@ -162,6 +162,7 @@ export function buildVoiceLabReport(input = {}) {
             rms: metric(narration.rms ?? null, '', 'measured'),
           }
         : null,
+      mixer: input.mixer ?? null,
       microphone: microphone
         ? {
             active: metric(Boolean(microphone.active), '', 'measured'),
@@ -323,6 +324,16 @@ export function mountVoiceLab(options = {}) {
   let micState = { active: false, peak: null, rms: null, sampleRate: null, error: '' };
   let narrationState = { active: false, peak: null, rms: null, interruptions: 0, startedAt: null };
   const mixPlan = createChannelMixPlan({ voice: { gain: 1 }, narration: { gain: 1 }, music: { gain: 0.3 }, sfx: { gain: 1 } });
+  let mixGraph = null;
+  let lastVoiceMixGain = null;
+  mixPlan.subscribe(() => {
+    const voiceGain = Math.max(0, Math.min(1, mixPlan.effectiveGains().voice * mixPlan.masterGain()));
+    if (voiceGain !== lastVoiceMixGain) {
+      lastVoiceMixGain = voiceGain;
+      if (labPlayer && typeof labPlayer.setGain === 'function') labPlayer.setGain(voiceGain);
+    }
+    if (mixGraph && typeof mixGraph.apply === 'function') mixGraph.apply();
+  });
   let stressActive = false;
   let stressParticles = [];
   let stressCtx = null;
@@ -415,6 +426,9 @@ export function mountVoiceLab(options = {}) {
       labPlayer.setAllowed(true);
     }
     labPlayer.configure(bufferConfig());
+    if (typeof labPlayer.setGain === 'function') {
+      labPlayer.setGain(Math.max(0, Math.min(1, mixPlan.effectiveGains().voice * mixPlan.masterGain())));
+    }
     labPlayer.arm();
     return labPlayer;
   }
@@ -675,7 +689,14 @@ export function mountVoiceLab(options = {}) {
         narrationAnalyserBuffer = new Float32Array(narrationAnalyser.fftSize);
         narrationSource = ctx.createMediaElementSource(audio);
         narrationSource.connect(narrationAnalyser);
-        narrationAnalyser.connect(ctx.destination);
+        mixGraph = mixGraph ?? createAudioMixGraph(ctx, mixPlan);
+        const narrationChannel = mixGraph?.channel?.('narration');
+        if (narrationChannel) {
+          narrationAnalyser.connect(narrationChannel);
+          mixGraph.apply();
+        } else {
+          narrationAnalyser.connect(ctx.destination);
+        }
       } catch {
         narrationSource = null;
         narrationAnalyser = null;
@@ -931,6 +952,7 @@ export function mountVoiceLab(options = {}) {
         const levels = peakRms(samples);
         narrationState.peak = levels.peak;
         narrationState.rms = levels.rms;
+        if (levels.peak !== null) mixPlan.updateMeter('narration', { peak: levels.peak, rms: levels.rms ?? 0 });
         label = 'Prerecorded narration analyser';
       }
     } else if (micAnalyser && micAnalyserBuffer && micState.active) {
@@ -1008,6 +1030,9 @@ export function mountVoiceLab(options = {}) {
     setMetric('latency-chunk-playback', latency.lastChunkToPlaybackMs ?? null, { unit: 'ms' });
     const peakValue = workletActive ? engineStats.peak ?? null : levels?.peak ?? null;
     const rmsValue = workletActive ? engineStats.rms ?? null : levels?.rms ?? null;
+    if (workletActive && Number.isFinite(engineStats.peak)) {
+      mixPlan.updateMeter('voice', { peak: engineStats.peak, rms: Number.isFinite(engineStats.rms) ? engineStats.rms : 0 });
+    }
     setMetric('peak', peakValue);
     setMetric('rms', rmsValue);
     setMetric('level-source', workletActive ? 'AudioWorklet output' : levels ? levels.source : null, { noValueText: 'No active level source' });
@@ -1028,6 +1053,7 @@ export function mountVoiceLab(options = {}) {
       narration: { ...narrationState, active: narrationState.active },
       microphone: { ...micState },
       activeLevels: activeLevels(),
+      mixer: mixPlan.snapshot(),
       applicationVersion: options.appVersion ?? doc.querySelector?.('#app-version')?.textContent ?? null,
     });
     try {
@@ -1286,6 +1312,7 @@ export function mountVoiceLab(options = {}) {
       activeTest: activeTest ? { ...activeTest } : null,
       narration: { ...narrationState },
       microphone: { ...micState },
+      mixer: mixPlan.snapshot(),
     }),
     updateUi,
     dispose() {

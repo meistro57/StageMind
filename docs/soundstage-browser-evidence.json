@@ -1,0 +1,18 @@
+{
+  "schema": "stagemind.soundstage-browser-evidence",
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-23",
+  "mission": "Mission 025: Living Soundstage",
+  "script": "scripts/soundstage-browser-check.ts",
+  "executed": false,
+  "reason": "Playwright/Chromium is not installed in this offline development environment. Physical HDMI/PipeWire audio acceptance also remains owner-run.",
+  "offlineEquivalent": [
+    "node --test tests/stage-client.test.ts boots the shipped audience client in node:vm and verifies audio-plan playback, crossfade, STOP/emergency mute safety and duplicate-window ownership yield.",
+    "node --test tests/soundstage.test.ts verifies the Director Soundstage workspace HTML/JS contract, mixer/ducking conformance, production audio routes and Living Soundstage demonstration cartridge."
+  ],
+  "pendingOwnerRun": [
+    "PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/soundstage-browser-check.ts",
+    "Physical HDMI/PipeWire playback of examples/productions/living-soundstage",
+    "Real GPT-Live speech ducking and Voice Diagnostics Lab validation"
+  ]
+}
