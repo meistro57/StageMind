@@ -211,6 +211,7 @@ export function createAudioEngine(options = {}) {
   let initPromise = null;
   let workletNode = null;
   let channelGain = null;
+  let desiredGain = 1;
   let queuedOps = [];
   let fallbackError = null;
   let disposed = false;
@@ -451,7 +452,7 @@ export function createAudioEngine(options = {}) {
         if (node.port) node.port.onmessage = handleWorkletMessage;
         if (typeof ctx.createGain === 'function') {
           channelGain = ctx.createGain();
-          channelGain.gain.value = 1;
+          channelGain.gain.value = desiredGain;
           node.connect(channelGain);
           channelGain.connect(ctx.destination);
         } else {
@@ -551,10 +552,14 @@ export function createAudioEngine(options = {}) {
         const gain = ctx.createGain();
         const t0 = finite(ctx.currentTime) ? ctx.currentTime : 0;
         const rampSeconds = config.rampMs / 1000;
-        gain.gain.setValueAtTime(rampSeconds > 0 ? 0 : 1, t0);
-        if (rampSeconds > 0) gain.gain.linearRampToValueAtTime(1, t0 + rampSeconds);
+        gain.gain.setValueAtTime(rampSeconds > 0 ? 0 : desiredGain, t0);
+        if (rampSeconds > 0) gain.gain.linearRampToValueAtTime(desiredGain, t0 + rampSeconds);
         source.connect(gain);
-        gain.connect(ctx.destination);
+        if (channelGain) {
+          gain.connect(channelGain);
+        } else {
+          gain.connect(ctx.destination);
+        }
         fallback.gainNode = gain;
       } else {
         source.connect(ctx.destination);
@@ -667,8 +672,13 @@ export function createAudioEngine(options = {}) {
       inputSampleRate: utteranceInputRate,
       config: { ...config, inputSampleRate: utteranceInputRate },
     };
-    if (mode === 'worklet' && workletNode) postWorklet(message);
-    else enqueueWorklet(message);
+    if (mode === 'worklet' && workletNode) {
+      postWorklet(message);
+      if (desiredGain !== 1) postWorklet({ type: 'setGain', gain: desiredGain });
+    } else {
+      enqueueWorklet(message);
+      if (desiredGain !== 1) enqueueWorklet({ type: 'setGain', gain: desiredGain });
+    }
     return true;
   }
 
@@ -728,6 +738,7 @@ export function createAudioEngine(options = {}) {
   function setGain(gain) {
     if (!finite(gain)) return false;
     const value = Math.min(1, Math.max(0, gain));
+    desiredGain = value;
     if (channelGain && channelGain.gain) {
       try {
         channelGain.gain.value = value;
@@ -736,6 +747,7 @@ export function createAudioEngine(options = {}) {
       }
     }
     if (mode === 'worklet' && workletNode) postWorklet({ type: 'setGain', gain: value });
+    else if (mode === 'initializing') enqueueWorklet({ type: 'setGain', gain: value });
     return true;
   }
 

@@ -17,6 +17,7 @@ export interface VoiceLabReport {
   activeTest: Record<string, unknown> | null;
   fixtures: unknown[];
   measurements: Record<string, any>;
+  mixer?: Record<string, any> | null;
   limitations: string[];
 }
 

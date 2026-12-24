@@ -1,0 +1,161 @@
+{
+  "schema": "stagemind.soundstage-evidence",
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-24T02:33:59.039Z",
+  "mission": "Mission 025: Living Soundstage",
+  "version": "0.12.0",
+  "offline": true,
+  "providerCalls": 0,
+  "environment": {
+    "node": "v24.18.0",
+    "platform": "linux",
+    "arch": "x64",
+    "playwrightAvailable": false,
+    "note": "Offline Node harness and VM/HTTP verification. Chromium/Playwright and physical audio devices are unavailable in this environment; browser and HDMI acceptance remain owner-run."
+  },
+  "beforeAfter": {
+    "audioIntegrity": {
+      "baseline": "docs/audio-integrity-evidence.json (Mission 024 / v0.11.0)",
+      "beforeScenarios": [
+        {
+          "name": "jitter-180ms",
+          "ringUnderruns": 0,
+          "ringStartupMs": 241.5,
+          "finished": true
+        },
+        {
+          "name": "burst-duplicate-delay",
+          "ringUnderruns": 0,
+          "ringStartupMs": 280,
+          "finished": true
+        },
+        {
+          "name": "heavy-render-stalls",
+          "ringUnderruns": 0,
+          "ringStartupMs": 257,
+          "finished": true
+        },
+        {
+          "name": "extreme-jitter-recovery",
+          "ringUnderruns": 2,
+          "ringStartupMs": 559.5,
+          "finished": true
+        }
+      ],
+      "afterScenarios": [
+        {
+          "name": "jitter-180ms",
+          "ringUnderruns": 0,
+          "ringOverruns": 0,
+          "ringStartupMs": 241.5,
+          "ringPeakOccupancyMs": 295,
+          "finished": true
+        },
+        {
+          "name": "burst-duplicate-delay",
+          "ringUnderruns": 0,
+          "ringOverruns": 0,
+          "ringStartupMs": 280,
+          "ringPeakOccupancyMs": 200,
+          "finished": true
+        },
+        {
+          "name": "heavy-render-stalls",
+          "ringUnderruns": 0,
+          "ringOverruns": 0,
+          "ringStartupMs": 257,
+          "ringPeakOccupancyMs": 323,
+          "finished": true
+        },
+        {
+          "name": "extreme-jitter-recovery",
+          "ringUnderruns": 2,
+          "ringOverruns": 0,
+          "ringStartupMs": 559.5,
+          "ringPeakOccupancyMs": 537.5,
+          "finished": true
+        }
+      ],
+      "unchanged": true,
+      "summary": "PCM worklet underrun/occupancy/startup measurements are identical before and after Mission 025."
+    },
+    "mixer": {
+      "baseline": "Mission 024 mixer plan had four gain channels, mute/solo/master gain and simple ducking only; no meters, clipping, envelopes, fade curves or presets.",
+      "after": {
+        "operations": 50000,
+        "elapsedMs": 31.388,
+        "microsecondsPerOperation": 0.628,
+        "operationsPerSecond": 1592958,
+        "deterministicChecksum": 8126.95
+      }
+    }
+  },
+  "conformance": {
+    "channels": [
+      "voice",
+      "narration",
+      "music",
+      "sfx"
+    ],
+    "fadeCurves": {
+      "linearMid": 0.5,
+      "equalPowerMid": 0.707107,
+      "exponentialMid": 0.268941
+    },
+    "ducking": {
+      "attackStart": 0,
+      "attackMid": 0.5,
+      "attackDone": 1,
+      "hold": 1,
+      "releaseMid": 0.75,
+      "released": 0.25,
+      "duckedGainFull": 0.25
+    },
+    "presetRoundTrip": "Benchmark"
+  },
+  "demo": {
+    "id": "living-soundstage",
+    "title": "Living Soundstage",
+    "sceneTitles": [
+      "Midnight Honey",
+      "Honey Drift",
+      "Gravity Well",
+      "Living Hive",
+      "Intermission",
+      "Beyond the Known"
+    ],
+    "assets": 7,
+    "musicTracks": 4,
+    "sfxAssets": 3,
+    "allRiffWave": true,
+    "persistentScene": true,
+    "intermissionScene": true,
+    "visualSyncedCues": 2,
+    "presets": [
+      "Living Soundstage",
+      "Quiet Honey"
+    ],
+    "mediaPackaged": true
+  },
+  "safety": {
+    "stopLatch": "unchanged: reducer latches stopped/blackout/muted; clearing never resumes audio",
+    "emergencyMasterMute": "server-latched Soundstage holder broadcasts fixed audio-command; clearing does not auto-resume",
+    "duplicatePlayback": "server audio-owner lease; Director preview never claims show ownership; yielded Stage windows stop",
+    "sceneTransitionIsolation": "scene audio engine touches only music/sfx buses; never stops live speech; intermission suppresses narration/sfx"
+  },
+  "browserVerification": {
+    "script": "scripts/soundstage-browser-check.ts",
+    "executed": false,
+    "reason": "Playwright/Chromium is not installed in this offline environment.",
+    "offlineEquivalent": [
+      "tests/stage-client.test.ts boots the shipped client/stage.js in node:vm against a DOM stub (audio plan, crossfade, STOP/emergency mute, ownership yield).",
+      "tests/soundstage.test.ts verifies Director Soundstage controls/HTML and server audio routes over real loopback sockets."
+    ]
+  },
+  "limitations": [
+    "No Chromium/Playwright runtime was available for screenshots or live Web Audio meter capture.",
+    "Physical HDMI/PipeWire speaker playback was not measured.",
+    "Real GPT-Live provider validation remains pending owner-run acceptance.",
+    "No paid API call or generation service was used; all demonstration audio is original procedural synthesis."
+  ]
+}

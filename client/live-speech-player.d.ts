@@ -59,6 +59,8 @@ export interface LiveSpeechPlayer {
   stop(reason?: string): void;
   cancel(reason?: string): boolean;
   configure(next?: Record<string, unknown>): Record<string, unknown>;
+  setGain(gain: number): boolean;
+  getGain(): number;
   resetStats(): boolean;
   getConfig(): Record<string, unknown>;
   getEngineStats(): LiveSpeechEngineStats | null;

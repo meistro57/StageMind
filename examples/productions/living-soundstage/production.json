@@ -1,0 +1,561 @@
+{
+  "id": "living-soundstage",
+  "revision": 1,
+  "title": "Living Soundstage",
+  "scenes": [
+    {
+      "id": "midnight-honey",
+      "title": "Midnight Honey",
+      "body": "A warm, slow opening atmosphere. The honey-coloured bed persists into the next scene.",
+      "visual": "midnight-honey-visual"
+    },
+    {
+      "id": "honey-drift",
+      "title": "Honey Drift",
+      "body": "Persistent background music continues without restarting or dipping across the transition.",
+      "visual": "honey-drift-visual"
+    },
+    {
+      "id": "gravity-well",
+      "title": "Gravity Well",
+      "body": "A deeper pulse with a timed low impact cue.",
+      "visual": "gravity-well-visual"
+    },
+    {
+      "id": "living-hive",
+      "title": "Living Hive",
+      "body": "Arpeggiated energy with a scene-synchronised chime.",
+      "visual": "living-hive-visual"
+    },
+    {
+      "id": "intermission",
+      "title": "Intermission",
+      "body": "Music only. No narration or sound-effect cues interrupt the breather.",
+      "visual": "intermission-visual"
+    },
+    {
+      "id": "beyond-the-known",
+      "title": "Beyond the Known",
+      "body": "An airy closing atmosphere with a rising visual swell.",
+      "visual": "beyond-visual"
+    }
+  ],
+  "visuals": [
+    {
+      "version": 1,
+      "id": "midnight-honey-visual",
+      "width": 1280,
+      "components": [
+        {
+          "kind": "progressive-text",
+          "id": "midnight-lines",
+          "title": "Midnight Honey",
+          "illustrative": true,
+          "source": "demo atmosphere copy",
+          "steps": [
+            "Midnight",
+            "Honey",
+            "Warm resonance"
+          ]
+        }
+      ]
+    },
+    {
+      "version": 1,
+      "id": "honey-drift-visual",
+      "width": 1280,
+      "components": [
+        {
+          "kind": "progressive-text",
+          "id": "drift-lines",
+          "title": "Honey Drift",
+          "illustrative": true,
+          "source": "demo atmosphere copy",
+          "steps": [
+            "Persistent bed",
+            "No restart",
+            "No pumping"
+          ]
+        }
+      ]
+    },
+    {
+      "version": 1,
+      "id": "gravity-well-visual",
+      "width": 1280,
+      "components": [
+        {
+          "kind": "progressive-text",
+          "id": "gravity-lines",
+          "title": "Gravity Well",
+          "illustrative": true,
+          "source": "demo atmosphere copy",
+          "steps": [
+            "Deep pulse",
+            "Low impact",
+            "Smooth recovery"
+          ]
+        }
+      ]
+    },
+    {
+      "version": 1,
+      "id": "living-hive-visual",
+      "width": 1280,
+      "components": [
+        {
+          "kind": "progressive-text",
+          "id": "hive-lines",
+          "title": "Living Hive",
+          "illustrative": true,
+          "source": "demo atmosphere copy",
+          "steps": [
+            "Honeycomb",
+            "Arpeggio",
+            "Chime sync"
+          ]
+        }
+      ]
+    },
+    {
+      "version": 1,
+      "id": "intermission-visual",
+      "width": 1280,
+      "components": [
+        {
+          "kind": "progressive-text",
+          "id": "intermission-lines",
+          "title": "Intermission",
+          "illustrative": true,
+          "source": "demo atmosphere copy",
+          "steps": [
+            "Music only",
+            "Breathe",
+            "Return refreshed"
+          ]
+        }
+      ]
+    },
+    {
+      "version": 1,
+      "id": "beyond-visual",
+      "width": 1280,
+      "components": [
+        {
+          "kind": "progressive-text",
+          "id": "beyond-lines",
+          "title": "Beyond the Known",
+          "illustrative": true,
+          "source": "demo atmosphere copy",
+          "steps": [
+            "Open space",
+            "Rising swell",
+            "Final chord"
+          ]
+        }
+      ]
+    }
+  ],
+  "cues": [
+    {
+      "name": "Midnight Honey",
+      "action": {
+        "verb": "goto",
+        "sceneId": "midnight-honey"
+      }
+    },
+    {
+      "name": "Gravity Well",
+      "action": {
+        "verb": "goto",
+        "sceneId": "gravity-well"
+      }
+    },
+    {
+      "name": "Living Hive",
+      "action": {
+        "verb": "goto",
+        "sceneId": "living-hive"
+      }
+    },
+    {
+      "name": "Intermission",
+      "action": {
+        "verb": "goto",
+        "sceneId": "intermission"
+      }
+    },
+    {
+      "name": "Beyond the Known",
+      "action": {
+        "verb": "goto",
+        "sceneId": "beyond-the-known"
+      }
+    }
+  ],
+  "remoteLayout": {
+    "buttons": [
+      {
+        "label": "Midnight Honey",
+        "action": {
+          "verb": "goto",
+          "sceneId": "midnight-honey"
+        },
+        "order": 0,
+        "group": "scenes"
+      },
+      {
+        "label": "Gravity Well",
+        "action": {
+          "verb": "goto",
+          "sceneId": "gravity-well"
+        },
+        "order": 1,
+        "group": "scenes"
+      },
+      {
+        "label": "Living Hive",
+        "action": {
+          "verb": "goto",
+          "sceneId": "living-hive"
+        },
+        "order": 2,
+        "group": "scenes"
+      },
+      {
+        "label": "Intermission",
+        "action": {
+          "verb": "goto",
+          "sceneId": "intermission"
+        },
+        "order": 3,
+        "group": "scenes"
+      },
+      {
+        "label": "Beyond the Known",
+        "action": {
+          "verb": "goto",
+          "sceneId": "beyond-the-known"
+        },
+        "order": 4,
+        "group": "scenes"
+      },
+      {
+        "label": "Previous",
+        "action": {
+          "verb": "previous"
+        },
+        "order": 5,
+        "group": "nav"
+      },
+      {
+        "label": "Next",
+        "action": {
+          "verb": "next"
+        },
+        "order": 6,
+        "group": "nav"
+      }
+    ]
+  },
+  "briefing": "# Living Soundstage\nAn offline demonstration of four-channel audio, smooth ducking, crossfaded scene atmospheres, persistent beds, music-only intermissions and visual-synchronised sound effects. All included audio is original procedural synthesis; replace the files in media/audio/ with professionally produced tracks when available.",
+  "directorNotes": "Living Soundstage demo. Try the Director Soundstage workspace to preview tracks, adjust ducking/crossfades and recall mixer presets. Physical HDMI/browser audio acceptance remains an owner-run test.",
+  "audio": {
+    "assets": [
+      {
+        "id": "midnight-honey",
+        "file": "media/audio/midnight-honey.wav",
+        "label": "Midnight Honey",
+        "kind": "music",
+        "loop": true,
+        "volume": 0.55,
+        "license": "Original procedural fixture (CC0-1.0)",
+        "description": "Warm slow honey pad."
+      },
+      {
+        "id": "gravity-well",
+        "file": "media/audio/gravity-well.wav",
+        "label": "Gravity Well",
+        "kind": "music",
+        "loop": true,
+        "volume": 0.6,
+        "license": "Original procedural fixture (CC0-1.0)",
+        "description": "Deep pulse and shimmer."
+      },
+      {
+        "id": "living-hive",
+        "file": "media/audio/living-hive.wav",
+        "label": "Living Hive",
+        "kind": "music",
+        "loop": true,
+        "volume": 0.58,
+        "license": "Original procedural fixture (CC0-1.0)",
+        "description": "Pentatonic arpeggio."
+      },
+      {
+        "id": "beyond-the-known",
+        "file": "media/audio/beyond-the-known.wav",
+        "label": "Beyond the Known",
+        "kind": "music",
+        "loop": true,
+        "volume": 0.58,
+        "license": "Original procedural fixture (CC0-1.0)",
+        "description": "Airy closing atmosphere."
+      },
+      {
+        "id": "honey-chime",
+        "file": "media/audio/honey-chime.wav",
+        "label": "Honey Chime",
+        "kind": "sfx",
+        "loop": false,
+        "volume": 0.55,
+        "license": "Original procedural fixture (CC0-1.0)"
+      },
+      {
+        "id": "gravity-drop",
+        "file": "media/audio/gravity-drop.wav",
+        "label": "Gravity Drop",
+        "kind": "sfx",
+        "loop": false,
+        "volume": 0.65,
+        "license": "Original procedural fixture (CC0-1.0)"
+      },
+      {
+        "id": "beyond-swell",
+        "file": "media/audio/beyond-swell.wav",
+        "label": "Beyond Swell",
+        "kind": "sfx",
+        "loop": false,
+        "volume": 0.5,
+        "license": "Original procedural fixture (CC0-1.0)"
+      }
+    ],
+    "mixer": {
+      "name": "Living Soundstage",
+      "master": {
+        "gain": 0.9,
+        "muted": false
+      },
+      "channels": {
+        "voice": {
+          "gain": 1,
+          "muted": false,
+          "solo": false
+        },
+        "narration": {
+          "gain": 0.9,
+          "muted": false,
+          "solo": false
+        },
+        "music": {
+          "gain": 0.65,
+          "muted": false,
+          "solo": false
+        },
+        "sfx": {
+          "gain": 0.8,
+          "muted": false,
+          "solo": false
+        }
+      },
+      "ducking": {
+        "enabled": true,
+        "depth": 0.25,
+        "thresholdDb": -35,
+        "attackMs": 70,
+        "holdMs": 250,
+        "releaseMs": 700
+      },
+      "transitions": {
+        "durationMs": 1200,
+        "crossfadeMs": 1600,
+        "curve": "equal-power"
+      }
+    },
+    "presets": [
+      {
+        "name": "Living Soundstage",
+        "master": {
+          "gain": 0.9,
+          "muted": false
+        },
+        "channels": {
+          "voice": {
+            "gain": 1,
+            "muted": false,
+            "solo": false
+          },
+          "narration": {
+            "gain": 0.9,
+            "muted": false,
+            "solo": false
+          },
+          "music": {
+            "gain": 0.65,
+            "muted": false,
+            "solo": false
+          },
+          "sfx": {
+            "gain": 0.8,
+            "muted": false,
+            "solo": false
+          }
+        },
+        "ducking": {
+          "enabled": true,
+          "depth": 0.25,
+          "thresholdDb": -35,
+          "attackMs": 70,
+          "holdMs": 250,
+          "releaseMs": 700
+        },
+        "transitions": {
+          "durationMs": 1200,
+          "crossfadeMs": 1600,
+          "curve": "equal-power"
+        }
+      },
+      {
+        "name": "Quiet Honey",
+        "master": {
+          "gain": 0.8,
+          "muted": false
+        },
+        "channels": {
+          "voice": {
+            "gain": 1,
+            "muted": false,
+            "solo": false
+          },
+          "narration": {
+            "gain": 1,
+            "muted": false,
+            "solo": false
+          },
+          "music": {
+            "gain": 0.4,
+            "muted": false,
+            "solo": false
+          },
+          "sfx": {
+            "gain": 0.6,
+            "muted": false,
+            "solo": false
+          }
+        },
+        "ducking": {
+          "enabled": true,
+          "depth": 0.2,
+          "thresholdDb": -38,
+          "attackMs": 120,
+          "holdMs": 400,
+          "releaseMs": 900
+        },
+        "transitions": {
+          "durationMs": 2000,
+          "crossfadeMs": 2400,
+          "curve": "equal-power"
+        }
+      }
+    ],
+    "scenes": {
+      "midnight-honey": {
+        "music": "midnight-honey",
+        "loop": true,
+        "persistent": true,
+        "volume": 0.55,
+        "fadeInMs": 1200,
+        "crossfadeMs": 1200,
+        "fadeCurve": "equal-power"
+      },
+      "gravity-well": {
+        "music": "gravity-well",
+        "loop": true,
+        "volume": 0.6,
+        "crossfadeMs": 2200,
+        "fadeCurve": "equal-power"
+      },
+      "living-hive": {
+        "music": "living-hive",
+        "loop": true,
+        "volume": 0.58,
+        "crossfadeMs": 1800,
+        "fadeCurve": "equal-power"
+      },
+      "intermission": {
+        "music": "midnight-honey",
+        "loop": true,
+        "intermission": true,
+        "volume": 0.45,
+        "crossfadeMs": 2000,
+        "fadeCurve": "equal-power"
+      },
+      "beyond-the-known": {
+        "music": "beyond-the-known",
+        "loop": true,
+        "volume": 0.58,
+        "fadeInMs": 1600,
+        "crossfadeMs": 2400,
+        "fadeCurve": "equal-power"
+      }
+    },
+    "cues": [
+      {
+        "id": "gravity-drop-cue",
+        "name": "Gravity impact",
+        "asset": "gravity-drop",
+        "channel": "sfx",
+        "sceneId": "gravity-well",
+        "offsetMs": 650,
+        "trigger": "scene-enter",
+        "action": "play",
+        "volume": 0.65,
+        "fadeMs": 80,
+        "fadeCurve": "equal-power"
+      },
+      {
+        "id": "hive-chime-cue",
+        "name": "Hive chime sync",
+        "asset": "honey-chime",
+        "channel": "sfx",
+        "sceneId": "living-hive",
+        "offsetMs": 0,
+        "trigger": "visual",
+        "action": "play",
+        "volume": 0.55,
+        "fadeMs": 40,
+        "fadeCurve": "equal-power",
+        "syncTo": "living-hive-visual"
+      },
+      {
+        "id": "beyond-swell-cue",
+        "name": "Beyond visual swell",
+        "asset": "beyond-swell",
+        "channel": "sfx",
+        "sceneId": "beyond-the-known",
+        "offsetMs": 0,
+        "trigger": "visual",
+        "action": "play",
+        "volume": 0.5,
+        "fadeMs": 120,
+        "fadeCurve": "exponential",
+        "syncTo": "beyond-visual"
+      }
+    ],
+    "transitions": {
+      "durationMs": 1200,
+      "crossfadeMs": 1600,
+      "curve": "equal-power"
+    }
+  },
+  "media": [
+    "media/audio/midnight-honey.wav",
+    "media/audio/gravity-well.wav",
+    "media/audio/living-hive.wav",
+    "media/audio/beyond-the-known.wav",
+    "media/audio/honey-chime.wav",
+    "media/audio/gravity-drop.wav",
+    "media/audio/beyond-swell.wav"
+  ],
+  "references": []
+}
