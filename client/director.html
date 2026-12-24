@@ -156,6 +156,7 @@
         --ws-productions: var(--hive-honey-bright);
         --ws-rehearsal: #d9b8a0;
         --ws-setup: var(--hive-amber);
+        --ws-voicelab: var(--hive-honey-bright);
         --ws-diagnostics: #c7b3f7;
       }
       html { background: var(--hive-bg); }
@@ -323,7 +324,8 @@
       .workspace-nav .nav-item:nth-child(3) { --ws-tone: var(--ws-productions); }
       .workspace-nav .nav-item:nth-child(4) { --ws-tone: var(--ws-rehearsal); }
       .workspace-nav .nav-item:nth-child(5) { --ws-tone: var(--ws-setup); }
-      .workspace-nav .nav-item:nth-child(6) { --ws-tone: var(--ws-diagnostics); }
+      .workspace-nav .nav-item:nth-child(6) { --ws-tone: var(--ws-voicelab); }
+      .workspace-nav .nav-item:nth-child(7) { --ws-tone: var(--ws-diagnostics); }
 
       main.workspaces { padding: 1.1rem 1.25rem 2rem; }
       .workspace { animation: hiveWorkspaceIn 220ms var(--hive-ease); }
@@ -354,6 +356,7 @@
       .workspace-icon svg { width: 20px; height: 20px; display: block; }
       .workspace[data-workspace="conversation"] .workspace-icon { color: var(--hive-violet-soft); background: linear-gradient(160deg, rgba(185, 160, 245, 0.22), rgba(155, 123, 234, 0.12)); }
       .workspace[data-workspace="setup"] .workspace-icon { color: var(--hive-honey-bright); }
+      .workspace[data-workspace="voice-lab"] .workspace-icon { color: var(--hive-honey-bright); background: linear-gradient(160deg, rgba(255, 210, 122, 0.2), rgba(224, 123, 26, 0.12)); }
       .workspace[data-workspace="diagnostics"] .workspace-icon { color: #d9c8ff; background: linear-gradient(160deg, rgba(185, 160, 245, 0.18), rgba(27, 18, 10, 0.12)); }
       .workspace-eyebrow {
         margin: 0 0 .15rem; font: 500 .62rem/1.2 var(--hive-font-mono);
@@ -519,12 +522,87 @@
       }
       .ws-scene-live-preview .ws-block-living-scene {
         position: absolute; inset: 0; padding: 0; border: 0; margin: 0;
-        display: block; background: #000;
+        display: block; background: var(--lab-world-bg, #000);
       }
       .ws-scene-live-preview .ws-living-header,
       .ws-scene-live-preview .ws-living-caption { display: none; }
       .ws-scene-live-preview .ws-living-frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; border-radius: 0; }
       .ws-scene-live-preview .ws-living-canvas { width: 100%; height: 100%; display: block; }
+      .ws-scene-live-preview .ws-block-living-lab { --lab-world-bg: #080710; }
+      .ws-scene-live-preview .ws-block-living-lab[data-world="mycelium"] { --lab-world-bg: radial-gradient(ellipse at 50% 72%, #172921, #070d10 72%); }
+      .ws-scene-live-preview .ws-block-living-lab[data-world="membrane"] { --lab-world-bg: radial-gradient(ellipse at 50% 66%, #123544, #050d18 70%); }
+      .ws-scene-live-preview .ws-block-living-lab[data-world="microbes"] { --lab-world-bg: radial-gradient(ellipse at 50% 64%, #18362b, #080e19 75%); }
+      .ws-scene-live-preview .ws-block-living-lab[data-world="blackhole"] { --lab-world-bg: radial-gradient(ellipse at 50% 70%, #1e0b08 0%, #06060d 52%, #020308 100%); }
+      .ws-scene-live-preview .ws-block-living-lab[data-world="em"] { --lab-world-bg: radial-gradient(ellipse at 50% 64%, #091b33 0%, #050716 65%); }
+      .ws-scene-live-preview .ws-block-living-lab[data-world="cymatics"] { --lab-world-bg: radial-gradient(ellipse at 50% 66%, #21180e 0%, #08080e 68%); }
+      .ws-scene-live-preview .ws-block-living-lab .ws-living-frame {
+        position: relative; isolation: isolate; background: var(--lab-world-bg, #080710);
+      }
+      .ws-scene-live-preview .ws-block-living-lab .ws-living-frame canvas {
+        position: absolute; inset: 0; width: 100%; height: 100%;
+        display: block; pointer-events: none;
+      }
+      .ws-scene-live-preview .ws-block-living-lab .ws-living-frame::after {
+        content: '';
+        position: absolute; inset: 0; z-index: 2; pointer-events: none;
+        background: radial-gradient(ellipse at center, #08071000 10%, #0705104d 53%, #06040aaf 100%);
+        opacity: 1;
+      }
+      .ws-scene-live-preview .ws-block-living-lab .ws-living-frame .lab-chem {
+        z-index: 0; opacity: .84; filter: blur(2.2px); transform: scale(1.018);
+        transition: opacity 1.2s ease;
+      }
+      .ws-scene-live-preview .ws-block-living-lab .ws-living-frame .lab-atmosphere { z-index: 0; opacity: .88; }
+      .ws-scene-live-preview .ws-block-living-lab .ws-living-frame .lab-art { z-index: 1; opacity: .95; }
+      .ws-scene-live-preview .ws-block-living-lab .ws-living-frame .lab-bio { z-index: 1; }
+      .ws-scene-live-preview .ws-block-living-lab .ws-living-frame .lab-universe { z-index: 1; }
+      .ws-scene-live-preview .ws-block-living-lab .ws-living-frame .lab-horizon { z-index: 1; }
+      .ws-scene-live-preview .ws-block-living-lab .ws-living-frame .lab-dust { z-index: 4; }
+      .ws-scene-live-preview .ws-block-living-lab .ws-living-frame .lab-transition { z-index: 5; }
+      .ws-scene-live-preview .ws-block-living-lab[data-universe="false"] .ws-living-frame .lab-universe,
+      .ws-scene-live-preview .ws-block-living-lab[data-universe="false"] .ws-living-frame .lab-atmosphere { display: none; }
+      .ws-scene-live-preview .ws-block-living-lab[data-universe="true"] .ws-living-frame .lab-art,
+      .ws-scene-live-preview .ws-block-living-lab[data-universe="true"] .ws-living-frame .lab-dust { display: none; }
+      .ws-scene-live-preview .ws-block-living-lab[data-art="gravity"] .ws-living-frame .lab-chem { opacity: .25; }
+      .ws-scene-live-preview .ws-block-living-lab[data-art="wave"] .ws-living-frame .lab-chem { opacity: .07; transition: opacity .3s ease; }
+      .ws-scene-live-preview .ws-block-living-lab[data-art="wave"] .ws-living-frame .lab-art { opacity: 1; }
+      .ws-scene-live-preview .ws-block-living-lab[data-art="wave"] .ws-living-frame::after { opacity: .55; }
+      .ws-scene-live-preview .ws-block-living-lab[data-dust="organized"] .ws-living-frame .lab-chem { opacity: .42; }
+      .ws-scene-live-preview .ws-block-living-lab[data-dust="active"] .ws-living-frame .lab-chem { opacity: .28; }
+      .ws-scene-live-preview .ws-block-living-lab[data-dust="active"] .ws-living-frame::after { opacity: .7; }
+      .ws-scene-live-preview .ws-block-living-lab[data-universe="true"] .ws-living-frame .lab-chem { opacity: .18; filter: blur(3px); }
+      .ws-scene-live-preview .ws-block-living-lab[data-universe="true"][data-world="fractal"] .ws-living-frame .lab-chem { opacity: .025; }
+      .ws-scene-live-preview .ws-block-living-lab[data-universe="true"] .ws-living-frame::after { opacity: .70; }
+      .ws-scene-live-preview .ws-block-living-lab[data-universe="true"][data-world="glyph"] .ws-living-frame::after { opacity: .56; }
+      .ws-scene-live-preview .ws-block-living-lab[data-world="mycelium"] .ws-living-frame .lab-chem,
+      .ws-scene-live-preview .ws-block-living-lab[data-world="membrane"] .ws-living-frame .lab-chem,
+      .ws-scene-live-preview .ws-block-living-lab[data-world="microbes"] .ws-living-frame .lab-chem,
+      .ws-scene-live-preview .ws-block-living-lab[data-world="blackhole"] .ws-living-frame .lab-chem,
+      .ws-scene-live-preview .ws-block-living-lab[data-world="em"] .ws-living-frame .lab-chem,
+      .ws-scene-live-preview .ws-block-living-lab[data-world="cymatics"] .ws-living-frame .lab-chem { opacity: .055; filter: blur(5px); }
+      .ws-scene-live-preview .ws-block-living-lab[data-world="blackhole"] .ws-living-frame .lab-chem { opacity: .035; }
+      .ws-scene-live-preview .ws-block-living-lab[data-world="em"] .ws-living-frame .lab-chem,
+      .ws-scene-live-preview .ws-block-living-lab[data-world="cymatics"] .ws-living-frame .lab-chem { opacity: .035; }
+      .ws-scene-live-preview .ws-block-living-lab[data-world="mycelium"] .ws-living-frame::after,
+      .ws-scene-live-preview .ws-block-living-lab[data-world="membrane"] .ws-living-frame::after,
+      .ws-scene-live-preview .ws-block-living-lab[data-world="microbes"] .ws-living-frame::after,
+      .ws-scene-live-preview .ws-block-living-lab[data-world="blackhole"] .ws-living-frame::after,
+      .ws-scene-live-preview .ws-block-living-lab[data-world="em"] .ws-living-frame::after,
+      .ws-scene-live-preview .ws-block-living-lab[data-world="cymatics"] .ws-living-frame::after { opacity: .45; }
+      .ws-scene-live-preview .ws-block-living-lab[data-world="blackhole"] .ws-living-frame::after { opacity: .27; }
+      .ws-scene-live-preview .ws-block-living-lab[data-world="em"] .ws-living-frame::after,
+      .ws-scene-live-preview .ws-block-living-lab[data-world="cymatics"] .ws-living-frame::after { opacity: .26; }
+      .ws-lab-panel { margin-top: .55rem; }
+      .ws-lab-panel[hidden] { display: none !important; }
+      .ws-lab-panel .ws-lab-row { display: grid; gap: .35rem; margin-top: .45rem; }
+      .ws-lab-panel select, .ws-lab-panel input[type="text"] { width: 100%; }
+      .ws-lab-panel input[type="range"] { width: 100%; accent-color: var(--hive-honey); }
+      .ws-lab-panel .ws-lab-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
+      .ws-lab-diagnostics {
+        margin-top: .5rem; padding: .45rem .55rem; border-radius: 8px;
+        border: 1px solid var(--hive-line); font-family: var(--hive-font-mono);
+        font-size: .68rem; color: var(--hive-honey-bright);
+      }
       .ws-scene-advanced { margin-top: .55rem; }
       .ws-scene-advanced summary { cursor: pointer; color: var(--hive-ink-soft); font-size: .78rem; }
       .ws-scene-control-grid { display: grid; gap: .35rem; margin-top: .45rem; }
@@ -539,8 +617,35 @@
       #ws-dir-scene-selected {
         margin-top: .55rem; font-family: var(--hive-font-display); font-size: 1rem; color: var(--hive-wax);
       }
+      .voice-lab-layout { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(18rem, .85fr); gap: 1rem; align-items: start; }
+      .voice-lab-metric-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .25rem .9rem; margin-top: .65rem; }
+      .voice-lab-metric {
+        display: flex; justify-content: space-between; gap: .75rem; align-items: baseline;
+        padding: .34rem .45rem; border-bottom: 1px solid var(--hive-line-soft);
+        font-size: .78rem; color: var(--hive-ink-dim); min-width: 0;
+      }
+      .voice-lab-metric .voice-lab-value {
+        color: var(--hive-honey-bright); font-family: var(--hive-font-mono); font-size: .73rem;
+        text-align: right; overflow-wrap: anywhere;
+      }
+      .voice-lab-metric[data-source="simulated"] .voice-lab-value { color: var(--hive-warn); }
+      .voice-lab-metric[data-source="unavailable"] .voice-lab-value { color: var(--hive-ink-dim); font-style: italic; }
+      #voice-lab-waveform {
+        width: 100%; height: 150px; display: block; border-radius: 8px;
+        border: 1px solid var(--hive-line); background: #0b0805;
+      }
+      #voice-lab-stress-canvas {
+        width: 100%; height: 120px; display: block; border-radius: 8px;
+        border: 1px solid var(--hive-line); background: #0b0805; margin-top: .5rem;
+      }
+      .voice-lab-controls { display: grid; gap: .55rem; }
+      .voice-lab-slider { display: grid; gap: .25rem; font-size: .78rem; color: var(--hive-ink-dim); }
+      .voice-lab-slider input[type="range"] { width: 100%; accent-color: var(--hive-honey); }
+      .voice-lab-slider output { color: var(--hive-honey-bright); font-family: var(--hive-font-mono); }
+      .voice-lab-note { font-size: .75rem; color: var(--hive-ink-dim); }
 
       @media (max-width: 1040px) {
+        .voice-lab-layout { grid-template-columns: 1fr; }
         .workspace-nav { top: 4.2rem; }
         .nav-desc { display: none; }
         .nav-item { grid-template-columns: 1.5rem minmax(0, 1fr); }
@@ -648,6 +753,12 @@
           <span class="nav-desc">Provider, audio &amp; phone</span>
           <span class="nav-active-label">Active</span>
         </button>
+        <button type="button" class="nav-item" data-workspace-link="voice-lab">
+          <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h3l2.2-6 4 12 2.2-6H21"/><circle cx="12" cy="12" r="9" opacity=".35"/></svg></span>
+          <span class="nav-label">Voice Lab</span>
+          <span class="nav-desc">Audio integrity diagnostics</span>
+          <span class="nav-active-label">Active</span>
+        </button>
         <button type="button" class="nav-item" data-workspace-link="diagnostics">
           <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2.5-6 4 12 2.5-6H21"/></svg></span>
           <span class="nav-label">Diagnostics</span>
@@ -740,6 +851,100 @@
                     <select id="ws-dir-scene-preset"></select>
                     <div id="ws-dir-scene-live-preview" class="ws-scene-live-preview" aria-label="Private Living Worlds preview"></div>
                     <div class="pair-ttl" id="ws-dir-scene-live-note">Immediate private preview (Director only, never sent to the audience).</div>
+                    <details id="ws-dir-lab-panel" class="ws-scene-advanced ws-lab-panel" hidden>
+                      <summary>Effects Lab controls</summary>
+                      <div class="ws-lab-row">
+                        <label class="pair-hint" for="ws-dir-lab-world">Governing field</label>
+                        <select id="ws-dir-lab-world" aria-label="Governing field">
+                          <option value="stars">Spiral stars</option>
+                          <option value="orbit">Orbital field</option>
+                          <option value="blackhole">Black hole / accretion</option>
+                          <option value="growth">Branching emergence</option>
+                          <option value="waves">Interference field</option>
+                          <option value="em">Electromagnetic wave</option>
+                          <option value="network">Neighbour connections</option>
+                          <option value="mycelium">Mycelial networks</option>
+                          <option value="membrane">Living membranes</option>
+                          <option value="microbes">Microbial world</option>
+                          <option value="glyph">Particle typography</option>
+                          <option value="fluid">Liquid currents</option>
+                          <option value="cymatics">Cymatics / vibrating plate</option>
+                          <option value="fractal">Fractal descent</option>
+                          <option value="aurora">Aurora atmosphere</option>
+                        </select>
+                        <label class="pair-hint" for="ws-dir-lab-transition">Transition effect</label>
+                        <select id="ws-dir-lab-transition" aria-label="Transition effect">
+                          <option value="honeycomb-bloom">Honeycomb bloom</option>
+                          <option value="portal-iris">Portal iris</option>
+                          <option value="liquid-glass">Liquid glass</option>
+                          <option value="prismatic-sweep">Prismatic sweep</option>
+                          <option value="star-dispersal">Star dispersal</option>
+                          <option value="depth-zoom">Depth zoom</option>
+                          <option value="gravity-burst">Gravity burst</option>
+                          <option value="living-morph">Living morph</option>
+                          <option value="gravitational-portal">Gravitational portal</option>
+                          <option value="liquid-typography">Liquid typography</option>
+                          <option value="fractal-descent">Fractal descent</option>
+                        </select>
+                        <label class="pair-hint" for="ws-dir-lab-duration">Transition duration <output id="ws-dir-lab-duration-out">1.80 s</output></label>
+                        <input id="ws-dir-lab-duration" type="range" min="500" max="4000" step="100" value="1800" aria-label="Transition duration">
+                        <label class="pair-hint" for="ws-dir-lab-density">Particle density <output id="ws-dir-lab-density-out">100%</output></label>
+                        <input id="ws-dir-lab-density" type="range" min="0" max="100" step="1" value="100" aria-label="Particle density">
+                        <label class="pair-hint" for="ws-dir-lab-speed">Motion speed <output id="ws-dir-lab-speed-out">1.00×</output></label>
+                        <input id="ws-dir-lab-speed" type="range" min="0.15" max="2" step="0.05" value="1" aria-label="Motion speed">
+                        <label class="pair-hint" for="ws-dir-lab-atmo">Atmosphere <output id="ws-dir-lab-atmo-out">75%</output></label>
+                        <input id="ws-dir-lab-atmo" type="range" min="0" max="100" step="1" value="75" aria-label="Atmosphere">
+                        <label class="pair-hint" for="ws-dir-lab-frequency">Frequency <output id="ws-dir-lab-frequency-out">180 Hz</output></label>
+                        <input id="ws-dir-lab-frequency" type="range" min="40" max="360" step="5" value="180" aria-label="Frequency">
+                        <div class="ws-lab-pair">
+                          <div class="ws-lab-row">
+                            <label class="pair-hint" for="ws-dir-lab-spectrum">Spectrum hue</label>
+                            <select id="ws-dir-lab-spectrum" aria-label="Spectrum hue">
+                              <option value="amber">Amber / gold</option>
+                              <option value="cyan">Bioluminescent cyan</option>
+                              <option value="violet">Ultraviolet</option>
+                              <option value="rose">Rose plasma</option>
+                            </select>
+                          </div>
+                          <div class="ws-lab-row">
+                            <label class="pair-hint" for="ws-dir-lab-preset">Diffusion preset</label>
+                            <select id="ws-dir-lab-preset" aria-label="Diffusion preset">
+                              <option value="maze">Living labyrinth</option>
+                              <option value="pearls">Amber pearls</option>
+                              <option value="coral">Coral growth</option>
+                              <option value="spots">Spots</option>
+                            </select>
+                          </div>
+                        </div>
+                        <label class="pair-hint" for="ws-dir-lab-quality">Render quality</label>
+                        <select id="ws-dir-lab-quality" aria-label="Render quality">
+                          <option value="auto">Auto</option>
+                          <option value="high">High</option>
+                          <option value="low">Low</option>
+                        </select>
+                        <label class="pair-hint" for="ws-dir-lab-luminosity">Luminosity <output id="ws-dir-lab-luminosity-out">50</output></label>
+                        <input id="ws-dir-lab-luminosity" type="range" min="0" max="100" step="1" value="50" aria-label="Luminosity">
+                        <label class="pair-hint" for="ws-dir-lab-trail">Trail intensity <output id="ws-dir-lab-trail-out">50</output></label>
+                        <input id="ws-dir-lab-trail" type="range" min="0" max="100" step="1" value="50" aria-label="Trail intensity">
+                      </div>
+                      <div class="row" role="group" aria-label="Effect look controls" style="margin-top:.5rem">
+                        <button id="ws-dir-lab-reset" type="button">Reset to Original</button>
+                        <button id="ws-dir-lab-replay" type="button">Replay Transition</button>
+                      </div>
+                      <div class="ws-lab-row">
+                        <label class="pair-hint" for="ws-dir-lab-look-name">Look name</label>
+                        <input id="ws-dir-lab-look-name" type="text" maxlength="40" placeholder="e.g. Midnight nebula" aria-label="Look name">
+                        <div class="row" style="margin-top:.15rem">
+                          <button id="ws-dir-lab-save" type="button">Save Look</button>
+                          <button id="ws-dir-lab-load" type="button">Load Look</button>
+                          <button id="ws-dir-lab-delete" type="button">Delete Look</button>
+                        </div>
+                        <label class="pair-hint" for="ws-dir-lab-looks">Saved looks</label>
+                        <select id="ws-dir-lab-looks" aria-label="Saved looks"></select>
+                        <div id="ws-dir-lab-status" class="pair-ttl" role="status" aria-live="polite">Saved looks persist locally and travel with the cartridge.</div>
+                      </div>
+                      <div id="ws-dir-lab-diagnostics" class="ws-lab-diagnostics" aria-live="off">FPS — · Frame — ms · Particles — · Adaptive —</div>
+                    </details>
                     <div id="ws-dir-scene-params" class="ws-scene-params"></div>
                     <details id="ws-dir-scene-advanced" class="ws-scene-advanced">
                       <summary>Advanced environment controls</summary>
@@ -1396,11 +1601,147 @@
           </div>
         </section>
 
+        <section class="workspace" data-workspace="voice-lab" aria-labelledby="workspace-voice-lab-title" hidden>
+          <header class="workspace-header">
+            <span class="workspace-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h3l2.2-6 4 12 2.2-6H21"/><circle cx="12" cy="12" r="9" opacity=".35"/></svg></span>
+            <div>
+              <p class="workspace-eyebrow">Workspace 06 · Audio integrity</p>
+              <h2 id="workspace-voice-lab-title" class="workspace-title" tabindex="-1">Voice Diagnostics Lab</h2>
+              <p class="workspace-subtitle">Measure PCM streaming, prerecorded narration, buffer health, jitter, rendering interference and speech ownership offline. Unmeasured values are shown as unavailable, never as invented numbers.</p>
+            </div>
+          </header>
+          <div id="voice-lab-root">
+            <div class="voice-lab-layout">
+              <div class="stack">
+                <div class="panel">
+                  <h2>Output waveform</h2>
+                  <canvas id="voice-lab-waveform" width="720" height="150" aria-label="Real-time output waveform"></canvas>
+                  <div id="voice-lab-status" class="update-status" role="status" aria-live="polite" style="margin-top:.55rem">Idle. Start a local fixture without any provider call.</div>
+                  <div class="voice-lab-metric-grid">
+                    <div class="voice-lab-metric" data-voice-lab-metric="engine-mode" data-source="unavailable"><span>Engine mode</span><span class="voice-lab-value">Unavailable</span></div>
+                    <div class="voice-lab-metric" data-voice-lab-metric="worklet-status" data-source="unavailable"><span>Worklet path</span><span class="voice-lab-value">Unavailable</span></div>
+                    <div class="voice-lab-metric" data-voice-lab-metric="occupancy" data-source="unavailable"><span>Buffer occupancy</span><span class="voice-lab-value">Unavailable</span></div>
+                    <div class="voice-lab-metric" data-voice-lab-metric="adaptive-prebuffer" data-source="unavailable"><span>Active prebuffer</span><span class="voice-lab-value">Unavailable</span></div>
+                    <div class="voice-lab-metric" data-voice-lab-metric="underruns" data-source="unavailable"><span>Buffer underruns</span><span class="voice-lab-value">Unavailable</span></div>
+                    <div class="voice-lab-metric" data-voice-lab-metric="overruns" data-source="unavailable"><span>Buffer overruns</span><span class="voice-lab-value">Unavailable</span></div>
+                    <div class="voice-lab-metric" data-voice-lab-metric="chunk-interval" data-source="unavailable"><span>PCM chunk arrival intervals</span><span class="voice-lab-value">Unavailable</span></div>
+                    <div class="voice-lab-metric" data-voice-lab-metric="jitter" data-source="unavailable"><span>Network jitter</span><span class="voice-lab-value">Unavailable</span></div>
+                    <div class="voice-lab-metric" data-voice-lab-metric="drift" data-source="unavailable"><span>Playback scheduling drift</span><span class="voice-lab-value">Unavailable</span></div>
+                    <div class="voice-lab-metric" data-voice-lab-metric="context-state" data-source="unavailable"><span>AudioContext state</span><span class="voice-lab-value">Unavailable</span></div>
+                    <div class="voice-lab-metric" data-voice-lab-metric="context-sample-rate" data-source="unavailable"><span>AudioContext sample rate</span><span class="voice-lab-value">Unavailable</span></div>
+                    <div class="voice-lab-metric" data-voice-lab-metric="input-sample-rate" data-source="unavailable"><span>Incoming audio sample rate</span><span class="voice-lab-value">Unavailable</span></div>
+                    <div class="voice-lab-metric" data-voice-lab-metric="output-sample-rate" data-source="unavailable"><span>Output sample rate</span><span class="voice-lab-value">Unavailable</span></div>
+                    <div class="voice-lab-metric" data-voice-lab-metric="dropped-chunks" data-source="unavailable"><span>Dropped chunks</span><span class="voice-lab-value">Unavailable</span></div>
+                    <div class="voice-lab-metric" data-voice-lab-metric="duplicate-chunks" data-source="unavailable"><span>Duplicate chunks</span><span class="voice-lab-value">Unavailable</span></div>
+                    <div class="voice-lab-metric" data-voice-lab-metric="peak" data-source="unavailable"><span>Output peak</span><span class="voice-lab-value">Unavailable</span></div>
+                    <div class="voice-lab-metric" data-voice-lab-metric="rms" data-source="unavailable"><span>Output RMS</span><span class="voice-lab-value">Unavailable</span></div>
+                    <div class="voice-lab-metric" data-voice-lab-metric="level-source" data-source="unavailable"><span>Level source</span><span class="voice-lab-value">No active level source</span></div>
+                  </div>
+                  <p class="voice-lab-note" style="margin-top:.5rem">Synthetic PCM jitter is simulated locally in this browser. Live GPT-Live audio uses the real server stream.</p>
+                </div>
+
+                <div class="panel">
+                  <h2>Test controls</h2>
+                  <div class="voice-lab-controls">
+                    <div>
+                      <h3>Deterministic local fixtures</h3>
+                      <div class="row">
+                        <button id="voice-lab-tone-start" type="button">Local test tone (60 s sine)</button>
+                        <button id="voice-lab-tone-stop" type="button">Stop tone</button>
+                      </div>
+                      <div class="row" style="margin-top:.4rem">
+                        <button id="voice-lab-narration-start" type="button">Prerecorded narration test</button>
+                        <button id="voice-lab-narration-stop" type="button">Stop narration</button>
+                      </div>
+                      <div class="row" style="margin-top:.4rem">
+                        <button id="voice-lab-pcm-start" type="button">Synthetic PCM streaming test</button>
+                        <button id="voice-lab-pcm-stop" type="button">Stop PCM</button>
+                      </div>
+                      <div class="row" style="margin-top:.4rem">
+                        <button id="voice-lab-cancel" type="button" class="danger">Cancel / interrupt active audio</button>
+                      </div>
+                    </div>
+                    <div class="voice-lab-slider">
+                      <label for="voice-lab-jitter">Simulated network jitter (synthetic PCM): <output id="voice-lab-jitter-output">120 ms</output></label>
+                      <input id="voice-lab-jitter" type="range" min="0" max="500" step="10" value="120">
+                    </div>
+                    <div class="voice-lab-slider">
+                      <label for="voice-lab-buffer">Playback prebuffer: <output id="voice-lab-buffer-output">120 ms</output></label>
+                      <input id="voice-lab-buffer" type="range" min="20" max="1000" step="10" value="120">
+                    </div>
+                    <div>
+                      <h3>Rendering stress test</h3>
+                      <div class="row">
+                        <button id="voice-lab-stress-toggle" type="button" aria-pressed="false">Start rendering stress test</button>
+                      </div>
+                      <div class="voice-lab-slider" style="margin-top:.4rem">
+                        <label for="voice-lab-stress-intensity">Stress work per frame: <output id="voice-lab-stress-intensity-output">50%</output></label>
+                        <input id="voice-lab-stress-intensity" type="range" min="0" max="100" step="5" value="50">
+                      </div>
+                      <canvas id="voice-lab-stress-canvas" width="640" height="120" aria-label="Rendering stress particle canvas"></canvas>
+                    </div>
+                    <div>
+                      <h3>Optional microphone loopback</h3>
+                      <div class="row">
+                        <button id="voice-lab-mic-start" type="button">Start microphone loopback</button>
+                        <button id="voice-lab-mic-stop" type="button">Stop microphone</button>
+                      </div>
+                      <div id="voice-lab-mic-status" class="pair-ttl">Microphone is off. It opens only when you choose it.</div>
+                    </div>
+                    <div>
+                      <h3>Optional live GPT-Live test (paid, opt-in)</h3>
+                      <label class="pair-hint"><input id="voice-lab-live-consent" type="checkbox"> I approve a live GPT-Live test request that may incur provider charges.</label>
+                      <div class="row" style="margin-top:.4rem">
+                        <button id="voice-lab-live-test" type="button" class="primary" disabled>Run live GPT-Live test</button>
+                        <button id="voice-lab-reset" type="button">Reset diagnostics</button>
+                        <button id="voice-lab-export" type="button">Export diagnostic report (JSON)</button>
+                      </div>
+                      <div id="voice-lab-live-status" class="pair-ttl">Live test is disabled until the approval checkbox is selected. No automated test makes a paid call.</div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <aside class="stack">
+                <div class="panel">
+                  <h2>Interruptions &amp; speech ownership</h2>
+                  <div class="voice-lab-metric-grid" style="grid-template-columns:1fr">
+                    <div class="voice-lab-metric" data-voice-lab-metric="interruption-count" data-source="unavailable"><span>Playback interruption count</span><span class="voice-lab-value">Unavailable</span></div>
+                    <div class="voice-lab-metric" data-voice-lab-metric="interruption-reason" data-source="unavailable"><span>Last interruption reason</span><span class="voice-lab-value">None recorded</span></div>
+                    <div class="voice-lab-metric" data-voice-lab-metric="interruption-component" data-source="unavailable"><span>Originating component</span><span class="voice-lab-value">None recorded</span></div>
+                    <div class="voice-lab-metric" data-voice-lab-metric="speech-owner" data-source="unavailable"><span>Speech output owner</span><span class="voice-lab-value">None selected</span></div>
+                    <div class="voice-lab-metric" data-voice-lab-metric="speech-generation" data-source="unavailable"><span>Session generation</span><span class="voice-lab-value">Unavailable</span></div>
+                    <div class="voice-lab-metric" data-voice-lab-metric="speech-utterance" data-source="unavailable"><span>Active utterance</span><span class="voice-lab-value">No active utterance</span></div>
+                    <div class="voice-lab-metric" data-voice-lab-metric="speech-playing" data-source="unavailable"><span>Speech playing</span><span class="voice-lab-value">Unavailable</span></div>
+                  </div>
+                </div>
+
+                <div class="panel">
+                  <h2>Latency &amp; rendering performance</h2>
+                  <div class="voice-lab-metric-grid" style="grid-template-columns:1fr">
+                    <div class="voice-lab-metric" data-voice-lab-metric="latency-base" data-source="unavailable"><span>AudioContext base latency</span><span class="voice-lab-value">Unavailable</span></div>
+                    <div class="voice-lab-metric" data-voice-lab-metric="latency-output" data-source="unavailable"><span>AudioContext output latency</span><span class="voice-lab-value">Unavailable</span></div>
+                    <div class="voice-lab-metric" data-voice-lab-metric="latency-queue" data-source="unavailable"><span>Queued buffer latency</span><span class="voice-lab-value">Unavailable</span></div>
+                    <div class="voice-lab-metric" data-voice-lab-metric="latency-total" data-source="unavailable"><span>Total measured audio latency</span><span class="voice-lab-value">Unavailable</span></div>
+                    <div class="voice-lab-metric" data-voice-lab-metric="latency-chunk-playback" data-source="unavailable"><span>First chunk to playback</span><span class="voice-lab-value">Unavailable</span></div>
+                    <div class="voice-lab-metric" data-voice-lab-metric="fps" data-source="unavailable"><span>Rendering FPS</span><span class="voice-lab-value">Unavailable</span></div>
+                    <div class="voice-lab-metric" data-voice-lab-metric="frame-avg" data-source="unavailable"><span>Average frame time</span><span class="voice-lab-value">Unavailable</span></div>
+                    <div class="voice-lab-metric" data-voice-lab-metric="frame-max" data-source="unavailable"><span>Maximum frame time</span><span class="voice-lab-value">Unavailable</span></div>
+                    <div class="voice-lab-metric" data-voice-lab-metric="event-loop-lag" data-source="unavailable"><span>Main-thread event-loop lag</span><span class="voice-lab-value">Unavailable</span></div>
+                    <div class="voice-lab-metric" data-voice-lab-metric="long-tasks" data-source="unavailable"><span>Long tasks observed</span><span class="voice-lab-value">Unavailable</span></div>
+                    <div class="voice-lab-metric" data-voice-lab-metric="audio-frame-correlation" data-source="unavailable"><span>Frame time / underrun correlation</span><span class="voice-lab-value">Unavailable</span></div>
+                  </div>
+                </div>
+              </aside>
+            </div>
+          </div>
+        </section>
+
         <section class="workspace" data-workspace="diagnostics" aria-labelledby="workspace-diagnostics-title" hidden>
           <header class="workspace-header">
             <span class="workspace-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2.5-6 4 12 2.5-6H21"/></svg></span>
             <div>
-              <p class="workspace-eyebrow">Workspace 06 · Diagnostics</p>
+              <p class="workspace-eyebrow">Workspace 07 · Diagnostics</p>
               <h2 id="workspace-diagnostics-title" class="workspace-title" tabindex="-1">Diagnostics</h2>
               <p class="workspace-subtitle">Connection state, latest command result and the deliberate operator-controlled update manager.</p>
             </div>

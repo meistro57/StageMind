@@ -300,18 +300,84 @@ function round6(value: number): number {
 }
 
 function sanitizeErrorText(value: unknown): string | null {
-  if (typeof value !== 'string' || !value) return null;
-  return value.replace(/sk-[A-Za-z0-9_-]+/g, '[redacted]').slice(0, 220);
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const redacted = trimmed
+    .replace(/\bsk-[A-Za-z0-9_-]{4,}\b/g, '[redacted]')
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{4,}/gi, 'Bearer [redacted]')
+    .replace(/\b(authorization|api[-_]?key|token|secret|password)\s*[:=]\s*[^\s,;]+/gi, '$1=[redacted]');
+  let cleaned = '';
+  for (const character of redacted) {
+    const code = character.charCodeAt(0);
+    cleaned += code < 32 || code === 127 ? ' ' : character;
+  }
+  return cleaned.slice(0, 240);
+}
+
+function errorTextCandidates(error: unknown, depth = 0, seen = new WeakSet()): string[] {
+  if (depth > 5 || error === null || typeof error !== 'object') return [];
+  if (seen.has(error as object)) return [];
+  seen.add(error as object);
+  const record = error as Record<string, unknown>;
+  const values: string[] = [];
+  for (const key of ['message', 'type', 'code', 'name', 'reason', 'error_description']) {
+    const value = record[key];
+    if (typeof value === 'string' && value.trim()) values.push(value);
+  }
+  for (const key of ['error', 'cause', 'response', 'data']) {
+    const nested = record[key];
+    if (nested && typeof nested === 'object') values.push(...errorTextCandidates(nested, depth + 1, seen));
+  }
+  return values;
+}
+
+function extractErrorStatus(error: unknown, depth = 0): number | null {
+  if (!error || typeof error !== 'object' || depth > 5) return null;
+  const record = error as Record<string, unknown>;
+  for (const key of ['status', 'statusCode', 'httpStatus']) {
+    const value = record[key];
+    if (typeof value === 'number' && Number.isInteger(value) && value >= 100 && value <= 599) return value;
+  }
+  for (const key of ['error', 'cause', 'response']) {
+    const nested = record[key];
+    if (nested && typeof nested === 'object') {
+      const found = extractErrorStatus(nested, depth + 1);
+      if (found !== null) return found;
+    }
+  }
+  const text = errorTextCandidates(error).join(' ');
+  const match = /\b(?:HTTP|status|response)\s*[:=]?\s*(\d{3})\b/i.exec(text) ?? /\b(401|403|404|429)\b/.exec(text);
+  if (match) {
+    const value = Number(match[1]);
+    if (Number.isInteger(value) && value >= 100 && value <= 599) return value;
+  }
+  return null;
 }
 
 function classifyLiveError(error: unknown): string {
-  const text = JSON.stringify(error ?? {}).toLowerCase();
-  const status = typeof (error as { status?: unknown })?.status === 'number' ? (error as { status: number }).status : null;
-  if (text.includes('insufficient_quota') || text.includes('no credits remaining')) return 'insufficient_credits';
-  if (status === 401 || text.includes('invalid_api_key') || text.includes('authentication')) return 'authentication';
-  if (status === 404 || text.includes('model_not_found') || text.includes('does not have access')) return 'model_access';
+  const text = errorTextCandidates(error).join(' ').toLowerCase();
+  const status = extractErrorStatus(error);
+  if (text.includes('insufficient_quota') || text.includes('no credits remaining') || text.includes('billing_hard_limit')) return 'insufficient_credits';
+  if (status === 401 || text.includes('invalid_api_key') || text.includes('incorrect api key') || text.includes('authentication')) return 'authentication';
+  if (status === 403 || status === 404 || text.includes('model_not_found') || text.includes('does not have access') || text.includes('permission')) return 'model_access';
   if (status === 429 || text.includes('rate_limit')) return 'rate_limit';
+  if (text.includes('unexpected server response') || text.includes('handshake') || text.includes('upgrade')) return 'handshake';
+  if (text.includes('timed out') || text.includes('timeout')) return 'timeout';
+  if (text.includes('websocket') || text.includes('econnrefused') || text.includes('enotfound') || text.includes('network')) return 'connection';
   return 'other';
+}
+
+function formatLiveError(error: unknown, fallbackMessage: string): string {
+  const status = extractErrorStatus(error);
+  const candidates = errorTextCandidates(error);
+  const message =
+    sanitizeErrorText(candidates.find((value) => /^[a-z_]+$/i.test(value) ? false : true)) ??
+    sanitizeErrorText(candidates[0]) ??
+    fallbackMessage;
+  const label = classifyLiveError(error);
+  const statusSuffix = status !== null && !new RegExp(`\\b${status}\\b`).test(message) ? ` (HTTP ${status})` : '';
+  return `${label}: ${message}${statusSuffix}`;
 }
 
 function responseIdFrom(inner: Record<string, unknown>, envelope: Record<string, unknown>, fallback: string | null): string | null {
@@ -1067,8 +1133,7 @@ export function createGptLiveSession(options: GptLiveSessionOptions): GptLiveSes
     if (type === 'error') {
       counters.errors += 1;
       const error = isRecord(parsed.error) ? parsed.error : parsed;
-      const message = sanitizeErrorText(error.message) ?? sanitizeErrorText(error.type) ?? 'GPT-Live provider error.';
-      lastError = `${classifyLiveError(error)}: ${message}`;
+      lastError = formatLiveError(error, 'GPT-Live provider error.');
       if (status === 'connecting') {
         const waiter = startedWaiter;
         startedWaiter = null;
@@ -1099,12 +1164,12 @@ export function createGptLiveSession(options: GptLiveSessionOptions): GptLiveSes
     }
     if (openWaiter) {
       clearTimeout(openWaiter.timer);
-      openWaiter.reject(new Error(`GPT-Live connection failed: ${reason}`));
+      openWaiter.reject(new Error(lastError ?? `GPT-Live connection failed: ${reason}`));
       openWaiter = null;
     }
     if (startedWaiter) {
       clearTimeout(startedWaiter.timer);
-      startedWaiter.reject(new Error(`GPT-Live session did not start: ${reason}`));
+      startedWaiter.reject(new Error(lastError ?? `GPT-Live session did not start: ${reason}`));
       startedWaiter = null;
     }
     if (activeTurn) rejectActiveTurn(new Error(`GPT-Live session ended: ${reason}`));
@@ -1130,8 +1195,20 @@ export function createGptLiveSession(options: GptLiveSessionOptions): GptLiveSes
     ws.addEventListener('error', (event: any) => {
       if (socket !== ws) return;
       counters.errors += 1;
-      const rawMessage = typeof event?.message === 'string' ? event.message : 'WebSocket error';
-      lastError = sanitizeErrorText(rawMessage) ?? 'WebSocket error';
+      const httpStatus = extractErrorStatus(event) ?? extractErrorStatus(event?.error) ?? extractErrorStatus(event?.error?.cause);
+      const detail = sanitizeErrorText(event?.error?.cause?.message)
+        ?? sanitizeErrorText(event?.error?.message)
+        ?? sanitizeErrorText(event?.message)
+        ?? sanitizeErrorText(event?.reason);
+      const message = detail
+        ?? (httpStatus !== null
+          ? `GPT-Live WebSocket handshake failed with HTTP ${httpStatus}.`
+          : 'GPT-Live WebSocket handshake or connection failed before session.start (HTTP status was not exposed by this runtime).');
+      const errorShape = { status: httpStatus, message, error: event?.error, code: event?.code };
+      lastError = `${classifyLiveError(errorShape)}: ${message}`;
+      if (httpStatus === 401) lastError = `authentication: ${message}`;
+      if (httpStatus === 403 || httpStatus === 404) lastError = `model_access: ${message}`;
+      if (httpStatus === 429) lastError = `rate_limit: ${message}`;
       if (status === 'connecting') {
         const waiter = startedWaiter;
         startedWaiter = null;
@@ -1151,10 +1228,14 @@ export function createGptLiveSession(options: GptLiveSessionOptions): GptLiveSes
     ws.addEventListener('close', (event: any) => {
       if (socket !== ws) return;
       const code = typeof event?.code === 'number' ? event.code : null;
-      const reason = typeof event?.reason === 'string' && event.reason ? event.reason : 'socket closed';
+      const reason = sanitizeErrorText(event?.reason) ?? 'socket closed';
       if (terminating) return;
       if (status !== 'disconnected') {
-        if (!lastError && status !== 'closing') lastError = `GPT-Live socket closed (${code ?? 'unknown'}: ${reason}).`;
+        if (!lastError && status !== 'closing') {
+          lastError = `${code === 1006 ? 'connection' : 'other'}: GPT-Live socket closed (${code ?? 'unknown'}: ${reason}).`;
+        } else if (lastError && code !== null && status === 'connecting') {
+          lastError = `${lastError} (close code ${code}).`;
+        }
         cleanupSession('socket closed');
       }
     });
@@ -1292,12 +1373,16 @@ export function createGptLiveSession(options: GptLiveSessionOptions): GptLiveSes
         if (!sendRaw(sessionStartPayload())) throw new Error('GPT-Live WebSocket is not open for session.start.');
         await started;
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        lastError = sanitizeErrorText(message) ?? 'GPT-Live connection failed.';
+        const rawMessage = error instanceof Error ? error.message : String(error);
+        const safeMessage = sanitizeErrorText(rawMessage) ?? 'GPT-Live connection failed.';
+        const classified = /^(authentication|model_access|rate_limit|insufficient_credits|handshake|connection|timeout|other):/.test(safeMessage)
+          ? safeMessage
+          : `${classifyLiveError({ message: safeMessage })}: ${safeMessage}`;
+        lastError = classified;
         try { ws.close(); } catch { /* ignore */ }
         cleanupSession('connect failed');
         status = 'error';
-        lastError = sanitizeErrorText(message) ?? 'GPT-Live connection failed.';
+        lastError = classified;
         return { ok: false, error: lastError, state: state() };
       }
       metrics.connectLatencyMs = Math.max(0, now() - connectStarted);

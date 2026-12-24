@@ -117,7 +117,9 @@ import {
   LIVING_SCENE_REGISTRY_VERSION,
   livingSceneCatalog,
   listLivingScenes,
+  validateLivingSceneLooks,
   type LivingSceneBlockProps,
+  type LivingSceneLook,
 } from './living-scenes.ts';
 
 export {
@@ -263,6 +265,7 @@ export interface WebStageDocument {
   theme: WebStageThemeSpec;
   templates?: Record<string, WebStageTemplateSpec>;
   data?: Record<string, WebStageDataSet>;
+  looks?: LivingSceneLook[];
   initialPageId: string;
   pages: WebStagePage[];
 }
@@ -294,6 +297,7 @@ export type WebStageOp =
   | { op: 'remove-block'; pageId: string; blockId: string }
   | { op: 'reorder-block'; pageId: string; blockId: string; toIndex: number }
   | { op: 'set-theme'; pageId?: string; theme: WebStageThemeSpec }
+  | { op: 'set-looks'; looks: LivingSceneLook[] }
   | {
       op: 'patch-3d';
       pageId: string;
@@ -635,7 +639,7 @@ export function validateWebStageDocument(
 
   checkAllowedKeys(
     payload,
-    new Set(['version', 'brand', 'theme', 'templates', 'data', 'initialPageId', 'pages']),
+    new Set(['version', 'brand', 'theme', 'templates', 'data', 'looks', 'initialPageId', 'pages']),
     'webStage',
     findings,
   );
@@ -669,6 +673,16 @@ export function validateWebStageDocument(
   if (payload.data !== undefined) {
     const parsedData = validateDatasetsMap(payload.data, 'webStage.data', findings);
     if (parsedData && Object.keys(parsedData).length > 0) data = parsedData;
+  }
+
+  let looks: LivingSceneLook[] | undefined;
+  if (payload.looks !== undefined) {
+    const parsedLooks = validateLivingSceneLooks(payload.looks, 'webStage.looks');
+    if (!parsedLooks.ok) {
+      findings.push(...parsedLooks.findings);
+    } else if (parsedLooks.looks.length > 0) {
+      looks = parsedLooks.looks;
+    }
   }
 
   const pages: WebStagePage[] = [];
@@ -889,6 +903,7 @@ export function validateWebStageDocument(
       theme,
       ...(templates ? { templates } : {}),
       ...(data ? { data } : {}),
+      ...(looks ? { looks } : {}),
       initialPageId,
       pages,
     },
@@ -1127,6 +1142,14 @@ function parseTransaction(raw: unknown): { ok: true; tx: WebStageTransaction } |
           ...(Array.isArray(entry.upsertObjects) ? { upsertObjects: entry.upsertObjects as Array<Record<string, unknown>> } : {}),
           ...(Array.isArray(entry.removeObjectIds) ? { removeObjectIds: entry.removeObjectIds as string[] } : {}),
         });
+        break;
+      }
+      case 'set-looks': {
+        const checkedLooks = validateLivingSceneLooks(entry.looks, `ops[${i}].looks`);
+        if (!checkedLooks.ok) {
+          return { ok: false, error: checkedLooks.findings.map((finding) => finding.message).join('; ') };
+        }
+        ops.push({ op: 'set-looks', looks: checkedLooks.looks });
         break;
       }
       case 'patch-scene': {
@@ -1498,6 +1521,12 @@ export function createWebStageController(options: {
             draft.theme = clone(op.theme);
             affected.push('theme');
           }
+          break;
+        }
+        case 'set-looks': {
+          if (op.looks.length > 0) draft.looks = clone(op.looks);
+          else delete draft.looks;
+          affected.push('looks');
           break;
         }
         case 'patch-scene': {

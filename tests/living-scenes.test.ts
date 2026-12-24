@@ -18,6 +18,7 @@ import {
   livingSceneCatalog,
   resolveLivingScenePreset,
   validateLivingSceneBlockProps,
+  validateLivingSceneLooks,
   LIVING_SCENE_TRANSITIONS,
   LIVING_LAB_TRANSITIONS,
 } from '../server/living-scenes.ts';
@@ -44,6 +45,7 @@ import {
   rendererForSceneId,
 } from '../client/living-worlds-renderers.js';
 import { listLivingLabTransitionStyles, listLivingLabWorldFields, mountLivingLabBlock } from '../client/living-lab.js';
+import { createWebStageRenderer } from '../client/web-stage.js';
 
 const BASE_SCOPE = {
   productionId: 'living-worlds',
@@ -112,7 +114,7 @@ test('Living Worlds registry is versioned, complete, portable and matches truste
     assert.ok(scene.label.length > 0);
     assert.ok(scene.description.length > 0);
     assert.equal(scene.provenance.illustrative, true);
-    assert.match(scene.provenance.upstreamCommit ?? '', /^(93020bb|ec5a0ed5)/);
+    assert.match(scene.provenance.upstreamCommit ?? '', /^(93020bb|ec5a0ed5|b85b38a)/);
     assert.ok(scene.provenance.license.length > 0);
     assert.ok(scene.provenance.note.length > 0);
     for (const asset of scene.assets) {
@@ -1389,6 +1391,41 @@ test('the shipped Living Lab Parity Demo passes the same offline preflight as th
   ]);
 });
 
+test('the authentic Effects Lab showcase preflights with the original twelve-scene sequence', async () => {
+  const root = resolve('examples/web-stage/effects-lab-authentic');
+  const raw = JSON.parse(await readFile(join(root, 'production.json'), 'utf8')) as unknown;
+  const result = await preflightProduction(raw, root, {
+    exists: async (file) => {
+      const target = resolveProductionAsset(root, file);
+      if (!target) return false;
+      try { return (await stat(target)).isFile(); } catch { return false; }
+    },
+  }, { allowCustomCode: false });
+  assert.equal(result.ok, true, JSON.stringify(result.findings));
+  const pages = result.production!.webStage!.pages;
+  assert.equal(pages.length, 12, 'twelve-scene source sequence');
+  const living = pages.flatMap((page) => page.blocks.filter((block) => block.kind === 'living-scene'));
+  assert.equal(living.length, 12);
+  // Every block binds a registry lab scene id, and the governing fields span the
+  // source sequence including the specialised biology/black-hole/EM/cymatics fields.
+  for (const block of living) {
+    assert.ok(isLivingLabSceneId(block.props.sceneId), `block sceneId ${block.props.sceneId} must be a lab scene`);
+  }
+  const worlds = living
+    .filter((block) => block.props.sceneId === 'lab-fields')
+    .map((block) => block.props.params?.world)
+    .filter((w) => typeof w === 'string');
+  assert.deepEqual(worlds, [
+    'stars', 'growth', 'blackhole', 'waves', 'cymatics', 'em', 'network',
+    'mycelium', 'membrane', 'microbes',
+  ], 'the showcase walks the source governing-field sequence');
+  // The showcase demonstrates the full eleven-transition vocabulary.
+  const styles = living.map((block) => block.props.transition?.style);
+  assert.deepEqual(new Set(styles), new Set(listLivingLabTransitionStyles()));
+  // A portable saved look travels inside the cartridge manifest.
+  assert.equal(result.production!.webStage!.looks?.[0]?.name, 'Warm cymatics');
+});
+
 test('lab parity pack exposes its own 11-transition vocabulary (not the generic set)', () => {
   // The client renderer's eleven source transition names must be exactly what the
   // server validates against lab scenes; the generic fade/dissolve/vortex set must
@@ -1457,20 +1494,29 @@ test('catalog serves lab transition labels and per-scene supported vocabularies 
   }
 });
 
-test('lab fields renderer branches every declared world (no inert world fallback)', () => {
-  // Regression for review blocker BLOCK-2: every world in the client WORLD_FIELDS
-  // list must be handled by a dedicated targetPoint branch, so the source declares
-  // BLACKHOLE / EM / CYMATICS / AURORA / MYCELIUM / MEMBRANE / MICROBES as distinct
-  // fields (they previously shared the default spiral). We assert the renderer
-  // source branches on each, rather than stubbing a full canvas pipeline.
+test('lab fields renderer restores the source specialized fields (no inert world fallback)', () => {
+  // Regression for review blocker BLOCK-2, now asserted against the authentic
+  // source dispatch: the three specialized particle fields (EM / cymatics /
+  // blackhole) route to their own particle functions, the three biology fields
+  // flow through bioField -> bioParticle, and the remaining governing fields keep
+  // explicit targetPoint branches. Aurora and fractal are atmosphere fields
+  // dispatched in drawAtmosphere, exactly as in the original source.
   const src = readFileSync(resolve('client/living-lab.js'), 'utf8');
-  for (const world of listLivingLabWorldFields()) {
-    assert.ok(
-      src.includes(`field === '${world}'`),
-      `client/living-lab.js must branch on "${world}" in targetPoint (no inert fallback)`,
-    );
-  }
   assert.equal(listLivingLabWorldFields().length, 15, 'fifteen governing fields');
+  for (const world of ['em', 'cymatics', 'blackhole']) {
+    assert.ok(src.includes(`field === '${world}'`), `targetPoint must dispatch "${world}"`);
+  }
+  assert.ok(src.includes("field === 'mycelium'"), 'bioParticle must branch mycelium');
+  assert.ok(src.includes("field === 'membrane'"), 'bioParticle must branch membrane');
+  assert.ok(src.includes("new Set(['mycelium', 'membrane', 'microbes'])"), 'BIO set must carry the three biology fields');
+  for (const world of ['stars', 'growth', 'orbit', 'waves', 'network', 'glyph', 'fluid', 'fractal']) {
+    assert.ok(src.includes(`field === '${world}'`), `targetPoint must branch "${world}"`);
+  }
+  assert.ok(src.includes("field === 'aurora'"), 'drawAtmosphere must branch aurora');
+  assert.ok(src.includes("field === 'fractal'"), 'drawAtmosphere must branch fractal');
+  for (const fn of ['drawEM', 'drawCymaticPlate', 'drawBlackHole', 'drawMycelium', 'drawMembrane', 'drawMicrobes']) {
+    assert.ok(src.includes(`function ${fn}`), `must include the ${fn} biology drawing`);
+  }
 });
 
 test('client lab step() honors paused and reduced-motion (regression for BLOCK-3)', () => {
@@ -1496,13 +1542,769 @@ test('client lab step() honors paused and reduced-motion (regression for BLOCK-3
   assert.notEqual(JSON.stringify(liveInst.positions(1)), beforeLive, 'un-paused step must advance particles');
 });
 
+test('every governing field, including the biology layer, steps without throwing', () => {
+  // The authentic renderer routes em / cymatics / blackhole to their own particle
+  // functions and mycelium / membrane / microbes through the biology drawing layer.
+  // A minimal DOM stub exercises all fifteen fields (and the gravity art mode) so a
+  // regression that references a missing Canvas 2D method surfaces immediately.
+  const doc = makeMinimalLabDom();
+  for (const world of listLivingLabWorldFields()) {
+    const inst = mountLivingLabBlock(doc, { props: { sceneId: 'lab-fields', world, density: 100, atmo: 60, speed: 1, frequency: 180, continuity: true } });
+    assert.doesNotThrow(() => {
+      inst.step(0.016);
+      inst.step(0.016);
+    }, `world "${world}" must step`);
+    assert.equal(inst.state().world, world);
+  }
+  // Gravity art mode (lab-gravity-burst) also steps without throwing.
+  const gravity = mountLivingLabBlock(doc, { props: { sceneId: 'lab-gravity-burst', density: 100, intensity: 75 } });
+  assert.doesNotThrow(() => {
+    gravity.step(0.016);
+    gravity.step(0.016);
+  });
+});
+
+
+test('audience and Director styles stack all eight Effects Lab canvases as layers', () => {
+  const css = readFileSync(resolve('client/living-worlds.css'), 'utf8');
+  const stageHtml = readFileSync(resolve('client/stage.html'), 'utf8');
+  const directorHtml = readFileSync(resolve('client/director.html'), 'utf8');
+  assert.match(stageHtml, /href="\/living-worlds\.css"/, 'audience stage loads the production living-worlds stylesheet');
+  const stackRule = css.match(/\.ws-block-living-lab \.ws-living-frame canvas\s*\{([^}]*)\}/s);
+  assert.ok(stackRule, 'production audience CSS must target the lab canvas stack');
+  assert.match(stackRule![1]!, /position:\s*absolute/);
+  assert.match(stackRule![1]!, /inset:\s*0/);
+  for (const layer of ['lab-chem', 'lab-atmosphere', 'lab-art', 'lab-bio', 'lab-universe', 'lab-horizon', 'lab-dust', 'lab-transition']) {
+    assert.ok(css.includes(`.${layer}`), `production CSS must position ${layer}`);
+  }
+  assert.match(css, /\.lab-transition\s*\{[^}]*z-index:\s*5/s);
+  assert.match(css, /\.lab-dust\s*\{[^}]*z-index:\s*4/s);
+  assert.match(css, /\.lab-universe\s*\{[^}]*z-index:\s*1/s);
+  assert.match(css, /\.ws-block-living-lab\[data-universe="true"\][^{]*\.lab-art[^{]*\{[^}]*display:\s*none/s);
+  const previewRule = directorHtml.match(/\.ws-scene-live-preview \.ws-block-living-lab \.ws-living-frame canvas\s*\{([^}]*)\}/s);
+  assert.ok(previewRule, 'Director private preview CSS must stack the lab canvases');
+  assert.match(previewRule![1]!, /position:\s*absolute/);
+  for (const layer of ['lab-chem', 'lab-atmosphere', 'lab-art', 'lab-bio', 'lab-universe', 'lab-horizon', 'lab-dust', 'lab-transition']) {
+    assert.ok(directorHtml.includes(`.ws-scene-live-preview .ws-block-living-lab .ws-living-frame .${layer}`), `Director preview must position ${layer}`);
+  }
+});
+
+test('Effects Lab update resolves the incoming transition style and duration before starting the transition', () => {
+  const fake = makeFakeLabDom();
+  const inst = mountLivingLabBlock(fake.doc, {
+    props: {
+      sceneId: 'lab-fields',
+      world: 'stars',
+      params: { world: 'stars', density: 20, quality: 'low', preset: 'maze' },
+      transition: { style: 'honeycomb-bloom', durationMs: 500 },
+    },
+  });
+  const updated = inst.update({
+    props: {
+      sceneId: 'lab-fields',
+      world: 'growth',
+      params: { world: 'growth', density: 20, quality: 'low', preset: 'maze' },
+      transition: { style: 'liquid-typography', durationMs: 2500 },
+    },
+  }, {});
+  assert.equal(updated, undefined);
+  const state = inst.state();
+  assert.ok(state.transition, 'world change must start a transition');
+  assert.equal(state.transition.style, 'liquid-typography', 'incoming transition style must be used');
+  assert.equal(state.transition.durationMs, 2500, 'incoming transition duration must be used');
+  assert.equal(state.transition.fromWorld, 'stars');
+  assert.equal(state.transition.toWorld, 'growth');
+  assert.equal(state.transition.progress, 0);
+  inst.unmount();
+});
+
+test('entering lab-particle-text through update() selects glyph and restarts formation then dispersal timing', () => {
+  const fake = makeFakeLabDom();
+  const inst = mountLivingLabBlock(fake.doc, {
+    props: {
+      sceneId: 'lab-fields',
+      world: 'stars',
+      params: { world: 'stars', density: 0, quality: 'low', preset: 'maze' },
+      transition: { style: 'living-morph', durationMs: 200 },
+    },
+  });
+  // Advance well past the previous scene's clock so a missing reset would
+  // immediately read as dispersed dust instead of forming the phrase.
+  for (let i = 0; i < 170; i += 1) inst.step(0.05);
+  inst.update({
+    props: {
+      sceneId: 'lab-particle-text',
+      title: 'FAREWELL',
+      params: { phrase: 'FAREWELL', density: 0, quality: 'low', preset: 'maze' },
+      transition: { style: 'star-dispersal', durationMs: 200 },
+    },
+  }, {});
+  let state = inst.state();
+  assert.equal(state.sceneId, 'lab-particle-text');
+  assert.equal(state.world, 'glyph', 'entering the finale must explicitly select glyph');
+  assert.ok(state.transition, 'finale transition must start');
+  assert.equal(state.transition.fromWorld, 'stars');
+  assert.equal(state.transition.toWorld, 'glyph');
+  assert.equal(state.transition.style, 'star-dispersal');
+  // Finish the transition (0.2s) and settle during the formation hold.
+  for (let i = 0; i < 150; i += 1) inst.step(0.016);
+  state = inst.state();
+  assert.equal(state.transition, null, 'finale transition completes');
+  const formation = inst.positions(80);
+  const avgDuringFormation = formation.reduce((sum, p) => sum + Math.hypot(p[0] - 0.5, p[1] - 0.5), 0) / formation.length;
+  assert.ok(avgDuringFormation < 0.12, `particles should form around the glyph before dispersal (avg=${avgDuringFormation})`);
+  // Advance past the 4.5s hold + dispersal ramp; particles must drift away.
+  for (let i = 0; i < 240; i += 1) inst.step(0.05);
+  const dispersed = inst.positions(80);
+  const avgDispersed = dispersed.reduce((sum, p) => sum + Math.hypot(p[0] - 0.5, p[1] - 0.5), 0) / dispersed.length;
+  assert.ok(avgDispersed > avgDuringFormation + 0.05, `finale particles must disperse after the hold (formation=${avgDuringFormation}, dispersed=${avgDispersed})`);
+  inst.unmount();
+});
+
+test('Effects Lab resize observer, focus responsiveness and teardown cleanup are wired', async () => {
+  const fake = makeFakeLabDom();
+  const inst = mountLivingLabBlock(fake.doc, {
+    props: { sceneId: 'lab-fields', world: 'stars', params: { world: 'stars', density: 15, quality: 'low', preset: 'maze' } },
+  });
+  const frame = inst.element.children[1];
+  const canvases = frame.children;
+  assert.equal(canvases.length, 8);
+  assert.equal(fake.resizeObservers.length, 1, 'one ResizeObserver must be initialized');
+  const observer = fake.resizeObservers[0]!;
+  assert.equal(observer.observed[0], frame, 'observer watches the living frame');
+  assert.equal(canvases[0].width, 640, 'initial resize sizes the canvases from the frame');
+  frame.clientWidth = 420;
+  frame.clientHeight = 240;
+  observer.callback();
+  assert.equal(canvases[0].width, 420, 'resize observer callback resizes canvases');
+  assert.equal(canvases[7].height, 240);
+
+  frame.clientWidth = 510;
+  frame.clientHeight = 300;
+  inst.setFocused(true);
+  assert.equal(inst.element.dataset.focused, 'true');
+  await new Promise((r) => setTimeout(r, 35));
+  assert.equal(canvases[0].width, 510, 'setFocused schedules a resize for the focused layout');
+  inst.setFocused(false);
+  assert.equal(inst.element.dataset.focused, 'false');
+
+  inst.unmount();
+  assert.equal(observer.disconnected, true, 'unmount disconnects the ResizeObserver');
+  assert.equal(fake.rafCancelled.length >= 1, true, 'unmount cancels the animation frame');
+
+  // Fallback path when ResizeObserver is unavailable: window resize is used and removed.
+  const fallbackFake = makeFakeLabDom({ resizeObserver: false });
+  const fallbackInst = mountLivingLabBlock(fallbackFake.doc, {
+    props: { sceneId: 'lab-fields', world: 'stars', params: { world: 'stars', density: 15, quality: 'low', preset: 'maze' } },
+  });
+  assert.equal(fallbackFake.resizeObservers.length, 0);
+  const resizeListeners = fallbackFake.winListeners.get('resize') ?? new Set();
+  assert.equal(resizeListeners.size, 1, 'window resize fallback must be bound once');
+  const fallbackFrame = fallbackInst.element.children[1];
+  fallbackFrame.clientWidth = 360;
+  fallbackFrame.clientHeight = 200;
+  for (const listener of resizeListeners) (listener as () => void)();
+  assert.equal(fallbackFrame.children[0].width, 360, 'window resize updates canvas dimensions');
+  fallbackInst.unmount();
+  assert.equal(resizeListeners.size, 0, 'unmount removes the window resize listener');
+});
+
+test('reaction-diffusion presets come from params, not the outer scene preset id', () => {
+  const fake = makeFakeLabDom();
+  const showcase = JSON.parse(readFileSync(resolve('examples/web-stage/effects-lab-authentic/production.json'), 'utf8')) as {
+    webStage: { pages: Array<{ blocks: Array<{ kind: string; props: Record<string, any> }> }> };
+  };
+  const blocks = showcase.webStage.pages.flatMap((page) => page.blocks).filter((block) => block.kind === 'living-scene');
+  assert.equal(blocks.length, 12);
+  const expectedWeights: Record<string, number[]> = {
+    maze: [0.0367, 0.0649, 1, 0.5],
+    pearls: [0.0225, 0.0595, 0.51, 0.23],
+    coral: [0.031, 0.057, 0.98, 0.48],
+    spots: [0.026, 0.06, 0.8, 0.36],
+  };
+  const inst = mountLivingLabBlock(fake.doc, blocks[0]);
+  for (const block of blocks) {
+    assert.ok(block.props.preset, 'showcase blocks keep an outer scene preset id');
+    inst.update(block, {});
+    const state = inst.state();
+    const nested = block.props.params.preset;
+    assert.equal(state.preset, nested, `showcase diffusion preset ${nested} must be applied for ${block.props.title}`);
+    assert.deepEqual(state.diffusionWeights, expectedWeights[nested], `chemistry weights for ${nested} must be applied`);
+    assert.equal(state.spectrum, block.props.params.spectrum);
+  }
+  inst.unmount();
+});
+
+test('web-stage carries living-scene instances across pages only when renderer families are compatible', () => {
+  const fake = makeFakeLabDom();
+  const container = fake.createElement('div');
+  const renderer = createWebStageRenderer(container, fake.doc);
+  const scope = { productionKey: 'k1', productionRevision: 1, activationEpoch: 1, sessionGeneration: 0 };
+  const snap = (pageId: string, block: Record<string, unknown>) => ({
+    enabled: true,
+    active: true,
+    webRevision: 1,
+    seq: 1,
+    scope,
+    activePageId: pageId,
+    pageOrder: [{ id: pageId, title: pageId }],
+    document: { version: 1, theme: { preset: 'awakening-dusk', accent: 'gold' }, initialPageId: pageId, pages: [] },
+    activePage: { id: pageId, title: pageId, layout: 'stack', blocks: [block] },
+  });
+  const labProps = (sceneId: string, world: string) => ({
+    sceneId,
+    ...(sceneId === 'lab-fields' ? { world } : {}),
+    params: { ...(sceneId === 'lab-fields' ? { world } : { phrase: 'STAGEMIND' }), density: 15, quality: 'low', preset: 'maze' },
+    transition: { style: 'living-morph', durationMs: 120 },
+  });
+  const labBlock1 = { id: 'lab-1', kind: 'living-scene', region: 'main', props: labProps('lab-fields', 'stars') };
+  const poolBlock = {
+    id: 'pool-1',
+    kind: 'living-scene',
+    region: 'main',
+    props: livingProps({ params: { density: 40, intensity: 55, gravity: 0.5, orbital: 0.25, trail: 25, colorA: 'lavender', colorB: 'violet' } }),
+  };
+  const labBlock2 = { id: 'lab-2', kind: 'living-scene', region: 'main', props: labProps('lab-particle-text', 'glyph') };
+  const labBlock3 = { id: 'lab-3', kind: 'living-scene', region: 'main', props: labProps('lab-fields', 'growth') };
+
+  const s1 = renderer.reconcile(snap('p1', labBlock1), { reducedMotion: false });
+  assert.equal(s1.mounted, 1);
+  const findBlock = (root: any, id: string): any => {
+    if (root?.dataset?.blockId === id) return root;
+    for (const child of root?.children ?? []) {
+      const hit = findBlock(child, id);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  const labEl1 = findBlock(container, 'lab-1');
+  assert.ok(labEl1 && labEl1.className.includes('ws-block-living-lab'));
+
+  const s2 = renderer.reconcile(snap('p2', poolBlock), { reducedMotion: false });
+  assert.equal(s2.preserved, 0, 'lab renderer must not be carried into a pooled renderer page');
+  const poolEl = findBlock(container, 'pool-1');
+  assert.ok(poolEl && !poolEl.className.includes('ws-block-living-lab'));
+  assert.notStrictEqual(poolEl, labEl1);
+
+  const s3 = renderer.reconcile(snap('p3', labBlock2), { reducedMotion: false });
+  assert.equal(s3.preserved, 0, 'pooled renderer must not be carried into a lab scene');
+  const labEl2 = findBlock(container, 'lab-2');
+  assert.ok(labEl2 && labEl2.className.includes('ws-block-living-lab'));
+
+  const s4 = renderer.reconcile(snap('p4', labBlock3), { reducedMotion: false });
+  assert.equal(s4.preserved, 1, 'compatible lab instances are carried across pages');
+  const labEl3 = findBlock(container, 'lab-3');
+  assert.strictEqual(labEl3, labEl2, 'compatible lab renderer preserves the persistent canvas element');
+});
+
+test('comparison harness uses matched stage regions/config and exercises the audience route', () => {
+  const src = readFileSync(resolve('scripts/effects-lab-comparison-check.ts'), 'utf8');
+  assert.doesNotMatch(src, /world:\s*'orbit'/, 'harness must not force every integrated capture to orbit');
+  assert.match(src, /STAGE_WIDTH\s*=\s*960/);
+  assert.match(src, /STAGE_HEIGHT\s*=\s*540/);
+  assert.match(src, /clip:\s*\{\s*x:[^}]*width:\s*STAGE_WIDTH,\s*height:\s*STAGE_HEIGHT\s*\}/s, 'both captures clip to the same stage region');
+  assert.match(src, /selectOption\('#quality', QUALITY\)/, 'original renderer receives the shared quality setting');
+  assert.match(src, /quality:\s*QUALITY/, 'integrated renderer receives the same quality setting');
+  assert.match(src, /const TRANSITION_STYLE = 'living-morph'/, 'one shared transition mode');
+  assert.match(src, /TRANSITION_INDEX/, 'both renderers select the same transition index');
+  assert.match(src, /const TRANSITION_STAGES = \[0, 0\.25, 0\.5, 0\.75, 1\]/);
+  assert.match(src, /const SCENE_FIELDS = \[/, 'source/destination pairs are defined for parity');
+  assert.match(src, /destinationFor\(field\)|transitionFor\(field\)/);
+  assert.doesNotMatch(src, /\.ws-living-frame canvas\s*\{[^}]*position:\s*absolute/, 'harness must not mask missing production stacking CSS');
+  assert.match(src, /living-worlds\.css/, 'standalone page uses the production stylesheet');
+  assert.match(src, /\/api\/production\/activate/, 'harness activates the real showcase production');
+  assert.match(src, /effects-lab-authentic/);
+  assert.match(src, /\/stage/, 'harness exercises the actual StageMind audience route');
+  assert.match(src, /audienceRoute/);
+});
+
+test('lab provenance is honest about near-verbatim derivation and unresolved licence terms', () => {
+  const scene = getLivingScene('lab-fields');
+  assert.ok(scene);
+  const text = `${scene!.provenance.note} ${scene!.provenance.license}`;
+  assert.match(text, /near-verbatim/i);
+  assert.match(text, /not a clean-room/i);
+  assert.match(text, /no licence file/i);
+  assert.doesNotMatch(text, /no upstream code/i);
+  const doc = readFileSync(resolve('docs/effects-lab-authentic-evidence.md'), 'utf8');
+  assert.match(doc, /near-verbatim derivation/i);
+  assert.doesNotMatch(doc, /no upstream code or assets are copied/i);
+});
+
+
+test('Effects Lab clears inactive canvas layers and sets the gravity art dataset when leaving continuity mode', () => {
+  const fake = makeFakeLabDom();
+  const inst = mountLivingLabBlock(fake.doc, {
+    props: { sceneId: 'lab-fields', world: 'stars', params: { world: 'stars', density: 20, quality: 'low', preset: 'maze' } },
+  });
+  inst.step(0.016);
+  assert.equal(inst.state().world, 'stars');
+  assert.equal(inst.state().art, null);
+  assert.equal(inst.element.dataset.universe, 'true');
+  fake.clearCalls.length = 0;
+
+  inst.update({ props: { sceneId: 'lab-gravity-burst', density: 20, quality: 'low', spectrum: 'violet', preset: 'coral' } }, {});
+  assert.equal(inst.state().world, 'gravity', 'classic art world reports the gravity art mode');
+  assert.equal(inst.state().art, 'gravity');
+  assert.equal(inst.element.dataset.universe, 'false');
+  assert.equal(inst.element.dataset.world, 'gravity');
+  assert.equal(inst.element.dataset.art, 'gravity');
+  for (const layer of ['lab-universe', 'lab-atmosphere']) {
+    assert.ok(fake.clearCalls.some((call) => call.className === layer), `${layer} must be cleared when leaving continuity mode`);
+  }
+  assert.ok(fake.clearCalls.some((call) => call.className === 'lab-bio'), 'biology layer must be cleared when leaving continuity mode');
+
+  inst.step(0.016);
+  assert.equal(inst.state().art, 'gravity');
+  assert.ok(inst.state().renderedParticles > 0, 'gravity renders bodies after the mode switch');
+  inst.unmount();
+});
+
+test('Effects Lab restores authentic backgrounds, vignette and inactive-layer CSS (cymatics parity)', () => {
+  const css = readFileSync(resolve('client/living-worlds.css'), 'utf8');
+  const directorHtml = readFileSync(resolve('client/director.html'), 'utf8');
+  assert.match(css, /\.ws-block-living-lab\[data-world="cymatics"\]\s*\{\s*--lab-world-bg:\s*radial-gradient\(ellipse at 50% 66%,\s*#21180e/);
+  assert.match(css, /\.ws-block-living-lab \.ws-living-frame::after\s*\{[^}]*radial-gradient/s, 'vignette layer must exist');
+  assert.match(css, /\.ws-block-living-lab\[data-world="cymatics"\] \.ws-living-frame::after\s*\{\s*opacity:\s*\.26/);
+  assert.match(css, /\.ws-block-living-lab\[data-universe="false"\] \.ws-living-frame \.lab-universe/);
+  assert.match(css, /\.ws-block-living-lab\[data-universe="false"\] \.ws-living-frame \.lab-atmosphere[^{]*\{\s*display:\s*none/);
+  assert.match(css, /\.ws-block-living-lab\[data-world="cymatics"\] \.ws-living-frame \.lab-chem\s*\{[^}]*filter:\s*blur\(5px\)/s);
+  assert.match(directorHtml, /\.ws-scene-live-preview \.ws-block-living-lab\[data-world="cymatics"\]\s*\{\s*--lab-world-bg:\s*radial-gradient\(ellipse at 50% 66%,\s*#21180e/);
+  assert.match(directorHtml, /\.ws-scene-live-preview \.ws-block-living-lab\[data-universe="false"\] \.ws-living-frame \.lab-universe/);
+});
+
+test('Effects Lab suppresses the ordinary presentation title while glyph typography forms and disperses', () => {
+  const css = readFileSync(resolve('client/living-worlds.css'), 'utf8');
+  assert.match(css, /#web-stage:has\(\.ws-block-living-lab\[data-world="glyph"\]\[data-universe="true"\]\) \.ws-presentation-overlay\s*\{\s*opacity:\s*0/s);
+  const fake = makeFakeLabDom();
+  const inst = mountLivingLabBlock(fake.doc, {
+    props: { sceneId: 'lab-particle-text', title: 'FAREWELL', params: { phrase: 'FAREWELL', density: 10, quality: 'low', preset: 'maze' }, transition: { style: 'living-morph', durationMs: 100 } },
+  });
+  assert.equal(inst.element.dataset.world, 'glyph');
+  assert.equal(inst.element.dataset.universe, 'true');
+  const header = inst.element.children[0]!;
+  const titleNode = header.children[0]!.children[1]!;
+  assert.equal(titleNode.style.opacity, '0', 'renderer title is hidden for glyph formation/dispersal');
+
+  inst.update({ props: { sceneId: 'lab-fields', world: 'stars', params: { world: 'stars', density: 10, quality: 'low', preset: 'maze' }, transition: { style: 'living-morph', durationMs: 100 } } }, {});
+  assert.ok(inst.state().transition, 'leaving glyph starts the requested transition');
+  for (let i = 0; i < 10; i += 1) inst.step(0.02);
+  assert.equal(inst.state().transition, null);
+  assert.equal(inst.element.dataset.world, 'stars');
+  assert.notEqual(titleNode.style.opacity, '0', 'ordinary title returns after glyph typography ends');
+  inst.unmount();
+});
+
+test('Effects Lab numeric controls tween smoothly and luminosity/trail preserve source defaults', () => {
+  const fake = makeFakeLabDom();
+  const inst = mountLivingLabBlock(fake.doc, {
+    props: { sceneId: 'lab-fields', world: 'stars', params: { world: 'stars', density: 20, quality: 'low', preset: 'maze', luminosity: 50, trail: 50 } },
+  });
+  let st = inst.state();
+  assert.equal(st.luminosity, 50);
+  assert.equal(st.trail, 50);
+  assert.equal(st.brightness, 1, 'luminosity 50 is the exact original source brightness');
+  assert.equal(st.adaptiveQuality.mode, 'low');
+
+  inst.update({ props: { sceneId: 'lab-fields', world: 'stars', params: { world: 'stars', density: 80, quality: 'low', preset: 'maze', luminosity: 90, trail: 20, speed: 1.5 } } }, {});
+  st = inst.state();
+  assert.equal(st.controls.density, 20, 'target update must not jump the current value');
+  assert.equal(st.targets.density, 80);
+  inst.step(0.016);
+  st = inst.state();
+  assert.ok(st.controls.density > 20 && st.controls.density < 80, 'density tweens smoothly');
+  assert.ok(st.controls.luminosity > 50 && st.controls.luminosity < 90, 'luminosity tweens smoothly');
+  assert.ok(st.controls.trail < 50 && st.controls.trail > 20, 'trail tweens smoothly');
+  assert.ok(st.brightness > 1, 'luminosity above default increases brightness');
+  assert.equal(inst.element.style.getPropertyValue('--lab-luminosity'), st.brightness.toFixed(3));
+  for (let i = 0; i < 120; i += 1) inst.step(0.016);
+  st = inst.state();
+  assert.ok(Math.abs(st.controls.density - 80) < 0.5, `density converges (got ${st.controls.density})`);
+  assert.ok(Math.abs(st.controls.luminosity - 90) < 0.5);
+  assert.ok(Math.abs(st.controls.trail - 20) < 0.5);
+  inst.unmount();
+});
+
+test('Effects Lab exposes measured FPS/frame time/rendered particles and High never silently reduces', () => {
+  const fake = makeFakeLabDom();
+  const auto = mountLivingLabBlock(fake.doc, {
+    props: { sceneId: 'lab-fields', world: 'stars', params: { world: 'stars', density: 100, quality: 'auto', preset: 'maze' } },
+  });
+  fake.runFrame(16);
+  fake.runFrame(32);
+  fake.runFrame(48);
+  let st = auto.state();
+  assert.ok(st.fps > 55 && st.fps < 70, `measured FPS should be ~60 (got ${st.fps})`);
+  assert.ok(st.frameTimeMs > 12 && st.frameTimeMs < 20, `measured frame time should be ~16ms (got ${st.frameTimeMs})`);
+  assert.equal(st.renderedParticles, 4700, 'desktop auto renders the source 4700 particle budget at density 100');
+  assert.equal(st.adaptiveQuality.adaptive, true);
+  assert.equal(st.adaptiveQuality.mode, 'auto');
+  assert.equal(auto.telemetry().fps, st.fps);
+  assert.equal(auto.telemetry().renderedParticles, 4700);
+  auto.unmount();
+
+  const highFake = makeFakeLabDom();
+  const high = mountLivingLabBlock(highFake.doc, {
+    props: { sceneId: 'lab-fields', world: 'stars', params: { world: 'stars', density: 100, quality: 'high', preset: 'maze' } },
+  });
+  high.step(0.016);
+  st = high.state();
+  assert.equal(st.renderedParticles, 6400, 'High renders the full 6400 pool');
+  assert.equal(st.adaptiveQuality.adaptive, false);
+  assert.equal(st.adaptiveQuality.mode, 'high');
+  // Slow frames must not silently reduce High mode.
+  for (let i = 0; i < 20; i += 1) high.step(0.09);
+  assert.equal(high.state().renderedParticles, 6400, 'High mode never silently reduces particle count');
+  high.unmount();
+});
+
+test('Effects Lab interrupted transitions restart cleanly and preserve particles across rapid scene changes', () => {
+  const fake = makeFakeLabDom();
+  const inst = mountLivingLabBlock(fake.doc, {
+    props: { sceneId: 'lab-fields', world: 'stars', params: { world: 'stars', density: 15, quality: 'low', preset: 'maze' }, transition: { style: 'living-morph', durationMs: 1000 } },
+  });
+  for (let i = 0; i < 4; i += 1) inst.step(0.016);
+  const before = inst.positions(8);
+
+  inst.update({ props: { sceneId: 'lab-fields', world: 'growth', params: { world: 'growth', density: 15, quality: 'low', preset: 'maze' }, transition: { style: 'living-morph', durationMs: 1000 } } }, {});
+  assert.deepEqual(inst.positions(8), before, 'starting a transition must not reseed the particle pool');
+  for (let i = 0; i < 10; i += 1) inst.step(0.02);
+  let st = inst.state();
+  assert.ok(st.transition && st.transition.progress > 0.1 && st.transition.progress < 0.5);
+
+  fake.clearCalls.length = 0;
+  inst.update({ props: { sceneId: 'lab-fields', world: 'waves', params: { world: 'waves', density: 15, quality: 'low', preset: 'maze' }, transition: { style: 'depth-zoom', durationMs: 500 } } }, {});
+  st = inst.state();
+  assert.ok(st.transition, 'rapid change starts a fresh transition');
+  assert.equal(st.transition.style, 'depth-zoom');
+  assert.equal(st.transition.durationMs, 500);
+  assert.equal(st.transition.fromWorld, 'stars', 'interrupted transition resumes from the currently visible source');
+  assert.equal(st.transition.toWorld, 'waves');
+  assert.equal(st.transition.progress, 0);
+  assert.ok(fake.clearCalls.some((call) => call.className === 'lab-transition'), 'stale transition cover is cleared');
+
+  // Advance past the midpoint, then interrupt again from the destination side.
+  for (let i = 0; i < 20; i += 1) inst.step(0.02);
+  assert.equal(inst.state().world, 'waves');
+  inst.update({ props: { sceneId: 'lab-fields', world: 'fluid', params: { world: 'fluid', density: 15, quality: 'low', preset: 'maze' }, transition: { style: 'portal-iris', durationMs: 200 } } }, {});
+  st = inst.state();
+  assert.equal(st.transition.fromWorld, 'waves');
+  assert.equal(st.transition.toWorld, 'fluid');
+  for (let i = 0; i < 30; i += 1) inst.step(0.02);
+  assert.equal(inst.state().transition, null, 'rapidly retargeted transition still settles cleanly');
+  assert.equal(inst.state().world, 'fluid');
+  inst.unmount();
+});
+
+test('Effects Lab replayTransition replays the current transition over the preserved population', () => {
+  const fake = makeFakeLabDom();
+  const inst = mountLivingLabBlock(fake.doc, {
+    props: { sceneId: 'lab-fields', world: 'stars', params: { world: 'stars', density: 10, quality: 'low', preset: 'maze' }, transition: { style: 'prismatic-sweep', durationMs: 120 } },
+  });
+  const before = inst.positions(4);
+  inst.replayTransition();
+  const st = inst.state();
+  assert.ok(st.transition);
+  assert.equal(st.transition.style, 'prismatic-sweep');
+  assert.equal(st.transition.fromWorld, 'stars');
+  assert.equal(st.transition.toWorld, 'stars');
+  assert.deepEqual(inst.positions(4), before, 'replaying a transition does not reseed particles');
+  for (let i = 0; i < 20; i += 1) inst.step(0.02);
+  assert.equal(inst.state().transition, null);
+
+  // Replaying mid-transition repeats the selected source -> destination morph
+  // instead of collapsing back to the current world.
+  inst.update({ props: { sceneId: 'lab-fields', world: 'growth', params: { world: 'growth', density: 10, quality: 'low', preset: 'maze' }, transition: { style: 'prismatic-sweep', durationMs: 300 } } }, {});
+  inst.step(0.04);
+  inst.replayTransition();
+  const replayed = inst.state().transition;
+  assert.ok(replayed);
+  assert.equal(replayed.fromWorld, 'stars');
+  assert.equal(replayed.toWorld, 'growth');
+  assert.equal(replayed.progress, 0);
+  inst.unmount();
+});
+
+test('Effects Lab catalog and validation expose luminosity, trail and original 1800ms lab transition default', () => {
+  const scene = getLivingScene('lab-fields');
+  assert.ok(scene);
+  const params = new Map(scene!.parameters.map((param) => [param.key, param]));
+  assert.equal(params.get('luminosity')?.default, 50);
+  assert.equal(params.get('trail')?.default, 50);
+  assert.equal(params.get('density')?.default, 100);
+  assert.equal(scene!.transitions.defaultDurationMs, 1800, 'original lab transition duration default');
+  for (const id of ['lab-gravity-burst', 'lab-particle-text']) {
+    const lab = getLivingScene(id)!;
+    const keys = new Set(lab.parameters.map((param) => param.key));
+    for (const key of ['luminosity', 'trail', 'quality']) assert.ok(keys.has(key), `${id} exposes ${key}`);
+  }
+  const ok = validateLivingSceneBlockProps({ sceneId: 'lab-fields', params: { luminosity: 70, trail: 30, world: 'cymatics' } }, 'props');
+  assert.equal(ok.ok, true);
+  if (ok.ok) {
+    assert.equal(ok.props.params.luminosity, 70);
+    assert.equal(ok.props.params.trail, 30);
+  }
+  assert.equal(validateLivingSceneBlockProps({ sceneId: 'lab-fields', params: { luminosity: 101 } }, 'props').ok, false);
+  assert.equal(validateLivingSceneBlockProps({ sceneId: 'lab-fields', params: { trail: -1 } }, 'props').ok, false);
+});
+
+test('saved Effects Lab looks validate, stage into Web Stage and preflight portably with the production', async () => {
+  const validated = validateLivingSceneLooks([
+    {
+      name: 'Midnight nebula',
+      sceneId: 'lab-fields',
+      params: { world: 'cymatics', luminosity: 70, trail: 35, quality: 'high', spectrum: 'violet', preset: 'coral' },
+      transition: { style: 'fractal-descent', durationMs: 2200 },
+    },
+  ], 'looks');
+  assert.equal(validated.ok, true, validated.ok ? '' : JSON.stringify(validated.findings));
+  if (validated.ok) {
+    assert.equal(validated.looks[0]!.name, 'Midnight nebula');
+    assert.equal(validated.looks[0]!.params.world, 'cymatics');
+    assert.equal(validated.looks[0]!.params.density, 100, 'look params resolve defaults portably');
+    assert.equal(validated.looks[0]!.transition?.style, 'fractal-descent');
+  }
+  assert.equal(validateLivingSceneLooks([{ name: '__proto__', sceneId: 'lab-fields' }], 'looks').ok, false);
+  assert.equal(validateLivingSceneLooks(
+    Array.from({ length: 21 }, (_, i) => ({ name: `Look ${i}`, sceneId: 'lab-fields' })),
+    'looks',
+  ).ok, false);
+
+  const events: Array<{ reason?: string }> = [];
+  const ctrl = createWebStageController({
+    enabled: true,
+    initialScope: BASE_SCOPE,
+    onPublish: (event) => events.push({ reason: event.reason }),
+  });
+  ctrl.loadProduction({ scope: BASE_SCOPE, document: docWithLivingScene() });
+  const rev = ctrl.publicState().webRevision;
+  const staged = ctrl.applyPreviewTransaction(
+    {
+      transactionId: 'looks-save-1',
+      baseRevision: rev,
+      scope: BASE_SCOPE,
+      ops: [{ op: 'set-looks', looks: validated.ok ? validated.looks : [] }],
+    },
+    SAFE,
+  );
+  assert.equal(staged.ok, true, JSON.stringify(staged));
+  assert.equal(ctrl.publicState().document?.looks, undefined, 'unapproved looks stay out of the audience snapshot');
+  const approved = ctrl.approve(ctrl.directorState().pendingRevision!, SAFE);
+  assert.equal(approved.ok, true);
+  assert.equal(ctrl.publicState().document?.looks?.[0]?.name, 'Midnight nebula');
+
+  // Production preflight keeps webStage.looks intact so cartridge export/import is portable.
+  const root = resolve('examples/web-stage/effects-lab-authentic');
+  const raw = JSON.parse(await readFile(join(root, 'production.json'), 'utf8')) as Record<string, any>;
+  raw.webStage.looks = validated.ok ? validated.looks : [];
+  const preflight = await preflightProduction(raw, root, {
+    exists: async (file) => {
+      const target = resolveProductionAsset(root, file);
+      if (!target) return false;
+      try { return (await stat(target)).isFile(); } catch { return false; }
+    },
+  }, { allowCustomCode: false });
+  assert.equal(preflight.ok, true, JSON.stringify(preflight.findings));
+  assert.equal(preflight.production?.webStage?.looks?.[0]?.name, 'Midnight nebula');
+  assert.equal(preflight.production?.webStage?.looks?.[0]?.params.trail, 35);
+});
+
+test('Director Effects Lab panel is collapsible, complete and absent from the audience page', () => {
+  const directorHtml = readFileSync(resolve('client/director.html'), 'utf8');
+  const stageHtml = readFileSync(resolve('client/stage.html'), 'utf8');
+  const directorJs = readFileSync(resolve('client/director.js'), 'utf8');
+  assert.match(directorHtml, /<details id="ws-dir-lab-panel"[^>]*>/);
+  for (const id of [
+    'ws-dir-lab-world', 'ws-dir-lab-transition', 'ws-dir-lab-duration', 'ws-dir-lab-density',
+    'ws-dir-lab-speed', 'ws-dir-lab-atmo', 'ws-dir-lab-frequency', 'ws-dir-lab-spectrum',
+    'ws-dir-lab-preset', 'ws-dir-lab-quality', 'ws-dir-lab-luminosity', 'ws-dir-lab-trail',
+    'ws-dir-lab-reset', 'ws-dir-lab-save', 'ws-dir-lab-load', 'ws-dir-lab-replay',
+    'ws-dir-lab-diagnostics',
+  ]) {
+    assert.ok(directorHtml.includes(`id="${id}"`), `Director lab panel missing ${id}`);
+    assert.ok(!stageHtml.includes(`id="${id}"`), `audience page must not contain ${id}`);
+  }
+  for (const label of [
+    'Governing field', 'Transition effect', 'Transition duration', 'Particle density', 'Motion speed',
+    'Atmosphere', 'Frequency', 'Spectrum hue', 'Diffusion preset', 'Render quality',
+    'Luminosity', 'Trail intensity', 'Reset to Original', 'Save Look', 'Load Look', 'Replay Transition',
+  ]) {
+    assert.ok(directorHtml.includes(label), `Director lab panel missing label "${label}"`);
+  }
+  for (const style of listLivingLabTransitionStyles()) {
+    assert.ok(directorHtml.includes(`value="${style}"`), `lab transition picker missing ${style}`);
+  }
+  for (const field of listLivingLabWorldFields()) {
+    assert.ok(directorHtml.includes(`value="${field}"`), `lab field picker missing ${field}`);
+  }
+  assert.match(directorJs, /WS_LAB_LOOKS_STORAGE_KEY/, 'Director must persist looks locally in localStorage');
+  assert.match(directorJs, /\/api\/web-stage\/looks/, 'Director must stage saved looks into Web Stage');
+  assert.match(directorJs, /replayTransition/, 'Director must expose Replay Transition');
+  assert.match(directorJs, /renderedParticles/, 'Director diagnostics must expose rendered particle count');
+  assert.match(directorJs, /currentIsLab !== nextIsLab/, 'Director preview must remount when switching renderer families');
+});
+
+function makeFakeLabDom(options: { resizeObserver?: boolean } = {}) {
+  const winListeners = new Map<string, Set<unknown>>();
+  const resizeObservers: Array<{ callback: () => void; observed: any[]; disconnected: boolean }> = [];
+  const rafQueue = new Map<number, (now: number) => void>();
+  const rafCancelled: number[] = [];
+  const clearCalls: Array<{ className: string }> = [];
+  let rafId = 1;
+  const runFrame = (now: number) => {
+    const pending = [...rafQueue.entries()];
+    rafQueue.clear();
+    for (const [, fn] of pending) fn(now);
+  };
+  const mkCtx = () => ({
+    createLinearGradient: () => ({ addColorStop() {} }),
+    createRadialGradient: () => ({ addColorStop() {} }),
+    fillRect() {}, clearRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, arc() {}, rect() {}, closePath() {}, clip() {},
+    ellipse() {}, quadraticCurveTo() {}, bezierCurveTo() {}, setLineDash() {}, getLineDash: () => [],
+    fill() {}, stroke() {}, fillText() {}, translate() {}, rotate() {}, scale() {}, save() {}, restore() {}, drawImage() {},
+    putImageData() {}, globalCompositeOperation: 'source-over', globalAlpha: 1, fillStyle: '', strokeStyle: '', lineWidth: 1, font: '',
+    shadowBlur: 0, shadowColor: '', lineCap: '', lineJoin: '', textAlign: '', textBaseline: '',
+    measureText: (t: string) => ({ width: (t || '').length * 8 }),
+    getImageData: (_x: number, _y: number, w: number, h: number) => ({ data: new Uint8ClampedArray(Math.max(1, w * h) * 4), width: w, height: h }),
+    createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(Math.max(1, w * h) * 4), width: w, height: h }),
+  });
+  const fake = { doc: null as any, createElement: null as any, resizeObservers, rafCancelled, winListeners, rafQueue, clearCalls, runFrame };
+  const createElement = (tag: string): any => {
+    if (String(tag).toLowerCase() === 'canvas') {
+      const canvas: any = {
+        tagName: 'CANVAS', className: '', width: 0, height: 0,
+        setAttribute() {}, getAttribute: () => null, remove() {},
+      };
+      let cached: any = null;
+      canvas.getContext = () => {
+        if (!cached) {
+          cached = mkCtx();
+          const original = cached.clearRect;
+          cached.clearRect = (...args: any[]) => {
+            clearCalls.push({ className: canvas.className });
+            original(...args);
+          };
+        }
+        return cached;
+      };
+      return canvas;
+    }
+    const node: any = {
+      tagName: String(tag).toUpperCase(), className: '', _text: '',
+      dataset: {}, hidden: false, width: 0, height: 0, clientWidth: 640, clientHeight: 360,
+      style: {
+        props: new Map<string, string>(),
+        setProperty(key: string, value: string) { this.props.set(key, String(value)); },
+        getPropertyValue(key: string) { return this.props.get(key) ?? ''; },
+      },
+      children: [], parentNode: null,
+      classList: {
+        set: new Set<string>(),
+        add(...names: string[]) { for (const name of names) this.set.add(name); },
+        remove(...names: string[]) { for (const name of names) this.set.delete(name); },
+        contains(name: string) { return this.set.has(name); },
+      },
+      appendChild(child: any) {
+        if (child.parentNode && Array.isArray(child.parentNode.children)) {
+          child.parentNode.children = child.parentNode.children.filter((entry: any) => entry !== child);
+        }
+        child.parentNode = node;
+        node.children.push(child);
+        return child;
+      },
+      insertBefore(child: any, ref: any) {
+        if (child.parentNode && Array.isArray(child.parentNode.children)) {
+          child.parentNode.children = child.parentNode.children.filter((entry: any) => entry !== child);
+        }
+        child.parentNode = node;
+        const idx = ref ? node.children.indexOf(ref) : -1;
+        if (idx === -1) node.children.push(child);
+        else node.children.splice(idx, 0, child);
+        return child;
+      },
+      remove() {
+        if (node.parentNode && Array.isArray(node.parentNode.children)) {
+          node.parentNode.children = node.parentNode.children.filter((entry: any) => entry !== node);
+        }
+        node.parentNode = null;
+      },
+      replaceWith(next: any) {
+        if (!node.parentNode) return;
+        const idx = node.parentNode.children.indexOf(node);
+        next.parentNode = node.parentNode;
+        if (idx !== -1) node.parentNode.children[idx] = next;
+        node.parentNode = null;
+      },
+      setAttribute() {}, getAttribute: () => null,
+      querySelector: () => null, querySelectorAll: () => [],
+    };
+    Object.defineProperty(node, 'textContent', {
+      get() { return node._text; },
+      set(v: string) {
+        node._text = String(v);
+        if (v === '') {
+          for (const c of node.children) c.parentNode = null;
+          node.children.length = 0;
+        }
+      },
+    });
+    return node;
+  };
+  fake.createElement = createElement;
+  const win: any = {
+    devicePixelRatio: 1,
+    navigator: { hardwareConcurrency: 8, deviceMemory: 8 },
+    performance: { now: () => 0 },
+    requestAnimationFrame(fn: (now: number) => void) {
+      const id = rafId++;
+      rafQueue.set(id, fn);
+      return id;
+    },
+    cancelAnimationFrame(id: number) {
+      rafCancelled.push(id);
+      rafQueue.delete(id);
+    },
+    addEventListener(type: string, fn: unknown) {
+      if (!winListeners.has(type)) winListeners.set(type, new Set());
+      winListeners.get(type)!.add(fn);
+    },
+    removeEventListener(type: string, fn: unknown) {
+      winListeners.get(type)?.delete(fn);
+    },
+  };
+  if (options.resizeObserver !== false) {
+    win.ResizeObserver = class {
+      callback: () => void;
+      observed: any[] = [];
+      disconnected = false;
+      constructor(callback: () => void) {
+        this.callback = callback;
+        resizeObservers.push(this as any);
+      }
+      observe(target: any) { this.observed.push(target); }
+      disconnect() { this.disconnected = true; }
+    };
+  }
+  const doc: any = {
+    hidden: false,
+    defaultView: win,
+    createElement,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  fake.doc = doc;
+  return fake;
+}
+
 function makeMinimalLabDom() {
   const mkCtx = () => ({
     createLinearGradient: () => ({ addColorStop() {} }),
     createRadialGradient: () => ({ addColorStop() {} }),
     fillRect() {}, clearRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, arc() {}, rect() {}, closePath() {}, clip() {},
+    ellipse() {}, quadraticCurveTo() {}, bezierCurveTo() {}, setLineDash() {}, getLineDash: () => [],
     fill() {}, stroke() {}, fillText() {}, translate() {}, rotate() {}, scale() {}, save() {}, restore() {}, drawImage() {},
     putImageData() {}, globalCompositeOperation: '', globalAlpha: 1, fillStyle: '', strokeStyle: '', lineWidth: 1, font: '',
+    shadowBlur: 0, shadowColor: '', lineCap: '', lineJoin: '', textAlign: '', textBaseline: '',
     measureText: (t: string) => ({ width: (t || '').length * 8 }),
     getImageData: () => ({ data: new Uint8ClampedArray(4) }),
     createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4), width: w, height: h }),

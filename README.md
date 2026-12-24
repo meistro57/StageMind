@@ -9,7 +9,7 @@
 <p align="center">Run a presentation from your laptop. Keep notes and controls in Director while your audience sees the show. Rehearse offline, or invite AI to help draw and explain ideas live.</p>
 
 <p align="center">
-  <a href="https://github.com/meistro57/StageMind/releases"><img alt="Version 0.10.0" src="https://img.shields.io/badge/release-v0.10.0-167a8c" /></a>
+  <a href="https://github.com/meistro57/StageMind/releases"><img alt="Version 0.11.0" src="https://img.shields.io/badge/release-v0.11.0-167a8c" /></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-8264ba" /></a>
   <img alt="Node 24.15 or newer" src="https://img.shields.io/badge/Node.js-%E2%89%A524.15-397c45" />
   <img alt="Offline rehearsal" src="https://img.shields.io/badge/rehearsal-offline-167a8c" />
@@ -59,15 +59,24 @@ For a first rehearsal, advance a slide in Director and check that the audience w
 | Feature | How it works |
 | --- | --- |
 | Living Hive | Set the opening atmosphere with animated honeycombs, local fonts and projector contrast controls. |
-| Director | Switch between six workspaces while keeping mute, blackout and emergency controls in reach. |
+| Director | Switch between seven workspaces while keeping mute, blackout and emergency controls in reach. |
 | Pocket remote | Pair an Android phone on a trusted local network to navigate the show. |
 | Narration and music | Play local recordings per slide. Background music automatically softens under narration. |
 | Emergency STOP | Stop, mute and black out the show. Clearing STOP leaves playback paused. |
 | Live Web Stage | Present modular pages, live SVG sketches, interactive 3D models and Living Worlds scenes. Opt in with the demo below. |
 | Conversational canvas | Type a request in Director and review the draft privately before approving it. Requires an API key. |
 | Voice bench | Test microphone input and spoken replies separately from the show. Requires an API key. |
+| Voice Diagnostics Lab | Measure PCM buffers, jitter, underruns, waveform, rendering FPS correlation, latency and speech ownership offline, with optional opt-in live GPT-Live testing. |
 
-**Rehearsal status for v0.10.0.** The stage, phone remote and local audio have been rehearsed on hardware. The living-lab parity renderer (#65) is integrated and awaiting physical projector/laptop visual approval. The full venue setup and live GPT-Live 1.2 session still need [physical verification](docs/REHEARSAL-CHECKLIST.md).
+**Rehearsal status for v0.11.0.** The stage, phone remote and local audio have been rehearsed on hardware. The living-lab parity renderer (#65) is integrated and awaiting physical projector/laptop visual approval. The new AudioWorklet ring-buffer playback path and Voice Diagnostics Lab are verified by offline model/tests; physical PipeWire/HDMI speaker behavior and live GPT-Live 1.2 session validation still need [physical verification](docs/REHEARSAL-CHECKLIST.md).
+
+## Voice Diagnostics Lab (audio integrity)
+
+Director Workspace 06 is a honey-themed audio diagnostic workspace. It plays a deterministic 60-second sine tone, a speech-like prerecorded WAV fixture and synthetic 24 kHz variable-chunk PCM through the same browser playback infrastructure, and also instruments the real Director live-speech path. It displays only measured values (or `(unavailable)`), including output waveform, buffer occupancy, underrun/overrun counters, chunk arrival intervals, jitter, schedule drift, context/sample rates, dropped/duplicate chunks, interruption reason/component, speech ownership/generation, event-loop lag, FPS and frame-time correlation, latency, peak and RMS. Simulated network jitter is labelled separately; live GPT-Live testing is disabled until an explicit paid-provider approval checkbox is selected.
+
+Continuous PCM uses a dedicated AudioWorklet ring buffer with startup prebuffer, low/high-water thresholds, adaptive jitter buffering, resampling to the device rate, bounded memory overrun accounting, starvation recovery, short gain ramps and safe flush. Browsers without AudioWorklet keep the whole-utterance `AudioBufferSourceNode` fallback and report worklet-only counters as unavailable. STOP, mute, blackout/Private, owner and generation fencing remain authoritative.
+
+Run the offline evidence harness with `npm run audio:integrity`. See [Audio integrity and Voice Lab](docs/AUDIO-INTEGRITY.md) and the machine-readable [evidence](docs/audio-integrity-evidence.json).
 
 ## Living Hive visual system (#52)
 
@@ -597,7 +606,7 @@ npm test
 npm run check
 ```
 
-Tests run offline, without a billable provider session. Some audio-pack tests require local fixtures; a clean clone may report a named skip rather than a failure. The current Mission 018 Slice 2 checkout records 808 passing tests out of 813 (5 named skips: one audio-pack fixture and four opt-in live-bridge tests), zero failures, and all offline Chromium verification suites pass (Director, Live Sketch regression, Mission 013 conversational Studio, conversation, visual memory, context reconciliation, stage audio, spatial, animation, Living Worlds slices 1–2, the audience demo capture and Web Stage slices 1–7 including the integrated Slice 7 rehearsal). For that offline baseline, run with provider environment keys unset (for example `OPENAI_API_KEY` in your shell, since a live key switches the Studio provider-readiness assertion from `not-configured` to `ready`). These are offline development-host results, not a current CI badge or proof of physical projector/venue performance. Run the checks above for the exact checkout in use.
+Tests run offline, without a billable provider session. Some audio-pack tests require local fixtures; a clean clone may report a named skip rather than a failure. The current Mission 024 checkout records 864 tests: 860 passing and 4 expected skips (one audio-pack fixture and four opt-in live-bridge tests), zero failures, with `npm run typecheck` clean and `npm run audio:integrity` producing deterministic evidence. All offline browser verification scripts remain available for an environment with Playwright/Chromium; this offline development environment does not include Chromium or a physical audio device. Run the checks above for the exact checkout in use.
 
 To exercise the live-canvas pipeline offline without GPT-Live, a microphone or a running server:
 
@@ -635,6 +644,8 @@ Stop the server before updating, then start it again using your usual launch com
 
 ## Roadmap
 
+- [x] Audio integrity investigation, AudioWorklet ring-buffer PCM playback, Voice Diagnostics Lab and classified WebSocket error reporting (offline evidence and tests)
+- [ ] Verify physical PipeWire/HDMI speaker output and live GPT-Live 1.2 audio in the Voice Diagnostics Lab
 - [x] GPT-Live 1.2 audio configuration and explicit 1.1 rollback (offline tests, [#59](https://github.com/meistro57/StageMind/issues/59))
 - [ ] Verify live 1.2 access, microphone audio, speech timing and session rollover
 - [ ] Add optional Director-controlled camera sharing with explicit consent ([#59](https://github.com/meistro57/StageMind/issues/59))
@@ -731,6 +742,9 @@ The unchecked items are planned capabilities, not shipped features. The modular 
 - [Rehearsal checklist](docs/REHEARSAL-CHECKLIST.md)
 - [Web Stage architecture, trust boundaries and release gate](docs/WEB-STAGE-ARCHITECTURE.md)
 - [Living Worlds trusted-scene registry](docs/LIVING-WORLDS.md)
+- [Audio integrity and Voice Diagnostics Lab](docs/AUDIO-INTEGRITY.md)
+- [Audio integrity evidence (JSON)](docs/audio-integrity-evidence.json)
+- [Changelog](CHANGELOG.md)
 - [Development handoff](docs/DEVELOPMENT-HANDOFF.md)
 - [Report a bug or suggest a feature](https://github.com/meistro57/StageMind/issues)
 - [Release history](https://github.com/meistro57/StageMind/releases)

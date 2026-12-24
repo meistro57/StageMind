@@ -21,7 +21,7 @@ export const LIVING_LAB_PACK_ID = 'living-lab-parity';
 export const LIVING_LAB_PACK_VERSION = 1 as const;
 export const LIVING_LAB_RENDERER = 'living-lab-renderer-v1' as const;
 export const LIVING_SCENE_PACK_IDS = [LIVING_SCENES_PACK_ID, LIVING_BIOLOGY_PACK_ID, LIVING_LAB_PACK_ID] as const;
-export const LIVING_SCENE_PHRASES = ['CURIOSITY', 'WONDER', 'CONNECTION', 'EMERGENCE', 'RESONANCE', 'AWAKENING', 'STAGEMIND'] as const;
+export const LIVING_SCENE_PHRASES = ['CURIOSITY', 'WONDER', 'CONNECTION', 'EMERGENCE', 'RESONANCE', 'AWAKENING', 'STAGEMIND', 'A space to explore…'] as const;
 
 export const MAX_LIVING_SCENE_BLOCKS_PER_PAGE = 3;
 
@@ -217,6 +217,15 @@ export interface LivingSceneTransitionSpec {
   durationMs: number;
 }
 
+export const LIVING_SCENE_MAX_LOOKS = 20;
+
+export interface LivingSceneLook {
+  name: string;
+  sceneId: string;
+  params: Record<string, LivingSceneParamValue>;
+  transition?: LivingSceneTransitionSpec;
+}
+
 export interface LivingSceneBlockProps {
   sceneId: string;
   preset?: string;
@@ -323,7 +332,7 @@ const sharedTransition: LivingSceneTransitionPolicy = {
 const labTransition: LivingSceneTransitionPolicy = {
   supported: LIVING_LAB_TRANSITIONS,
   defaultStyle: 'living-morph',
-  defaultDurationMs: 280,
+  defaultDurationMs: 1800,
   minDurationMs: 0,
   maxDurationMs: 8000,
 };
@@ -354,15 +363,15 @@ const biologyProvenance = (label: string): LivingSceneProvenance => ({
 });
 
 const LAB_PROVENANCE_NOTE =
-  'Faithful port of the original Eli Effects Lab renderer (stage-effects.html, GitHub blob ec5a0ed5). Restores the source 6400-particle persistent pool, Gray-Scott reaction-diffusion atmosphere, vivid additive glow compositing, classic gravity N-body with gravity-burst exit, particle typography and the eleven canvas transitions. Original StageMind implementation; upstream reference repository declares no licence file, so no upstream code or assets are copied.';
+  'Derived near-verbatim from the original Eli Effects Lab renderer (stage-effects.html), pinned at Eli commit b85b38abdc77fc28c3f8b8af8e767830ea89e72a (git blob ec5a0ed5c2126354c15882c09697f91146ebe668, 93660 bytes). Reproduces the source 6400-particle persistent pool, Gray-Scott reaction-diffusion background with its four diffusion presets and four spectrum hues, the illustrative biology layer (EM wave, cymatic plate, black-hole accretion, mycelium, membranes, microbes), vivid additive glow compositing, classic gravity N-body with gravity-burst exit, particle typography with cosmic-dust dispersal, the eleven canvas transitions and adaptive quality. This is a near-verbatim port adapted to StageMind\'s renderer interface, not a clean-room rewrite. The upstream repository declares no licence file; no upstream assets are vendored and the pinned HTML is kept locally only as a comparison reference.';
 
 const labProvenance = (label: string): LivingSceneProvenance => ({
   pack: LIVING_LAB_PACK_ID,
   packVersion: LIVING_LAB_PACK_VERSION,
-  source: `StageMind Living Worlds parity lab — ${label}`,
-  reference: 'Eli Effects Lab (stage-effects.html) — parsed fields, chemistry, gravity and transitions',
-  upstreamCommit: 'ec5a0ed5c2126354c15882c09697f91146ebe668',
-  license: 'Original StageMind MIT implementation; faithful port, no upstream code or assets copied.',
+  source: `StageMind Living Worlds Effects Lab — ${label}`,
+  reference: 'Eli Effects Lab (stage-effects.html) — pinned commit b85b38abdc77fc28c3f8b8af8e767830ea89e72a, blob ec5a0ed5c2126354c15882c09697f91146ebe668',
+  upstreamCommit: 'b85b38abdc77fc28c3f8b8af8e767830ea89e72a',
+  license: 'Near-verbatim derivation from Eli stage-effects.html at b85b38a; upstream repository declares no licence file, so reuse terms are unresolved. Not a clean-room rewrite; no upstream assets are vendored.',
   illustrative: true,
   note: LAB_PROVENANCE_NOTE,
 });
@@ -694,11 +703,11 @@ const SCENES: readonly LivingSceneDefinition[] = [
   {
     registryVersion: LIVING_SCENE_REGISTRY_VERSION,
     id: 'lab-fields',
-    label: 'Living Lab Fields',
+    label: 'Effects Lab Fields',
     pack: LIVING_LAB_PACK_ID,
     packVersion: LIVING_LAB_PACK_VERSION,
-    description: 'Faithful port of the original Eli Effects Lab governing fields: stars, growth, orbit, waves, network, fluid, fractal, aurora, cymatics, em and blackhole, rendered from a persistent 6400-particle pool over a Gray-Scott reaction-diffusion atmosphere.',
-    tags: ['lab', 'parity', 'fields', 'reaction-diffusion', 'gravity', 'additive'],
+    description: 'Authentic extraction of the original Eli Effects Lab governing fields: stars, growth, orbit, blackhole, waves, cymatics, em, network, mycelium, membrane, microbes, glyph, fluid, fractal and aurora, rendered from a persistent 6400-particle pool over a Gray-Scott reaction-diffusion atmosphere with its diffusion presets, spectrum hues and adaptive quality.',
+    tags: ['lab', 'parity', 'fields', 'reaction-diffusion', 'gravity', 'additive', 'biology'],
     provenance: labProvenance('Governing fields'),
     parameters: [
       enumParam('world', 'Governing field', 'stars', ['stars', 'growth', 'orbit', 'blackhole', 'waves', 'cymatics', 'em', 'network', 'mycelium', 'membrane', 'microbes', 'glyph', 'fluid', 'fractal', 'aurora'], 'The governing field shaping the persistent particle population.'),
@@ -706,12 +715,20 @@ const SCENES: readonly LivingSceneDefinition[] = [
       numberParam('atmo', 'Atmosphere strength', 75, 0, 100, 5, 'Vivid additive aurora/glow banding intensity.'),
       numberParam('speed', 'Speed', 1, 0.15, 2, 0.05, 'Global animation time-scale multiplier.'),
       numberParam('frequency', 'Field frequency', 180, 40, 360, 5, 'Governing field spatial frequency.'),
+      numberParam('luminosity', 'Luminosity', 50, 0, 100, 1, 'Additive glow and bloom brightness around the source default (50 = original).'),
+      numberParam('trail', 'Trail intensity', 50, 0, 100, 1, 'Luminous persistence of trajectories around the source default (50 = original).'),
       booleanParam('continuity', 'Preserve population', true, 'Keep the same persistent particle identities across field changes.'),
+      enumParam('quality', 'Render budget', 'auto', ['auto', 'high', 'low'], 'Adaptive quality scales the particle pool to the measured frame rate on lower-powered GPUs.'),
+      enumParam('spectrum', 'Diffusion spectrum', 'cyan', ['amber', 'cyan', 'violet', 'rose'], 'The reaction-diffusion background hue.'),
+      enumParam('preset', 'Diffusion preset', 'maze', ['maze', 'pearls', 'coral', 'spots'], 'The reaction-diffusion feed/kill/diffusion preset.'),
     ],
     presets: [
       { id: 'spiral-stars', label: 'Spiral Stars', description: 'The classic three-arm star spiral with diffuse field.', params: { world: 'stars', density: 100, atmo: 75, speed: 1, frequency: 180, continuity: true } },
       { id: 'vivid-aurora', label: 'Vivid Aurora', description: 'Aurora governing field with strong additive banding.', params: { world: 'aurora', density: 100, atmo: 92, speed: 1, frequency: 180, continuity: true } },
       { id: 'fractal-descent', label: 'Fractal Descent', description: 'Bounded Mandelbrot atmosphere descent.', params: { world: 'fractal', density: 100, atmo: 88, speed: 1, frequency: 180, continuity: true } },
+      { id: 'black-hole-accretion', label: 'Black Hole Accretion', description: 'Illustrative black-hole accretion and lensing over the particle field.', params: { world: 'blackhole', density: 100, atmo: 60, speed: 1, frequency: 180, continuity: true } },
+      { id: 'electromagnetic-wave', label: 'Electromagnetic Wave', description: 'Two perpendicular oscillating field planes.', params: { world: 'em', density: 100, atmo: 55, speed: 1, frequency: 180, continuity: true } },
+      { id: 'cymatic-plate', label: 'Cymatic Plate', description: 'Grains collecting along real nodal contours on a vibrating plate.', params: { world: 'cymatics', density: 100, atmo: 60, speed: 1, frequency: 180, continuity: true } },
     ],
     budgets: sharedBudgets({ maxParticles: 6400, maxLinks: 0, maxFps: 60 }),
     transitions: labTransition,
@@ -732,6 +749,14 @@ const SCENES: readonly LivingSceneDefinition[] = [
     parameters: [
       numberParam('density', 'Body population', 100, 0, 100, 5, 'Percentage of the 3000-body gravity field in use.'),
       numberParam('intensity', 'Glow intensity', 75, 0, 100, 5),
+      numberParam('speed', 'Speed', 1, 0.15, 2, 0.05, 'Global animation time-scale multiplier.'),
+      numberParam('atmo', 'Atmosphere strength', 75, 0, 100, 5, 'Available to shared Effects Lab looks; classic gravity does not draw the atmosphere canvas.'),
+      numberParam('frequency', 'Field frequency', 180, 40, 360, 5, 'Available to shared Effects Lab looks.'),
+      numberParam('luminosity', 'Luminosity', 50, 0, 100, 1, 'Additive glow brightness around the source default (50 = original).'),
+      numberParam('trail', 'Trail intensity', 50, 0, 100, 1, 'Luminous persistence of gravity trajectories around the source default (50 = original).'),
+      enumParam('quality', 'Render budget', 'auto', ['auto', 'high', 'low'], 'Adaptive quality mode. High never silently reduces the pool.'),
+      enumParam('spectrum', 'Diffusion spectrum', 'violet', ['amber', 'cyan', 'violet', 'rose'], 'The reaction-diffusion background hue.'),
+      enumParam('preset', 'Diffusion preset', 'coral', ['maze', 'pearls', 'coral', 'spots'], 'The reaction-diffusion feed/kill/diffusion preset.'),
     ],
     presets: [
       { id: 'collapse-burst', label: 'Collapse & Burst', description: 'Full gravity field that collapses then bursts.', params: { density: 100, intensity: 75 } },
@@ -756,6 +781,14 @@ const SCENES: readonly LivingSceneDefinition[] = [
       enumParam('phrase', 'Phrase', 'STAGEMIND', [...LIVING_SCENE_PHRASES], 'The phrase the particles form (approved audience-safe text only).'),
       numberParam('density', 'Particle density', 100, 0, 100, 5),
       numberParam('dispersion', 'Dispersion', 25, 0, 100, 5),
+      numberParam('atmo', 'Atmosphere strength', 75, 0, 100, 5, 'Vivid additive aurora/glow banding intensity.'),
+      numberParam('speed', 'Speed', 1, 0.15, 2, 0.05, 'Global animation time-scale multiplier.'),
+      numberParam('frequency', 'Field frequency', 180, 40, 360, 5, 'Governing field spatial frequency.'),
+      numberParam('luminosity', 'Luminosity', 50, 0, 100, 1, 'Additive glow brightness around the source default (50 = original).'),
+      numberParam('trail', 'Trail intensity', 50, 0, 100, 1, 'Luminous persistence of typography trails around the source default (50 = original).'),
+      enumParam('quality', 'Render budget', 'auto', ['auto', 'high', 'low'], 'Adaptive quality mode. High never silently reduces the pool.'),
+      enumParam('spectrum', 'Diffusion spectrum', 'violet', ['amber', 'cyan', 'violet', 'rose'], 'The reaction-diffusion background hue.'),
+      enumParam('preset', 'Diffusion preset', 'maze', ['maze', 'pearls', 'coral', 'spots'], 'The reaction-diffusion feed/kill/diffusion preset.'),
     ],
     presets: [
       { id: 'formed', label: 'Formed', description: 'Particles form the phrase, then disperse.', params: { phrase: 'STAGEMIND', density: 100, dispersion: 25 } },
@@ -1073,6 +1106,82 @@ function resolveTransition(
     return null;
   }
   return { style: style as LivingSceneTransition, durationMs };
+}
+
+const LOOK_NAME_FORBIDDEN = new Set(['__proto__', 'constructor', 'prototype']);
+
+export function validateLivingSceneLook(
+  raw: unknown,
+  path: string,
+): { ok: true; look: LivingSceneLook } | { ok: false; findings: LivingSceneFinding[] } {
+  const findings: LivingSceneFinding[] = [];
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return { ok: false, findings: [{ code: 'webstage.invalid_scene_params', path, message: `${path} must be a look object.` }] };
+  }
+  const input = raw as Record<string, unknown>;
+  for (const key of Object.keys(input)) {
+    if (!['name', 'sceneId', 'params', 'transition'].includes(key)) {
+      findings.push({ code: 'webstage.invalid_scene_params', path: `${path}.${key}`, message: `Unknown look field "${key}".` });
+      return { ok: false, findings };
+    }
+  }
+  if (typeof input.name !== 'string') {
+    findings.push({ code: 'webstage.invalid_scene_params', path: `${path}.name`, message: 'look.name must be a string.' });
+    return { ok: false, findings };
+  }
+  const name = input.name.trim();
+  if (!name || name.length > 40 || name.includes('\0') || LOOK_NAME_FORBIDDEN.has(name)) {
+    findings.push({ code: 'webstage.invalid_scene_params', path: `${path}.name`, message: 'look.name must be 1..40 safe characters.' });
+    return { ok: false, findings };
+  }
+  const sceneId = typeof input.sceneId === 'string' ? input.sceneId : '';
+  if (!ID_PATTERN.test(sceneId)) {
+    findings.push({ code: 'webstage.invalid_scene_params', path: `${path}.sceneId`, message: 'look.sceneId must be a valid Living Worlds scene id.' });
+    return { ok: false, findings };
+  }
+  const scene = SCENES_BY_ID.get(sceneId);
+  if (!scene) {
+    findings.push({ code: 'webstage.unknown_living_scene', path: `${path}.sceneId`, message: `Unknown Living Worlds scene "${sceneId}".` });
+    return { ok: false, findings };
+  }
+  if (input.params !== undefined && (typeof input.params !== 'object' || input.params === null || Array.isArray(input.params))) {
+    findings.push({ code: 'webstage.invalid_scene_params', path: `${path}.params`, message: 'look.params must be a plain object.' });
+    return { ok: false, findings };
+  }
+  const params = resolveLivingSceneParams(sceneId, input.params, findings, { path: `${path}.params` });
+  if (!params) return { ok: false, findings };
+  let transition: LivingSceneTransitionSpec | undefined;
+  if (input.transition !== undefined) {
+    const parsed = resolveTransition(scene, input.transition, `${path}.transition`, findings);
+    if (!parsed) return { ok: false, findings };
+    transition = parsed;
+  }
+  return { ok: true, look: { name, sceneId, params, ...(transition ? { transition } : {}) } };
+}
+
+export function validateLivingSceneLooks(
+  raw: unknown,
+  path: string,
+): { ok: true; looks: LivingSceneLook[] } | { ok: false; findings: LivingSceneFinding[] } {
+  if (raw === undefined) return { ok: true, looks: [] };
+  if (!Array.isArray(raw)) {
+    return { ok: false, findings: [{ code: 'webstage.invalid_scene_params', path, message: `${path} must be an array of saved looks.` }] };
+  }
+  if (raw.length > LIVING_SCENE_MAX_LOOKS) {
+    return { ok: false, findings: [{ code: 'webstage.invalid_scene_params', path, message: `${path} may contain at most ${LIVING_SCENE_MAX_LOOKS} saved looks.` }] };
+  }
+  const looks: LivingSceneLook[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < raw.length; i += 1) {
+    const checked = validateLivingSceneLook(raw[i], `${path}[${i}]`);
+    if (!checked.ok) return { ok: false, findings: checked.findings };
+    if (seen.has(checked.look.name)) {
+      return { ok: false, findings: [{ code: 'webstage.invalid_scene_params', path: `${path}[${i}].name`, message: `Duplicate saved look name "${checked.look.name}".` }] };
+    }
+    seen.add(checked.look.name);
+    looks.push(checked.look);
+  }
+  return { ok: true, looks };
 }
 
 export function validateLivingSceneBlockProps(

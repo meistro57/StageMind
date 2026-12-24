@@ -1,5 +1,6 @@
 import { renderVisual } from './visual.js';
 import { createLiveSpeechPlayer, liveSpeechAllowedState } from './live-speech-player.js';
+import { mountVoiceLab } from './voice-lab.js';
 import { mountLivingSceneBlock } from './living-scenes.js';
 import { mountLivingLabBlock } from './living-lab.js';
 import { isLivingLabSceneId } from './living-worlds-renderers.js';
@@ -3234,7 +3235,7 @@ initializePanel('live-memory', () => {
 // workspace sections so STOP, mute, blackout, navigation and the live link
 // cannot be hidden by a workspace or a failed panel.
 
-const WORKSPACES = ['show', 'conversation', 'productions', 'rehearsal', 'setup', 'diagnostics'];
+const WORKSPACES = ['show', 'conversation', 'productions', 'rehearsal', 'setup', 'voice-lab', 'diagnostics'];
 let activeWorkspace = 'show';
 let firstRunDismissed = false;
 try {
@@ -3497,6 +3498,19 @@ function setupConversationResize() {
 
 initializePanel('conversation-resize', setupConversationResize);
 
+initializePanel('voice-lab', () => {
+  const root = document.getElementById('voice-lab-root');
+  if (!root) return null;
+  const controller = mountVoiceLab({
+    root,
+    liveSpeechPlayer: directorLiveSpeech,
+    diagnostics: directorLiveSpeech.diagnostics,
+    appVersion: document.querySelector?.('#app-version')?.textContent ?? null,
+  });
+  window.__voiceLab = controller;
+  return controller;
+});
+
 initializePanel('workspaces', () => {
   for (const button of workspaceLinks()) {
     button.addEventListener('click', () => {
@@ -3612,6 +3626,35 @@ const wsSceneOverlayDurationEl = document.getElementById('ws-dir-scene-overlay-d
 const wsSceneOverlayFadeEl = document.getElementById('ws-dir-scene-overlay-fade');
 const wsScenePresentationStageBtn = document.getElementById('ws-dir-scene-presentation-stage');
 const wsScenePresentationReturnBtn = document.getElementById('ws-dir-scene-presentation-return');
+const wsLabPanelEl = document.getElementById('ws-dir-lab-panel');
+const wsLabWorldEl = document.getElementById('ws-dir-lab-world');
+const wsLabTransitionEl = document.getElementById('ws-dir-lab-transition');
+const wsLabDurationEl = document.getElementById('ws-dir-lab-duration');
+const wsLabDurationOutEl = document.getElementById('ws-dir-lab-duration-out');
+const wsLabDensityEl = document.getElementById('ws-dir-lab-density');
+const wsLabDensityOutEl = document.getElementById('ws-dir-lab-density-out');
+const wsLabSpeedEl = document.getElementById('ws-dir-lab-speed');
+const wsLabSpeedOutEl = document.getElementById('ws-dir-lab-speed-out');
+const wsLabAtmoEl = document.getElementById('ws-dir-lab-atmo');
+const wsLabAtmoOutEl = document.getElementById('ws-dir-lab-atmo-out');
+const wsLabFrequencyEl = document.getElementById('ws-dir-lab-frequency');
+const wsLabFrequencyOutEl = document.getElementById('ws-dir-lab-frequency-out');
+const wsLabSpectrumEl = document.getElementById('ws-dir-lab-spectrum');
+const wsLabPresetEl = document.getElementById('ws-dir-lab-preset');
+const wsLabQualityEl = document.getElementById('ws-dir-lab-quality');
+const wsLabLuminosityEl = document.getElementById('ws-dir-lab-luminosity');
+const wsLabLuminosityOutEl = document.getElementById('ws-dir-lab-luminosity-out');
+const wsLabTrailEl = document.getElementById('ws-dir-lab-trail');
+const wsLabTrailOutEl = document.getElementById('ws-dir-lab-trail-out');
+const wsLabResetBtn = document.getElementById('ws-dir-lab-reset');
+const wsLabReplayBtn = document.getElementById('ws-dir-lab-replay');
+const wsLabLookNameEl = document.getElementById('ws-dir-lab-look-name');
+const wsLabSaveBtn = document.getElementById('ws-dir-lab-save');
+const wsLabLoadBtn = document.getElementById('ws-dir-lab-load');
+const wsLabDeleteBtn = document.getElementById('ws-dir-lab-delete');
+const wsLabLooksEl = document.getElementById('ws-dir-lab-looks');
+const wsLabStatusEl = document.getElementById('ws-dir-lab-status');
+const wsLabDiagnosticsEl = document.getElementById('ws-dir-lab-diagnostics');
 let wsLastState = null;
 let wsStageStopped = false;
 let wsLivingCatalog = null;
@@ -3626,6 +3669,8 @@ let wsScenePreviewInstance = null;
 let wsScenePreviewSceneId = '';
 let wsSceneOverlayDirty = false;
 let wsScenePresentationInitialized = false;
+const WS_LAB_LOOKS_STORAGE_KEY = 'stagemind.effects-lab-looks.v1';
+const wsLabLooks = Object.create(null);
 
 function wsSay(text, error = false) {
   if (!wsMsgEl) return;
@@ -3649,6 +3694,299 @@ function wsSceneDefaults(scene, presetId = '') {
   return values;
 }
 
+
+function wsLabScene() {
+  return (wsLivingCatalog?.scenes ?? []).find((entry) => entry.id === wsSelectedSceneId) ?? null;
+}
+function wsLabSelected() {
+  const scene = wsLabScene();
+  return Boolean(scene && isLivingLabSceneId(scene.id));
+}
+function wsLabAllowedKeys(scene) {
+  return new Set((scene?.parameters ?? []).map((param) => param.key));
+}
+function wsLabSay(text, error = false) {
+  if (!wsLabStatusEl) return;
+  wsLabStatusEl.textContent = text;
+  wsLabStatusEl.dataset.error = String(error);
+}
+function wsLabPersistLooks() {
+  try {
+    if (typeof localStorage === 'undefined') return false;
+    localStorage.setItem(WS_LAB_LOOKS_STORAGE_KEY, JSON.stringify(wsLabLooks));
+    return true;
+  } catch {
+    return false;
+  }
+}
+function wsLabLoadStoredLooks() {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    const raw = localStorage.getItem(WS_LAB_LOOKS_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
+    let count = 0;
+    for (const [name, look] of Object.entries(parsed)) {
+      if (count >= 20) break;
+      if (!name || name.length > 40 || ['__proto__', 'constructor', 'prototype'].includes(name)) continue;
+      if (!look || typeof look !== 'object' || Array.isArray(look)) continue;
+      wsLabLooks[name] = { ...look, name };
+      count += 1;
+    }
+  } catch {
+    // Ignore unavailable or corrupt local storage.
+  }
+}
+function wsLabMergeDocumentLooks() {
+  const doc = wsLastState?.pendingDocument ?? wsLastState?.document;
+  const looks = Array.isArray(doc?.looks) ? doc.looks : [];
+  let changed = false;
+  for (const look of looks) {
+    if (!look || typeof look !== 'object' || typeof look.name !== 'string') continue;
+    const name = look.name.trim();
+    if (!name || name.length > 40 || ['__proto__', 'constructor', 'prototype'].includes(name)) continue;
+    if (!wsLabLooks[name]) {
+      wsLabLooks[name] = { ...look, name };
+      changed = true;
+    }
+    if (Object.keys(wsLabLooks).length >= 20) break;
+  }
+  if (changed) wsLabPersistLooks();
+  wsLabRefreshLooks(wsLabLooksEl?.value ?? '');
+}
+function wsLabRefreshLooks(selected = '') {
+  if (!wsLabLooksEl) return;
+  wsLabLooksEl.textContent = '';
+  const names = Object.keys(wsLabLooks);
+  const first = document.createElement('option');
+  first.value = '';
+  first.textContent = names.length ? 'Choose saved look' : 'No saved looks';
+  wsLabLooksEl.appendChild(first);
+  for (const name of names) {
+    const option = document.createElement('option');
+    option.value = name;
+    option.textContent = name;
+    wsLabLooksEl.appendChild(option);
+  }
+  wsLabLooksEl.value = names.includes(selected) ? selected : '';
+}
+function wsLabCurrentLook(scene) {
+  const allowed = wsLabAllowedKeys(scene);
+  const params = {};
+  for (const key of allowed) {
+    if (Object.prototype.hasOwnProperty.call(wsSceneParamValues, key)) params[key] = wsSceneParamValues[key];
+  }
+  return {
+    name: '',
+    sceneId: scene?.id ?? '',
+    params,
+    transition: { style: wsSceneTransition.style, durationMs: wsSceneTransition.durationMs },
+  };
+}
+function wsLabApplyLook(look) {
+  const scene = wsLabScene();
+  if (!scene || !look || typeof look !== 'object') return;
+  const allowed = wsLabAllowedKeys(scene);
+  for (const [key, value] of Object.entries(look.params ?? {})) {
+    if (allowed.has(key)) wsSceneParamValues[key] = value;
+  }
+  if (look.transition && typeof look.transition.style === 'string') {
+    const supported = scene.transitions?.supported ?? [];
+    if (!supported.length || supported.includes(look.transition.style)) wsSceneTransition.style = look.transition.style;
+    const duration = Number(look.transition.durationMs);
+    if (Number.isFinite(duration)) wsSceneTransition.durationMs = Math.max(0, Math.min(8000, Math.round(duration)));
+  }
+  wsScenePendingAction = null;
+}
+function wsLabSyncOutputs() {
+  if (wsLabDurationOutEl && wsLabDurationEl) wsLabDurationOutEl.textContent = `${(Number(wsLabDurationEl.value) / 1000).toFixed(2)} s`;
+  if (wsLabDensityOutEl && wsLabDensityEl) wsLabDensityOutEl.textContent = `${Math.round(Number(wsLabDensityEl.value))}%`;
+  if (wsLabSpeedOutEl && wsLabSpeedEl) wsLabSpeedOutEl.textContent = `${Number(wsLabSpeedEl.value).toFixed(2)}×`;
+  if (wsLabAtmoOutEl && wsLabAtmoEl) wsLabAtmoOutEl.textContent = `${Math.round(Number(wsLabAtmoEl.value))}%`;
+  if (wsLabFrequencyOutEl && wsLabFrequencyEl) wsLabFrequencyOutEl.textContent = `${Math.round(Number(wsLabFrequencyEl.value))} Hz`;
+  if (wsLabLuminosityOutEl && wsLabLuminosityEl) wsLabLuminosityOutEl.textContent = String(Math.round(Number(wsLabLuminosityEl.value)));
+  if (wsLabTrailOutEl && wsLabTrailEl) wsLabTrailOutEl.textContent = String(Math.round(Number(wsLabTrailEl.value)));
+}
+function syncLabPanel(scene = wsLabScene()) {
+  if (!wsLabPanelEl) return;
+  const lab = Boolean(scene && isLivingLabSceneId(scene.id));
+  wsLabPanelEl.hidden = !lab;
+  if (wsSceneParamsEl) wsSceneParamsEl.hidden = lab;
+  if (!lab || !scene) return;
+  const allowed = wsLabAllowedKeys(scene);
+  if (wsLabWorldEl) {
+    if (allowed.has('world')) {
+      wsLabWorldEl.disabled = false;
+      wsLabWorldEl.value = String(wsSceneParamValues.world ?? 'stars');
+    } else {
+      wsLabWorldEl.disabled = true;
+      wsLabWorldEl.value = String(wsSceneParamValues.world ?? wsLabWorldEl.value ?? 'stars');
+    }
+  }
+  if (wsLabTransitionEl) {
+    const supported = scene.transitions?.supported ?? [];
+    if (supported.length) {
+      const options = new Set([...wsLabTransitionEl.options].map((option) => option.value));
+      if (!supported.some((style) => options.has(style))) {
+        wsLabTransitionEl.textContent = '';
+        for (const style of supported) {
+          const option = document.createElement('option');
+          option.value = style;
+          option.textContent = wsSceneTransitionLabel(style);
+          wsLabTransitionEl.appendChild(option);
+        }
+      }
+      wsLabTransitionEl.value = supported.includes(wsSceneTransition.style) ? wsSceneTransition.style : supported[0];
+    }
+  }
+  if (wsLabDurationEl) wsLabDurationEl.value = String(Math.max(500, Math.min(4000, Number(wsSceneTransition.durationMs) || 1800)));
+  if (wsLabDensityEl) wsLabDensityEl.value = String(Math.max(0, Math.min(100, Number(wsSceneParamValues.density ?? 100))));
+  if (wsLabSpeedEl) wsLabSpeedEl.value = String(Math.max(0.15, Math.min(2, Number(wsSceneParamValues.speed ?? 1))));
+  if (wsLabAtmoEl) wsLabAtmoEl.value = String(Math.max(0, Math.min(100, Number(wsSceneParamValues.atmo ?? 75))));
+  if (wsLabFrequencyEl) wsLabFrequencyEl.value = String(Math.max(40, Math.min(360, Number(wsSceneParamValues.frequency ?? 180))));
+  if (wsLabSpectrumEl) wsLabSpectrumEl.value = String(wsSceneParamValues.spectrum ?? 'cyan');
+  if (wsLabPresetEl) wsLabPresetEl.value = String(wsSceneParamValues.preset ?? 'maze');
+  if (wsLabQualityEl) wsLabQualityEl.value = String(wsSceneParamValues.quality ?? 'auto');
+  if (wsLabLuminosityEl) wsLabLuminosityEl.value = String(Math.max(0, Math.min(100, Number(wsSceneParamValues.luminosity ?? 50))));
+  if (wsLabTrailEl) wsLabTrailEl.value = String(Math.max(0, Math.min(100, Number(wsSceneParamValues.trail ?? 50))));
+  wsLabSyncOutputs();
+  wsLabRefreshLooks(wsLabLooksEl?.value ?? '');
+}
+function wsLabParamsFromControls() {
+  const scene = wsLabScene();
+  if (!scene || !isLivingLabSceneId(scene.id)) return;
+  const allowed = wsLabAllowedKeys(scene);
+  const assign = (key, value) => {
+    if (allowed.has(key)) wsSceneParamValues[key] = value;
+  };
+  if (wsLabWorldEl && !wsLabWorldEl.disabled) assign('world', wsLabWorldEl.value);
+  if (wsLabDensityEl) assign('density', Number(wsLabDensityEl.value));
+  if (wsLabSpeedEl) assign('speed', Number(wsLabSpeedEl.value));
+  if (wsLabAtmoEl) assign('atmo', Number(wsLabAtmoEl.value));
+  if (wsLabFrequencyEl) assign('frequency', Number(wsLabFrequencyEl.value));
+  if (wsLabSpectrumEl) assign('spectrum', wsLabSpectrumEl.value);
+  if (wsLabPresetEl) assign('preset', wsLabPresetEl.value);
+  if (wsLabQualityEl) assign('quality', wsLabQualityEl.value);
+  if (wsLabLuminosityEl) assign('luminosity', Number(wsLabLuminosityEl.value));
+  if (wsLabTrailEl) assign('trail', Number(wsLabTrailEl.value));
+  if (wsLabTransitionEl) wsSceneTransition.style = wsLabTransitionEl.value;
+  if (wsLabDurationEl) wsSceneTransition.durationMs = Math.max(0, Math.min(8000, Number(wsLabDurationEl.value)));
+  wsLabSyncOutputs();
+  if (wsSceneSpeedEl) wsSceneSpeedEl.value = String(wsScenePlayback.speed);
+  if (wsSceneTransitionEl) wsSceneTransitionEl.value = wsSceneTransition.style;
+  if (wsSceneDurationEl) wsSceneDurationEl.value = String(wsSceneTransition.durationMs);
+  if (wsSceneDurationOutEl) wsSceneDurationOutEl.textContent = `${wsSceneTransition.durationMs} ms`;
+  wsScenePendingAction = null;
+  updateLivingPreview();
+}
+function wsLabUpdateDiagnostics() {
+  if (!wsLabDiagnosticsEl) return;
+  if (!wsLabSelected() || !wsScenePreviewInstance) {
+    wsLabDiagnosticsEl.textContent = 'FPS — · Frame — ms · Rendered particles — · Adaptive —';
+    return;
+  }
+  const labState = wsScenePreviewInstance.state?.();
+  if (!labState) return;
+  const aq = labState.adaptiveQuality ?? { mode: labState.quality ?? 'auto', adaptive: labState.quality === 'auto', reduced: false, particleBudget: labState.particles };
+  const fps = Number.isFinite(labState.fps) && labState.fps > 0 ? labState.fps.toFixed(1) : '—';
+  const ft = Number.isFinite(labState.frameTimeMs) && labState.frameTimeMs > 0 ? labState.frameTimeMs.toFixed(1) : '—';
+  const rendered = Number.isFinite(labState.renderedParticles) ? labState.renderedParticles : (labState.particles ?? '—');
+  const adaptiveLabel = aq.adaptive ? (aq.reduced ? 'reduced' : 'active') : `fixed-${aq.mode}`;
+  wsLabDiagnosticsEl.textContent = `FPS ${fps} · Frame ${ft} ms · Rendered particles ${rendered} · Adaptive ${adaptiveLabel} (${aq.mode}, budget ${aq.particleBudget ?? '—'})`;
+  wsLabDiagnosticsEl.dataset.fps = String(fps);
+  wsLabDiagnosticsEl.dataset.frameTimeMs = String(ft);
+  wsLabDiagnosticsEl.dataset.renderedParticles = String(rendered);
+  wsLabDiagnosticsEl.dataset.adaptiveQuality = adaptiveLabel;
+  wsLabDiagnosticsEl.dataset.quality = String(aq.mode);
+}
+function wsLabSyncLooksToDocument(statusText) {
+  if (!wsLabLooks || !wsLastState?.active) return;
+  const looks = Object.values(wsLabLooks).slice(0, 20);
+  void postWebStageAction('/api/web-stage/looks', { looks }, statusText);
+}
+function saveLabLook() {
+  const scene = wsLabScene();
+  if (!scene || !isLivingLabSceneId(scene.id)) return;
+  const name = String(wsLabLookNameEl?.value ?? '').trim();
+  if (!name || name.length > 40 || ['__proto__', 'constructor', 'prototype'].includes(name)) {
+    wsLabSay('Enter a unique look name.', true);
+    return;
+  }
+  if (Object.keys(wsLabLooks).length >= 20 && !Object.prototype.hasOwnProperty.call(wsLabLooks, name)) {
+    wsLabSay('20-look limit reached; delete an old look.', true);
+    return;
+  }
+  const look = { ...wsLabCurrentLook(scene), name };
+  wsLabLooks[name] = look;
+  wsLabRefreshLooks(name);
+  const persisted = wsLabPersistLooks();
+  wsLabSay(persisted ? `Saved "${name}" locally and staged for the cartridge.` : `Saved "${name}" for this session; storage unavailable.`);
+  wsLabSyncLooksToDocument(`Saved look "${name}". Approve the pending draft to publish it with the cartridge.`);
+}
+function loadLabLook() {
+  const name = String(wsLabLooksEl?.value ?? '');
+  const look = Object.prototype.hasOwnProperty.call(wsLabLooks, name) ? wsLabLooks[name] : null;
+  if (!look) {
+    wsLabSay('Choose a saved look first.', true);
+    return;
+  }
+  const targetSceneId = typeof look.sceneId === 'string' ? look.sceneId : wsSelectedSceneId;
+  const targetScene = (wsLivingCatalog?.scenes ?? []).find((entry) => entry.id === targetSceneId);
+  if (targetScene && targetScene.id !== wsSelectedSceneId) {
+    selectLivingScene(targetScene.id, { resetControls: false });
+  }
+  wsLabApplyLook(look);
+  syncLabPanel(wsLabScene());
+  syncSceneAdvancedControls(wsLabScene());
+  updateLivingPreview();
+  wsLabSay(`Loaded "${name}".`);
+}
+function deleteLabLook() {
+  const name = String(wsLabLooksEl?.value ?? '');
+  if (!name || !Object.prototype.hasOwnProperty.call(wsLabLooks, name)) {
+    wsLabSay('Choose a saved look first.', true);
+    return;
+  }
+  delete wsLabLooks[name];
+  wsLabRefreshLooks();
+  const persisted = wsLabPersistLooks();
+  wsLabSay(persisted ? `Deleted "${name}".` : `Removed "${name}" for this session.`);
+  wsLabSyncLooksToDocument(`Deleted look "${name}". Approve the pending draft to remove it from the cartridge.`);
+}
+function resetLabToOriginal() {
+  const scene = wsLabScene();
+  if (!scene || !isLivingLabSceneId(scene.id)) return;
+  const defaults = wsSceneDefaults(scene, '');
+  wsSceneParamValues = { ...wsSceneParamValues, ...defaults };
+  const allowed = wsLabAllowedKeys(scene);
+  if (allowed.has('density')) wsSceneParamValues.density = 100;
+  if (allowed.has('atmo')) wsSceneParamValues.atmo = 75;
+  if (allowed.has('speed')) wsSceneParamValues.speed = 1;
+  if (allowed.has('frequency')) wsSceneParamValues.frequency = 180;
+  if (allowed.has('quality')) wsSceneParamValues.quality = 'auto';
+  if (allowed.has('luminosity')) wsSceneParamValues.luminosity = 50;
+  if (allowed.has('trail')) wsSceneParamValues.trail = 50;
+  if (allowed.has('spectrum')) wsSceneParamValues.spectrum = 'cyan';
+  if (allowed.has('preset')) wsSceneParamValues.preset = 'maze';
+  if (allowed.has('world')) wsSceneParamValues.world = 'stars';
+  if (allowed.has('continuity')) wsSceneParamValues.continuity = true;
+  wsSceneTransition = {
+    style: scene.transitions?.defaultStyle ?? 'living-morph',
+    durationMs: scene.transitions?.defaultDurationMs ?? 1800,
+  };
+  wsScenePendingAction = 'reset';
+  syncLabPanel(scene);
+  syncSceneAdvancedControls(scene);
+  renderSceneDetail(scene);
+  wsScenePreviewInstance?.reset?.();
+  wsLabSay('Reset to the original Effects Lab defaults.');
+}
+function replayLabTransition() {
+  if (!wsLabSelected() || !wsScenePreviewInstance?.replayTransition) return;
+  wsScenePreviewInstance.replayTransition();
+  wsSceneStatus('Replayed the current transition in the private preview.');
+}
 
 function wsSceneTransitionLabel(style) {
   return wsLivingCatalog?.transitionLabels?.[style] ?? style;
@@ -3719,9 +4057,20 @@ function updateLivingPreview() {
     typeof window !== 'undefined' &&
     typeof window.matchMedia === 'function' &&
     window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const nextIsLab = isLivingLabSceneId(block.props.sceneId);
+  const currentIsLab = wsScenePreviewSceneId ? isLivingLabSceneId(wsScenePreviewSceneId) : null;
+  if (wsScenePreviewInstance && currentIsLab !== null && currentIsLab !== nextIsLab) {
+    try {
+      wsScenePreviewInstance.unmount?.();
+    } catch {
+      // Best-effort teardown before mounting another renderer family.
+    }
+    wsScenePreviewInstance = null;
+    wsScenePreviewHostEl.textContent = '';
+  }
   if (!wsScenePreviewInstance) {
     wsScenePreviewHostEl.textContent = '';
-    const mountFn = isLivingLabSceneId(block.props.sceneId) ? mountLivingLabBlock : mountLivingSceneBlock;
+    const mountFn = nextIsLab ? mountLivingLabBlock : mountLivingSceneBlock;
     wsScenePreviewInstance = mountFn(document, block, {
       reducedMotion,
       suspended: false,
@@ -3732,6 +4081,7 @@ function updateLivingPreview() {
     wsScenePreviewInstance.update(block, { reducedMotion, suspended: false, animate: false });
   }
   wsScenePreviewSceneId = block.props.sceneId;
+  wsLabUpdateDiagnostics();
 }
 
 function buildPresentationFromControls() {
@@ -3876,7 +4226,9 @@ function renderSceneDetail(scene) {
   if (wsScenePresentationReturnBtn) {
     wsScenePresentationReturnBtn.disabled = Boolean(wsStageStopped || wsLastState?.safety?.stopped);
   }
+  syncLabPanel(scene);
   updateLivingPreview();
+  wsLabUpdateDiagnostics();
 }
 
 function renderSceneList() {
@@ -3981,6 +4333,7 @@ function syncWebStageSafetyUi(stageState) {
 
 function renderWebStageDirectorState(data) {
   wsLastState = data;
+  wsLabMergeDocumentLooks();
   if (!wsPanelEl) return;
   if (!data || !data.enabled || !data.active || !data.document) {
     wsPanelEl.hidden = true;
@@ -4263,6 +4616,25 @@ initializePanel('web-stage', () => {
       'Staged return to the showcase presentation layout. Approve the exact revision to cue it.',
     );
   });
+  for (const control of [wsLabDensityEl, wsLabSpeedEl, wsLabAtmoEl, wsLabFrequencyEl, wsLabLuminosityEl, wsLabTrailEl]) {
+    control?.addEventListener('input', () => wsLabParamsFromControls());
+  }
+  if (wsLabDurationEl) {
+    wsLabDurationEl.min = '0';
+    wsLabDurationEl.max = '8000';
+    wsLabDurationEl.step = '100';
+    wsLabDurationEl.addEventListener('input', () => wsLabParamsFromControls());
+  }
+  for (const control of [wsLabWorldEl, wsLabSpectrumEl, wsLabPresetEl, wsLabQualityEl, wsLabTransitionEl]) {
+    control?.addEventListener('change', () => wsLabParamsFromControls());
+  }
+  wsLabResetBtn?.addEventListener('click', () => resetLabToOriginal());
+  wsLabSaveBtn?.addEventListener('click', () => saveLabLook());
+  wsLabLoadBtn?.addEventListener('click', () => loadLabLook());
+  wsLabDeleteBtn?.addEventListener('click', () => deleteLabLook());
+  wsLabReplayBtn?.addEventListener('click', () => replayLabTransition());
+  wsLabLoadStoredLooks();
+  wsLabRefreshLooks();
   wsScenePreviewBtn?.addEventListener('click', () => {
     if (!wsLivingCatalog || !wsSelectedSceneId) return;
     const scene = (wsLivingCatalog.scenes ?? []).find((entry) => entry.id === wsSelectedSceneId);
@@ -4292,7 +4664,10 @@ initializePanel('web-stage', () => {
   // surface automatically for exact-revision approval.
   if (typeof window !== 'undefined' && typeof window.setInterval === 'function') {
     const wsPollTimer = window.setInterval(() => {
-      if (wsPanelEl && !wsPanelEl.hidden) void loadWebStageDirectorState();
+      if (wsPanelEl && !wsPanelEl.hidden) {
+        void loadWebStageDirectorState();
+        wsLabUpdateDiagnostics();
+      }
     }, 1000);
     window.addEventListener?.('beforeunload', () => window.clearInterval(wsPollTimer));
   }

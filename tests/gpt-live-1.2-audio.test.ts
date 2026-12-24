@@ -459,3 +459,53 @@ test('interruptSpeech cancels streamed 1.2 audio and discards buffered chunks', 
   assert.equal(session.interruptSpeech('operator'), false);
   await session.disconnect();
 });
+
+test('WebSocket handshake errors expose classified authentication/connection context without credentials', async () => {
+  const ctx = makeContext();
+  const { session, sockets } = startSession(ctx);
+  const connectPromise = session.connect();
+  await waitFor(() => sockets.length === 1, 'socket');
+  const socket = sockets[0]!;
+  (socket as any).emit('error', {
+    status: 401,
+    message: 'Unexpected server response: 401 (Authorization: Bearer sk-secret-leak)',
+    error: { message: 'Incorrect API key provided: sk-secret-leak' },
+  });
+  const failed = await connectPromise;
+  assert.equal(failed.ok, false);
+  assert.match(failed.error ?? '', /^authentication:/);
+  assert.match(failed.error ?? '', /401|Incorrect API key/);
+  assert.doesNotMatch(failed.error ?? '', /sk-secret-leak/);
+  assert.doesNotMatch(JSON.stringify(failed), /Bearer sk-secret-leak/);
+  assert.equal(failed.state.lastError, failed.error);
+
+  // A runtime that exposes only an empty WebSocket error still reports a
+  // meaningful handshake/connection failure instead of a bare "WebSocket error".
+  const ctx2 = makeContext();
+  const second = startSession(ctx2);
+  const secondConnect = second.session.connect();
+  await waitFor(() => second.sockets.length === 1, 'second socket');
+  const secondSocket = second.sockets[0]!;
+  (secondSocket as any).emit('error', {
+    type: 'error',
+    error: { name: 'TypeError', message: '', cause: { message: 'connect ECONNREFUSED 127.0.0.1:443' } },
+  });
+  const failure = await secondConnect;
+  assert.equal(failure.ok, false);
+  assert.match(failure.error ?? '', /handshake|connection/);
+  assert.match(failure.error ?? '', /ECONNREFUSED|HTTP status|session\.start/);
+  assert.doesNotMatch(failure.error ?? '', /^WebSocket error$/);
+
+  // Close code 1006 without a provider error is still classified as a connection failure.
+  const ctx3 = makeContext();
+  const third = startSession(ctx3);
+  const thirdConnect = third.session.connect();
+  await waitFor(() => third.sockets.length === 1, 'third socket');
+  const thirdSocket = third.sockets[0]!;
+  (thirdSocket as any).emit('close', { code: 1006, reason: '' });
+  const closed = await thirdConnect;
+  assert.equal(closed.ok, false);
+  assert.match(closed.error ?? '', /connection/);
+  assert.match(closed.error ?? '', /1006/);
+});
+

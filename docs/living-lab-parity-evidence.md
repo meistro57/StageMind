@@ -3,7 +3,7 @@
 **Branch:** `feat/issue65-living-worlds-parity`
 **Commit:** `e0cb2e5` (`fix(director): serve per-scene transition vocabulary (Kepler review C1)`)
 **PR:** #68 — https://github.com/meistro57/StageMind/pull/68
-**Pinned source:** Eli Effects Lab `stage-effects.html`, GitHub blob `ec5a0ed5c2126354c15882c09697f91146ebe668` (no licence file → no upstream code/assets copied).
+**Pinned source:** Eli Effects Lab `stage-effects.html`, GitHub blob `ec5a0ed5c2126354c15882c09697f91146ebe668`. The upstream repository declares no licence file. The earlier parity port was a conceptual approximation; mission 023 superseded it with a near-verbatim derivation (see `docs/effects-lab-authentic-evidence.md`), so this document does not claim otherwise.
 
 ## Checks
 
