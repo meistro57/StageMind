@@ -7,6 +7,12 @@ with a real microphone-free GPT-Live typed WebSocket session using
 `gpt-5.4-mini` Responses delegation. No microphone or camera permission was
 requested.
 
+Mission 028 (v0.14.0) adds an explicitly enabled microphone path for the
+production Director conversation while retaining typed GPT-Live and Canvas
+Studio as described here. See `docs/FULL-DUPLEX.md` for microphone capture,
+VAD, barge-in, Voice Lab diagnostics, safety/session rules and the owner
+acceptance checklist.
+
 ## Launch
 
 ```sh

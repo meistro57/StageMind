@@ -67,7 +67,9 @@ test('Voice Lab audio modules and the PCM AudioWorklet are served by exact local
       ['/audio-mixer.js', /createChannelMixPlan/],
       ['/audio-simulator.js', /simulatePcmPlayback/],
       ['/voice-lab.js', /mountVoiceLab/],
+      ['/microphone-capture.js', /createMicrophoneCapture/],
       ['/pcm-ring-player.worklet.js', /registerProcessor\('stagemind-pcm-ring-player'/],
+      ['/pcm-capture.worklet.js', /registerProcessor\('stagemind-pcm-capture'/],
     ] as Array<[string, RegExp]>) {
       const response = await fetch(app.base + path);
       assert.equal(response.status, 200, `${path} must be served`);

@@ -1,0 +1,158 @@
+{
+  "id": "freedom-to-chat",
+  "revision": 1,
+  "title": "Freedom to Chat: The Open Mind",
+  "scenes": [
+    {
+      "id": "open-mind",
+      "title": "Freedom to Chat",
+      "body": "Bring a thought. Follow your curiosity."
+    },
+    {
+      "id": "deep-dive",
+      "title": "The Rabbit Hole",
+      "body": "Explore an idea from every angle."
+    },
+    {
+      "id": "gravity",
+      "title": "Gravity Well",
+      "body": "Space, motion, forces and relationships."
+    },
+    {
+      "id": "hive",
+      "title": "The Living Hive",
+      "body": "Connections, systems and collective intelligence."
+    },
+    {
+      "id": "canvas",
+      "title": "Thinking Canvas",
+      "body": "Draw it. Question it. Reimagine it."
+    },
+    {
+      "id": "quiet",
+      "title": "Quiet Space",
+      "body": "Room for reflection and open conversation."
+    }
+  ],
+  "visuals": [],
+  "cues": [
+    {
+      "name": "Freedom to Chat",
+      "action": {
+        "verb": "goto",
+        "sceneId": "open-mind"
+      }
+    },
+    {
+      "name": "The Rabbit Hole",
+      "action": {
+        "verb": "goto",
+        "sceneId": "deep-dive"
+      }
+    },
+    {
+      "name": "Gravity Well",
+      "action": {
+        "verb": "goto",
+        "sceneId": "gravity"
+      }
+    },
+    {
+      "name": "The Living Hive",
+      "action": {
+        "verb": "goto",
+        "sceneId": "hive"
+      }
+    },
+    {
+      "name": "Thinking Canvas",
+      "action": {
+        "verb": "goto",
+        "sceneId": "canvas"
+      }
+    },
+    {
+      "name": "Quiet Space",
+      "action": {
+        "verb": "goto",
+        "sceneId": "quiet"
+      }
+    },
+    {
+      "name": "Clear canvas",
+      "action": {
+        "verb": "canvas-clear"
+      }
+    }
+  ],
+  "remoteLayout": {
+    "buttons": [
+      {
+        "label": "Freedom to Chat",
+        "action": {
+          "verb": "goto",
+          "sceneId": "open-mind"
+        },
+        "order": 0,
+        "group": "scenes"
+      },
+      {
+        "label": "The Rabbit Hole",
+        "action": {
+          "verb": "goto",
+          "sceneId": "deep-dive"
+        },
+        "order": 1,
+        "group": "scenes"
+      },
+      {
+        "label": "Gravity Well",
+        "action": {
+          "verb": "goto",
+          "sceneId": "gravity"
+        },
+        "order": 2,
+        "group": "scenes"
+      },
+      {
+        "label": "The Living Hive",
+        "action": {
+          "verb": "goto",
+          "sceneId": "hive"
+        },
+        "order": 3,
+        "group": "scenes"
+      },
+      {
+        "label": "Thinking Canvas",
+        "action": {
+          "verb": "goto",
+          "sceneId": "canvas"
+        },
+        "order": 4,
+        "group": "scenes"
+      },
+      {
+        "label": "Quiet Space",
+        "action": {
+          "verb": "goto",
+          "sceneId": "quiet"
+        },
+        "order": 5,
+        "group": "scenes"
+      },
+      {
+        "label": "Clear canvas",
+        "action": {
+          "verb": "canvas-clear"
+        },
+        "order": 6,
+        "group": "visual"
+      }
+    ]
+  },
+  "briefing": "You are Eli, a warm, witty British conversational collaborator. This is an open-ended discussion, not a lecture or scripted presentation. Follow the human’s curiosity, ask useful questions, distinguish speculation from evidence, and explain ideas clearly. Use read_show_state and read_show_outline when available to ground your understanding. Offer visual explanations and use authorised stage or live canvas tools when appropriate. Never claim to see the screen unless actual visual input is available. Respect all Director approvals, session limits and safety controls. Do not advance scenes automatically or force a topic. If a tool is unavailable, say so and continue the conversation.",
+  "directorNotes": "Open conversation test cartridge. Enable authorised AI show actions in Director if desired. Connect GPT-Live deliberately. Start with a 30–60 second spoken response, then ask for current scene and a scene change. Use live canvas tools when available. No automatic narration, timed cues or bundled audio.",
+  "media": [],
+  "references": []
+}

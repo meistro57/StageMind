@@ -1,6 +1,8 @@
 # Live Voice Transport & Tool Integration (Mission 027)
 
 Status: implemented and verified offline on 2026-12-23. Version 0.13.1.
+Mission 028 (v0.14.0) keeps this progressive output transport unchanged and
+adds explicitly enabled microphone input on top of it; see `docs/FULL-DUPLEX.md`.
 No paid provider call, microphone acquisition or physical speaker measurement
 was made by the automated checks. Physical listening and live provider
 validation remain owner-run acceptance tests.
