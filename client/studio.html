@@ -1,0 +1,363 @@
+<!doctype html>
+<html lang="en" data-hive-motion="living">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>StageMind · Cartridge Studio</title>
+    <link rel="stylesheet" href="/hive.css" />
+    <link rel="stylesheet" href="/living-worlds.css" />
+    <link rel="stylesheet" href="/studio.css" />
+  </head>
+  <body class="studio-body">
+    <a class="hive-skip-link" href="#studio-main">Skip to Cartridge Studio</a>
+    <canvas id="hive-bg" class="hive-canvas" aria-hidden="true"></canvas>
+    <div id="hive-vignette" class="hive-vignette" aria-hidden="true"></div>
+    <header class="studio-topbar">
+      <div class="studio-brand">
+        <span class="studio-hex" aria-hidden="true"></span>
+        <div>
+          <h1>StageMind · Cartridge Studio</h1>
+          <span class="studio-brand-sub">Build the presentation · Rehearse privately · Perform confidently</span>
+        </div>
+      </div>
+      <nav class="studio-topnav" aria-label="Studio navigation">
+        <a class="studio-link" href="/director">Director</a>
+        <a class="studio-link" href="/stage" target="_blank" rel="noopener">Audience stage</a>
+        <span id="studio-version" class="studio-chip">v0.13.0</span>
+        <!-- operator-chrome -->
+      </nav>
+    </header>
+
+    <main id="studio-main" class="studio-shell">
+      <header class="studio-header">
+        <div>
+          <p class="studio-eyebrow">Mission 026 · Local-first authoring</p>
+          <h2 id="studio-heading" class="studio-title" tabindex="-1">Cartridge Studio</h2>
+          <p class="studio-subtitle">Author scenes, visuals, sound, GPT-Live configuration and rehearsal entirely offline. Draft edits never touch the active audience presentation until you explicitly publish or export.</p>
+        </div>
+        <div class="studio-draft-bar">
+          <label class="studio-field-inline" for="studio-draft-select">Draft</label>
+          <select id="studio-draft-select" aria-label="Studio draft"></select>
+          <button id="studio-draft-new" type="button">New draft</button>
+          <button id="studio-draft-from-production" type="button">Edit cartridge</button>
+          <button id="studio-draft-import" type="button">Import .stagemind</button>
+          <input id="studio-draft-import-file" type="file" accept=".stagemind,.zip" hidden />
+        </div>
+      </header>
+
+      <div class="studio-toolbar" role="toolbar" aria-label="Draft actions">
+        <div class="studio-toolbar-group">
+          <button id="studio-save" type="button" class="primary">Save</button>
+          <button id="studio-undo" type="button" disabled>Undo</button>
+          <button id="studio-redo" type="button" disabled>Redo</button>
+          <span id="studio-dirty" class="studio-badge" data-dirty="false">Saved</span>
+        </div>
+        <div class="studio-toolbar-group">
+          <button id="studio-validate" type="button">Validate</button>
+          <button id="studio-export" type="button">Export cartridge</button>
+          <button id="studio-publish" type="button" class="primary">Publish revision</button>
+          <button id="studio-duplicate" type="button">Duplicate as new</button>
+        </div>
+        <div class="studio-toolbar-group">
+          <label class="studio-toggle"><input id="studio-export-private" type="checkbox" checked /> Include private content</label>
+          <button id="studio-mode-author" type="button" aria-pressed="true">Author</button>
+          <button id="studio-mode-rehearse" type="button" aria-pressed="false">Rehearse</button>
+        </div>
+      </div>
+      <div id="studio-status" class="studio-status" role="status" aria-live="polite">Loading drafts…</div>
+      <div id="studio-findings" class="studio-findings" hidden></div>
+
+      <div class="studio-workbench">
+        <aside class="studio-panel studio-scenes-panel" aria-label="Scene navigator">
+          <div class="studio-panel-head">
+            <h3>Scenes</h3>
+            <span id="studio-scene-count" class="studio-chip">0</span>
+          </div>
+          <div class="studio-scene-actions">
+            <button id="studio-scene-add" type="button">Add</button>
+            <button id="studio-scene-duplicate" type="button">Duplicate</button>
+            <button id="studio-scene-delete" type="button" class="danger">Delete</button>
+            <button id="studio-scene-up" type="button" aria-label="Move scene up">↑</button>
+            <button id="studio-scene-down" type="button" aria-label="Move scene down">↓</button>
+          </div>
+          <ol id="studio-scene-list" class="studio-scene-list"></ol>
+          <div class="studio-meta-block">
+            <p class="studio-hint">Duration <strong id="studio-duration">00:00</strong></p>
+            <p class="studio-hint">Rehearsal clock <strong id="studio-clock">00:00.0</strong></p>
+            <p class="studio-hint">Target <span id="studio-target-duration">Not set</span></p>
+          </div>
+        </aside>
+
+        <section class="studio-center" aria-label="Live preview and transport">
+          <div class="studio-preview-panel">
+            <div class="studio-panel-head">
+              <h3>Live preview <span class="studio-chip">isolated draft</span></h3>
+              <div class="studio-preview-actions">
+                <button id="studio-preview-fullscreen" type="button">Fullscreen</button>
+                <button id="studio-preview-exit-fullscreen" type="button" hidden>Exit fullscreen</button>
+              </div>
+            </div>
+            <div id="studio-preview-stage" class="studio-preview-stage" tabindex="0" aria-label="Presentation preview">
+              <div id="studio-preview-backdrop" class="studio-preview-backdrop"></div>
+              <div id="studio-preview-visual" class="studio-preview-visual"></div>
+              <div id="studio-preview-living" class="studio-preview-living" hidden></div>
+              <div class="studio-preview-copy">
+                <p id="studio-preview-kicker" class="studio-preview-kicker"></p>
+                <h4 id="studio-preview-title" class="studio-preview-title"></h4>
+                <p id="studio-preview-body" class="studio-preview-body"></p>
+              </div>
+              <div id="studio-preview-overlay" class="studio-preview-overlay" aria-live="polite"></div>
+            </div>
+            <p class="studio-hint">Preview uses the production visual renderer and Living Worlds renderers. It never sends stage commands or changes the audience presentation.</p>
+          </div>
+
+          <div class="studio-transport" role="group" aria-label="Transport controls">
+            <div class="studio-toolbar-group">
+              <button id="studio-transport-play" type="button" class="primary">Play</button>
+              <button id="studio-transport-pause" type="button">Pause</button>
+              <button id="studio-transport-stop" type="button">Stop</button>
+              <button id="studio-transport-prev" type="button">Prev scene</button>
+              <button id="studio-transport-next" type="button">Next scene</button>
+            </div>
+            <div class="studio-toolbar-group">
+              <label class="studio-field-inline" for="studio-timeline-zoom">Zoom</label>
+              <input id="studio-timeline-zoom" type="range" min="0.35" max="3" step="0.05" value="1" />
+              <label class="studio-toggle"><input id="studio-snap-toggle" type="checkbox" checked /> Snap</label>
+              <label class="studio-field-inline" for="studio-loop-start">Loop</label>
+              <input id="studio-loop-start" type="number" min="0" step="100" placeholder="start ms" aria-label="Loop start milliseconds" />
+              <span>→</span>
+              <input id="studio-loop-end" type="number" min="0" step="100" placeholder="end ms" aria-label="Loop end milliseconds" />
+              <button id="studio-loop-apply" type="button">Apply loop</button>
+              <button id="studio-loop-clear" type="button">Clear</button>
+            </div>
+          </div>
+
+          <div class="studio-timeline-panel">
+            <div class="studio-panel-head">
+              <h3>Multitrack timeline</h3>
+              <div class="studio-toolbar-group">
+                <span class="studio-hint">Authoritative wall-clock transport · drag cues · trim clip edges</span>
+                <button id="studio-timeline-add-cue" type="button">Add cue</button>
+              </div>
+            </div>
+            <div id="studio-timeline-scroll" class="studio-timeline-scroll" tabindex="0" aria-label="Timeline tracks">
+              <div id="studio-timeline-content" class="studio-timeline-content">
+                <div id="studio-timeline-ruler" class="studio-timeline-ruler"></div>
+                <div id="studio-timeline-tracks" class="studio-timeline-tracks"></div>
+                <div id="studio-loop-overlay" class="studio-loop-overlay" hidden></div>
+                <div id="studio-playhead" class="studio-playhead" aria-hidden="true"></div>
+              </div>
+            </div>
+            <div class="studio-timeline-foot">
+              <span id="studio-timeline-position" class="studio-chip">00:00.0</span>
+              <span id="studio-timeline-duration" class="studio-chip">00:00.0</span>
+              <span id="studio-timeline-scene" class="studio-chip">No scene</span>
+            </div>
+          </div>
+        </section>
+
+        <aside class="studio-panel studio-inspector" aria-label="Property inspector">
+          <div class="studio-tabs" role="tablist" aria-label="Inspector sections">
+            <button type="button" role="tab" class="studio-tab" data-studio-tab="scene" aria-selected="true" id="studio-tab-scene">Scene</button>
+            <button type="button" role="tab" class="studio-tab" data-studio-tab="ai" aria-selected="false" id="studio-tab-ai">AI</button>
+            <button type="button" role="tab" class="studio-tab" data-studio-tab="assets" aria-selected="false" id="studio-tab-assets">Assets</button>
+            <button type="button" role="tab" class="studio-tab" data-studio-tab="history" aria-selected="false" id="studio-tab-history">History</button>
+          </div>
+
+          <div id="studio-inspector-scene" class="studio-tab-panel" role="tabpanel" aria-labelledby="studio-tab-scene">
+            <div class="studio-form">
+              <label>Scene title<input id="studio-scene-title" type="text" maxlength="180" /></label>
+              <label>Body / subtitle<textarea id="studio-scene-body" rows="3"></textarea></label>
+              <label>Visual document<select id="studio-scene-visual"></select></label>
+              <label>Visual world / particle effect<select id="studio-scene-world"></select></label>
+              <label>World preset<input id="studio-scene-preset" type="text" placeholder="Preset id (e.g. deep-orbit)" /></label>
+              <label>World params (JSON)<textarea id="studio-scene-world-params" rows="2" placeholder='{"density":60}'></textarea></label>
+              <div class="studio-row">
+                <label>Saved Effects Lab look<select id="studio-scene-look"></select></label>
+                <button id="studio-scene-look-apply" type="button">Apply</button>
+                <button id="studio-scene-look-save" type="button">Save look</button>
+              </div>
+              <div class="studio-grid-2">
+                <label>Duration (ms)<input id="studio-scene-duration" type="number" min="500" max="600000" step="100" /></label>
+                <label>Advance<select id="studio-scene-advance"><option value="manual">Manual</option><option value="timed">Timed</option></select></label>
+                <label>Transition<select id="studio-scene-transition"></select></label>
+                <label>Transition ms<input id="studio-scene-transition-ms" type="number" min="0" max="8000" step="50" /></label>
+                <label>Background<input id="studio-scene-background" type="text" placeholder="#120c07" /></label>
+                <label>Typeface<select id="studio-scene-font-family"><option value="display">Display</option><option value="body">Body</option><option value="mono">Mono</option></select></label>
+                <label>Type size<input id="studio-scene-font-size" type="number" min="12" max="160" step="1" /></label>
+                <label>Type colour<input id="studio-scene-font-color" type="color" value="#f6e9d2" /></label>
+                <label>Alignment<select id="studio-scene-align"><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option></select></label>
+                <label>Scene music<select id="studio-scene-music"></select></label>
+              </div>
+              <fieldset class="studio-fieldset">
+                <legend>Scene audio</legend>
+                <div class="studio-row">
+                  <label class="studio-toggle"><input id="studio-scene-loop" type="checkbox" checked /> Loop</label>
+                  <label class="studio-toggle"><input id="studio-scene-persistent" type="checkbox" /> Persistent</label>
+                  <label class="studio-toggle"><input id="studio-scene-intermission" type="checkbox" /> Music-only intermission</label>
+                </div>
+                <div class="studio-grid-2">
+                  <label>Volume<input id="studio-scene-volume" type="number" min="0" max="1" step="0.05" value="0.7" /></label>
+                  <label>Crossfade ms<input id="studio-scene-crossfade" type="number" min="0" max="30000" step="50" value="1200" /></label>
+                </div>
+              </fieldset>
+              <label>Presenter notes (director-only)<textarea id="studio-scene-notes" rows="3"></textarea></label>
+              <fieldset class="studio-fieldset">
+                <legend>Interactive elements</legend>
+                <div id="studio-interactive-list" class="studio-list"></div>
+                <div class="studio-row">
+                  <input id="studio-interactive-label" type="text" placeholder="Interaction label" />
+                  <select id="studio-interactive-kind" aria-label="Interaction kind">
+                    <option value="ai-prompt">AI prompt</option>
+                    <option value="poll">Poll</option>
+                    <option value="reveal">Reveal</option>
+                    <option value="link">Link</option>
+                  </select>
+                  <button id="studio-interactive-add" type="button">Add interaction</button>
+                </div>
+              </fieldset>
+              <label>Narration script<textarea id="studio-scene-narration" rows="3" placeholder="Scripted narration (optional)"></textarea></label>
+              <label>Narration audio asset<select id="studio-scene-narration-audio"></select></label>
+            </div>
+          </div>
+
+          <div id="studio-inspector-ai" class="studio-tab-panel" role="tabpanel" aria-labelledby="studio-tab-ai" hidden>
+            <div class="studio-form">
+              <label>Presenter-facing personality instructions<textarea id="studio-ai-instructions" rows="4"></textarea></label>
+              <label>Presentation knowledge<textarea id="studio-ai-knowledge" rows="4"></textarea></label>
+              <label>Scene-specific context<textarea id="studio-ai-scene-context" rows="3"></textarea></label>
+              <label>Audience interaction rules (one per line)<textarea id="studio-ai-rules" rows="3"></textarea></label>
+              <fieldset class="studio-fieldset">
+                <legend>Allowed presentation actions</legend>
+                <div id="studio-ai-actions" class="studio-checkbox-grid"></div>
+              </fieldset>
+              <div class="studio-grid-2">
+                <label>Voice model<input id="studio-ai-voice-model" type="text" placeholder="gpt-live-1.2" /></label>
+                <label>Voice<input id="studio-ai-voice-name" type="text" placeholder="honey" /></label>
+                <label>Speed<input id="studio-ai-voice-speed" type="number" min="0.5" max="2" step="0.05" value="1" /></label>
+                <label>Language<input id="studio-ai-voice-language" type="text" placeholder="en" /></label>
+              </div>
+              <label>Suggested discussion prompts (one per line)<textarea id="studio-ai-prompts" rows="3"></textarea></label>
+              <label>Rehearsal instructions (one per line)<textarea id="studio-ai-rehearsal" rows="3"></textarea></label>
+              <div class="studio-row">
+                <button id="studio-ai-validate" type="button">Validate AI configuration offline</button>
+              </div>
+              <p id="studio-ai-validation" class="studio-hint">No provider is contacted. Validation and simulation are local and paid-call free.</p>
+              <label>Offline simulation prompt<input id="studio-ai-prompt" type="text" placeholder="e.g. go to next scene" /></label>
+              <div class="studio-row">
+                <select id="studio-ai-sim-action" aria-label="Simulated action">
+                  <option value="">Infer from prompt / none</option>
+                  <option value="next">next</option>
+                  <option value="previous">previous</option>
+                  <option value="goto">goto scene</option>
+                  <option value="canvas-reveal">canvas-reveal</option>
+                  <option value="canvas-clear">canvas-clear</option>
+                  <option value="mode">mode</option>
+                </select>
+                <input id="studio-ai-sim-scene" type="text" placeholder="goto scene id" />
+                <button id="studio-ai-simulate" type="button">Simulate offline</button>
+              </div>
+              <pre id="studio-ai-result" class="studio-output" aria-live="polite">No simulation run yet.</pre>
+            </div>
+          </div>
+
+          <div id="studio-inspector-assets" class="studio-tab-panel" role="tabpanel" aria-labelledby="studio-tab-assets" hidden>
+            <div class="studio-form">
+              <div class="studio-row">
+                <input id="studio-asset-file" type="file" accept=".png,.jpg,.jpeg,.gif,.webp,.avif,.wav,.mp3,.m4a,.ogg,.opus,.aac,.flac,.mp4,.webm,.mov,.json,.md,.txt,.csv,.pdf" />
+              </div>
+              <div class="studio-row">
+                <select id="studio-asset-kind" aria-label="Asset kind">
+                  <option value="">Auto by extension</option>
+                  <option value="image">Image</option>
+                  <option value="audio">Audio</option>
+                  <option value="video">Video</option>
+                  <option value="document">Document / knowledge</option>
+                </select>
+                <select id="studio-asset-audio-kind" aria-label="Audio role">
+                  <option value="music">Music</option>
+                  <option value="sfx">Sound effect</option>
+                  <option value="narration">Narration</option>
+                </select>
+                <input id="studio-asset-label" type="text" placeholder="Label (optional)" />
+                <button id="studio-asset-import" type="button" class="primary">Import asset</button>
+              </div>
+              <p id="studio-asset-limits" class="studio-hint">Local imports only. 32 MiB per file, 256 MiB per draft, safe basename paths, duplicate detection by SHA-256.</p>
+              <div id="studio-asset-summary" class="studio-output">No asset report yet.</div>
+              <div id="studio-asset-missing" class="studio-findings-inline" hidden></div>
+              <div id="studio-asset-duplicates" class="studio-findings-inline" hidden></div>
+              <div id="studio-asset-list" class="studio-asset-list"></div>
+            </div>
+          </div>
+
+          <div id="studio-inspector-history" class="studio-tab-panel" role="tabpanel" aria-labelledby="studio-tab-history" hidden>
+            <div class="studio-form">
+              <p class="studio-hint">Drafts are autosaved locally on this machine. History keeps bounded snapshots for recovery; restore is another reversible edit.</p>
+              <button id="studio-history-refresh" type="button">Refresh history</button>
+              <div id="studio-history-list" class="studio-history-list"></div>
+              <fieldset class="studio-fieldset">
+                <legend>Duplicate as new cartridge</legend>
+                <label>New production id<input id="studio-duplicate-id" type="text" placeholder="my-show-remix" /></label>
+                <label>New title<input id="studio-duplicate-title" type="text" placeholder="Optional title" /></label>
+                <button id="studio-duplicate-create" type="button">Create duplicate draft</button>
+              </fieldset>
+            </div>
+          </div>
+        </aside>
+      </div>
+
+      <section id="studio-rehearsal-panel" class="studio-panel studio-rehearsal" aria-labelledby="studio-rehearsal-title" hidden>
+        <header class="studio-panel-head">
+          <h3 id="studio-rehearsal-title">Rehearsal mode <span class="studio-chip">isolated from live stage</span></h3>
+          <div class="studio-toolbar-group">
+            <button id="studio-rehearsal-start" type="button" class="primary">Start rehearsal</button>
+            <button id="studio-rehearsal-stop" type="button">End rehearsal</button>
+          </div>
+        </header>
+        <div class="studio-rehearsal-grid">
+          <div>
+            <div class="studio-rehearsal-clock">
+              <span id="studio-rehearsal-clock" class="studio-clock-large">00:00.0</span>
+              <span id="studio-rehearsal-duration" class="studio-chip">/ 00:00.0</span>
+            </div>
+            <div class="studio-progress"><span id="studio-rehearsal-progress" class="studio-progress-fill"></span></div>
+            <p id="studio-rehearsal-scene" class="studio-hint">No rehearsal running.</p>
+            <div class="studio-toolbar-group">
+              <select id="studio-rehearsal-mode" aria-label="Rehearsal advancement mode">
+                <option value="manual">Manual advancement</option>
+                <option value="timed">Timed advancement</option>
+              </select>
+              <button id="studio-rehearsal-pause" type="button">Pause</button>
+              <button id="studio-rehearsal-resume" type="button">Resume</button>
+              <button id="studio-rehearsal-prev" type="button">Previous</button>
+              <button id="studio-rehearsal-next" type="button">Next</button>
+              <input id="studio-rehearsal-seek" type="number" min="0" step="100" placeholder="seek ms" aria-label="Rehearsal seek milliseconds" />
+              <button id="studio-rehearsal-seek-btn" type="button">Seek</button>
+            </div>
+            <h4>Presenter notes</h4>
+            <pre id="studio-rehearsal-notes" class="studio-output">Start a rehearsal to see notes and upcoming cues.</pre>
+            <h4>Audio mixer monitor</h4>
+            <pre id="studio-rehearsal-mixer" class="studio-output">No mixer state.</pre>
+            <h4>Visual performance monitor</h4>
+            <pre id="studio-rehearsal-visual" class="studio-output">No rehearsal visuals.</pre>
+          </div>
+          <div>
+            <h4>Upcoming cues</h4>
+            <ol id="studio-rehearsal-upcoming" class="studio-list"></ol>
+            <h4>Simulated AI interaction</h4>
+            <div class="studio-row">
+              <input id="studio-rehearsal-ai-prompt" type="text" placeholder="Ask the simulated presenter…" />
+              <button id="studio-rehearsal-ai-run" type="button">Simulate</button>
+            </div>
+            <pre id="studio-rehearsal-ai-output" class="studio-output">No simulated interaction.</pre>
+            <h4>Rehearsal event log</h4>
+            <ol id="studio-rehearsal-log" class="studio-list studio-log"></ol>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <script type="module" src="/hive.js"></script>
+    <script type="module" src="/studio.js"></script>
+  </body>
+</html>

@@ -7,6 +7,8 @@ dist/
 .DS_Store
 coverage/
 *.wav
+# Original procedural CC0 audio fixtures for the Cartridge Studio demo cartridge
+!examples/productions/curiosity-engine-studio/media/audio/*.wav
 *.mp3
 *.jsonl
 

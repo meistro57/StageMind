@@ -1,0 +1,46 @@
+{
+  "schema": "stagemind.studio-browser-evidence",
+  "schemaVersion": 1,
+  "mission": "Mission 026: Cartridge Studio",
+  "recordedAt": "2026-12-23T00:00:00.000Z",
+  "environment": "offline development environment without Chromium/Playwright",
+  "status": "not-run-in-this-environment",
+  "playwrightAvailable": false,
+  "script": "scripts/studio-browser-check.ts",
+  "expectedScreenshots": [
+    "docs/assets/cartridge-studio/studio-authoring-workspace.png",
+    "docs/assets/cartridge-studio/studio-rehearsal-isolation.png"
+  ],
+  "scenarios": [
+    {
+      "name": "studio-authoring-workspace",
+      "status": "owner-run-pending",
+      "covers": [
+        "workspace layout and draft load",
+        "edit cartridge into isolated draft",
+        "scene title edit previews immediately without moving live stage",
+        "timeline clip drag and end trim",
+        "waveform previews",
+        "transport authoritative clock",
+        "save, undo, redo",
+        "local asset import",
+        "offline AI validation and simulation"
+      ]
+    },
+    {
+      "name": "studio-rehearsal-isolation",
+      "status": "owner-run-pending",
+      "covers": [
+        "rehearsal mode panel",
+        "server wall-clock clock and scene progress",
+        "presenter notes and upcoming cues",
+        "mixer and visual monitors",
+        "next/pause controls and simulated AI",
+        "event log",
+        "live stage state remains unchanged"
+      ]
+    }
+  ],
+  "offlineEquivalentEvidence": "docs/studio-evidence.json",
+  "note": "Run PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/studio-browser-check.ts on a machine with Chromium/Playwright to capture the screenshots and overwrite this file with scenario results. No paid API calls, microphone, physical HDMI or live GPT-Live session are used by the script."
+}

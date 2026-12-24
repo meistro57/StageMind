@@ -1,0 +1,1511 @@
+{
+  "id": "curiosity-engine-studio",
+  "revision": 1,
+  "title": "The Curiosity Engine: Studio Edition",
+  "scenes": [
+    {
+      "id": "signal",
+      "title": "Signal in the Static",
+      "body": "A presentation begins the moment someone notices a pattern worth asking about.",
+      "visual": "signal-visual",
+      "notes": "Open with the room quiet. Let the first progressive line land before advancing. This scene demonstrates timed advancement.",
+      "narration": {
+        "script": "Welcome to The Curiosity Engine: Studio Edition. Start with a signal, then turn it into a question.",
+        "audio": "media/audio/narration-welcome.wav",
+        "audioState": "current"
+      }
+    },
+    {
+      "id": "pattern",
+      "title": "Patterns Worth Following",
+      "body": "Curiosity is pattern recognition with a sense of direction. The persistent bed carries across the cut.",
+      "visual": "pattern-visual",
+      "notes": "Point at the illustrative bar chart. Remind the audience the numbers are demo material, not a measurement. Advance manually when the room has read it.",
+      "narration": {
+        "script": "Look for the pattern between the signal and the question."
+      }
+    },
+    {
+      "id": "question",
+      "title": "The Better Question",
+      "body": "A better question changes what the room is able to notice next.",
+      "visual": "question-visual",
+      "notes": "Let the soft gong cue land, then wait a beat. Ask the room for their own better question before the timed cut.",
+      "narration": {
+        "script": "The best presentations do not deliver answers; they improve the question."
+      }
+    },
+    {
+      "id": "inquiry",
+      "title": "Inquiry in Motion",
+      "body": "Notice, question, explore, share. The timeline is illustrative and revealable in steps.",
+      "visual": "inquiry-visual",
+      "notes": "Use manual advancement. Ask the audience which step they are currently in during their own project.",
+      "narration": {
+        "script": "Every inquiry moves through notice, question, explore and share. Where are you right now?",
+        "audio": "media/audio/narration-question.wav",
+        "audioState": "current"
+      }
+    },
+    {
+      "id": "workshop",
+      "title": "Workshop: Make It Yours",
+      "body": "Open the Cartridge Studio and shape the scene, sound and AI configuration without editing JSON.",
+      "visual": "workshop-visual",
+      "notes": "Interactive placeholder: invite a simulated AI cue from the timeline. Show that the audience stage stays untouched while the draft is edited.",
+      "narration": {
+        "script": "Now make it yours: duplicate a scene, drag a cue, and save the look."
+      }
+    },
+    {
+      "id": "connection",
+      "title": "Connection Signals",
+      "body": "A single local stage connects the director, the room and a paired pocket remote.",
+      "visual": "connection-visual",
+      "notes": "Use the chime cue to illustrate an audience-facing moment. Keep the phone remote out of sight until this beat.",
+      "narration": {
+        "script": "Connection is the point: the same show state reaches every surface."
+      }
+    },
+    {
+      "id": "intermission",
+      "title": "Intermission: Breathe",
+      "body": "Music only. Narration and sound-effect cues pause while the ambient bed holds the room.",
+      "visual": "intermission-visual",
+      "notes": "Timed intermission. Do not add narration here; the music-only intermission flag suppresses narration and SFX.",
+      "narration": {
+        "script": "Breathe. We will return with one more question."
+      }
+    },
+    {
+      "id": "invitation",
+      "title": "Your Invitation to Curiosity",
+      "body": "Build the presentation in Studio, rehearse it privately, then perform it confidently on Stage.",
+      "visual": "invitation-visual",
+      "notes": "Closing. Trigger the visual-synchronised chime and leave the final question on screen for discussion. Manual advancement.",
+      "narration": {
+        "script": "Build in Studio, rehearse privately, and perform confidently on Stage."
+      }
+    }
+  ],
+  "visuals": [
+    {
+      "version": 1,
+      "id": "signal-visual",
+      "width": 1280,
+      "components": [
+        {
+          "kind": "progressive-text",
+          "steps": [
+            "Attention begins as a signal",
+            "Curiosity turns signal into pattern",
+            "The story starts with a question"
+          ],
+          "id": "signal-visual-main",
+          "title": "Signal in the Static",
+          "illustrative": true,
+          "source": "The Curiosity Engine demo (illustrative)"
+        }
+      ]
+    },
+    {
+      "version": 1,
+      "id": "pattern-visual",
+      "width": 1280,
+      "components": [
+        {
+          "kind": "bar",
+          "units": "noticed",
+          "data": [
+            {
+              "label": "Signal",
+              "value": 3
+            },
+            {
+              "label": "Pattern",
+              "value": 6
+            },
+            {
+              "label": "Question",
+              "value": 9
+            },
+            {
+              "label": "Connection",
+              "value": 7
+            }
+          ],
+          "id": "pattern-visual-main",
+          "title": "Patterns Worth Following",
+          "illustrative": true,
+          "source": "The Curiosity Engine demo (illustrative)"
+        }
+      ]
+    },
+    {
+      "version": 1,
+      "id": "question-visual",
+      "width": 1280,
+      "components": [
+        {
+          "kind": "line",
+          "units": "depth",
+          "data": [
+            {
+              "x": 0,
+              "y": 1,
+              "label": "Start"
+            },
+            {
+              "x": 1,
+              "y": 3
+            },
+            {
+              "x": 2,
+              "y": 2
+            },
+            {
+              "x": 3,
+              "y": 5,
+              "label": "Ask better"
+            },
+            {
+              "x": 4,
+              "y": 7
+            }
+          ],
+          "id": "question-visual-main",
+          "title": "The Better Question",
+          "illustrative": true,
+          "source": "The Curiosity Engine demo (illustrative)"
+        }
+      ]
+    },
+    {
+      "version": 1,
+      "id": "inquiry-visual",
+      "width": 1280,
+      "components": [
+        {
+          "kind": "timeline",
+          "units": "min",
+          "events": [
+            {
+              "label": "Notice",
+              "at": 0,
+              "note": "freeze the frame"
+            },
+            {
+              "label": "Question",
+              "at": 3,
+              "note": "invite the room"
+            },
+            {
+              "label": "Explore",
+              "at": 7
+            },
+            {
+              "label": "Share",
+              "at": 11,
+              "note": "connect ideas"
+            }
+          ],
+          "id": "inquiry-visual-main",
+          "title": "Inquiry in Motion",
+          "illustrative": true,
+          "source": "The Curiosity Engine demo (illustrative)"
+        }
+      ]
+    },
+    {
+      "version": 1,
+      "id": "workshop-visual",
+      "width": 1280,
+      "components": [
+        {
+          "kind": "node-link",
+          "nodes": [
+            {
+              "id": "curiosity",
+              "label": "Curiosity"
+            },
+            {
+              "id": "studio",
+              "label": "Studio"
+            },
+            {
+              "id": "stage",
+              "label": "Stage"
+            },
+            {
+              "id": "audience",
+              "label": "Audience"
+            }
+          ],
+          "links": [
+            {
+              "from": "curiosity",
+              "to": "studio"
+            },
+            {
+              "from": "studio",
+              "to": "stage"
+            },
+            {
+              "from": "stage",
+              "to": "audience"
+            }
+          ],
+          "id": "workshop-visual-main",
+          "title": "Workshop: Make It Yours",
+          "illustrative": true,
+          "source": "The Curiosity Engine demo (illustrative)"
+        }
+      ]
+    },
+    {
+      "version": 1,
+      "id": "connection-visual",
+      "width": 1280,
+      "components": [
+        {
+          "kind": "counter",
+          "value": 8,
+          "target": 8,
+          "id": "connection-visual-main",
+          "title": "Connection Signals",
+          "illustrative": true,
+          "source": "The Curiosity Engine demo (illustrative)"
+        }
+      ]
+    },
+    {
+      "version": 1,
+      "id": "intermission-visual",
+      "width": 1280,
+      "components": [
+        {
+          "kind": "progressive-text",
+          "steps": [
+            "Let the room breathe",
+            "Ambient score continues",
+            "Return with a fresh question"
+          ],
+          "id": "intermission-visual-main",
+          "title": "Intermission: Breathe",
+          "illustrative": true,
+          "source": "The Curiosity Engine demo (illustrative)"
+        }
+      ]
+    },
+    {
+      "version": 1,
+      "id": "invitation-visual",
+      "width": 1280,
+      "components": [
+        {
+          "kind": "progressive-text",
+          "steps": [
+            "Build in Studio",
+            "Rehearse privately",
+            "Perform confidently"
+          ],
+          "id": "invitation-visual-main",
+          "title": "Your Invitation to Curiosity",
+          "illustrative": true,
+          "source": "The Curiosity Engine demo (illustrative)"
+        }
+      ]
+    }
+  ],
+  "cues": [
+    {
+      "name": "Signal",
+      "action": {
+        "verb": "goto",
+        "sceneId": "signal"
+      }
+    },
+    {
+      "name": "Pattern",
+      "action": {
+        "verb": "goto",
+        "sceneId": "pattern"
+      }
+    },
+    {
+      "name": "Question",
+      "action": {
+        "verb": "goto",
+        "sceneId": "question"
+      }
+    },
+    {
+      "name": "Inquiry",
+      "action": {
+        "verb": "goto",
+        "sceneId": "inquiry"
+      }
+    },
+    {
+      "name": "Workshop",
+      "action": {
+        "verb": "goto",
+        "sceneId": "workshop"
+      }
+    },
+    {
+      "name": "Connection",
+      "action": {
+        "verb": "goto",
+        "sceneId": "connection"
+      }
+    },
+    {
+      "name": "Intermission",
+      "action": {
+        "verb": "goto",
+        "sceneId": "intermission"
+      }
+    },
+    {
+      "name": "Invitation",
+      "action": {
+        "verb": "goto",
+        "sceneId": "invitation"
+      }
+    },
+    {
+      "name": "Reveal Signal",
+      "action": {
+        "verb": "canvas-set",
+        "documentId": "signal-visual"
+      }
+    },
+    {
+      "name": "Reveal Question",
+      "action": {
+        "verb": "canvas-set",
+        "documentId": "question-visual"
+      }
+    },
+    {
+      "name": "Clear Visual",
+      "action": {
+        "verb": "canvas-clear"
+      }
+    },
+    {
+      "name": "Discuss Mode",
+      "action": {
+        "verb": "mode",
+        "mode": "discuss"
+      }
+    }
+  ],
+  "remoteLayout": {
+    "buttons": [
+      {
+        "label": "Signal in the Static",
+        "action": {
+          "verb": "goto",
+          "sceneId": "signal"
+        },
+        "order": 0,
+        "group": "scenes"
+      },
+      {
+        "label": "Patterns Worth Following",
+        "action": {
+          "verb": "goto",
+          "sceneId": "pattern"
+        },
+        "order": 1,
+        "group": "scenes"
+      },
+      {
+        "label": "The Better Question",
+        "action": {
+          "verb": "goto",
+          "sceneId": "question"
+        },
+        "order": 2,
+        "group": "scenes"
+      },
+      {
+        "label": "Inquiry in Motion",
+        "action": {
+          "verb": "goto",
+          "sceneId": "inquiry"
+        },
+        "order": 3,
+        "group": "scenes"
+      },
+      {
+        "label": "Workshop: Make It Yours",
+        "action": {
+          "verb": "goto",
+          "sceneId": "workshop"
+        },
+        "order": 4,
+        "group": "scenes"
+      },
+      {
+        "label": "Connection Signals",
+        "action": {
+          "verb": "goto",
+          "sceneId": "connection"
+        },
+        "order": 5,
+        "group": "scenes"
+      },
+      {
+        "label": "Intermission: Breathe",
+        "action": {
+          "verb": "goto",
+          "sceneId": "intermission"
+        },
+        "order": 6,
+        "group": "scenes"
+      },
+      {
+        "label": "Your Invitation to Curiosity",
+        "action": {
+          "verb": "goto",
+          "sceneId": "invitation"
+        },
+        "order": 7,
+        "group": "scenes"
+      },
+      {
+        "label": "Previous",
+        "action": {
+          "verb": "previous"
+        },
+        "order": 20,
+        "group": "nav"
+      },
+      {
+        "label": "Next",
+        "action": {
+          "verb": "next"
+        },
+        "order": 21,
+        "group": "nav"
+      },
+      {
+        "label": "Reveal Question",
+        "action": {
+          "verb": "canvas-set",
+          "documentId": "question-visual"
+        },
+        "order": 22,
+        "group": "visual"
+      },
+      {
+        "label": "Discuss",
+        "action": {
+          "verb": "mode",
+          "mode": "discuss"
+        },
+        "order": 23,
+        "group": "mode"
+      }
+    ]
+  },
+  "briefing": "# The Curiosity Engine: Studio Edition\nAn eight-scene Cartridge Studio demonstration: authentic SVG visuals, Living Worlds particle scenes, ambient music, narration fixtures, ducking, transitions, interactive AI placeholders, presenter notes and a mix of timed and manual advancement. All audio is original procedural synthesis generated offline.",
+  "directorNotes": "Private rehearsal notes: verify the intermission is music-only, check ducking under narration, drag a cue in Studio and confirm the active audience stage never moves until explicit activation. Physical HDMI/PipeWire and live GPT-Live acceptance remain owner-run checks.",
+  "webStage": {
+    "version": 1,
+    "theme": {
+      "preset": "awakening-dusk",
+      "accent": "gold",
+      "density": "comfortable",
+      "surface": "glass",
+      "typography": "editorial",
+      "motion": "smooth",
+      "radius": "soft"
+    },
+    "looks": [
+      {
+        "name": "Honey Spiral",
+        "sceneId": "lab-fields",
+        "params": {
+          "world": "stars",
+          "density": 100,
+          "atmo": 75,
+          "speed": 1,
+          "frequency": 180,
+          "continuity": true
+        }
+      },
+      {
+        "name": "Amber Gravity Bloom",
+        "sceneId": "lab-gravity-burst",
+        "params": {
+          "density": 85,
+          "intensity": 78
+        }
+      },
+      {
+        "name": "Particle Curiosity",
+        "sceneId": "lab-particle-text",
+        "params": {
+          "phrase": "CURIOSITY",
+          "density": 100,
+          "dispersion": 25
+        }
+      }
+    ],
+    "initialPageId": "signal",
+    "pages": [
+      {
+        "id": "signal",
+        "sceneId": "signal",
+        "title": "Signal in the Static",
+        "eyebrow": "CURIOSITY ENGINE \u00b7 LIVING FIELDS",
+        "layout": "focus-stage",
+        "blocks": [
+          {
+            "id": "signal-hero",
+            "kind": "hero",
+            "region": "header",
+            "props": {
+              "eyebrow": "Living Fields",
+              "headline": "Signal in the Static",
+              "lead": "A presentation begins the moment someone notices a pattern worth asking about."
+            }
+          },
+          {
+            "id": "signal-world",
+            "kind": "living-scene",
+            "region": "main",
+            "props": {
+              "sceneId": "lab-fields",
+              "preset": "spiral-stars",
+              "title": "Living Fields",
+              "illustrative": true,
+              "source": "Existing Living Worlds renderer (illustrative)",
+              "playback": {
+                "playing": true,
+                "speed": 1,
+                "maxFps": 30,
+                "seed": 1
+              }
+            }
+          }
+        ]
+      },
+      {
+        "id": "pattern",
+        "sceneId": "pattern",
+        "title": "Patterns Worth Following",
+        "eyebrow": "CURIOSITY ENGINE \u00b7 EMERGENT NETWORK",
+        "layout": "focus-stage",
+        "blocks": [
+          {
+            "id": "pattern-hero",
+            "kind": "hero",
+            "region": "header",
+            "props": {
+              "eyebrow": "Emergent Network",
+              "headline": "Patterns Worth Following",
+              "lead": "Curiosity is pattern recognition with a sense of direction. The persistent bed carries across the cut."
+            }
+          },
+          {
+            "id": "pattern-world",
+            "kind": "living-scene",
+            "region": "main",
+            "props": {
+              "sceneId": "emergent-network",
+              "preset": "golden-web",
+              "title": "Emergent Network",
+              "illustrative": true,
+              "source": "Existing Living Worlds renderer (illustrative)",
+              "playback": {
+                "playing": true,
+                "speed": 1,
+                "maxFps": 30,
+                "seed": 1
+              }
+            }
+          }
+        ]
+      },
+      {
+        "id": "question",
+        "sceneId": "question",
+        "title": "The Better Question",
+        "eyebrow": "CURIOSITY ENGINE \u00b7 RESONANCE FIELD",
+        "layout": "focus-stage",
+        "blocks": [
+          {
+            "id": "question-hero",
+            "kind": "hero",
+            "region": "header",
+            "props": {
+              "eyebrow": "Resonance Field",
+              "headline": "The Better Question",
+              "lead": "A better question changes what the room is able to notice next."
+            }
+          },
+          {
+            "id": "question-world",
+            "kind": "living-scene",
+            "region": "main",
+            "props": {
+              "sceneId": "resonance-field",
+              "preset": "interference-bloom",
+              "title": "Resonance Field",
+              "illustrative": true,
+              "source": "Existing Living Worlds renderer (illustrative)",
+              "playback": {
+                "playing": true,
+                "speed": 1,
+                "maxFps": 30,
+                "seed": 1
+              }
+            }
+          }
+        ]
+      },
+      {
+        "id": "inquiry",
+        "sceneId": "inquiry",
+        "title": "Inquiry in Motion",
+        "eyebrow": "CURIOSITY ENGINE \u00b7 MYCELIUM",
+        "layout": "focus-stage",
+        "blocks": [
+          {
+            "id": "inquiry-hero",
+            "kind": "hero",
+            "region": "header",
+            "props": {
+              "eyebrow": "Mycelium",
+              "headline": "Inquiry in Motion",
+              "lead": "Notice, question, explore, share. The timeline is illustrative and revealable in steps."
+            }
+          },
+          {
+            "id": "inquiry-world",
+            "kind": "living-scene",
+            "region": "main",
+            "props": {
+              "sceneId": "mycelium",
+              "preset": "amber-mycelium",
+              "title": "Mycelium",
+              "illustrative": true,
+              "source": "Existing Living Worlds renderer (illustrative)",
+              "playback": {
+                "playing": true,
+                "speed": 1,
+                "maxFps": 30,
+                "seed": 1
+              }
+            }
+          }
+        ]
+      },
+      {
+        "id": "workshop",
+        "sceneId": "workshop",
+        "title": "Workshop: Make It Yours",
+        "eyebrow": "CURIOSITY ENGINE \u00b7 PARTICLE TYPOGRAPHY",
+        "layout": "focus-stage",
+        "blocks": [
+          {
+            "id": "workshop-hero",
+            "kind": "hero",
+            "region": "header",
+            "props": {
+              "eyebrow": "Particle Typography",
+              "headline": "Workshop: Make It Yours",
+              "lead": "Open the Cartridge Studio and shape the scene, sound and AI configuration without editing JSON."
+            }
+          },
+          {
+            "id": "workshop-world",
+            "kind": "living-scene",
+            "region": "main",
+            "props": {
+              "sceneId": "lab-particle-text",
+              "preset": "formed",
+              "title": "Particle Typography",
+              "illustrative": true,
+              "source": "Existing Living Worlds renderer (illustrative)",
+              "playback": {
+                "playing": true,
+                "speed": 1,
+                "maxFps": 30,
+                "seed": 1
+              }
+            }
+          }
+        ]
+      },
+      {
+        "id": "connection",
+        "sceneId": "connection",
+        "title": "Connection Signals",
+        "eyebrow": "CURIOSITY ENGINE \u00b7 CELLULAR MEMBRANE",
+        "layout": "focus-stage",
+        "blocks": [
+          {
+            "id": "connection-hero",
+            "kind": "hero",
+            "region": "header",
+            "props": {
+              "eyebrow": "Cellular Membrane",
+              "headline": "Connection Signals",
+              "lead": "A single local stage connects the director, the room and a paired pocket remote."
+            }
+          },
+          {
+            "id": "connection-world",
+            "kind": "living-scene",
+            "region": "main",
+            "props": {
+              "sceneId": "cellular-membrane",
+              "preset": "active-transport",
+              "title": "Cellular Membrane",
+              "illustrative": true,
+              "source": "Existing Living Worlds renderer (illustrative)",
+              "playback": {
+                "playing": true,
+                "speed": 1,
+                "maxFps": 30,
+                "seed": 1
+              }
+            }
+          }
+        ]
+      },
+      {
+        "id": "intermission",
+        "sceneId": "intermission",
+        "title": "Intermission: Breathe",
+        "eyebrow": "CURIOSITY ENGINE \u00b7 QUIET NEBULA",
+        "layout": "focus-stage",
+        "blocks": [
+          {
+            "id": "intermission-hero",
+            "kind": "hero",
+            "region": "header",
+            "props": {
+              "eyebrow": "Quiet Nebula",
+              "headline": "Intermission: Breathe",
+              "lead": "Music only. Narration and sound-effect cues pause while the ambient bed holds the room."
+            }
+          },
+          {
+            "id": "intermission-world",
+            "kind": "living-scene",
+            "region": "main",
+            "props": {
+              "sceneId": "cosmic-gravity",
+              "preset": "quiet-nebula",
+              "title": "Quiet Nebula",
+              "illustrative": true,
+              "source": "Existing Living Worlds renderer (illustrative)",
+              "playback": {
+                "playing": true,
+                "speed": 1,
+                "maxFps": 30,
+                "seed": 1
+              }
+            }
+          }
+        ]
+      },
+      {
+        "id": "invitation",
+        "sceneId": "invitation",
+        "title": "Your Invitation to Curiosity",
+        "eyebrow": "CURIOSITY ENGINE \u00b7 AMBER ACCRETION",
+        "layout": "focus-stage",
+        "blocks": [
+          {
+            "id": "invitation-hero",
+            "kind": "hero",
+            "region": "header",
+            "props": {
+              "eyebrow": "Amber Accretion",
+              "headline": "Your Invitation to Curiosity",
+              "lead": "Build the presentation in Studio, rehearse it privately, then perform it confidently on Stage."
+            }
+          },
+          {
+            "id": "invitation-world",
+            "kind": "living-scene",
+            "region": "main",
+            "props": {
+              "sceneId": "cosmic-gravity",
+              "preset": "amber-accretion",
+              "title": "Amber Accretion",
+              "illustrative": true,
+              "source": "Existing Living Worlds renderer (illustrative)",
+              "playback": {
+                "playing": true,
+                "speed": 1,
+                "maxFps": 30,
+                "seed": 1
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "audio": {
+    "assets": [
+      {
+        "id": "curiosity-pulse",
+        "file": "media/audio/curiosity-pulse.wav",
+        "label": "Curiosity Pulse",
+        "kind": "music",
+        "loop": true,
+        "volume": 0.55,
+        "license": "Original procedural fixture (CC0-1.0)",
+        "description": "Warm opening pad."
+      },
+      {
+        "id": "glass-orbit",
+        "file": "media/audio/glass-orbit.wav",
+        "label": "Glass Orbit",
+        "kind": "music",
+        "loop": true,
+        "volume": 0.56,
+        "license": "Original procedural fixture (CC0-1.0)",
+        "description": "Question-forward glassy pad."
+      },
+      {
+        "id": "question-mark",
+        "file": "media/audio/question-mark.wav",
+        "label": "Question Mark",
+        "kind": "music",
+        "loop": true,
+        "volume": 0.5,
+        "license": "Original procedural fixture (CC0-1.0)",
+        "description": "Pentatonic workshop arpeggio."
+      },
+      {
+        "id": "studio-lantern",
+        "file": "media/audio/studio-lantern.wav",
+        "label": "Studio Lantern",
+        "kind": "music",
+        "loop": true,
+        "volume": 0.54,
+        "license": "Original procedural fixture (CC0-1.0)",
+        "description": "Closing pulse bed."
+      },
+      {
+        "id": "curiosity-chime",
+        "file": "media/audio/curiosity-chime.wav",
+        "label": "Curiosity Chime",
+        "kind": "sfx",
+        "loop": false,
+        "volume": 0.55,
+        "license": "Original procedural fixture (CC0-1.0)"
+      },
+      {
+        "id": "soft-gong",
+        "file": "media/audio/soft-gong.wav",
+        "label": "Soft Gong",
+        "kind": "sfx",
+        "loop": false,
+        "volume": 0.5,
+        "license": "Original procedural fixture (CC0-1.0)"
+      },
+      {
+        "id": "type-click",
+        "file": "media/audio/type-click.wav",
+        "label": "Type Click",
+        "kind": "sfx",
+        "loop": false,
+        "volume": 0.42,
+        "license": "Original procedural fixture (CC0-1.0)"
+      },
+      {
+        "id": "narration-welcome",
+        "file": "media/audio/narration-welcome.wav",
+        "label": "Narration Welcome Fixture",
+        "kind": "narration",
+        "loop": false,
+        "volume": 0.8,
+        "license": "Original procedural fixture (CC0-1.0)"
+      },
+      {
+        "id": "narration-question",
+        "file": "media/audio/narration-question.wav",
+        "label": "Narration Question Fixture",
+        "kind": "narration",
+        "loop": false,
+        "volume": 0.8,
+        "license": "Original procedural fixture (CC0-1.0)"
+      }
+    ],
+    "mixer": {
+      "name": "Curiosity Studio",
+      "master": {
+        "gain": 0.9,
+        "muted": false
+      },
+      "channels": {
+        "voice": {
+          "gain": 1,
+          "muted": false,
+          "solo": false
+        },
+        "narration": {
+          "gain": 0.9,
+          "muted": false,
+          "solo": false
+        },
+        "music": {
+          "gain": 0.62,
+          "muted": false,
+          "solo": false
+        },
+        "sfx": {
+          "gain": 0.78,
+          "muted": false,
+          "solo": false
+        }
+      },
+      "ducking": {
+        "enabled": true,
+        "depth": 0.3,
+        "thresholdDb": -34,
+        "attackMs": 70,
+        "holdMs": 240,
+        "releaseMs": 680
+      },
+      "transitions": {
+        "durationMs": 1000,
+        "crossfadeMs": 1400,
+        "curve": "equal-power"
+      }
+    },
+    "presets": [
+      {
+        "name": "Curiosity Studio",
+        "master": {
+          "gain": 0.9,
+          "muted": false
+        },
+        "channels": {
+          "voice": {
+            "gain": 1,
+            "muted": false,
+            "solo": false
+          },
+          "narration": {
+            "gain": 0.9,
+            "muted": false,
+            "solo": false
+          },
+          "music": {
+            "gain": 0.62,
+            "muted": false,
+            "solo": false
+          },
+          "sfx": {
+            "gain": 0.78,
+            "muted": false,
+            "solo": false
+          }
+        },
+        "ducking": {
+          "enabled": true,
+          "depth": 0.3,
+          "thresholdDb": -34,
+          "attackMs": 70,
+          "holdMs": 240,
+          "releaseMs": 680
+        },
+        "transitions": {
+          "durationMs": 1000,
+          "crossfadeMs": 1400,
+          "curve": "equal-power"
+        }
+      }
+    ],
+    "scenes": {
+      "signal": {
+        "music": "curiosity-pulse",
+        "loop": true,
+        "persistent": true,
+        "volume": 0.55,
+        "fadeInMs": 900,
+        "crossfadeMs": 1200,
+        "fadeCurve": "equal-power"
+      },
+      "pattern": {
+        "music": "curiosity-pulse",
+        "loop": true,
+        "persistent": true,
+        "volume": 0.5,
+        "crossfadeMs": 1200,
+        "fadeCurve": "equal-power"
+      },
+      "question": {
+        "music": "glass-orbit",
+        "loop": true,
+        "volume": 0.55,
+        "crossfadeMs": 1600,
+        "fadeCurve": "equal-power"
+      },
+      "inquiry": {
+        "music": "glass-orbit",
+        "loop": true,
+        "persistent": true,
+        "volume": 0.5,
+        "crossfadeMs": 1400,
+        "fadeCurve": "equal-power"
+      },
+      "workshop": {
+        "music": "question-mark",
+        "loop": true,
+        "volume": 0.52,
+        "crossfadeMs": 1400,
+        "fadeCurve": "equal-power"
+      },
+      "connection": {
+        "music": "studio-lantern",
+        "loop": true,
+        "volume": 0.54,
+        "crossfadeMs": 1400,
+        "fadeCurve": "equal-power"
+      },
+      "intermission": {
+        "music": "curiosity-pulse",
+        "loop": true,
+        "intermission": true,
+        "volume": 0.42,
+        "crossfadeMs": 1800,
+        "fadeCurve": "equal-power"
+      },
+      "invitation": {
+        "music": "studio-lantern",
+        "loop": true,
+        "volume": 0.56,
+        "fadeInMs": 1600,
+        "crossfadeMs": 2000,
+        "fadeCurve": "equal-power"
+      }
+    },
+    "cues": [
+      {
+        "id": "question-gong",
+        "name": "Question gong",
+        "asset": "soft-gong",
+        "channel": "sfx",
+        "sceneId": "question",
+        "offsetMs": 350,
+        "trigger": "scene-enter",
+        "action": "play",
+        "volume": 0.5,
+        "fadeMs": 60,
+        "fadeCurve": "equal-power"
+      },
+      {
+        "id": "workshop-click",
+        "name": "Workshop click",
+        "asset": "type-click",
+        "channel": "sfx",
+        "sceneId": "workshop",
+        "offsetMs": 500,
+        "trigger": "scene-enter",
+        "action": "play",
+        "volume": 0.42,
+        "fadeMs": 40,
+        "fadeCurve": "equal-power"
+      },
+      {
+        "id": "connection-chime",
+        "name": "Connection chime",
+        "asset": "curiosity-chime",
+        "channel": "sfx",
+        "sceneId": "connection",
+        "offsetMs": 0,
+        "trigger": "visual",
+        "action": "play",
+        "volume": 0.55,
+        "fadeMs": 50,
+        "fadeCurve": "equal-power",
+        "syncTo": "connection-visual"
+      },
+      {
+        "id": "invitation-chime",
+        "name": "Invitation swell",
+        "asset": "curiosity-chime",
+        "channel": "sfx",
+        "sceneId": "invitation",
+        "offsetMs": 0,
+        "trigger": "visual",
+        "action": "play",
+        "volume": 0.5,
+        "fadeMs": 120,
+        "fadeCurve": "exponential",
+        "syncTo": "invitation-visual"
+      }
+    ],
+    "transitions": {
+      "durationMs": 1000,
+      "crossfadeMs": 1400,
+      "curve": "equal-power"
+    }
+  },
+  "studio": {
+    "schemaVersion": 1,
+    "presentation": {
+      "defaultSceneDurationMs": 9000,
+      "targetDurationMs": 79000,
+      "loopRegion": null,
+      "snapToScenes": true,
+      "snapToTimeMs": 250,
+      "zoom": 1
+    },
+    "scenes": {
+      "signal": {
+        "durationMs": 8000,
+        "advance": "timed",
+        "transition": {
+          "style": "fade",
+          "durationMs": 700
+        },
+        "background": "#160f09",
+        "typography": {
+          "family": "display",
+          "size": 34,
+          "color": "#f6e9d2",
+          "align": "left"
+        },
+        "world": {
+          "sceneId": "lab-fields",
+          "preset": "spiral-stars",
+          "look": "Living Fields preset"
+        },
+        "interactive": []
+      },
+      "pattern": {
+        "durationMs": 9000,
+        "advance": "manual",
+        "transition": {
+          "style": "crossfade",
+          "durationMs": 700
+        },
+        "background": "#160f09",
+        "typography": {
+          "family": "display",
+          "size": 34,
+          "color": "#f6e9d2",
+          "align": "left"
+        },
+        "world": {
+          "sceneId": "emergent-network",
+          "preset": "golden-web",
+          "look": "Emergent Network preset"
+        },
+        "interactive": []
+      },
+      "question": {
+        "durationMs": 10000,
+        "advance": "timed",
+        "transition": {
+          "style": "dissolve",
+          "durationMs": 700
+        },
+        "background": "#160f09",
+        "typography": {
+          "family": "display",
+          "size": 34,
+          "color": "#f6e9d2",
+          "align": "left"
+        },
+        "world": {
+          "sceneId": "resonance-field",
+          "preset": "interference-bloom",
+          "look": "Resonance Field preset"
+        },
+        "interactive": []
+      },
+      "inquiry": {
+        "durationMs": 12000,
+        "advance": "manual",
+        "transition": {
+          "style": "ease",
+          "durationMs": 700
+        },
+        "background": "#160f09",
+        "typography": {
+          "family": "display",
+          "size": 34,
+          "color": "#f6e9d2",
+          "align": "left"
+        },
+        "world": {
+          "sceneId": "mycelium",
+          "preset": "amber-mycelium",
+          "look": "Mycelium preset"
+        },
+        "interactive": []
+      },
+      "workshop": {
+        "durationMs": 15000,
+        "advance": "timed",
+        "transition": {
+          "style": "expand",
+          "durationMs": 700
+        },
+        "background": "#160f09",
+        "typography": {
+          "family": "display",
+          "size": 38,
+          "color": "#f6e9d2",
+          "align": "left"
+        },
+        "world": {
+          "sceneId": "lab-particle-text",
+          "preset": "formed",
+          "look": "Particle Typography preset"
+        },
+        "interactive": [
+          {
+            "id": "workshop-ai-placeholder",
+            "label": "Simulated AI prompt: ask the room",
+            "kind": "ai-prompt",
+            "prompt": "Offer a discussion prompt about what the room noticed in the signal.",
+            "sceneId": "workshop",
+            "enabled": true
+          }
+        ]
+      },
+      "connection": {
+        "durationMs": 9000,
+        "advance": "manual",
+        "transition": {
+          "style": "converge",
+          "durationMs": 700
+        },
+        "background": "#160f09",
+        "typography": {
+          "family": "display",
+          "size": 34,
+          "color": "#f6e9d2",
+          "align": "left"
+        },
+        "world": {
+          "sceneId": "cellular-membrane",
+          "preset": "active-transport",
+          "look": "Cellular Membrane preset"
+        },
+        "interactive": []
+      },
+      "intermission": {
+        "durationMs": 6000,
+        "advance": "timed",
+        "transition": {
+          "style": "fade",
+          "durationMs": 700
+        },
+        "background": "#0e1420",
+        "typography": {
+          "family": "display",
+          "size": 34,
+          "color": "#f6e9d2",
+          "align": "left"
+        },
+        "world": {
+          "sceneId": "cosmic-gravity",
+          "preset": "quiet-nebula",
+          "look": "Quiet Nebula preset"
+        },
+        "interactive": []
+      },
+      "invitation": {
+        "durationMs": 10000,
+        "advance": "manual",
+        "transition": {
+          "style": "crossfade",
+          "durationMs": 700
+        },
+        "background": "#160f09",
+        "typography": {
+          "family": "display",
+          "size": 38,
+          "color": "#f6e9d2",
+          "align": "left"
+        },
+        "world": {
+          "sceneId": "cosmic-gravity",
+          "preset": "amber-accretion",
+          "look": "Amber Accretion preset"
+        },
+        "interactive": [
+          {
+            "id": "invitation-ai-placeholder",
+            "label": "Simulated AI prompt: closing question",
+            "kind": "ai-prompt",
+            "prompt": "Invite one final question from the audience and pause.",
+            "sceneId": "invitation",
+            "enabled": true
+          }
+        ]
+      }
+    },
+    "tracks": [
+      {
+        "id": "track-visual",
+        "name": "Visual effects",
+        "kind": "visual",
+        "volume": 1
+      },
+      {
+        "id": "track-narration",
+        "name": "Prerecorded narration",
+        "kind": "narration",
+        "volume": 0.9
+      },
+      {
+        "id": "track-music",
+        "name": "Ambient music",
+        "kind": "music",
+        "volume": 0.62
+      },
+      {
+        "id": "track-sfx",
+        "name": "Sound effects",
+        "kind": "sfx",
+        "volume": 0.78
+      },
+      {
+        "id": "track-ai",
+        "name": "GPT-Live & interactive",
+        "kind": "ai",
+        "volume": 1
+      }
+    ],
+    "cues": [
+      {
+        "id": "studio-reveal-question",
+        "trackId": "track-visual",
+        "kind": "visual",
+        "label": "Reveal question line",
+        "startMs": 18200,
+        "durationMs": 1800,
+        "sceneId": "question",
+        "action": "canvas-reveal",
+        "notes": "Director reveal placeholder; not a live stage action."
+      },
+      {
+        "id": "studio-ai-workshop",
+        "trackId": "track-ai",
+        "kind": "ai",
+        "label": "GPT-Live workshop prompt",
+        "startMs": 41200,
+        "durationMs": 3200,
+        "sceneId": "workshop",
+        "action": "simulate",
+        "prompt": "Ask the room which scene they would duplicate first."
+      },
+      {
+        "id": "studio-ai-invitation",
+        "trackId": "track-ai",
+        "kind": "ai",
+        "label": "GPT-Live closing invitation",
+        "startMs": 70800,
+        "durationMs": 3600,
+        "sceneId": "invitation",
+        "action": "simulate",
+        "prompt": "Invite one final question and leave space for silence."
+      }
+    ],
+    "looks": [
+      {
+        "name": "Honey Spiral",
+        "sceneId": "lab-fields",
+        "params": {
+          "world": "stars",
+          "density": 100,
+          "atmo": 75,
+          "speed": 1,
+          "frequency": 180,
+          "continuity": true
+        }
+      },
+      {
+        "name": "Amber Gravity Bloom",
+        "sceneId": "lab-gravity-burst",
+        "params": {
+          "density": 85,
+          "intensity": 78
+        }
+      },
+      {
+        "name": "Particle Curiosity",
+        "sceneId": "lab-particle-text",
+        "params": {
+          "phrase": "CURIOSITY",
+          "density": 100,
+          "dispersion": 25
+        }
+      }
+    ],
+    "ai": {
+      "presenterInstructions": "You are the studio presenter voice for The Curiosity Engine. Speak warmly, briefly and invite participation. Never claim illustrative demo data is measured. STOP, mute, blackout and private remain human-only controls.",
+      "presentationKnowledge": "The Curiosity Engine: Studio Edition is an eight-scene demonstration of StageMind's local-first Cartridge Studio: visuals, Living Worlds renderers, multitrack audio, narration fixtures, ducking, transitions, interactive AI placeholders, presenter notes and timed/manual advancement. All audio is original procedural synthesis.",
+      "sceneContext": {
+        "signal": "Set a calm opening. Mention that the ambient bed persists into the next scene.",
+        "question": "Pause after the soft gong and ask the audience for a better question.",
+        "workshop": "Invite the audience to imagine duplicating a scene and dragging a cue in Studio.",
+        "intermission": "Keep this scene music-only. Do not narrate over the intermission.",
+        "invitation": "Close by restating the design principle: build in Studio, rehearse privately, perform confidently on Stage."
+      },
+      "interactionRules": [
+        "Stay inside the cartridge's allowed presentation actions.",
+        "Never request STOP, mute, blackout or private mode.",
+        "Keep answers under 40 words unless the presenter asks for detail.",
+        "Prefer a question back to the audience when the intent is ambiguous."
+      ],
+      "allowedActions": [
+        "next",
+        "previous",
+        "goto",
+        "canvas-set",
+        "canvas-reveal",
+        "canvas-clear",
+        "mode"
+      ],
+      "voice": {
+        "model": "gpt-live-1.2",
+        "voice": "honey",
+        "speed": 1.0,
+        "language": "en"
+      },
+      "discussionPrompts": [
+        "Where does curiosity start in your own work?",
+        "Which pattern in this presentation deserves a better question?",
+        "What would you change first if this were your cartridge?"
+      ],
+      "rehearsalInstructions": [
+        "Run the presentation timed once, then rehearse manual cuts for the workshop scene.",
+        "Confirm the intermission suppresses narration and sound effects.",
+        "Check the upcoming cue list before the question and invitation beats.",
+        "Rehearsal is private and isolated from the audience stage."
+      ]
+    }
+  },
+  "media": [
+    "media/audio/curiosity-pulse.wav",
+    "media/audio/glass-orbit.wav",
+    "media/audio/question-mark.wav",
+    "media/audio/studio-lantern.wav",
+    "media/audio/curiosity-chime.wav",
+    "media/audio/soft-gong.wav",
+    "media/audio/type-click.wav",
+    "media/audio/narration-welcome.wav",
+    "media/audio/narration-question.wav"
+  ],
+  "references": []
+}

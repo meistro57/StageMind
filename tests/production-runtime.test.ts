@@ -186,12 +186,12 @@ test('a production may not name an undeclared visual or canvas document', async 
   }
 });
 
-test('the two committed example productions preflight and expose different remote layouts', async () => {
+test('the committed example productions preflight and expose different remote layouts', async () => {
   const dir = join(process.cwd(), 'examples', 'productions');
   const { stage, bus } = makeStage();
   const runtime = createProductionRuntime({ directory: dir, stage, bus, defaultDeck });
   const list = await runtime.list();
-  assert.deepEqual(list.map((entry) => entry.id).sort(), ['living-soundstage', 'showcase', 'workshop']);
+  assert.deepEqual(list.map((entry) => entry.id).sort(), ['curiosity-engine-studio', 'living-soundstage', 'showcase', 'workshop']);
   const showcase = await runtime.activate('showcase');
   assert.equal(showcase.ok, true);
   const showcaseLayout = runtime.layout();

@@ -6,6 +6,7 @@ import { basename, dirname, isAbsolute, join, normalize, resolve, sep } from 'no
 import { tmpdir } from 'node:os';
 import { finished } from 'node:stream/promises';
 import { preflightProduction, resolveProductionAsset, type Production, type PreflightResult } from './production.ts';
+import { sanitizeStudioForExport, type StudioConfig } from './studio-schema.ts';
 import type { ProductionRuntime } from './production-runtime.ts';
 
 const nodeRequire = createRequire(import.meta.url);
@@ -151,7 +152,7 @@ interface PreviewRecord {
 const RESERVED = new Set(['production.json', 'cartridge.json']);
 const ALLOWED_EXTENSIONS = new Set([
   '.png', '.jpg', '.jpeg', '.gif', '.webp', '.avif',
-  '.mp3', '.wav', '.ogg', '.m4a', '.aac', '.flac',
+  '.mp3', '.wav', '.ogg', '.m4a', '.aac', '.flac', '.opus',
   '.mp4', '.webm', '.mov',
   '.json', '.md', '.txt', '.csv', '.pdf',
 ]);
@@ -394,6 +395,10 @@ function sanitiseManifest(manifest: Record<string, unknown>): Record<string, unk
       delete copy.notes;
       return copy;
     });
+  }
+  if (next.studio && typeof next.studio === 'object' && !Array.isArray(next.studio)) {
+    const sanitized = sanitizeStudioForExport(next.studio as StudioConfig);
+    if (sanitized) next.studio = sanitized as unknown as Record<string, unknown>;
   }
   return next;
 }

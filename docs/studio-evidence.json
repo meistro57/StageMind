@@ -1,0 +1,127 @@
+{
+  "schema": "stagemind.studio-evidence",
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-24T03:54:13.672Z",
+  "mission": "Mission 026: Cartridge Studio",
+  "version": "0.13.0",
+  "offline": true,
+  "providerCalls": 0,
+  "environment": {
+    "node": "v24.18.0",
+    "platform": "linux",
+    "arch": "x64",
+    "playwrightAvailable": false,
+    "note": "Offline Node tests and loopback HTTP harness. Chromium/Playwright, physical HDMI/PipeWire devices and live GPT-Live are not available in this environment; browser interaction script scripts/studio-browser-check.ts and physical acceptance remain owner-run."
+  },
+  "demonstrationProject": {
+    "id": "curiosity-engine-studio",
+    "title": "The Curiosity Engine: Studio Edition",
+    "path": "examples/productions/curiosity-engine-studio",
+    "scenes": 8,
+    "tracks": 5,
+    "audioAssets": 9,
+    "looks": 3,
+    "studioCues": 3,
+    "webStagePages": 8,
+    "narrationFixtures": 2,
+    "audioGenerator": "scripts/generate-curiosity-engine-audio.ts"
+  },
+  "verification": {
+    "commands": [
+      "npm run check",
+      "node --test tests/studio-timeline.test.ts tests/studio.test.ts tests/studio-rehearsal.test.ts tests/studio-http.test.ts",
+      "node --test tests/cartridge.test.ts tests/soundstage.test.ts tests/production-runtime.test.ts"
+    ],
+    "suites": [
+      {
+        "file": "tests/studio-timeline.test.ts",
+        "covers": [
+          "demo preflight",
+          "timeline scheduling",
+          "snapping/trimming",
+          "waveform previews",
+          "offline AI simulation",
+          "schema validation",
+          "client editor/transport helpers"
+        ]
+      },
+      {
+        "file": "tests/studio.test.ts",
+        "covers": [
+          "autosave recovery",
+          "undo/redo/history",
+          "draft isolation",
+          "active publish refusal",
+          "new-id publish with backup",
+          "sanitized export round-trip",
+          "asset duplicate/missing/traversal checks",
+          "duplicate as new"
+        ]
+      },
+      {
+        "file": "tests/studio-rehearsal.test.ts",
+        "covers": [
+          "authoritative clock",
+          "timed/manual advancement",
+          "pause/resume/seek",
+          "loop region",
+          "simulated AI",
+          "live stage/bus isolation",
+          "demo rehearsal snapshot"
+        ]
+      },
+      {
+        "file": "tests/studio-http.test.ts",
+        "covers": [
+          "director/origin gating",
+          "draft CRUD",
+          "assets/waveform",
+          "validation",
+          "offline AI",
+          "rehearsal routes",
+          "export/import",
+          "isolated publish"
+        ]
+      },
+      {
+        "file": "tests/cartridge.test.ts",
+        "covers": [
+          "existing cartridge import/export round trip and security"
+        ]
+      },
+      {
+        "file": "tests/soundstage.test.ts",
+        "covers": [
+          "existing audio integrity and Living Soundstage mixer/cue tests"
+        ]
+      }
+    ],
+    "browserInteractionScript": "scripts/studio-browser-check.ts",
+    "browserEvidence": "docs/studio-browser-evidence.json",
+    "screenshotsDirectory": "docs/assets/cartridge-studio",
+    "fullCheck": {
+      "command": "npm run check",
+      "tests": 896,
+      "passing": 892,
+      "skipped": 4,
+      "failed": 0,
+      "typecheck": "clean"
+    },
+    "newStudioTests": {
+      "files": [
+        "tests/studio-timeline.test.ts",
+        "tests/studio.test.ts",
+        "tests/studio-rehearsal.test.ts",
+        "tests/studio-http.test.ts"
+      ],
+      "tests": 15,
+      "passing": 15,
+      "failed": 0
+    }
+  },
+  "pendingOwnerValidation": [
+    "Physical HDMI/PipeWire audio output and projector rendering",
+    "Live GPT-Live 1.2 session and microphone audio acceptance",
+    "Chromium/Playwright browser run in an environment with Playwright installed"
+  ]
+}
