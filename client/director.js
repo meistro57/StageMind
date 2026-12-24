@@ -3513,12 +3513,54 @@ function setupConversationResize() {
 
 initializePanel('conversation-resize', setupConversationResize);
 
+function voiceLabProductionDiagnostics() {
+  const live = productionConversation?.live ?? null;
+  const tools = Array.isArray(live?.toolActivity) ? live.toolActivity : [];
+  const delegation = live?.delegations ?? null;
+  const playerStats = (() => {
+    try {
+      return directorLiveSpeech.stats();
+    } catch {
+      return null;
+    }
+  })();
+  return {
+    transport: 'server-relayed-pcm-sse',
+    playbackOwner: directorLiveSpeech.owner,
+    outputOwner: productionConversation?.audioOutput ?? null,
+    conversationStatus: live?.status ?? null,
+    remoteMediaTrack: { available: false, state: 'not-present', transport: 'server-relayed-pcm-sse' },
+    playerStats,
+    delegation: {
+      requests: Number.isFinite(delegation?.requests) ? delegation.requests : null,
+      results: Number.isFinite(delegation?.results)
+        ? delegation.results
+        : tools.length > 0 ? tools.filter((entry) => entry.ok).length : null,
+      failures: Number.isFinite(delegation?.failures)
+        ? delegation.failures
+        : tools.length > 0 ? tools.filter((entry) => !entry.ok).length : null,
+      lastTarget: delegation?.lastTarget ?? null,
+      lastDelegationId: delegation?.lastDelegationId ?? null,
+      lastAt: delegation?.lastAt ?? null,
+      recent: tools.slice(-5).map((entry) => ({
+        tool: entry.tool,
+        ok: entry.ok,
+        status: entry.status,
+        code: entry.code ?? null,
+        timestamp: entry.timestamp,
+      })),
+    },
+  };
+}
+
 initializePanel('voice-lab', () => {
   const root = document.getElementById('voice-lab-root');
   if (!root) return null;
+  void loadProductionConversation();
   const controller = mountVoiceLab({
     root,
     liveSpeechPlayer: directorLiveSpeech,
+    getProductionDiagnostics: voiceLabProductionDiagnostics,
     diagnostics: directorLiveSpeech.diagnostics,
     appVersion: document.querySelector?.('#app-version')?.textContent ?? null,
   });

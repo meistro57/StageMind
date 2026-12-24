@@ -3,6 +3,18 @@
 All notable changes to StageMind are recorded here. The application version is
 read from `package.json`.
 
+## 0.13.1 - 2026-12-23
+
+### Live Voice Transport & Tool Integration (Mission 027)
+
+- Fixed truncated Director live speech. The production `live-speech` route now streams provider PCM chunks progressively instead of replaying a completed utterance in one synchronous burst, and `client/live-speech-player.js` paces a bounded local queue into the AudioWorklet ring instead of overrunning it. A continuous 60-second utterance now delivers all 1,440,000 frames with zero dropped audio (previously 1,392,000 frames / 96.7% were dropped as overrun and only the last ~2 seconds survived).
+- Raised the server audio collection bound from 20 seconds to 30 MiB (covers the 600-second maximum session), rescheduled the quiet-finish guard on every chunk, raised the client chunk-sequence bound from 400 to 60,000 and waited for the paced queue to drain before finishing playback.
+- Targeted live speech to the newest subscriber for the selected owner role and flushed superseded utterances so multiple windows or a reconnect cannot double-play the same speech.
+- Expanded `read_show_state` with authoritative production/cartridge identity and revision, current scene id/title/content, position and scene count, current visual/canvas and Web Stage metadata, available stage actions, and speaker notes only when explicitly disclosed (`ELI_PLAN_NOTES=current`). Instructions explicitly distinguish structured state from visual perception; notes remain withheld otherwise.
+- Repaired standalone voice bench client-targeted delegation: tool routing now honours explicit hints, advertised tools and deck/plan questions even without a tool name, never calls an unadvertised lookup, and answers every delegation through `session.commentary.append`.
+- Extended Voice Lab to select the real production playback engine during live speech and expose transport, playback owner, received versus played duration, response-versus-playback completion timing, dropped/duplicated chunks, cancellation reason, AudioContext/remote track status and delegation requests/results/failures with credential redaction.
+- Added deterministic offline regression coverage for 60-second continuous speech, bursty/jittery delivery, heavy rendering stalls, scene transitions during speech, music ducking/recovery, tool delegation/result submission, STOP cancellation, reconnect without duplicate audio, accurate active-scene context and production-engine diagnostics. Added before/after evidence in `docs/live-voice-evidence.json` and `docs/LIVE-VOICE-TRANSPORT.md`.
+
 ## 0.13.0 - 2026-12-23
 
 ### Cartridge Studio (Mission 026)

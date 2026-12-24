@@ -28,6 +28,8 @@ export function mountVoiceLab(options?: {
   root?: unknown;
   document?: any;
   liveSpeechPlayer?: any;
+  getProductionDiagnostics?: () => Record<string, any> | null;
+  productionDiagnostics?: () => Record<string, any> | null;
   diagnostics?: any;
   audioContext?: unknown;
   appVersion?: string | null;

@@ -17,6 +17,11 @@ export interface LiveSpeechEngineStats {
   driftMs: number | null;
   latencyMs: number | null;
   chunksReceived: number | null;
+  framesReceived?: number | null;
+  consumedInputFrames?: number | null;
+  outputFramesSinceStart?: number | null;
+  receivedMs?: number | null;
+  playedMs?: number | null;
   chunksPushed: number;
   bytesPushed: number;
   bufferCapacityMs: number;
@@ -44,9 +49,23 @@ export interface LiveSpeechPlayerStats {
   lastUtteranceId: string | null;
   lastTranscript: string;
   lastChunks: number;
+  cancellationReason?: string;
+  transport?: string;
+  receivedChunks?: number;
+  receivedBytes?: number;
+  receivedFrames?: number;
+  pushedFrames?: number;
+  receivedMs?: number;
+  playedMs?: number;
+  queuedMs?: number;
+  responseCompletedAt?: number | null;
+  playbackCompletedAt?: number | null;
+  responseToPlaybackMs?: number | null;
+  playbackCompleted?: boolean;
   allowed: boolean;
   activeUtteranceId: string | null;
   playingUtteranceId: string | null;
+  queueFrames?: number | null;
   engine?: LiveSpeechEngineStats | null;
   [key: string]: unknown;
 }
@@ -72,6 +91,7 @@ export interface LiveSpeechPlayer {
 export function liveSpeechAllowedState(state: { stopped?: boolean; muted?: boolean; mode?: string } | null | undefined): boolean;
 export function createLiveSpeechPlayer(options?: {
   owner?: 'director' | 'stage';
+  transport?: string;
   audioContext?: unknown;
   diagnostics?: unknown;
   engineConfig?: Record<string, unknown>;
@@ -81,4 +101,8 @@ export function createLiveSpeechPlayer(options?: {
   capacityMs?: number;
   inputSampleRate?: number;
   now?: () => number;
+  pacingIntervalMs?: number;
+  pacingTargetMs?: number;
+  setTimeout?: (fn: () => void, ms: number) => unknown;
+  clearTimeout?: (id: unknown) => void;
 }): LiveSpeechPlayer;

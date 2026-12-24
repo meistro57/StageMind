@@ -71,14 +71,14 @@ export const SHOW_TOOL_DEFINITIONS = [
     type: 'function' as const,
     name: 'read_show_state',
     strict: true,
-    description: 'Read the current slide, scene id, mode, mute, STOP and visual state. Read-only; no notes.',
+    description: 'Read the current show state from structured data only: active production/cartridge identity and revision, current scene id/title/content, position and scene count, stage mode/mute/STOP, current visual/canvas and Web Stage metadata, available stage actions, and speaker notes only when the Director explicitly disclosed them. It does not see rendered pixels or images. Read-only.',
     parameters: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
     type: 'function' as const,
     name: 'read_show_outline',
     strict: true,
-    description: 'Read the active show outline: scene ids and titles only. Read-only; no speaker notes.',
+    description: 'Read the active show outline: scene ids and titles only. Read-only; no speaker notes and no visual perception.',
     parameters: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
@@ -255,6 +255,16 @@ export const SHOW_TOOL_DEFINITIONS = [
   },
 ];
 
+export interface ShowToolProductionInfo {
+  id: string;
+  revision: number;
+  title: string;
+  sceneCount?: number;
+  visualCount?: number;
+  cueCount?: number;
+  visualIds?: string[];
+}
+
 export interface ShowToolDeps {
   deck: Deck;
   state: StageState;
@@ -263,6 +273,10 @@ export interface ShowToolDeps {
   liveCanvas?: LiveCanvasController;
   webStage?: WebStageController;
   liveSafety?: LiveSafety;
+  /** Active production/cartridge metadata, read from the production runtime. */
+  production?: ShowToolProductionInfo | null;
+  /** Presenter-note disclosure; notes are returned only for explicit 'current'. */
+  noteDisclosure?: 'off' | 'current';
   apply(command: Command): { ok: boolean; status: number; body: unknown };
   /** Overrides the controller's current scope for fenced dispatch (grant-owned). */
   scopeOverride?: LiveScope;
@@ -439,18 +453,67 @@ export function executeShowTool(name: string, rawArguments: string, deps: ShowTo
   const validated = validateShowToolArguments(name, rawArguments);
   if (!validated.ok) return { ok: false, error: validated.error, code: 'arguments.invalid' };
   if (name === 'read_show_state') {
+    const slides = deps.deck?.slides ?? [];
+    const index = Math.min(Math.max(deps.state.slide, 0), Math.max(0, slides.length - 1));
+    const currentSlide = slides[index];
+    const notesDisclosed = deps.noteDisclosure === 'current';
+    const rawNote = typeof currentSlide?.notes === 'string' ? currentSlide.notes.trim() : '';
+    const anyNotes = slides.some((slide) => typeof slide.notes === 'string' && slide.notes.trim() !== '');
+    const visualDocument = deps.visuals.find((entry) => entry.id === deps.state.visualId)
+      ?? deps.visuals.find((entry) => entry.id === deps.state.canvas?.documentId);
+    const webStageBrief = deps.webStage?.briefing?.() ?? null;
+    const canvasState = deps.liveCanvas?.directorState?.() ?? null;
+    const availableActions = deps.state.stopped ? [] : [...SHOW_ACTION_NAMES];
     return {
       ok: true,
       result: {
         slide: deps.state.slide,
+        position: { index, number: index + 1, total: deps.state.total },
         total: deps.state.total,
+        sceneCount: deps.state.total,
         sceneId: deps.state.sceneId ?? null,
         title: deps.state.title,
+        content: boundedText(deps.state.body ?? '', 800),
+        notes: notesDisclosed && rawNote ? boundedText(rawNote, 600) : null,
+        notesDisclosed: notesDisclosed && Boolean(rawNote),
+        notesWithheld: anyNotes && !notesDisclosed,
         mode: deps.state.mode,
         muted: deps.state.muted,
         stopped: deps.state.stopped,
+        production: deps.production ? { ...deps.production, ...(deps.production.visualIds ? { visualIds: deps.production.visualIds.slice(0, 40) } : {}) } : null,
         canvas: deps.state.canvas,
         visualId: deps.state.visualId ?? null,
+        visual: visualDocument
+          ? {
+              id: visualDocument.id,
+              width: visualDocument.width,
+              componentCount: visualDocument.components.length,
+              componentKinds: [...new Set(visualDocument.components.map((component) => component.kind))].slice(0, 20),
+            }
+          : null,
+        liveCanvas: canvasState
+          ? {
+              approvedRevision: canvasState.approvedRevision,
+              pendingRevision: canvasState.pendingRevision,
+              directMode: canvasState.directMode,
+              authoring: canvasState.authoring,
+              workingDraftInspection: canvasState.workingDraftInspection,
+              liveSketchEnabled: Boolean(canvasState.liveSketch?.enabled),
+            }
+          : null,
+        webStage: webStageBrief
+          ? {
+              revision: webStageBrief.revision,
+              activePageId: webStageBrief.activePageId,
+              activePageTitle: webStageBrief.activePageTitle,
+              pageCount: webStageBrief.pageCount,
+            }
+          : null,
+        availableActions,
+        actionNote: deps.state.stopped
+          ? 'STOP is latched; no mutating stage action is available until the director clears it.'
+          : 'Use request_show_action to ask for one allowlisted action. Human control and STOP outrank AI requests.',
+        perception: 'structured-state-only; rendered pixels and images are not visible',
       },
     };
   }

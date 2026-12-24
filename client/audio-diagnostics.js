@@ -116,6 +116,30 @@ export function createAudioDiagnostics(options = {}) {
   };
   let firstChunkAtForUtterance = null;
   let lastUtteranceId = null;
+  let playback = {
+    transport: null,
+    owner: null,
+    utteranceId: null,
+    receivedMs: null,
+    playedMs: null,
+    queuedMs: null,
+    responseCompletedAt: null,
+    playbackCompletedAt: null,
+    responseToPlaybackMs: null,
+    cancellationReason: '',
+    chunksReceived: 0,
+    chunksDropped: 0,
+    chunksDuplicate: 0,
+    playbackCompleted: false,
+  };
+  let delegation = {
+    requests: 0,
+    results: 0,
+    failures: 0,
+    lastTarget: null,
+    lastDelegationId: null,
+    lastAt: null,
+  };
 
   function reset() {
     arrivals = [];
@@ -146,6 +170,23 @@ export function createAudioDiagnostics(options = {}) {
     };
     firstChunkAtForUtterance = null;
     lastUtteranceId = null;
+    playback = {
+      transport: null,
+      owner: null,
+      utteranceId: null,
+      receivedMs: null,
+      playedMs: null,
+      queuedMs: null,
+      responseCompletedAt: null,
+      playbackCompletedAt: null,
+      responseToPlaybackMs: null,
+      cancellationReason: '',
+      chunksReceived: 0,
+      chunksDropped: 0,
+      chunksDuplicate: 0,
+      playbackCompleted: false,
+    };
+    delegation = { requests: 0, results: 0, failures: 0, lastTarget: null, lastDelegationId: null, lastAt: null };
   }
 
   function recordChunkArrival(entry = {}) {
@@ -158,8 +199,14 @@ export function createAudioDiagnostics(options = {}) {
       firstChunkAtForUtterance = at;
     }
     chunkCount += 1;
+    const duplicate = entry.duplicate === true;
+    if (!duplicate) playback.chunksReceived += 1;
     bytes += Number.isFinite(entry.bytes) ? Math.max(0, entry.bytes) : 0;
-    if (entry.duplicate === true) duplicateChunks += 1;
+    if (!duplicate && Number.isFinite(entry.bytes)) playback.receivedMs = (playback.receivedMs ?? 0) + (Math.max(0, entry.bytes) / 2 / 24000) * 1000;
+    if (duplicate) {
+      duplicateChunks += 1;
+      playback.chunksDuplicate += 1;
+    }
     arrivals.push({ at, intervalMs, bytes: Number.isFinite(entry.bytes) ? entry.bytes : null, seq: Number.isInteger(entry.seq) ? entry.seq : null });
     if (arrivals.length > maxArrivals) arrivals = arrivals.slice(-maxArrivals);
     return { at, intervalMs };
@@ -171,6 +218,7 @@ export function createAudioDiagnostics(options = {}) {
 
   function recordDroppedChunk() {
     droppedChunks += 1;
+    playback.chunksDropped += 1;
   }
 
   function recordInterruption(entry = {}) {
@@ -214,7 +262,37 @@ export function createAudioDiagnostics(options = {}) {
   }
 
   function recordPlaybackEnded(entry = {}) {
-    setOwnership({ playing: false, utteranceId: entry.utteranceId, updatedAt: Number.isFinite(entry.at) ? entry.at : now() });
+    const at = Number.isFinite(entry.at) ? entry.at : now();
+    setOwnership({ playing: false, utteranceId: entry.utteranceId, updatedAt: at });
+    playback.playbackCompletedAt = at;
+    playback.playbackCompleted = true;
+    if (playback.responseCompletedAt !== null) {
+      playback.responseToPlaybackMs = Math.max(0, at - playback.responseCompletedAt);
+    }
+  }
+
+  function updatePlayback(entry = {}) {
+    if (!entry || typeof entry !== 'object') return;
+    const next = { ...playback };
+    for (const [key, value] of Object.entries(entry)) {
+      if (SECRET_KEY_PATTERN.test(key)) continue;
+      if (typeof value === 'string') next[key] = redactDiagnosticText(value, 200);
+      else if (typeof value === 'number' && Number.isFinite(value)) next[key] = value;
+      else if (typeof value === 'boolean' || value === null) next[key] = value;
+    }
+    playback = next;
+  }
+
+  function updateDelegation(entry = {}) {
+    if (!entry || typeof entry !== 'object') return;
+    const next = { ...delegation };
+    for (const [key, value] of Object.entries(entry)) {
+      if (SECRET_KEY_PATTERN.test(key)) continue;
+      if (typeof value === 'string') next[key] = redactDiagnosticText(value, 200);
+      else if (typeof value === 'number' && Number.isFinite(value)) next[key] = value;
+      else if (typeof value === 'boolean' || value === null) next[key] = value;
+    }
+    delegation = next;
   }
 
   function updateEngine(stats, entry = {}) {
@@ -262,6 +340,8 @@ export function createAudioDiagnostics(options = {}) {
         last: lastInterruption,
       },
       ownership: { ...ownership },
+      playback: { ...playback },
+      delegation: { ...delegation },
       engine: engine ? JSON.parse(JSON.stringify(engine)) : null,
       waveform: waveform ? [...waveform] : null,
       latency: {
@@ -285,6 +365,8 @@ export function createAudioDiagnostics(options = {}) {
     setOwnership,
     recordPlaybackStarted,
     recordPlaybackEnded,
+    updatePlayback,
+    updateDelegation,
     updateEngine,
     snapshot,
   };

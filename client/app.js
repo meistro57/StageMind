@@ -400,16 +400,42 @@ async function loadContextAvailability() {
   }
 }
 
+function looksLikeDeckQuestion(text) {
+  return /\b(deck|slide|slides|scene|scenes|outline|agenda|presentation|presenting|current show|on screen|what are we showing|which slide|what slide|how far|progress|next slide|coming up|speaker notes?|presenter notes?|script)\b/.test(String(text ?? '').toLowerCase());
+}
+
+function looksLikeMemoryQuestion(text) {
+  return /\b(remember|recall|decided|decision|shipped|built|verified|measured|earlier|previously|history|project memory|stored notes?)\b/.test(String(text ?? '').toLowerCase());
+}
+
 /**
- * Which tool a delegation is asking for. The delegation event carries metadata,
- * not a tool name, so this is a narrow keyword match over a closed pair of tools
- * — anything unrecognised falls through to the memory lookup, which refuses
- * rather than guesses.
+ * Which authorised lookup a client delegation is asking for. The event may carry
+ * a tool hint, an explicit tool name, or only metadata; never call a lookup that
+ * is not advertised for this session. When only one tool is available, use it.
  */
 function toolForDelegation(delegation) {
-  const hint = `${delegation?.name ?? ''} ${delegation?.tool ?? ''} ${delegation?.call?.name ?? ''}`.toLowerCase();
-  if (planAvailable && /plan|slide|outline|progress|presentation/.test(hint)) return 'read_presentation_plan';
-  return 'recall_project_context';
+  const hint = [
+    delegation?.name,
+    delegation?.tool,
+    delegation?.requested_tool,
+    delegation?.call?.name,
+    delegation?.schema?.name,
+  ].filter((value) => typeof value === 'string' && value).join(' ').toLowerCase();
+  const transcript = recallTopicFromTranscript();
+  if (planAvailable && (hint.includes('read_presentation_plan') || /plan|slide|outline|progress|presentation|deck|scene/.test(hint))) {
+    return 'read_presentation_plan';
+  }
+  if (contextAvailable && (hint.includes('recall_project_context') || /context|memory|recall/.test(hint))) {
+    return 'recall_project_context';
+  }
+  if (planAvailable && contextAvailable) {
+    if (looksLikeDeckQuestion(transcript)) return 'read_presentation_plan';
+    if (looksLikeMemoryQuestion(transcript)) return 'recall_project_context';
+    return 'recall_project_context';
+  }
+  if (planAvailable) return 'read_presentation_plan';
+  if (contextAvailable) return 'recall_project_context';
+  return null;
 }
 
 /**
@@ -478,16 +504,30 @@ function planQuestionFromTranscript() {
   return 'briefing';
 }
 
+function utf8ByteLength(text) {
+  if (typeof TextEncoder === 'function') return new TextEncoder().encode(text).length;
+  let bytes = 0;
+  for (const char of text) {
+    const code = char.codePointAt(0) ?? 0;
+    bytes += code <= 0x7f ? 1 : code <= 0x7ff ? 2 : code <= 0xffff ? 3 : 4;
+  }
+  return bytes;
+}
+
 /** Split a spoken block into protocol-legal commentary appends (400 UTF-8 bytes). */
 function commentaryAppends(delegationId, text) {
   const chunks = [];
   let chunk = '';
+  let chunkBytes = 0;
   for (const char of text) {
-    if (new TextEncoder().encode(chunk + char).length > 400) {
+    const charBytes = utf8ByteLength(char);
+    if (chunk && chunkBytes + charBytes > 400) {
       chunks.push(chunk);
       chunk = '';
+      chunkBytes = 0;
     }
     chunk += char;
+    chunkBytes += charBytes;
   }
   if (chunk) chunks.push(chunk);
   return chunks.map((content) => ({ type: 'session.commentary.append', delegation_id: delegationId, content }));
@@ -499,22 +539,26 @@ function commentaryAppends(delegationId, text) {
  * guess, so the spoken side never claims work it did not do.
  */
 async function answerDelegation(delegation) {
-  const id = delegation?.id;
-  if (typeof id !== 'string' || !id) return;
+  const id = typeof delegation?.id === 'string' && delegation.id
+    ? delegation.id
+    : typeof delegation?.delegation_id === 'string' && delegation.delegation_id
+      ? delegation.delegation_id
+      : '';
+  if (!id) return;
   const send = (payload) => {
     if (channel && channel.readyState === 'open') channel.send(JSON.stringify(payload));
   };
+  const sendCommentary = (text) => {
+    for (const append of commentaryAppends(id, text)) send(append);
+  };
   if (!contextAvailable && !planAvailable) {
-    send({
-      type: 'session.instructions.append',
-      delegation_id: id,
-      content: 'No lookup is available in this session. Say plainly that you could not check.',
-    });
+    sendCommentary('No lookup is available in this session. Say plainly that you could not check.');
     return;
   }
+  const requested = toolForDelegation(delegation);
   // The plan is answered from live stage state, so "what are we presenting" and
   // "where are we" never depend on what the operator happened to say last.
-  if (toolForDelegation(delegation) === 'read_presentation_plan') {
+  if (requested === 'read_presentation_plan' && planAvailable) {
     const what = planQuestionFromTranscript();
     let planOutcome;
     try {
@@ -523,22 +567,26 @@ async function answerDelegation(delegation) {
       planOutcome = { spoke: 'The plan lookup failed to reach the server. Say you could not check.', ok: false };
     }
     log('sys', 'info', `Plan lookup (${what}): ${planOutcome.ok ? 'answered' : 'no result'}.`);
-    for (const append of commentaryAppends(id, planOutcome.spoke)) send(append);
+    sendCommentary(planOutcome.spoke);
     return;
   }
-  const topic = recallTopicFromTranscript();
-  if (!topic) {
-    send({ type: 'session.commentary.append', delegation_id: id, content: 'I did not catch what to look up. Ask again in a few words.' });
+  if (requested === 'recall_project_context' && contextAvailable) {
+    const topic = recallTopicFromTranscript();
+    if (!topic) {
+      sendCommentary('I did not catch what to look up. Ask again in a few words.');
+      return;
+    }
+    let outcome;
+    try {
+      outcome = await fetchContextRecall(topic);
+    } catch {
+      outcome = { spoke: 'The lookup failed to reach the server. Say you could not check.', ok: false };
+    }
+    log('sys', 'info', `Context lookup: ${outcome.ok ? 'records returned' : 'no result'} for "${topic.slice(0, 60)}".`);
+    sendCommentary(outcome.spoke);
     return;
   }
-  let outcome;
-  try {
-    outcome = await fetchContextRecall(topic);
-  } catch {
-    outcome = { spoke: 'The lookup failed to reach the server. Say you could not check.', ok: false };
-  }
-  log('sys', 'info', `Context lookup: ${outcome.ok ? 'records returned' : 'no result'} for "${topic.slice(0, 60)}".`);
-  for (const append of commentaryAppends(id, outcome.spoke)) send(append);
+  sendCommentary('That lookup is not available in this session. Say plainly that you could not check.');
 }
 
 function continuityTurns() {

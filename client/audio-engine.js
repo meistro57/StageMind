@@ -236,6 +236,8 @@ export function createAudioEngine(options = {}) {
     chunks: [],
     frames: 0,
     chunksReceived: 0,
+    totalFrames: 0,
+    playedFrames: 0,
     state: 'idle',
     playingSource: null,
     sources: new Set(),
@@ -505,6 +507,8 @@ export function createAudioEngine(options = {}) {
     fallback.inputSampleRate = inputRate;
     fallback.chunks = [];
     fallback.frames = 0;
+    fallback.totalFrames = 0;
+    fallback.playedFrames = 0;
     fallback.chunksReceived = 0;
     fallback.state = 'prebuffering';
     fallback.sourcePeak = 0;
@@ -518,6 +522,7 @@ export function createAudioEngine(options = {}) {
     if (input.length === 0) return;
     fallback.chunks.push(input);
     fallback.frames += input.length;
+    fallback.totalFrames += input.length;
     fallback.chunksReceived += 1;
     for (let index = 0; index < input.length; index += 1) {
       const value = input[index];
@@ -582,6 +587,7 @@ export function createAudioEngine(options = {}) {
       };
       fallback.playingSource = source;
       fallback.sources.add(source);
+      fallback.playedFrames = total.length;
       fallback.state = 'playing';
       totals.playbacksStarted += 1;
       source.start();
@@ -765,6 +771,7 @@ export function createAudioEngine(options = {}) {
       chunksPushed: totals.chunksPushed,
       bytesPushed: totals.bytesPushed,
       playbacksStarted: totals.playbacksStarted,
+      workletStats: mode === 'worklet' && lastWorkletStats !== null,
       fallbackError,
       bufferCapacityMs: config.capacityMs,
       prebufferMs: config.prebufferMs,
@@ -793,6 +800,15 @@ export function createAudioEngine(options = {}) {
         driftMs: finite(stats.driftMs) ? stats.driftMs : null,
         latencyMs: finite(stats.latencyMs) ? stats.latencyMs : null,
         chunksReceived: finite(stats.chunksReceived) ? stats.chunksReceived : null,
+        framesReceived: finite(stats.framesReceived) ? stats.framesReceived : null,
+        consumedInputFrames: finite(stats.consumedInputFrames) ? stats.consumedInputFrames : null,
+        outputFramesSinceStart: finite(stats.outputFramesSinceStart) ? stats.outputFramesSinceStart : null,
+        receivedMs: finite(stats.framesReceived) && finite(stats.inputSampleRate) && stats.inputSampleRate > 0
+          ? (stats.framesReceived / stats.inputSampleRate) * 1000
+          : null,
+        playedMs: finite(stats.consumedInputFrames) && finite(stats.inputSampleRate) && stats.inputSampleRate > 0
+          ? (stats.consumedInputFrames / stats.inputSampleRate) * 1000
+          : null,
         finished: stats.state === 'ended',
       };
     }
@@ -817,6 +833,11 @@ export function createAudioEngine(options = {}) {
       driftMs: null,
       latencyMs: null,
       chunksReceived: fallback.chunksReceived,
+      framesReceived: fallback.totalFrames,
+      consumedInputFrames: fallback.playedFrames,
+      outputFramesSinceStart: fallback.playedFrames,
+      receivedMs: fallback.inputSampleRate > 0 ? framesToMs(fallback.totalFrames, fallback.inputSampleRate) : null,
+      playedMs: fallback.inputSampleRate > 0 ? framesToMs(fallback.playedFrames, fallback.inputSampleRate) : null,
       bufferedMs: fallback.inputSampleRate > 0 ? framesToMs(fallback.frames, fallback.inputSampleRate) : 0,
       sourcePeak: fallbackPeak,
       sourceRms: fallbackRms,

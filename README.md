@@ -9,7 +9,7 @@
 <p align="center">Run a presentation from your laptop. Keep notes and controls in Director while your audience sees the show. Rehearse offline, or invite AI to help draw and explain ideas live.</p>
 
 <p align="center">
-  <a href="https://github.com/meistro57/StageMind/releases"><img alt="Version 0.13.0" src="https://img.shields.io/badge/release-v0.13.0-167a8c" /></a>
+  <a href="https://github.com/meistro57/StageMind/releases"><img alt="Version 0.13.1" src="https://img.shields.io/badge/release-v0.13.1-167a8c" /></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-8264ba" /></a>
   <img alt="Node 24.15 or newer" src="https://img.shields.io/badge/Node.js-%E2%89%A524.15-397c45" />
   <img alt="Offline rehearsal" src="https://img.shields.io/badge/rehearsal-offline-167a8c" />
@@ -70,7 +70,7 @@ For a first rehearsal, advance a slide in Director and check that the audience w
 | Voice bench | Test microphone input and spoken replies separately from the show. Requires an API key. |
 | Voice Diagnostics Lab | Measure PCM buffers, jitter, underruns, waveform, rendering FPS correlation, latency and speech ownership offline, with optional opt-in live GPT-Live testing. |
 
-**Rehearsal status for v0.13.0.** The stage, phone remote and local audio have been rehearsed on hardware. Cartridge Studio authoring, draft isolation, timeline scheduling, rehearsal isolation, asset validation, cartridge round-trip and the Curiosity Engine demo are verified by offline tests and loopback HTTP harnesses; the Playwright browser interaction script remains available for an environment with Chromium. Physical HDMI/PipeWire speaker behavior, projector output and live GPT-Live 1.2 session validation still need [physical verification](docs/REHEARSAL-CHECKLIST.md).
+**Rehearsal status for v0.13.1.** The stage, phone remote and local audio have been rehearsed on hardware. Cartridge Studio authoring, draft isolation, timeline scheduling, rehearsal isolation, asset validation, cartridge round-trip and the Curiosity Engine demo are verified by offline tests and loopback HTTP harnesses; the Playwright browser interaction script remains available for an environment with Chromium. Physical HDMI/PipeWire speaker behavior, projector output and live GPT-Live 1.2 session validation still need [physical verification](docs/REHEARSAL-CHECKLIST.md).
 
 ## Voice Diagnostics Lab (audio integrity)
 
@@ -79,6 +79,14 @@ Director Workspace 06 is a honey-themed audio diagnostic workspace. It plays a d
 Continuous PCM uses a dedicated AudioWorklet ring buffer with startup prebuffer, low/high-water thresholds, adaptive jitter buffering, resampling to the device rate, bounded memory overrun accounting, starvation recovery, short gain ramps and safe flush. Browsers without AudioWorklet keep the whole-utterance `AudioBufferSourceNode` fallback and report worklet-only counters as unavailable. STOP, mute, blackout/Private, owner and generation fencing remain authoritative.
 
 Run the offline evidence harness with `npm run audio:integrity`. See [Audio integrity and Voice Lab](docs/AUDIO-INTEGRITY.md) and the machine-readable [evidence](docs/audio-integrity-evidence.json).
+
+## Live voice transport & context (v0.13.1)
+
+Director live speech now streams progressively from the server-side GPT-Live session and is paced through a bounded client queue into the AudioWorklet ring, removing the synchronous burst that overran the buffer and cut long answers down to fragments. The server audio bound covers the full 600-second session, finish waits for queued audio to drain, STOP/interrupt/owner changes cancel immediately, and only one browser window per owner role plays an utterance.
+
+`read_show_state` exposes authorised structured show context: active production/cartridge, current scene content, position and scene count, visual/canvas and Web Stage metadata, available stage actions, and speaker notes only when explicitly disclosed. The model is told this is structured state only and never claims visual perception. Standalone voice bench client delegations now route deck questions to the advertised presentation plan and answer through `session.commentary.append`.
+
+Voice Lab selects the production playback engine during live speech and reports transport, owner, received/played duration, response-versus-playback completion, chunk drops/duplicates, cancellation reason, AudioContext/remote-track status and delegation requests/results/failures with credentials redacted. See [live voice transport](docs/LIVE-VOICE-TRANSPORT.md) and the [before/after evidence](docs/live-voice-evidence.json). Run the offline harness with `npm run audio:live-voice-check`.
 
 ## Living Soundstage (four-channel audio)
 
@@ -783,6 +791,8 @@ The unchecked items are planned capabilities, not shipped features. The modular 
 - [Living Worlds trusted-scene registry](docs/LIVING-WORLDS.md)
 - [Audio integrity and Voice Diagnostics Lab](docs/AUDIO-INTEGRITY.md)
 - [Audio integrity evidence (JSON)](docs/audio-integrity-evidence.json)
+- [Live voice transport and tool integration](docs/LIVE-VOICE-TRANSPORT.md)
+- [Live voice before/after evidence (JSON)](docs/live-voice-evidence.json)
 - [Living Soundstage](docs/SOUNDSTAGE.md)
 - [Living Soundstage evidence (JSON)](docs/soundstage-evidence.json)
 - [Cartridge Studio](docs/CARTRIDGE-STUDIO.md)

@@ -295,6 +295,7 @@ const productionConversation = createProductionConversation({
   resolveContext: () => {
     const state = stage.state();
     const active = productionRuntime.active();
+    const summary = productionRuntime.summary();
     const safety = liveSafety();
     const deps = {
       deck: stage.deck(),
@@ -304,6 +305,26 @@ const productionConversation = createProductionConversation({
       liveCanvas,
       webStage,
       liveSafety: safety,
+      production: summary
+        ? {
+            id: summary.id,
+            revision: summary.revision,
+            title: summary.title,
+            sceneCount: summary.sceneCount,
+            visualCount: summary.visualCount,
+            cueCount: summary.cueCount,
+            visualIds: summary.visuals,
+          }
+        : {
+            id: defaultProduction.id,
+            revision: 0,
+            title: activeProductionTitle() || defaultProduction.id,
+            sceneCount: stage.deck().slides.length,
+            visualCount: 0,
+            cueCount: 0,
+            visualIds: [],
+          },
+      noteDisclosure: settings.presenterNotes,
       apply: (command: Parameters<typeof stage.apply>[0]) => stage.apply(command, { privileged: true }),
     };
     return { deps, scope: liveCanvas.scope(), safety };

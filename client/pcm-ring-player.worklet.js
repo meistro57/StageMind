@@ -257,7 +257,9 @@ class PcmRingPlayerProcessor extends AudioWorkletProcessor {
     if (this.flushed || this.finished) {
       for (let channel = 0; channel < channels; channel += 1) output[channel].fill(0);
       this.blockCount += 1;
-      if (this.blockCount % this.config.statsIntervalBlocks === 0) this.postStats('idle');
+      if (this.blockCount % this.config.statsIntervalBlocks === 0) {
+        this.postStats(this.flushed ? 'idle' : 'ended');
+      }
       return true;
     }
 
