@@ -361,6 +361,40 @@ test('production conversation routes drawing through the real registry/controlle
   assert.equal(ctx.subs.stage.filter((event) => event.type === 'live-speech').length, 0);
 });
 
+test('STOP latched mid-stream cancels the active owner utterance and yields no further audio frames', async () => {
+  const ctx = setup({ owner: 'director', speakQuietMs: 500 });
+  const socket = await connect(ctx);
+  const promise = ctx.conversation.message({ message: 'Speak a long answer.', speak: true });
+  await waitFor(() => socket.sent.some((payload) => payload.type === 'response.create'), 'response.create');
+  socket.message(responseCreated('resp_stream_stop'));
+  socket.message(textDone('resp_stream_stop', 'A long spoken answer.'));
+  socket.message(responseCompleted('resp_stream_stop'));
+  await waitFor(() => socket.sent.some((payload) => payload.type === 'session.thinking.append'), 'thinking append');
+  socket.message({ type: 'session.thinking.appended', client_event_id: 'ack' });
+  socket.message({ type: 'session.output_transcript.delta', delta: 'A long spoken answer.' });
+  socket.message({ type: 'session.output_audio.delta', delta: audioChunk() });
+  await waitFor(
+    () => ctx.subs.director.some((event) => event.type === 'live-speech' && event.payload.action === 'chunk'),
+    'streamed chunk',
+  );
+  assert.equal(ctx.conversation.state().speech.activeUtteranceId !== null, true);
+  ctx.safety.stopped = true;
+  ctx.safety.muted = true;
+  ctx.safety.mode = 'blackout';
+  assert.equal(ctx.conversation.onSafetyChange({ ...ctx.safety }), true);
+  const result = await promise;
+  assert.equal(result.ok, true);
+  assert.equal(result.audio?.delivered, false);
+  const speech = ctx.subs.director.filter((event) => event.type === 'live-speech') as Array<Extract<StageEvent, { type: 'live-speech' }>>;
+  assert.equal(speech.at(-1)?.payload.action, 'cancel');
+  assert.equal((speech.at(-1)?.payload as any).reason, 'stopped');
+  const countAfterStop = speech.length;
+  socket.message({ type: 'session.output_audio.delta', delta: audioChunk() });
+  await settle(20);
+  assert.equal(ctx.subs.director.filter((event) => event.type === 'live-speech').length, countAfterStop, 'late audio after STOP produces no frames');
+  assert.equal(ctx.subs.stage.filter((event) => event.type === 'live-speech').length, 0);
+});
+
 test('production conversation routes speech only to the selected stage owner and suppresses audio when off or unsafe', async () => {
   const ctx = setup({ owner: 'stage' });
   const socket = await connect(ctx);

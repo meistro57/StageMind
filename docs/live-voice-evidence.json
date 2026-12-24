@@ -1,0 +1,63 @@
+{
+  "schema": "stagemind.live-voice-evidence",
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-24T06:29:57.424Z",
+  "mission": "Mission 027: Live Voice Transport & Tool Integration",
+  "offline": true,
+  "providerCalls": 0,
+  "fixture": {
+    "sampleRate": 24000,
+    "chunkFrames": 2400,
+    "chunkDurationMs": 100,
+    "chunkCount": 600,
+    "durationSeconds": 60,
+    "totalBytes": 2880000
+  },
+  "before": {
+    "transport": "server-relayed-pcm-sse synchronous post-utterance burst",
+    "serverAudioCapBytes": 960000,
+    "serverAudioCapSeconds": 20,
+    "clientRingCapacityMs": 2000,
+    "chunkCount": 600,
+    "utteranceFrames": 1440000,
+    "utteranceSeconds": 60,
+    "pushOverrunEvents": 580,
+    "pushOverrunFrames": 1392000,
+    "playableFramesAfterBurst": 48000,
+    "playableSecondsAfterBurst": 2,
+    "droppedFraction": 0.9666666666666667,
+    "outcome": "Only the last ~2 seconds of a longer utterance survive; the beginning is dropped as ring overrun."
+  },
+  "after": {
+    "transport": "server-relayed-pcm-sse progressive chunks + paced client queue",
+    "serverAudioCapBytes": 31457280,
+    "serverMaxSupportedSeconds": 655.36,
+    "clientRingCapacityMs": 2000,
+    "pacingTargetMs": 1000,
+    "chunkCount": 600,
+    "utteranceFrames": 1440000,
+    "utteranceBytes": 2880000,
+    "chunksReceived": 600,
+    "chunksPushedToWorklet": 600,
+    "pushedFrames": 1440000,
+    "droppedChunks": 0,
+    "flushCount": 0,
+    "finishCount": 1,
+    "playableSeconds": 60,
+    "droppedFraction": 0,
+    "stepsAdvanced": 591,
+    "outcome": "All 60 seconds are pushed once, paced below ring capacity, and finish cleanly."
+  },
+  "otherConfirmedDefects": [
+    "server/gpt-live-session.ts capped audio at 960,000 bytes (~20 s), silently dropping later chunks.",
+    "The 1.5 s quiet-finish timer was only rescheduled on non-silent chunks, so pauses could end speech early.",
+    "client/live-speech-player.js rejected seq >= 400, truncating utterances longer than 400 chunks.",
+    "Voice Lab selected the last local test engine instead of the production player engine.",
+    "Standalone client delegation fell back to session.instructions.append and routed deck questions to recall without checking advertised tools."
+  ],
+  "verification": {
+    "regressionTest": "tests/live-voice-regression.test.ts",
+    "suite": "npm run check",
+    "physicalAndProviderValidation": "Owner-run on the presentation laptop; no paid API call was made by this script."
+  }
+}

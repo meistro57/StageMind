@@ -40,7 +40,9 @@ export const GPT_LIVE_PRICING = {
 const MAX_MESSAGE_CHARS = 4000;
 const MAX_MESSAGES = 60;
 const MAX_TOOL_ACTIVITY = 80;
-const MAX_AUDIO_BYTES_DEFAULT = 960_000;
+// 30 MiB of PCM16 at 24 kHz covers the 600-second maximum session duration.
+// The previous 960,000-byte bound silently truncated anything over 20 seconds.
+const MAX_AUDIO_BYTES_DEFAULT = 30 * 1024 * 1024;
 const SILENT_CHUNK_BYTES_DEFAULT = 4800;
 const SOCKET_OPEN = 1;
 
@@ -151,6 +153,10 @@ export interface GptLiveState {
     lastNonSilentChunks: number;
     lastTranscript: string;
     lastLatencyMs: number | null;
+    lastResponseCompletedAt: number | null;
+    lastAudioCompletedAt: number | null;
+    lastAudioDurationMs: number;
+    lastAudioDroppedChunks: number;
   };
   counters: {
     events: number;
@@ -159,7 +165,16 @@ export interface GptLiveState {
     functionCalls: number;
     toolResults: number;
     audioChunks: number;
+    audioChunksDropped: number;
     errors: number;
+  };
+  delegations: {
+    requests: number;
+    results: number;
+    failures: number;
+    lastTarget: string | null;
+    lastDelegationId: string | null;
+    lastAt: number | null;
   };
 }
 
@@ -222,6 +237,22 @@ export interface GptLiveSessionOptions {
   audioDone?: boolean;
 }
 
+export interface GptLiveSpeechChunkInfo {
+  turnId: string;
+  seq: number;
+  delta: string;
+  bytes: number;
+  nonSilent: boolean;
+}
+
+export interface GptLiveSendOptions {
+  speak?: boolean;
+  timeoutMs?: number;
+  onSpeechChunk?: (info: GptLiveSpeechChunkInfo) => void;
+  onSpeechComplete?: (audio: GptLiveAudioResult) => void;
+  onSpeechAbort?: (reason: string) => void;
+}
+
 export interface GptLiveSession {
   state(): GptLiveState;
   isConfigured(): boolean;
@@ -229,7 +260,7 @@ export interface GptLiveSession {
   disconnect(): Promise<{ ok: boolean; state: GptLiveState }>;
   terminate(): Promise<{ ok: boolean; error?: string; state: GptLiveState }>;
   interruptSpeech(reason?: string): boolean;
-  sendMessage(text: string, options?: { speak?: boolean; timeoutMs?: number }): Promise<GptLiveSendResult>;
+  sendMessage(text: string, options?: GptLiveSendOptions): Promise<GptLiveSendResult>;
 }
 
 interface TurnUsage {
@@ -262,6 +293,10 @@ interface ActiveTurn {
   text: string;
   startedAt: number;
   speakRequested: boolean;
+  onSpeechChunk: ((info: GptLiveSpeechChunkInfo) => void) | null;
+  onSpeechComplete: ((audio: GptLiveAudioResult) => void) | null;
+  onSpeechAbort: ((reason: string) => void) | null;
+  speechChunkSeq: number;
   resolve: (value: {
     reply: string;
     tools: GptLiveToolActivity[];
@@ -449,7 +484,7 @@ export function createGptLiveSession(options: GptLiveSessionOptions): GptLiveSes
   const silentFrameIntervalMs = options.silentFrameIntervalMs ?? 80;
   const silentFrameBytes = options.silentFrameBytes ?? SILENT_CHUNK_BYTES_DEFAULT;
   const maxAudioBytes = options.maxAudioBytes ?? MAX_AUDIO_BYTES_DEFAULT;
-  const speakQuietMs = options.speakQuietMs ?? 1500;
+  const speakQuietMs = options.speakQuietMs ?? 2500;
 
   let status: GptLiveStatus = 'disconnected';
   let sessionId: string | null = null;
@@ -471,7 +506,31 @@ export function createGptLiveSession(options: GptLiveSessionOptions): GptLiveSes
   let turnSequence = 0;
   const messages: GptLiveMessage[] = [];
   const toolActivity: GptLiveToolActivity[] = [];
-  const counters = { events: 0, responseCreated: 0, responseCompleted: 0, functionCalls: 0, toolResults: 0, audioChunks: 0, errors: 0 };
+  const counters = { events: 0, responseCreated: 0, responseCompleted: 0, functionCalls: 0, toolResults: 0, audioChunks: 0, audioChunksDropped: 0, errors: 0 };
+  const delegations: GptLiveState['delegations'] = {
+    requests: 0,
+    results: 0,
+    failures: 0,
+    lastTarget: null,
+    lastDelegationId: null,
+    lastAt: null,
+  };
+  const seenDelegationIds = new Set<string>();
+
+  function recordDelegation(id: string | null, target: string | null): void {
+    if (id && seenDelegationIds.has(id)) return;
+    if (id) {
+      seenDelegationIds.add(id);
+      if (seenDelegationIds.size > 500) {
+        const oldest = seenDelegationIds.values().next().value;
+        if (typeof oldest === 'string') seenDelegationIds.delete(oldest);
+      }
+    }
+    delegations.requests += 1;
+    delegations.lastAt = now();
+    if (target) delegations.lastTarget = target.slice(0, 60);
+    if (id) delegations.lastDelegationId = id.slice(0, 120);
+  }
   const metrics: GptLiveState['metrics'] = {
     connectLatencyMs: null,
     firstResponseLatencyMs: null,
@@ -500,6 +559,10 @@ export function createGptLiveSession(options: GptLiveSessionOptions): GptLiveSes
     lastNonSilentChunks: 0,
     lastTranscript: '',
     lastLatencyMs: null,
+    lastResponseCompletedAt: null,
+    lastAudioCompletedAt: null,
+    lastAudioDurationMs: 0,
+    lastAudioDroppedChunks: 0,
   };
 
   let openWaiter: { resolve: () => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> } | null = null;
@@ -626,6 +689,7 @@ export function createGptLiveSession(options: GptLiveSessionOptions): GptLiveSes
       metrics: { ...metrics },
       audio: { ...audioState },
       counters: { ...counters },
+      delegations: { ...delegations },
     };
   }
 
@@ -662,8 +726,19 @@ export function createGptLiveSession(options: GptLiveSessionOptions): GptLiveSes
     const turn = activeTurn;
     if (!turn) return;
     activeTurn = null;
+    const abort = turn.onSpeechAbort;
+    turn.onSpeechAbort = null;
+    turn.onSpeechComplete = null;
+    turn.onSpeechChunk = null;
     clearTurnTimers(turn);
     turn.speakFinish = null;
+    if (abort) {
+      try {
+        abort('turn-aborted');
+      } catch {
+        // Observation callbacks cannot break turn cleanup.
+      }
+    }
     turn.reject(error);
   }
 
@@ -753,6 +828,8 @@ export function createGptLiveSession(options: GptLiveSessionOptions): GptLiveSes
         metrics.lastDrawingGenerationMs = Math.max(0, now() - activeTurn.startedAt);
       }
     }
+    if (info.ok) delegations.results += 1;
+    else delegations.failures += 1;
     try {
       options.onToolResult?.({ callId: info.callId, name: info.name, ok: info.ok, ...(info.code ? { code: info.code } : {}), durationMs: info.durationMs });
     } catch {
@@ -763,8 +840,9 @@ export function createGptLiveSession(options: GptLiveSessionOptions): GptLiveSes
   function handleAudioDelta(delta: unknown): void {
     counters.audioChunks += 1;
     if (typeof delta !== 'string') return;
-    const speak = activeTurn?.speak;
-    if (!speak) return;
+    const turn = activeTurn;
+    const speak = turn?.speak;
+    if (!speak || !turn) return;
     let buffer: Buffer;
     try {
       buffer = Buffer.from(delta, 'base64');
@@ -772,7 +850,11 @@ export function createGptLiveSession(options: GptLiveSessionOptions): GptLiveSes
       return;
     }
     if (buffer.length === 0) return;
-    if (speak.bytes + buffer.length > maxAudioBytes) return;
+    if (speak.bytes + buffer.length > maxAudioBytes) {
+      counters.audioChunksDropped += 1;
+      audioState.lastAudioDroppedChunks = counters.audioChunksDropped;
+      return;
+    }
     speak.chunks.push(delta);
     speak.bytes += buffer.length;
     let chunkPeak = 0;
@@ -784,11 +866,24 @@ export function createGptLiveSession(options: GptLiveSessionOptions): GptLiveSes
       speak.squaredSum += sample * sample;
       speak.sampleCount += 1;
     }
-    if (chunkPeak > 500) {
+    const nonSilent = chunkPeak > 500;
+    if (nonSilent) {
       speak.nonSilent += 1;
       if (speak.firstNonSilentAt === null) speak.firstNonSilentAt = now();
-      activeTurn?.speakCheck?.();
     }
+    const seq = turn.speechChunkSeq;
+    turn.speechChunkSeq += 1;
+    if (turn.onSpeechChunk) {
+      try {
+        turn.onSpeechChunk({ turnId: turn.id, seq, delta, bytes: buffer.length, nonSilent });
+      } catch {
+        // A streaming consumer must never break audio collection.
+      }
+    }
+    // Reschedule the quiet-finish guard on every received chunk, including
+    // quiet frames. Only rescheduling on non-silent chunks let natural pauses
+    // or network jitter end an utterance mid-sentence and drop the rest.
+    activeTurn?.speakCheck?.();
   }
 
   function handleOutputTranscript(delta: unknown): void {
@@ -807,18 +902,19 @@ export function createGptLiveSession(options: GptLiveSessionOptions): GptLiveSes
     activeTurn?.speakCheck?.();
   }
 
-  function scheduleSpeakQuietFinish(turn: ActiveTurn): void {
+  function scheduleSpeakQuietFinish(turn: ActiveTurn, delayMs = speakQuietMs): void {
     const speak = turn.speak;
     if (!speak) return;
     if (speak.quietTimer) clearTimeout(speak.quietTimer);
-    if (speakQuietMs <= 0) {
+    const delay = Math.max(0, Math.min(speakQuietMs, delayMs));
+    if (delay <= 0) {
       turn.speakFinish?.();
       return;
     }
     speak.quietTimer = setTimeout(() => {
       speak.quietTimer = null;
       turn.speakFinish?.();
-    }, speakQuietMs);
+    }, delay);
     (speak.quietTimer as { unref?: () => void }).unref?.();
   }
 
@@ -851,12 +947,24 @@ export function createGptLiveSession(options: GptLiveSessionOptions): GptLiveSes
     audioState.lastNonSilentChunks = audio.nonSilentChunks;
     audioState.lastTranscript = audio.transcript;
     audioState.lastLatencyMs = audio.latencyMs;
+    audioState.lastAudioCompletedAt = now();
+    audioState.lastAudioDurationMs = Math.round((audio.bytes / 2 / GPT_LIVE_AUDIO_FORMAT.rate) * 1000);
     metrics.lastAudioResponseLatencyMs = audio.latencyMs;
+    const onComplete = turn.onSpeechComplete;
+    turn.onSpeechComplete = null;
+    turn.onSpeechChunk = null;
     turn.speak = null;
     turn.speakResult = audio;
     const finish = turn.speakFinish;
     turn.speakFinish = null;
     turn.speakCheck = null;
+    if (onComplete) {
+      try {
+        onComplete(audio);
+      } catch {
+        // Observation callbacks cannot break speech completion.
+      }
+    }
     if (finish) finish();
   }
 
@@ -901,11 +1009,15 @@ export function createGptLiveSession(options: GptLiveSessionOptions): GptLiveSes
       };
       turn.speakFinish = finish;
       turn.speakCheck = () => {
-        if (!acc.thinkingAck) return;
+        if (!acc.thinkingAck || acc.cancelled) return;
         // Provider output_transcript.done can arrive for an opening fragment
         // (for example "Mm-hmm.") before the full spoken answer has streamed.
-        // Finish only after a quiet gap following real non-silent audio/last
-        // transcript activity, or when the audio timeout elapses.
+        // Finish only after a quiet gap following real non-silent audio, or
+        // promptly once both audio and transcript completion were signalled.
+        if (acc.audioDone && acc.transcriptDone) {
+          scheduleSpeakQuietFinish(turn, Math.min(speakQuietMs, 50));
+          return;
+        }
         if (acc.nonSilent > 0) scheduleSpeakQuietFinish(turn);
       };
       const userSnippet = userText.slice(0, 240);
@@ -999,6 +1111,12 @@ export function createGptLiveSession(options: GptLiveSessionOptions): GptLiveSes
     }
     if (inner.type === 'response.created') {
       counters.responseCreated += 1;
+      const delegationId = typeof envelope.delegation_id === 'string' && envelope.delegation_id
+        ? envelope.delegation_id
+        : typeof inner.delegation_id === 'string' && inner.delegation_id
+          ? inner.delegation_id
+          : null;
+      if (delegationId) recordDelegation(delegationId, null);
       if (responseId && turn) turn.currentResponseId = responseId;
       return;
     }
@@ -1027,6 +1145,7 @@ export function createGptLiveSession(options: GptLiveSessionOptions): GptLiveSes
     }
     if (inner.type === 'response.completed' || inner.type === 'response.incomplete') {
       counters.responseCompleted += 1;
+      audioState.lastResponseCompletedAt = now();
       if (responseId && turn) turn.currentResponseId = responseId;
       const response = isRecord(inner.response) ? inner.response : null;
       if (response && isRecord(response.usage)) {
@@ -1079,6 +1198,21 @@ export function createGptLiveSession(options: GptLiveSessionOptions): GptLiveSes
     }
     if (type === 'response.event') {
       handleResponseEvent(parsed);
+      return;
+    }
+    if (type === 'session.delegation.created') {
+      const delegation = isRecord(parsed.delegation) ? parsed.delegation : null;
+      const id = delegation && typeof delegation.id === 'string'
+        ? delegation.id
+        : typeof parsed.delegation_id === 'string'
+          ? parsed.delegation_id
+          : null;
+      const target = delegation && typeof delegation.target === 'string'
+        ? delegation.target
+        : typeof parsed.target === 'string'
+          ? parsed.target
+          : null;
+      recordDelegation(id, target);
       return;
     }
     if (type === 'session.output_transcript.delta') {
@@ -1401,6 +1535,15 @@ export function createGptLiveSession(options: GptLiveSessionOptions): GptLiveSes
         finish();
         return true;
       }
+      const abort = turn.onSpeechAbort;
+      turn.onSpeechAbort = null;
+      if (abort) {
+        try {
+          abort(reason || 'interrupted');
+        } catch {
+          // Observation callbacks cannot break cancellation.
+        }
+      }
       return false;
     },
     async disconnect() {
@@ -1535,6 +1678,10 @@ export function createGptLiveSession(options: GptLiveSessionOptions): GptLiveSes
         text: messageText,
         startedAt: now(),
         speakRequested,
+        onSpeechChunk: sendOptions.onSpeechChunk ?? null,
+        onSpeechComplete: sendOptions.onSpeechComplete ?? null,
+        onSpeechAbort: sendOptions.onSpeechAbort ?? null,
+        speechChunkSeq: 0,
         resolve: resolveTurn,
         reject: rejectTurn,
         timer: null,

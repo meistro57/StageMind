@@ -1,6 +1,6 @@
 {
   "name": "stagemind",
-  "version": "0.13.0",
+  "version": "0.13.1",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -19,6 +19,7 @@
     "canvas:playground": "node scripts/canvas-playground.ts",
     "canvas:studio": "node --env-file-if-exists=.env scripts/canvas-studio.ts",
     "audio:integrity": "node scripts/audio-integrity-check.ts",
+    "audio:live-voice-check": "node scripts/live-voice-integrity-check.ts",
     "canvas:spatial-check": "node scripts/spatial-browser-check.ts",
     "check:staged": "node scripts/precommit-check.mjs",
     "canvas:animation-check": "node scripts/animation-browser-check.ts",

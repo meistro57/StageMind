@@ -14,11 +14,12 @@ import {
 } from './gpt-live-session.ts';
 import {
   createLiveSpeechRouter,
-  liveSpeechAllowed,
   liveSpeechSuppressionReason,
   type AudioOutputOwner,
   type LiveSpeechRouter,
   type LiveSpeechRouterState,
+  type LiveSpeechStream,
+  type SpeechPlayResult,
 } from './live-speech.ts';
 import type { LiveSafety, LiveScope } from './live-visual.ts';
 import type { ShowToolDeps, ShowToolRegistry } from './show-tools.ts';
@@ -203,38 +204,93 @@ export function createProductionConversation(options: ProductionConversationOpti
       if (!suppressedReason && ownerAtStart === 'off' && input.speak === true) suppressedReason = 'output-off';
       const speakAllowed = input.speak === true && suppressedReason === null;
       if (speechRouter.state().activeUtteranceId) speechRouter.cancel('new-turn');
-      const result = await session.sendMessage(messageText, { speak: speakAllowed });
+      const streamState: { stream: LiveSpeechStream | null; result: SpeechPlayResult | null; owner: AudioOutputOwner } = {
+        stream: null,
+        result: null,
+        owner: ownerAtStart,
+      };
+      const ensureStream = (): boolean => {
+        if (streamState.stream) return true;
+        if (!speakAllowed) return false;
+        const ownerNow = speechRouter.owner();
+        if (ownerNow === 'off') {
+          suppressedReason = suppressedReason ?? 'output-off';
+          return false;
+        }
+        if (ownerNow !== ownerAtStart) {
+          suppressedReason = suppressedReason ?? 'owner-changed';
+          return false;
+        }
+        const safetyNow = liveSpeechSuppressionReason(options.liveSafety());
+        if (safetyNow) {
+          suppressedReason = suppressedReason ?? safetyNow;
+          return false;
+        }
+        const opened = speechRouter.openStream();
+        if (!opened.ok || !opened.stream) {
+          suppressedReason = suppressedReason ?? opened.suppressedReason ?? 'suppressed';
+          return false;
+        }
+        streamState.stream = opened.stream;
+        streamState.owner = opened.owner;
+        return true;
+      };
+      const result = await session.sendMessage(messageText, {
+        speak: speakAllowed,
+        onSpeechChunk: (chunk) => {
+          if (!ensureStream() || !streamState.stream) return;
+          if (!streamState.stream.pushChunk(chunk.delta, { bytes: chunk.bytes, nonSilent: chunk.nonSilent })) {
+            streamState.result = { delivered: false, owner: streamState.owner, chunkCount: 0, bytes: 0, suppressedReason: 'stream-cancelled' };
+          }
+        },
+        onSpeechComplete: (audioResult) => {
+          if (!streamState.stream) {
+            if (audioResult.cancelled) suppressedReason = suppressedReason ?? 'cancelled';
+            return;
+          }
+          const activeStream = streamState.stream;
+          streamState.stream = null;
+          if (audioResult.cancelled) {
+            activeStream.cancel('cancelled');
+            streamState.result = { delivered: false, owner: streamState.owner, chunkCount: 0, bytes: 0, suppressedReason: 'cancelled' };
+            return;
+          }
+          streamState.result = activeStream.finish({
+            ...(audioResult.transcript ? { transcript: audioResult.transcript } : {}),
+            latencyMs: audioResult.latencyMs,
+            bytes: audioResult.bytes,
+            chunkCount: audioResult.chunks.length,
+            nonSilentChunks: audioResult.nonSilentChunks,
+          });
+        },
+        onSpeechAbort: (reason) => {
+          if (streamState.stream) {
+            streamState.stream.cancel(reason);
+            streamState.stream = null;
+          }
+          if (!suppressedReason) suppressedReason = reason;
+        },
+      });
+      if (streamState.stream) {
+        streamState.stream.cancel('turn-ended');
+        streamState.stream = null;
+      }
       let audio: ProductionSpeechDelivery | null = null;
       if (result.audio) {
-        const ownerNow = speechRouter.owner();
-        const safetyNowReason = liveSpeechSuppressionReason(options.liveSafety());
-        if (result.audio.cancelled) suppressedReason = 'cancelled';
+        if (result.audio.cancelled) suppressedReason = suppressedReason ?? 'cancelled';
         else if (!speakAllowed) suppressedReason = suppressedReason ?? 'speech-not-requested';
-        else if (ownerNow === 'off') suppressedReason = 'output-off';
-        else if (safetyNowReason) suppressedReason = safetyNowReason;
-        else if (ownerNow !== ownerAtStart) suppressedReason = 'owner-changed';
-        if (!suppressedReason && liveSpeechAllowed(options.liveSafety())) {
-          const played = speechRouter.play({
-            chunks: result.audio.chunks,
-            ...(result.audio.transcript ? { transcript: result.audio.transcript } : {}),
-            bytes: result.audio.bytes,
-            nonSilentChunks: result.audio.nonSilentChunks,
-            latencyMs: result.audio.latencyMs,
-          });
-          audio = deliveryMetadata(result.audio, played.owner, {
-            delivered: played.delivered,
-            ...(played.utteranceId ? { utteranceId: played.utteranceId } : {}),
-            ...(played.suppressedReason ? { suppressedReason: played.suppressedReason } : {}),
-            chunkCount: played.chunkCount,
-            bytes: played.bytes,
-            nonSilentChunks: result.audio.nonSilentChunks,
-          });
-        } else {
-          audio = deliveryMetadata(result.audio, ownerAtStart, {
-            delivered: false,
-            ...(suppressedReason ? { suppressedReason } : {}),
-          });
-        }
+        const streamResult = streamState.result;
+        const delivered = streamResult?.delivered === true && !result.audio.cancelled;
+        const deliveredOwner = streamResult?.owner === 'director' || streamResult?.owner === 'stage' ? streamResult.owner : ownerAtStart;
+        const deliverySuppressedReason = streamResult?.suppressedReason ?? suppressedReason;
+        audio = deliveryMetadata(result.audio, deliveredOwner, {
+          delivered,
+          ...(streamResult?.utteranceId ? { utteranceId: streamResult.utteranceId } : {}),
+          ...(deliverySuppressedReason ? { suppressedReason: deliverySuppressedReason } : {}),
+          chunkCount: delivered ? streamResult?.chunkCount ?? 0 : 0,
+          bytes: delivered ? streamResult?.bytes ?? 0 : 0,
+          nonSilentChunks: result.audio.nonSilentChunks,
+        });
       }
       return {
         ok: result.ok,

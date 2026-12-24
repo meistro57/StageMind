@@ -292,12 +292,26 @@ export function createBus(): Bus {
     publish(event) {
       const data = frame(event);
       const speechOwner = event.type === 'live-speech' ? event.payload.owner : null;
+      if (speechOwner) {
+        // Live speech has explicit output ownership AND a single browser target.
+        // The newest subscriber for the owner role is the active playback
+        // window; an older tab or a reconnecting EventSource must not play the
+        // same utterance a second time.
+        let target: Subscriber | null = null;
+        for (const sub of subs.values()) {
+          if (sub.role !== speechOwner) continue;
+          if (!sub.privileged && !AUDIENCE_VISIBLE[event.type]) continue;
+          if (!target || sub.id > target.id) target = sub;
+        }
+        if (!target) return;
+        try {
+          target.res.write(data);
+        } catch {
+          bus.unsubscribe(target.id);
+        }
+        return;
+      }
       for (const sub of [...subs.values()]) {
-        // Live speech has explicit output ownership: only the selected owner
-        // receives its start/chunk/end/cancel frames. Approval of a drawing
-        // never changes this routing by itself.
-        if (speechOwner === 'stage' && sub.role !== 'stage') continue;
-        if (speechOwner === 'director' && sub.role !== 'director') continue;
         // One place decides visibility. A type missing from AUDIENCE_VISIBLE
         // cannot compile, so the default is 'director only', never 'public'.
         if (!sub.privileged && !AUDIENCE_VISIBLE[event.type]) continue;

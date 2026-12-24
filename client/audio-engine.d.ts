@@ -29,6 +29,7 @@ export interface AudioEngineStats {
   outputSampleRate: number | null;
   chunksPushed: number;
   bytesPushed: number;
+  workletStats?: boolean;
   playbacksStarted: number;
   fallbackError: string | null;
   bufferCapacityMs: number;
@@ -52,6 +53,11 @@ export interface AudioEngineStats {
   driftMs: number | null;
   latencyMs: number | null;
   chunksReceived: number | null;
+  framesReceived?: number | null;
+  consumedInputFrames?: number | null;
+  outputFramesSinceStart?: number | null;
+  receivedMs?: number | null;
+  playedMs?: number | null;
   finished: boolean;
   bufferedMs?: number;
   sourcePeak?: number | null;

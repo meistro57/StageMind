@@ -37,6 +37,32 @@ export interface AudioDiagnosticsSnapshot {
     lastReason: string;
     updatedAt: number | null;
   };
+  playback: {
+    transport: string | null;
+    owner: string | null;
+    utteranceId: string | null;
+    receivedMs: number | null;
+    playedMs: number | null;
+    queuedMs: number | null;
+    responseCompletedAt: number | null;
+    playbackCompletedAt: number | null;
+    responseToPlaybackMs: number | null;
+    cancellationReason: string;
+    chunksReceived: number;
+    chunksDropped: number;
+    chunksDuplicate: number;
+    playbackCompleted: boolean;
+    [key: string]: unknown;
+  };
+  delegation: {
+    requests: number;
+    results: number;
+    failures: number;
+    lastTarget: string | null;
+    lastDelegationId: string | null;
+    lastAt: number | null;
+    [key: string]: unknown;
+  };
   engine: Record<string, unknown> | null;
   waveform: number[] | null;
   latency: {
@@ -59,6 +85,8 @@ export interface AudioDiagnostics {
   setOwnership(entry?: { owner?: string | null; sessionGeneration?: number | null; utteranceId?: string | null; playing?: boolean; allowed?: boolean; lastReason?: string; updatedAt?: number }): void;
   recordPlaybackStarted(entry?: { at?: number; utteranceId?: string | null }): void;
   recordPlaybackEnded(entry?: { at?: number; utteranceId?: string | null }): void;
+  updatePlayback(entry?: Record<string, unknown>): void;
+  updateDelegation(entry?: Record<string, unknown>): void;
   updateEngine(stats: Record<string, unknown> | null, entry?: { at?: number }): void;
   snapshot(): AudioDiagnosticsSnapshot;
 }

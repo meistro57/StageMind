@@ -74,6 +74,26 @@ export function buildVoiceLabReport(input = {}) {
   const activeTest = input.activeTest ?? null;
   const narration = input.narration ?? null;
   const microphone = input.microphone ?? null;
+  const playback = snapshot.playback ?? input.playback ?? {};
+  const production = input.productionDiagnostics ?? {};
+  const delegation = input.delegation ?? production.delegation ?? snapshot.delegation ?? {};
+  const engineSource = input.engineSource ?? production.engineSource ?? null;
+  const inputRate = Number.isFinite(engine?.inputSampleRate) && engine.inputSampleRate > 0 ? engine.inputSampleRate : 24000;
+  const receivedMs = metric(
+    Number.isFinite(engine?.receivedMs) ? engine.receivedMs
+      : Number.isFinite(engine?.framesReceived) ? (engine.framesReceived / inputRate) * 1000
+        : Number.isFinite(playback.receivedMs) ? playback.receivedMs : null,
+    'ms',
+    'measured',
+  );
+  const playedMs = metric(
+    Number.isFinite(engine?.playedMs) ? engine.playedMs
+      : Number.isFinite(engine?.consumedInputFrames) ? (engine.consumedInputFrames / inputRate) * 1000
+        : Number.isFinite(playback.playedMs) ? playback.playedMs : null,
+    'ms',
+    'measured',
+  );
+  const remoteTrack = production.remoteMediaTrack ?? playback.remoteMediaTrack ?? null;
   const jitterSource = activeTest?.kind === 'pcm' && Number(activeTest?.jitterMs) > 0 ? 'simulated' : 'measured';
   const report = {
     schema: VOICE_LAB_SCHEMA,
@@ -142,6 +162,47 @@ export function buildVoiceLabReport(input = {}) {
         sessionGeneration: metric(ownership.sessionGeneration ?? null, '', 'measured'),
         utteranceId: metric(ownership.utteranceId ?? null, '', 'measured'),
         playing: metric(typeof ownership.playing === 'boolean' ? ownership.playing : null, '', 'measured'),
+      },
+      transport: {
+        active: metric(production.transport ?? playback.transport ?? null, '', 'measured'),
+        playbackOwner: metric(playback.owner ?? production.playbackOwner ?? ownership.owner ?? null, '', 'measured'),
+        engineSource: metric(engineSource, '', 'measured'),
+        remoteMediaTrack: metric(
+          remoteTrack && typeof remoteTrack === 'object'
+            ? `${remoteTrack.available ? 'attached' : 'not present'}${remoteTrack.state ? ` (${remoteTrack.state})` : ''}`
+            : typeof remoteTrack === 'string' ? remoteTrack : null,
+          '',
+          'measured',
+        ),
+        audioContextState: metric(capabilities.contextState ?? null, '', 'measured'),
+        audioContextSampleRate: metric(capabilities.contextSampleRate ?? null, 'Hz', 'measured'),
+      },
+      playback: {
+        receivedMs,
+        playedMs,
+        queuedMs: metric(Number.isFinite(engine?.occupancyMs) ? engine.occupancyMs : playback.queuedMs ?? null, 'ms', 'measured'),
+        responseCompletedAt: metric(Number.isFinite(playback.responseCompletedAt) ? playback.responseCompletedAt : null, 'ms', 'measured'),
+        playbackCompletedAt: metric(Number.isFinite(playback.playbackCompletedAt) ? playback.playbackCompletedAt : null, 'ms', 'measured'),
+        responseToPlaybackMs: metric(Number.isFinite(playback.responseToPlaybackMs) ? playback.responseToPlaybackMs : null, 'ms', 'measured'),
+        playbackCompleted: metric(typeof playback.playbackCompleted === 'boolean' ? playback.playbackCompleted : null, '', 'measured'),
+        cancellationReason: metric(
+          typeof playback.cancellationReason === 'string' && playback.cancellationReason
+            ? playback.cancellationReason
+            : interruptions.last?.reason ?? null,
+          '',
+          'measured',
+        ),
+        chunksReceived: metric(playback.chunksReceived ?? arrivals.count ?? null, '', 'measured'),
+        chunksDropped: metric(playback.chunksDropped ?? arrivals.droppedChunks ?? null, '', 'measured'),
+        chunksDuplicate: metric(playback.chunksDuplicate ?? arrivals.duplicateChunks ?? null, '', 'measured'),
+      },
+      delegation: {
+        requests: metric(Number.isFinite(delegation.requests) ? delegation.requests : null, '', 'measured'),
+        results: metric(Number.isFinite(delegation.results) ? delegation.results : null, '', 'measured'),
+        failures: metric(Number.isFinite(delegation.failures) ? delegation.failures : null, '', 'measured'),
+        lastTarget: metric(delegation.lastTarget ?? null, '', 'measured'),
+        lastDelegationId: metric(delegation.lastDelegationId ?? null, '', 'measured'),
+        recent: Array.isArray(delegation.recent) ? delegation.recent : [],
       },
       performance: {
         fps: metric(performance.fps ?? null, 'fps', 'measured'),
@@ -276,6 +337,11 @@ export function mountVoiceLab(options = {}) {
   const nowMs = () => (typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now());
   const diagnostics = options.diagnostics ?? getSharedAudioDiagnostics();
   const showPlayer = options.liveSpeechPlayer ?? null;
+  const productionDiagnosticsSource = typeof options.getProductionDiagnostics === 'function'
+    ? options.getProductionDiagnostics
+    : typeof options.productionDiagnostics === 'function'
+      ? options.productionDiagnostics
+      : null;
   const ui = {
     status: byId('voice-lab-status'),
     waveform: byId('voice-lab-waveform'),
@@ -419,6 +485,7 @@ export function mountVoiceLab(options = {}) {
     if (!labPlayer) {
       labPlayer = createLiveSpeechPlayer({
         owner: 'director',
+        transport: 'local-pcm',
         audioContext: () => audioContext,
         diagnostics,
         engineConfig: bufferConfig(),
@@ -884,12 +951,60 @@ export function mountVoiceLab(options = {}) {
     }
   }
 
-  function activeEngineStats() {
-    const fromLab = labPlayer?.getEngineStats?.() ?? null;
-    if (fromLab && (fromLab.mode === 'worklet' || fromLab.chunksPushed > 0)) return fromLab;
+  function readProductionDiagnostics() {
+    if (!productionDiagnosticsSource) return null;
+    try {
+      const value = productionDiagnosticsSource();
+      return value && typeof value === 'object' ? sanitizeDiagnosticValue(value) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function engineSelection() {
+    const snapshot = diagnostics.snapshot();
+    const transport = snapshot.playback?.transport ?? null;
     const fromShow = showPlayer?.getEngineStats?.() ?? null;
-    if (fromShow) return fromShow;
-    return diagnostics.snapshot().engine ?? fromLab;
+    const fromLab = labPlayer?.getEngineStats?.() ?? null;
+    if (transport === 'pcm-sse' && fromShow) return { stats: fromShow, source: 'production' };
+    if (transport === 'local-pcm' && fromLab) return { stats: fromLab, source: 'local-test' };
+    const showStats = showPlayer?.stats?.() ?? null;
+    if (fromShow && showStats && (showStats.activeUtteranceId || showStats.playingUtteranceId || showStats.started > 0)) {
+      return { stats: fromShow, source: 'production' };
+    }
+    if (fromLab && (fromLab.mode === 'worklet' || fromLab.chunksPushed > 0)) return { stats: fromLab, source: 'local-test' };
+    if (fromShow) return { stats: fromShow, source: 'production' };
+    return { stats: snapshot.engine ?? fromLab, source: fromLab ? 'local-test' : null };
+  }
+
+  function activeEngineStats() {
+    return engineSelection().stats;
+  }
+
+  function activeEngineSource() {
+    return engineSelection().source;
+  }
+
+  function playbackSnapshot() {
+    const snapshot = diagnostics.snapshot();
+    const engine = activeEngineStats();
+    const inputRate = Number.isFinite(engine?.inputSampleRate) && engine.inputSampleRate > 0 ? engine.inputSampleRate : 24000;
+    const playback = snapshot.playback ?? {};
+    const receivedMs = Number.isFinite(engine?.receivedMs)
+      ? engine.receivedMs
+      : Number.isFinite(engine?.framesReceived) ? (engine.framesReceived / inputRate) * 1000
+        : Number.isFinite(playback.receivedMs) ? playback.receivedMs : null;
+    const playedMs = Number.isFinite(engine?.playedMs)
+      ? engine.playedMs
+      : Number.isFinite(engine?.consumedInputFrames) ? (engine.consumedInputFrames / inputRate) * 1000
+        : Number.isFinite(playback.playedMs) ? playback.playedMs : null;
+    return {
+      playback,
+      receivedMs,
+      playedMs,
+      queuedMs: Number.isFinite(engine?.occupancyMs) ? engine.occupancyMs : playback.queuedMs ?? null,
+      cancellationReason: playback.cancellationReason || snapshot.interruptions?.last?.reason || null,
+    };
   }
 
   function activeLevels() {
@@ -938,6 +1053,7 @@ export function mountVoiceLab(options = {}) {
       baseLatencyMs: Number.isFinite(ctx?.baseLatency) ? ctx.baseLatency * 1000 : null,
       outputLatencyMs: Number.isFinite(ctx?.outputLatency) ? ctx.outputLatency * 1000 : null,
       engineMode: activeEngineStats()?.mode ?? null,
+      engineSource: activeEngineSource(),
       userAgent: typeof navigator !== 'undefined' && typeof navigator.userAgent === 'string' ? redactDiagnosticText(navigator.userAgent, 200) : null,
     };
   }
@@ -995,7 +1111,30 @@ export function mountVoiceLab(options = {}) {
       ? null
       : `avg ${formatMetricValue(arrivals.averageIntervalMs, 'ms')} · last ${formatMetricValue(arrivals.lastIntervalMs, 'ms')} · range ${formatMetricValue(arrivals.minIntervalMs, 'ms')}–${formatMetricValue(arrivals.maxIntervalMs, 'ms')}`;
 
+    const production = readProductionDiagnostics();
+    const delegation = production?.delegation ?? snapshot.delegation ?? {};
+    const playbackInfo = playbackSnapshot();
+    const playbackMeta = playbackInfo.playback ?? {};
+    const transportLabel = production?.transport ?? playbackMeta.transport ?? null;
+    const engineSource = activeEngineSource();
+    const remoteTrack = production?.remoteMediaTrack ?? playbackMeta.remoteMediaTrack ?? null;
+    const remoteTrackLabel = remoteTrack && typeof remoteTrack === 'object'
+      ? `${remoteTrack.available ? 'attached' : 'not present'}${remoteTrack.state ? ` (${remoteTrack.state})` : ''}`
+      : typeof remoteTrack === 'string' ? remoteTrack : null;
     setMetric('engine-mode', engineStats?.mode ?? null);
+    setMetric('engine-source', engineSource);
+    setMetric('transport', transportLabel);
+    setMetric('playback-owner', playbackMeta.owner ?? ownership.owner ?? null, { noValueText: 'None selected' });
+    setMetric('remote-track', remoteTrackLabel, { noValueText: 'Not reported' });
+    setMetric('audio-received', playbackInfo.receivedMs, { unit: 'ms' });
+    setMetric('audio-played', playbackInfo.playedMs, { unit: 'ms' });
+    setMetric('response-completed', Number.isFinite(playbackMeta.responseCompletedAt) ? new Date(playbackMeta.responseCompletedAt).toLocaleTimeString() : null, { noValueText: 'Not recorded' });
+    setMetric('playback-completed', Number.isFinite(playbackMeta.playbackCompletedAt) ? new Date(playbackMeta.playbackCompletedAt).toLocaleTimeString() : null, { noValueText: 'Not recorded' });
+    setMetric('response-playback-lag', Number.isFinite(playbackMeta.responseToPlaybackMs) ? playbackMeta.responseToPlaybackMs : null, { unit: 'ms' });
+    setMetric('cancel-reason', playbackInfo.cancellationReason, { noValueText: 'None recorded' });
+    setMetric('delegation-requests', Number.isFinite(delegation.requests) ? delegation.requests : null);
+    setMetric('delegation-results', Number.isFinite(delegation.results) ? delegation.results : null);
+    setMetric('delegation-failures', Number.isFinite(delegation.failures) ? delegation.failures : null);
     setMetric('occupancy', workletActive ? engineStats.occupancyMs ?? null : null, { unit: 'ms' });
     setMetric('adaptive-prebuffer', workletActive ? engineStats.adaptivePrebufferMs ?? engineStats.prebufferMs ?? null : null, { unit: 'ms' });
     setMetric('underruns', workletActive ? engineStats.underrunEvents ?? null : null);
@@ -1046,6 +1185,8 @@ export function mountVoiceLab(options = {}) {
     const perf = performanceSnapshot();
     const report = buildVoiceLabReport({
       snapshot: { ...snapshot, engine },
+      productionDiagnostics: readProductionDiagnostics(),
+      engineSource: activeEngineSource(),
       activeTest,
       fixtures: activeFixtures(),
       capabilities: capabilities(),
@@ -1307,6 +1448,8 @@ export function mountVoiceLab(options = {}) {
     snapshot: () => ({
       diagnostics: diagnostics.snapshot(),
       engine: activeEngineStats(),
+      engineSource: activeEngineSource(),
+      production: readProductionDiagnostics(),
       performance: performanceSnapshot(),
       capabilities: capabilities(),
       activeTest: activeTest ? { ...activeTest } : null,

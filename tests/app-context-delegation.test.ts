@@ -302,6 +302,57 @@ test('a withheld note is reported as withheld', async () => {
   assert.match(sent[0].content, /not disclosed/);
 });
 
+test('a deck-context delegation without a tool-name hint routes to the advertised plan lookup', async () => {
+  const { bench, send, sent, calls } = boot({
+    // Only the presentation plan is advertised; memory recall is not available.
+    '/api/context': { body: { enabled: true, tools: ['read_presentation_plan'], plan: { available: true } } },
+    '/api/context/recall': { body: { ok: true, result: { text: 'Slide 2 of 4: "The plan".' } } },
+  });
+  await bench.loadContextAvailability();
+  send({ type: 'session.input_transcript.delta', item_id: 'u1', delta: 'What slide are we on right now?' });
+  send({ type: 'session.input_transcript.done', item_id: 'u1' });
+  send({ type: 'session.delegation.created', delegation: { id: 'dlg-deck', target: 'client' } });
+  await settle();
+
+  const recall = calls.find((entry) => entry.url.includes('/api/context/recall'));
+  assert.ok(recall, 'the advertised plan lookup must be called');
+  const payload = JSON.parse(String(recall!.init!.body));
+  assert.equal(payload.tool, 'read_presentation_plan');
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].type, 'session.commentary.append');
+  assert.equal(sent[0].delegation_id, 'dlg-deck');
+  assert.match(sent[0].content, /Slide 2 of 4/);
+});
+
+test('a client delegation with no lookup available answers with commentary, not an instructions append', async () => {
+  const { bench, send, sent } = boot({
+    '/api/context': { body: { enabled: false, tool: null, tools: [], plan: { available: false } } },
+  });
+  await bench.loadContextAvailability();
+  send({ type: 'session.delegation.created', delegation: { delegation_id: 'dlg-no-lookup', target: 'client' } });
+  await settle();
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].type, 'session.commentary.append');
+  assert.equal(sent[0].delegation_id, 'dlg-no-lookup');
+  assert.match(sent[0].content, /could not check/i);
+});
+
+test('a plan lookup is never sent to a session that did not advertise the plan tool', async () => {
+  const { bench, send, sent, calls } = boot({
+    '/api/context': { body: { enabled: true, tools: ['recall_project_context'], plan: { available: false } } },
+    '/api/context/recall': { body: { ok: true, result: { spoken: SPOKEN } } },
+  });
+  await bench.loadContextAvailability();
+  send({ type: 'session.input_transcript.delta', item_id: 'u1', delta: 'What slide are we on right now?' });
+  send({ type: 'session.delegation.created', delegation: { id: 'dlg-mem', target: 'client' } });
+  await settle();
+  const recall = calls.find((entry) => entry.url.includes('/api/context/recall'));
+  assert.ok(recall);
+  const payload = JSON.parse(String(recall!.init!.body));
+  assert.equal(payload.tool, 'recall_project_context', 'only the advertised tool may be called');
+  assert.equal(sent[0].type, 'session.commentary.append');
+});
+
 test('the opening briefing is sent once, after session.started, and never before', async () => {
   const { bench, send, sent, calls } = boot({
     '/api/context': { body: { enabled: true, tools: ['read_presentation_plan'], plan: { available: true } } },
