@@ -685,6 +685,45 @@
         *, *::before, *::after { transition: none !important; }
       }
       [data-hive-motion="static"] *, [data-hive-motion="static"] *::before, [data-hive-motion="static"] *::after { transition: none !important; }
+
+      /* --- Director Soundstage (Mission 025) -------------------------------- */
+      .workspace[data-workspace="soundstage"] .workspace-icon { color: var(--hive-honey-bright); background: linear-gradient(160deg, rgba(255, 210, 122, 0.24), rgba(224, 123, 26, 0.16)); }
+      .soundstage-layout { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(18rem, .9fr); gap: 1rem; align-items: start; }
+      .soundstage-mixer { display: grid; gap: .55rem; }
+      .soundstage-channel {
+        display: grid; grid-template-columns: 5.4rem minmax(6rem, 1fr) auto auto; gap: .45rem .6rem;
+        align-items: center; padding: .5rem .55rem; border-radius: 10px;
+        border: 1px solid var(--hive-line); background: rgba(18, 12, 7, 0.45);
+      }
+      .soundstage-channel-name { font-family: var(--hive-font-display); color: var(--hive-wax); font-size: .92rem; }
+      .soundstage-channel input[type="range"] { width: 100%; accent-color: var(--hive-honey); }
+      .soundstage-channel-toggle { display: inline-flex; align-items: center; gap: .25rem; font-size: .72rem; color: var(--hive-ink-dim); }
+      .soundstage-meter-row { grid-column: 1 / -1; display: flex; align-items: center; gap: .45rem; }
+      .soundstage-meter-track {
+        position: relative; flex: 1; height: .55rem; border-radius: 999px; overflow: hidden;
+        border: 1px solid var(--hive-line); background: rgba(11, 8, 5, 0.82);
+      }
+      .soundstage-meter-fill {
+        display: block; width: 0%; height: 100%;
+        background: linear-gradient(90deg, var(--hive-ok), var(--hive-honey), var(--hive-amber));
+        transition: width 80ms linear;
+      }
+      .soundstage-clip {
+        font: 700 .62rem/1 var(--hive-font-mono); letter-spacing: .08em;
+        color: #fff; background: var(--hive-danger, #ef5350); padding: .16rem .35rem; border-radius: 4px;
+      }
+      .soundstage-control-grid { display: grid; gap: .45rem; }
+      .soundstage-control-grid label { display: grid; gap: .2rem; font-size: .76rem; color: var(--hive-ink-dim); }
+      .soundstage-control-grid input[type="range"] { width: 100%; accent-color: var(--hive-honey); }
+      .soundstage-control-grid output { color: var(--hive-honey-bright); font-family: var(--hive-font-mono); }
+      .soundstage-asset-row, .soundstage-preset-row, .soundstage-cue-row {
+        display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .6rem;
+        padding: .35rem .45rem; border-bottom: 1px solid var(--hive-line-soft); font-size: .78rem;
+      }
+      .soundstage-asset-name { color: var(--hive-wax); font-weight: 600; }
+      .soundstage-asset-meta { color: var(--hive-ink-dim); font-family: var(--hive-font-mono); font-size: .68rem; flex: 1; }
+      .soundstage-row { display: flex; flex-wrap: wrap; gap: .45rem; align-items: center; margin-top: .45rem; }
+      @media (max-width: 1040px) { .soundstage-layout { grid-template-columns: 1fr; } }
     </style>
   </head>
   <body data-stopped="false">
@@ -757,6 +796,12 @@
           <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h3l2.2-6 4 12 2.2-6H21"/><circle cx="12" cy="12" r="9" opacity=".35"/></svg></span>
           <span class="nav-label">Voice Lab</span>
           <span class="nav-desc">Audio integrity diagnostics</span>
+          <span class="nav-active-label">Active</span>
+        </button>
+        <button type="button" class="nav-item" data-workspace-link="soundstage">
+          <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="7" cy="6" r="1.5"/><circle cx="10" cy="12" r="1.5"/><circle cx="15" cy="18" r="1.5"/></svg></span>
+          <span class="nav-label">Soundstage</span>
+          <span class="nav-desc">Mixer, music &amp; cues</span>
           <span class="nav-active-label">Active</span>
         </button>
         <button type="button" class="nav-item" data-workspace-link="diagnostics">
@@ -1737,11 +1782,198 @@
           </div>
         </section>
 
+        <section class="workspace" data-workspace="soundstage" aria-labelledby="workspace-soundstage-title" hidden>
+          <header class="workspace-header">
+            <span class="workspace-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="7" cy="6" r="1.5"/><circle cx="10" cy="12" r="1.5"/><circle cx="15" cy="18" r="1.5"/></svg></span>
+            <div>
+              <p class="workspace-eyebrow">Workspace 07 · Living Soundstage</p>
+              <h2 id="workspace-soundstage-title" class="workspace-title" tabindex="-1">Director Soundstage</h2>
+              <p class="workspace-subtitle">Four-channel mixer, master meter and clipping detection, local audio import, preview, scene atmospheres, crossfades, ducking and mixer presets. The audience Stage window remains the single owner of automatic show playback.</p>
+            </div>
+          </header>
+          <div id="soundstage-root">
+            <p id="soundstage-active" class="pair-hint">Loading Soundstage…</p>
+            <div id="soundstage-status" class="update-status" role="status" aria-live="polite">Idle. Load a production audio plan or import a local file.</div>
+            <div class="soundstage-layout" style="margin-top:.75rem">
+              <div class="stack">
+                <div class="panel">
+                  <h2>Four-channel mixer</h2>
+                  <div class="soundstage-mixer">
+                <div class="soundstage-channel" data-soundstage-channel="voice">
+                  <span class="soundstage-channel-name">GPT-Live voice</span>
+                  <input id="soundstage-voice-gain" type="range" min="0" max="1" step="0.01" value="1" aria-label="GPT-Live voice gain" />
+                  <label class="soundstage-channel-toggle"><input id="soundstage-voice-mute" type="checkbox" /> Mute</label>
+                  <label class="soundstage-channel-toggle"><input id="soundstage-voice-solo" type="checkbox" /> Solo</label>
+                  <div class="soundstage-meter-row">
+                    <span class="soundstage-channel-toggle"><output id="soundstage-voice-gain-output">100%</output></span>
+                    <span class="soundstage-meter-track"><span id="soundstage-voice-meter" class="soundstage-meter-fill"></span></span>
+                    <span id="soundstage-voice-clip" class="soundstage-clip" hidden>CLIP</span>
+                  </div>
+                </div>
+                <div class="soundstage-channel" data-soundstage-channel="narration">
+                  <span class="soundstage-channel-name">Prerecorded narration</span>
+                  <input id="soundstage-narration-gain" type="range" min="0" max="1" step="0.01" value="1" aria-label="Prerecorded narration gain" />
+                  <label class="soundstage-channel-toggle"><input id="soundstage-narration-mute" type="checkbox" /> Mute</label>
+                  <label class="soundstage-channel-toggle"><input id="soundstage-narration-solo" type="checkbox" /> Solo</label>
+                  <div class="soundstage-meter-row">
+                    <span class="soundstage-channel-toggle"><output id="soundstage-narration-gain-output">100%</output></span>
+                    <span class="soundstage-meter-track"><span id="soundstage-narration-meter" class="soundstage-meter-fill"></span></span>
+                    <span id="soundstage-narration-clip" class="soundstage-clip" hidden>CLIP</span>
+                  </div>
+                </div>
+                <div class="soundstage-channel" data-soundstage-channel="music">
+                  <span class="soundstage-channel-name">Ambient music</span>
+                  <input id="soundstage-music-gain" type="range" min="0" max="1" step="0.01" value="1" aria-label="Ambient music gain" />
+                  <label class="soundstage-channel-toggle"><input id="soundstage-music-mute" type="checkbox" /> Mute</label>
+                  <label class="soundstage-channel-toggle"><input id="soundstage-music-solo" type="checkbox" /> Solo</label>
+                  <div class="soundstage-meter-row">
+                    <span class="soundstage-channel-toggle"><output id="soundstage-music-gain-output">100%</output></span>
+                    <span class="soundstage-meter-track"><span id="soundstage-music-meter" class="soundstage-meter-fill"></span></span>
+                    <span id="soundstage-music-clip" class="soundstage-clip" hidden>CLIP</span>
+                  </div>
+                </div>
+                <div class="soundstage-channel" data-soundstage-channel="sfx">
+                  <span class="soundstage-channel-name">Sound effects</span>
+                  <input id="soundstage-sfx-gain" type="range" min="0" max="1" step="0.01" value="1" aria-label="Sound effects gain" />
+                  <label class="soundstage-channel-toggle"><input id="soundstage-sfx-mute" type="checkbox" /> Mute</label>
+                  <label class="soundstage-channel-toggle"><input id="soundstage-sfx-solo" type="checkbox" /> Solo</label>
+                  <div class="soundstage-meter-row">
+                    <span class="soundstage-channel-toggle"><output id="soundstage-sfx-gain-output">100%</output></span>
+                    <span class="soundstage-meter-track"><span id="soundstage-sfx-meter" class="soundstage-meter-fill"></span></span>
+                    <span id="soundstage-sfx-clip" class="soundstage-clip" hidden>CLIP</span>
+                  </div>
+                </div>
+                  </div>
+                  <h3 style="margin-top:.9rem">Master output</h3>
+                  <div class="soundstage-control-grid">
+                    <label for="soundstage-master-gain">Master volume: <output id="soundstage-master-gain-output">100%</output></label>
+                    <input id="soundstage-master-gain" type="range" min="0" max="1" step="0.01" value="1" />
+                  </div>
+                  <div class="soundstage-row">
+                    <label class="soundstage-channel-toggle"><input id="soundstage-master-mute" type="checkbox" /> Master mute</label>
+                    <button id="soundstage-emergency-mute" type="button" class="danger" data-armed="false">Emergency master mute</button>
+                  </div>
+                  <div class="soundstage-meter-row" style="margin-top:.5rem">
+                    <span class="soundstage-channel-toggle">Master meter</span>
+                    <span class="soundstage-meter-track"><span id="soundstage-master-meter" class="soundstage-meter-fill"></span></span>
+                    <span id="soundstage-master-clip" class="soundstage-clip" hidden>CLIP</span>
+                  </div>
+                  <p class="pair-hint" style="margin-top:.55rem">STOP stays latched in the persistent strip. The emergency master mute is a separate, deliberately reversible show-wide silence.</p>
+                </div>
+
+                <div class="panel">
+                  <h2>Audio assets &amp; local import</h2>
+                  <div class="soundstage-row">
+                    <label for="soundstage-asset-select">Track</label>
+                    <select id="soundstage-asset-select" aria-label="Audio asset to preview"></select>
+                    <button id="soundstage-preview-play" type="button" class="primary">Preview</button>
+                    <button id="soundstage-preview-stop" type="button">Stop preview</button>
+                  </div>
+                  <div class="soundstage-row">
+                    <label class="soundstage-channel-toggle"><input id="soundstage-preview-loop" type="checkbox" checked /> Loop preview</label>
+                    <label for="soundstage-preview-channel">Preview bus</label>
+                    <select id="soundstage-preview-channel">
+                      <option value="music">music</option>
+                      <option value="sfx">sfx</option>
+                      <option value="narration">narration</option>
+                      <option value="voice">voice</option>
+                    </select>
+                    <label for="soundstage-preview-volume">Preview magnitude</label>
+                    <input id="soundstage-preview-volume" type="range" min="0" max="1" step="0.05" value="1" />
+                  </div>
+                  <div class="soundstage-meter-row" style="margin-top:.4rem">
+                    <span class="soundstage-channel-toggle">Preview meter</span>
+                    <span class="soundstage-meter-track"><span id="soundstage-preview-meter" class="soundstage-meter-fill"></span></span>
+                  </div>
+                  <p id="soundstage-preview-status" class="pair-hint" style="margin-top:.4rem">Preview uses one local element; it never auto-plays show cues or doubles the Stage window.</p>
+                  <div id="soundstage-asset-list" style="margin-top:.6rem"></div>
+                  <h3>Local audio import</h3>
+                  <div class="soundstage-row">
+                    <input id="soundstage-import-file" type="file" accept="audio/*,.wav,.mp3,.m4a,.ogg,.opus,.aac,.flac" />
+                    <button id="soundstage-import-btn" type="button">Import audio</button>
+                  </div>
+                  <p id="soundstage-import-note" class="pair-hint">WAV, MP3, M4A, OGG, OPUS, AAC and FLAC are accepted. Local preview works offline; importing into a production packages the file for cartridge export.</p>
+                </div>
+              </div>
+
+              <aside class="stack">
+                <div class="panel">
+                  <h2>Scene assignment &amp; crossfade</h2>
+                  <div class="soundstage-control-grid">
+                    <label for="soundstage-scene-select">Scene</label>
+                    <select id="soundstage-scene-select"></select>
+                    <label for="soundstage-scene-music">Scene music</label>
+                    <select id="soundstage-scene-music"></select>
+                    <label class="soundstage-channel-toggle"><input id="soundstage-scene-loop" type="checkbox" checked /> Seamless loop</label>
+                    <label class="soundstage-channel-toggle"><input id="soundstage-scene-persistent" type="checkbox" /> Persistent across scenes</label>
+                    <label class="soundstage-channel-toggle"><input id="soundstage-scene-intermission" type="checkbox" /> Music-only intermission</label>
+                    <label for="soundstage-scene-crossfade">Scene crossfade (ms)</label>
+                    <input id="soundstage-scene-crossfade" type="number" min="0" max="30000" step="50" value="1200" />
+                    <label for="soundstage-scene-volume">Scene volume (0..1)</label>
+                    <input id="soundstage-scene-volume" type="number" min="0" max="1" step="0.05" value="0.7" />
+                  </div>
+                  <div class="soundstage-row">
+                    <button id="soundstage-scene-apply" type="button">Apply scene assignment</button>
+                    <button id="soundstage-scene-save" type="button" class="primary">Save audio plan</button>
+                  </div>
+                  <h3>Transition defaults</h3>
+                  <div class="soundstage-control-grid">
+                    <label for="soundstage-crossfade-duration">Crossfade duration (ms)</label>
+                    <input id="soundstage-crossfade-duration" type="number" min="0" max="30000" step="50" value="1200" />
+                    <label for="soundstage-crossfade-curve">Fade curve</label>
+                    <select id="soundstage-crossfade-curve">
+                      <option value="equal-power">Equal power</option>
+                      <option value="linear">Linear</option>
+                      <option value="exponential">Exponential</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div class="panel">
+                  <h2>Intelligent ducking</h2>
+                  <div class="soundstage-control-grid">
+                    <label class="soundstage-channel-toggle"><input id="soundstage-ducking-enabled" type="checkbox" checked /> Duck ambient music under speech</label>
+                    <label for="soundstage-ducking-depth">Ducking depth: <output id="soundstage-ducking-depth-output">25%</output></label>
+                    <input id="soundstage-ducking-depth" type="range" min="0" max="1" step="0.01" value="0.25" />
+                    <label for="soundstage-ducking-threshold">Speech detection threshold: <output id="soundstage-ducking-threshold-output">-35 dB</output></label>
+                    <input id="soundstage-ducking-threshold" type="range" min="-80" max="0" step="1" value="-35" />
+                    <label for="soundstage-ducking-attack">Attack: <output id="soundstage-ducking-attack-output">80 ms</output></label>
+                    <input id="soundstage-ducking-attack" type="range" min="0" max="1000" step="10" value="80" />
+                    <label for="soundstage-ducking-hold">Hold: <output id="soundstage-ducking-hold-output">250 ms</output></label>
+                    <input id="soundstage-ducking-hold" type="range" min="0" max="2000" step="10" value="250" />
+                    <label for="soundstage-ducking-release">Release: <output id="soundstage-ducking-release-output">650 ms</output></label>
+                    <input id="soundstage-ducking-release" type="range" min="0" max="4000" step="10" value="650" />
+                  </div>
+                </div>
+
+                <div class="panel">
+                  <h2>Mixer presets</h2>
+                  <div class="soundstage-row">
+                    <input id="soundstage-preset-name" type="text" placeholder="Preset name" aria-label="Mixer preset name" />
+                    <button id="soundstage-preset-save" type="button">Save preset</button>
+                  </div>
+                  <div class="soundstage-row">
+                    <select id="soundstage-preset-select" aria-label="Mixer preset to recall"></select>
+                    <button id="soundstage-preset-recall" type="button">Recall</button>
+                    <button id="soundstage-preset-delete" type="button">Delete stored</button>
+                  </div>
+                  <div id="soundstage-preset-list" style="margin-top:.5rem"></div>
+                </div>
+
+                <div class="panel">
+                  <h2>Timed audio cues</h2>
+                  <div id="soundstage-cue-list"></div>
+                </div>
+              </aside>
+            </div>
+          </div>
+        </section>
+
         <section class="workspace" data-workspace="diagnostics" aria-labelledby="workspace-diagnostics-title" hidden>
           <header class="workspace-header">
             <span class="workspace-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2.5-6 4 12 2.5-6H21"/></svg></span>
             <div>
-              <p class="workspace-eyebrow">Workspace 07 · Diagnostics</p>
+              <p class="workspace-eyebrow">Workspace 08 · Diagnostics</p>
               <h2 id="workspace-diagnostics-title" class="workspace-title" tabindex="-1">Diagnostics</h2>
               <p class="workspace-subtitle">Connection state, latest command result and the deliberate operator-controlled update manager.</p>
             </div>

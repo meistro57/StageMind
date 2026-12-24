@@ -123,6 +123,8 @@ const LANES = {
     'server/canvas.ts',
     'server/rehearsal.ts',
     'server/rehearsal-http.ts',
+    'server/soundstage.ts',
+    'tests/soundstage.test.ts',
     'tests/production.test.ts',
     'tests/production-runtime.test.ts',
     'tests/production-http.test.ts',

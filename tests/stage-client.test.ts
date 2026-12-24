@@ -226,6 +226,8 @@ function bootStage(options: { fetch?: (url: string) => Promise<{ ok: boolean; st
   const liveSpeech = readFileSync(resolve('client/live-speech-player.js'), 'utf8')
     .replace(/^\s*import\s+[^;]+;\s*$/gm, '')
     .replace(/^export\s+/gm, '');
+  const audioMixer = readFileSync(resolve('client/audio-mixer.js'), 'utf8')
+    .replace(/^export\s+/gm, '');
   const visual = readFileSync(resolve('client/visual.js'), 'utf8')
     .replace(/^export\s+/gm, '');
   const liveSketch = readFileSync(resolve('client/live-sketch.js'), 'utf8')
@@ -239,7 +241,7 @@ function bootStage(options: { fetch?: (url: string) => Promise<{ ok: boolean; st
   const stage = readFileSync(resolve('client/stage.js'), 'utf8')
     .replace(/^\s*import\s+[^;]+;\s*$/gm, '');
   // Expose narration for assertions; otherwise it is module-private.
-  const code = rules + '\n' + audioDiagnostics + '\n' + audioEngine + '\n' + liveSpeech + '\n' + visual + '\n' + liveSketch + '\n' + webStageRegistry + '\n' + webStage + '\n' + stage + '\n;globalThis.__narration = narration; globalThis.__narrationCtl = { play: playSlide, cancel: cancelClip }; globalThis.__music = { state: music, start: startMusic, stop: stopMusic }; globalThis.__applyMusicGain = applyMusicGain; globalThis.__setSlide = (n) => { narration.playingSlide = n; }; globalThis.__forceGain = () => musicGain({ volume: music.volume, ducking: shouldDuck(narration.playingSlide >= 0 && !AUDIO.paused), duckDepth: DUCK_DEPTH }); globalThis.musicGain = musicGain; globalThis.shouldDuck = shouldDuck;';
+  const code = rules + '\n' + audioDiagnostics + '\n' + audioEngine + '\n' + audioMixer + '\n' + liveSpeech + '\n' + visual + '\n' + liveSketch + '\n' + webStageRegistry + '\n' + webStage + '\n' + stage + '\n;globalThis.__narration = narration; globalThis.__narrationCtl = { play: playSlide, cancel: cancelClip }; globalThis.__music = { state: music, start: startMusic, stop: stopMusic }; globalThis.__applyMusicGain = applyMusicGain; globalThis.__setSlide = (n) => { narration.playingSlide = n; }; globalThis.__forceGain = () => musicGain({ volume: music.volume, ducking: shouldDuck(narration.playingSlide >= 0 && !AUDIO.paused), duckDepth: DUCK_DEPTH }); globalThis.musicGain = musicGain; globalThis.shouldDuck = shouldDuck;';
   try {
     vm.runInContext(code, ctx);
   } catch (err) {
@@ -612,6 +614,84 @@ test('a paused clip unducks: the bed must not stay quiet for a clip that is not 
     'a current slide with paused audio must leave the bed at full volume. ' +
       'Ducking here makes the room quiet for a clip that is not playing.',
   );
+});
+
+test('production audio plan plays scene music, crossfades, stops on safety/emergency mute and yields duplicate ownership', async () => {
+  const { sources, played, audios, ctx, press } = bootStage();
+  const source = sources[0]!;
+  const win = (ctx as unknown as { window: { dispatchEvent: (e: unknown) => void } }).window;
+  const plan = {
+    active: true,
+    productionId: 'demo',
+    productionRevision: 1,
+    title: 'Demo',
+    assets: [
+      { id: 'bed', file: 'media/audio/bed.wav', url: '/api/stage/production/audio/bed', label: 'Bed', kind: 'music', loop: true, volume: 0.5 },
+      { id: 'other', file: 'media/audio/other.wav', url: '/api/stage/production/audio/other', label: 'Other', kind: 'music', loop: true, volume: 0.6 },
+      { id: 'ping', file: 'media/audio/ping.wav', url: '/api/stage/production/audio/ping', label: 'Ping', kind: 'sfx', loop: false, volume: 0.7 },
+    ],
+    sceneIds: ['opening', 'middle'],
+    scenes: {
+      opening: { music: 'bed', loop: true, persistent: true, intermission: false, volume: 0.5, sfx: [] },
+      middle: { music: 'other', loop: true, persistent: false, intermission: false, volume: 0.6, sfx: [] },
+    },
+    cues: [],
+    mixer: null,
+    presets: [],
+    transitions: { durationMs: 1000, crossfadeMs: 1000, curve: 'equal-power' },
+  };
+  source.emit('state', JSON.stringify({ type: 'state', revision: 1, payload: { mode: 'slides', slide: 0, total: 2, stopped: false, muted: false, sceneId: 'opening' } }));
+  source.emit('audio-plan', JSON.stringify({ type: 'audio-plan', payload: plan }));
+  assert.equal(played.filter((url) => url.includes('/audio/bed')).length, 0, 'locked stage must not start show audio');
+
+  press();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(played.filter((url) => url.includes('/audio/bed')).length, 0, 'pre-store preparation gesture must not start show audio');
+
+  source.emit('state', JSON.stringify({ type: 'state', revision: 2, payload: { mode: 'slides', slide: 0, total: 2, stopped: false, muted: false, sceneId: 'opening' } }));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(played.filter((url) => url.includes('/audio/bed')).length, 1, 'scene music starts on the next state after preparation');
+  const bedTrack = audios.at(-1) as { loop: boolean; paused: boolean };
+  assert.equal(bedTrack.loop, true);
+
+  // Crossfade to the next scene's music.
+  source.emit('state', JSON.stringify({ type: 'state', revision: 3, payload: { mode: 'slides', slide: 1, total: 2, stopped: false, muted: false, sceneId: 'middle' } }));
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(played.filter((url) => url.includes('/audio/other')).length, 1, 'scene change starts the next track');
+  const otherTrack = audios.at(-1) as { paused: boolean };
+
+  // STOP silences show audio; clearing STOP in the same scene must not auto-restart it.
+  source.emit('state', JSON.stringify({ type: 'state', revision: 4, payload: { mode: 'blackout', slide: 1, total: 2, stopped: true, muted: true, sceneId: 'middle' } }));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(otherTrack.paused, true);
+  source.emit('state', JSON.stringify({ type: 'state', revision: 5, payload: { mode: 'slides', slide: 1, total: 2, stopped: false, muted: false, sceneId: 'middle' } }));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(played.filter((url) => url.includes('/audio/other')).length, 1, 'clearing STOP must not resume show audio');
+
+  // A new scene after recovery starts audio again; emergency master mute cuts it and clear does not auto-resume.
+  source.emit('state', JSON.stringify({ type: 'state', revision: 6, payload: { mode: 'slides', slide: 0, total: 2, stopped: false, muted: false, sceneId: 'opening' } }));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(played.filter((url) => url.includes('/audio/bed')).length, 2);
+  source.emit('audio-command', JSON.stringify({ type: 'audio-command', payload: { action: 'emergency-mute' } }));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const mutedTrack = audios.at(-1) as { paused: boolean };
+  assert.equal(mutedTrack.paused, true);
+  source.emit('audio-command', JSON.stringify({ type: 'audio-command', payload: { action: 'clear-emergency-mute' } }));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(played.filter((url) => url.includes('/audio/bed')).length, 2, 'clearing emergency mute must not auto-resume');
+
+  // Owner handoff: another stage takes ownership, this one stops and yields.
+  source.emit('state', JSON.stringify({ type: 'state', revision: 7, payload: { mode: 'slides', slide: 1, total: 2, stopped: false, muted: false, sceneId: 'middle' } }));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(played.filter((url) => url.includes('/audio/other')).length, 2);
+  source.emit('audio-owner', JSON.stringify({ type: 'audio-owner', payload: { owner: 'stage-other-window', role: 'stage', revision: 1 } }));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal((audios.at(-1) as { paused: boolean }).paused, true, 'yielded stage window must stop playback');
+  const beforeYielded = played.length;
+  source.emit('state', JSON.stringify({ type: 'state', revision: 8, payload: { mode: 'slides', slide: 0, total: 2, stopped: false, muted: false, sceneId: 'opening' } }));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(played.length, beforeYielded, 'a yielded window must not start duplicate show audio');
+  assert.ok(win);
 });
 
 // --- the intro layer --------------------------------------------------------
@@ -1661,7 +1741,7 @@ test('director ships task-based workspaces with unique ids and a persistent safe
   assert.deepEqual(duplicates, [], 'director.html must not duplicate element ids');
 
   const nav = [...html.matchAll(/data-workspace-link="([^"]+)"/g)].map((match) => match[1]!);
-  assert.deepEqual(nav, ['show', 'conversation', 'productions', 'rehearsal', 'setup', 'voice-lab', 'diagnostics']);
+  assert.deepEqual(nav, ['show', 'conversation', 'productions', 'rehearsal', 'setup', 'voice-lab', 'soundstage', 'diagnostics']);
   const sections = [...html.matchAll(/data-workspace="([^"]+)"/g)].map((match) => match[1]!);
   for (const workspace of nav) {
     assert.ok(sections.includes(workspace), `missing workspace section for ${workspace}`);

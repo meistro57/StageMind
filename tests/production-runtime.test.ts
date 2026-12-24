@@ -191,7 +191,7 @@ test('the two committed example productions preflight and expose different remot
   const { stage, bus } = makeStage();
   const runtime = createProductionRuntime({ directory: dir, stage, bus, defaultDeck });
   const list = await runtime.list();
-  assert.deepEqual(list.map((entry) => entry.id).sort(), ['showcase', 'workshop']);
+  assert.deepEqual(list.map((entry) => entry.id).sort(), ['living-soundstage', 'showcase', 'workshop']);
   const showcase = await runtime.activate('showcase');
   assert.equal(showcase.ok, true);
   const showcaseLayout = runtime.layout();

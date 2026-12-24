@@ -40,6 +40,7 @@ import { handleHealthAndUpdate } from '../server/health.ts';
 import { createPairing } from '../server/pairing.ts';
 import { handleRemoteRoute } from '../server/remote.ts';
 import { createAudioHolder } from '../server/audio-state.ts';
+import { createSoundstageHolder } from '../server/soundstage.ts';
 import { createMusicHolder } from '../server/stage-http.ts';
 import { createWitnessIssuer } from '../server/witness.ts';
 import { createAdmissionDesk } from '../server/audience-admission.ts';
@@ -205,6 +206,7 @@ export async function startDirectorFixture(options: DirectorFixtureOptions = {})
   });
   const music = createMusicHolder(bus);
   const audio = createAudioHolder(bus);
+  const soundstage = createSoundstageHolder(bus);
   const witness = createWitnessIssuer();
   const admission = createAdmissionDesk();
   const pairing = createPairing();
@@ -433,6 +435,7 @@ export async function startDirectorFixture(options: DirectorFixtureOptions = {})
         admission,
         runtime,
         liveCanvas,
+        soundstage,
       });
     },
   });
@@ -454,6 +457,7 @@ export async function startDirectorFixture(options: DirectorFixtureOptions = {})
     bus,
     runtime,
     liveCanvas,
+    soundstage,
     continuity,
     rehearsalService,
     cartridgeService,

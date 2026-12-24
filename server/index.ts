@@ -22,6 +22,7 @@ import { composePlanBriefing, deckIdentity } from './presentation-plan.ts';
 import { createQdrantAdapter } from './qdrant-context.ts';
 import { createRolloverPolicy } from './rollover.ts';
 import { createAudioHolder } from './audio-state.ts';
+import { createSoundstageHolder } from './soundstage.ts';
 import { createProductionRuntime, defaultProductionsDir } from './production-runtime.ts';
 import { createCartridgeService } from './cartridge.ts';
 import { handleCartridgeRoute } from './cartridge-http.ts';
@@ -111,6 +112,7 @@ const defaultDeck = deck;
 // and the director read the SAME belief rather than each inferring their own.
 const music = createMusicHolder(bus);
 const audio = createAudioHolder(bus);
+const soundstage = createSoundstageHolder(bus);
 const showControl = createShowControl(false);
 const showToolRegistry = createShowToolRegistry();
 const sessionToolGrants = new Map<string, string>();
@@ -519,7 +521,7 @@ const server = createServer(
       // field, not the object.
       const remote = await handleRemoteRoute(req, res, { stage, bus, settings, pairing, music, narrationDir, witness, admission, runtime: productionRuntime, liveCanvas });
       if (remote.handled) return remote;
-      return handleStageRoute(req, res, { stage, bus, settings, narrationDir, music, audio, witness, admission, runtime: productionRuntime, liveCanvas, webStage });
+      return handleStageRoute(req, res, { stage, bus, settings, narrationDir, music, audio, witness, admission, runtime: productionRuntime, liveCanvas, webStage, soundstage });
     },
   }),
 );

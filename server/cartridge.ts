@@ -405,6 +405,26 @@ function manifestAssets(manifest: Record<string, unknown>): string[] {
     if (!Array.isArray(value)) continue;
     for (const entry of value) if (typeof entry === 'string' && entry) out.push(entry);
   }
+  // Mission 025 audio assets live in audio.assets[].file. Package them even
+  // when a manifest omitted the duplicate media entry; older cartridges with
+  // no audio block produce the exact same file list as before.
+  const audio = manifest.audio;
+  if (audio && typeof audio === 'object' && !Array.isArray(audio)) {
+    const assets = (audio as { assets?: unknown }).assets;
+    if (Array.isArray(assets)) {
+      for (const entry of assets) {
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+        const file = (entry as { file?: unknown }).file;
+        if (typeof file === 'string' && file) out.push(file);
+      }
+    }
+  }
+  if (Array.isArray(manifest.scenes)) {
+    for (const scene of manifest.scenes) {
+      const narrationAudio = scene && typeof scene === 'object' ? (scene as { narration?: { audio?: unknown } }).narration?.audio : null;
+      if (typeof narrationAudio === 'string' && narrationAudio) out.push(narrationAudio);
+    }
+  }
   return [...new Set(out)];
 }
 
@@ -558,7 +578,7 @@ export function createCartridgeService(options: {
         revision: preflight.production.revision,
         title: preflight.production.title,
         sceneCount: preflight.production.scenes.length,
-        mediaCount: (manifest.media as unknown[] | undefined)?.length ?? 0,
+        mediaCount: manifestAssets(manifest).filter((file) => !Array.isArray(manifest.references) || !(manifest.references as unknown[]).includes(file)).length,
         referenceCount: (manifest.references as unknown[] | undefined)?.length ?? 0,
         visualCount: preflight.production.visuals.length,
         cueCount: preflight.production.cues.length,
