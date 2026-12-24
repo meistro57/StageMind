@@ -82,7 +82,7 @@ export async function handleProductionConversationRoute(
 
   let body: Record<string, unknown> = {};
   if (req.method === 'POST') {
-    let parsed: unknown = null;
+    let parsed: unknown;
     try {
       parsed = await readJson(req);
     } catch (error) {
@@ -127,6 +127,51 @@ export async function handleProductionConversationRoute(
     }
     const result = conversation.setAudioOutput(owner);
     json(res, result.ok ? 200 : 400, result);
+    return { handled: true };
+  }
+  if (req.method === 'POST' && path === '/api/live-canvas/conversation/microphone/start') {
+    const config = body.config && typeof body.config === 'object' && !Array.isArray(body.config) ? body.config : body;
+    const result = conversation.startMicrophone(config);
+    json(res, result.ok ? 200 : 409, { ...result, canvas: canvasState(liveCanvas, safety) });
+    return { handled: true };
+  }
+  if (req.method === 'POST' && path === '/api/live-canvas/conversation/microphone/stop') {
+    const reason = typeof body.reason === 'string' && body.reason ? body.reason.slice(0, 80) : 'operator';
+    const result = conversation.stopMicrophone(reason);
+    json(res, 200, { ...result, canvas: canvasState(liveCanvas, safety) });
+    return { handled: true };
+  }
+  if (req.method === 'POST' && path === '/api/live-canvas/conversation/microphone/mute') {
+    if (typeof body.muted !== 'boolean') {
+      json(res, 400, { ok: false, error: 'muted must be a boolean.' });
+      return { handled: true };
+    }
+    const result = conversation.setMicrophoneMuted(body.muted);
+    json(res, result.ok ? 200 : 400, { ...result, canvas: canvasState(liveCanvas, safety) });
+    return { handled: true };
+  }
+  if (req.method === 'POST' && path === '/api/live-canvas/conversation/audio-input') {
+    if (typeof body.chunk !== 'string' || !body.chunk) {
+      json(res, 400, { ok: false, error: 'chunk is required.' });
+      return { handled: true };
+    }
+    const seq = typeof body.seq === 'number' && Number.isInteger(body.seq) && body.seq >= 0 ? body.seq : undefined;
+    const sampleRate = typeof body.sampleRate === 'number' ? body.sampleRate : undefined;
+    const channels = typeof body.channels === 'number' ? body.channels : undefined;
+    const captureId = typeof body.captureId === 'string' && body.captureId ? body.captureId.slice(0, 80) : undefined;
+    const result = await conversation.appendAudioInput({
+      chunk: body.chunk,
+      ...(seq === undefined ? {} : { seq }),
+      ...(sampleRate === undefined ? {} : { sampleRate }),
+      ...(channels === undefined ? {} : { channels }),
+      ...(captureId === undefined ? {} : { captureId }),
+    });
+    const status = result.ok
+      ? 200
+      : result.code === 'audio.invalid' || result.code === 'audio.empty' || result.code === 'audio.too_large' || result.code === 'audio.unaligned' || result.code === 'audio.sample_rate' || result.code === 'audio.channels'
+        ? 400
+        : 409;
+    json(res, status, { ...result, canvas: canvasState(liveCanvas, safety) });
     return { handled: true };
   }
   if (req.method === 'POST' && path === '/api/live-canvas/conversation/message') {

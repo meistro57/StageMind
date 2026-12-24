@@ -581,6 +581,36 @@ test('the bed unducks when a clip is missing, without waiting for an ended event
   assert.ok(played.length >= 1, 'the bed must have actually been played for this test to be meaningful');
 });
 
+test('conversation activity ducks ambient music during listening/speaking and recovers when inactive', async () => {
+  const { sources, audios, ctx, press } = bootStage();
+  const source = sources[0]!;
+  source.emit('state', JSON.stringify({ type: 'state', revision: 1, payload: { mode: 'slides', slide: 0, stopped: false, muted: false } }));
+  source.emit('music-available', JSON.stringify({ type: 'music-available', payload: { available: true, url: '/api/stage/music/bed.audio', volume: 0.4 } }));
+  press();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  source.emit('music-command', JSON.stringify({ type: 'music-command', payload: { action: 'play' } }));
+  await new Promise((resolve) => setTimeout(resolve, 240));
+  const music = (ctx as unknown as { __music: { state: { playing: boolean } } }).__music;
+  assert.equal(music.state.playing, true, 'bed must be playing before ducking is meaningful');
+  const bed = audios[1] as { volume: number };
+  const fullVolume = bed.volume;
+  assert.ok(fullVolume > 0.35, 'bed starts at its configured volume');
+
+  source.emit('conversation-activity', JSON.stringify({
+    type: 'conversation-activity',
+    payload: { active: true, listening: true, thinking: false, speaking: false, status: 'connected', owner: 'director', sessionGeneration: 1, at: 1 },
+  }));
+  await new Promise((resolve) => setTimeout(resolve, 220));
+  assert.ok(bed.volume <= fullVolume * 0.3, `conversation activity must duck music. full=${fullVolume} now=${bed.volume}`);
+
+  source.emit('conversation-activity', JSON.stringify({
+    type: 'conversation-activity',
+    payload: { active: false, listening: false, thinking: false, speaking: false, status: 'connected', owner: 'director', sessionGeneration: 1, at: 2 },
+  }));
+  await new Promise((resolve) => setTimeout(resolve, 260));
+  assert.ok(bed.volume >= fullVolume * 0.9, `music must recover after conversation activity ends. full=${fullVolume} now=${bed.volume}`);
+});
+
 test('a paused clip unducks: the bed must not stay quiet for a clip that is not running', () => {
   // The companion to the missing-clip test above. There, playingSlide is -1, so
   // "is a slide current" and "is audio running" agree by accident and either

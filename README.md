@@ -9,7 +9,7 @@
 <p align="center">Run a presentation from your laptop. Keep notes and controls in Director while your audience sees the show. Rehearse offline, or invite AI to help draw and explain ideas live.</p>
 
 <p align="center">
-  <a href="https://github.com/meistro57/StageMind/releases"><img alt="Version 0.13.1" src="https://img.shields.io/badge/release-v0.13.1-167a8c" /></a>
+  <a href="https://github.com/meistro57/StageMind/releases"><img alt="Version 0.14.0" src="https://img.shields.io/badge/release-v0.14.0-167a8c" /></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-8264ba" /></a>
   <img alt="Node 24.15 or newer" src="https://img.shields.io/badge/Node.js-%E2%89%A524.15-397c45" />
   <img alt="Offline rehearsal" src="https://img.shields.io/badge/rehearsal-offline-167a8c" />
@@ -66,11 +66,11 @@ For a first rehearsal, advance a slide in Director and check that the audience w
 | Cartridge Studio | Dedicated `/studio` authoring workspace: scenes, live preview, multitrack timeline with waveforms and draggable clips, AI configuration with offline simulation, local assets, isolated drafts with autosave/undo/redo/history, validation, rehearsal mode and one-click validated export. Includes **The Curiosity Engine: Studio Edition** demo cartridge. |
 | Emergency STOP | Stop, mute and black out the show. Clearing STOP leaves playback paused. |
 | Live Web Stage | Present modular pages, live SVG sketches, interactive 3D models and Living Worlds scenes. Opt in with the demo below. |
-| Conversational canvas | Type a request in Director and review the draft privately before approving it. Requires an API key. |
+| Full-duplex conversation | Speak to GPT-Live in Director through an explicitly enabled microphone (trusted device/gain/mute/push-to-talk, waveform and VAD), with typed fallback, production context, show tools, live canvas, barge-in and Soundstage music ducking. Requires an API key. |
 | Voice bench | Test microphone input and spoken replies separately from the show. Requires an API key. |
 | Voice Diagnostics Lab | Measure PCM buffers, jitter, underruns, waveform, rendering FPS correlation, latency and speech ownership offline, with optional opt-in live GPT-Live testing. |
 
-**Rehearsal status for v0.13.1.** The stage, phone remote and local audio have been rehearsed on hardware. Cartridge Studio authoring, draft isolation, timeline scheduling, rehearsal isolation, asset validation, cartridge round-trip and the Curiosity Engine demo are verified by offline tests and loopback HTTP harnesses; the Playwright browser interaction script remains available for an environment with Chromium. Physical HDMI/PipeWire speaker behavior, projector output and live GPT-Live 1.2 session validation still need [physical verification](docs/REHEARSAL-CHECKLIST.md).
+**Rehearsal status for v0.14.0.** The stage, phone remote and local audio have been rehearsed on hardware. Full-duplex spoken conversation, microphone capture/VAD/barge-in, production context/tool delegation, the Freedom to Chat acceptance cartridge, Cartridge Studio authoring, Soundstage ducking, draft isolation and cartridge round-trip are verified by offline tests and loopback HTTP harnesses; physical microphone, HDMI/PipeWire speaker behavior, projector output and live GPT-Live 1.2 audio input validation still need [physical verification](docs/REHEARSAL-CHECKLIST.md).
 
 ## Voice Diagnostics Lab (audio integrity)
 
@@ -87,6 +87,20 @@ Director live speech now streams progressively from the server-side GPT-Live ses
 `read_show_state` exposes authorised structured show context: active production/cartridge, current scene content, position and scene count, visual/canvas and Web Stage metadata, available stage actions, and speaker notes only when explicitly disclosed. The model is told this is structured state only and never claims visual perception. Standalone voice bench client delegations now route deck questions to the advertised presentation plan and answer through `session.commentary.append`.
 
 Voice Lab selects the production playback engine during live speech and reports transport, owner, received/played duration, response-versus-playback completion, chunk drops/duplicates, cancellation reason, AudioContext/remote-track status and delegation requests/results/failures with credentials redacted. See [live voice transport](docs/LIVE-VOICE-TRANSPORT.md) and the [before/after evidence](docs/live-voice-evidence.json). Run the offline harness with `npm run audio:live-voice-check`.
+
+## Full-duplex conversation (v0.14.0)
+
+Director Conversation can now be used hands-free from the keyboard. Press **Enable microphone** explicitly, select a device and mode (hands-free or push-to-talk), and speak naturally with GPT-Live while the assistant sees authorised production context, calls show tools, changes scenes and interacts with the live canvas. Microphone capture requests echo cancellation, noise suppression and automatic gain control where supported, reports permission/availability honestly, shows a live waveform and level meter, and stops immediately on STOP, mute, blackout, Private, disconnect or device loss. Clearing safety never auto-restarts capture. Typed input remains available as a fallback.
+
+Run the Freedom to Chat acceptance cartridge from the repository:
+
+```bash
+PRODUCTIONS_DIR=examples/productions npm run stage
+```
+
+Open Director, activate **Freedom to Chat: The Open Mind**, enable **Allow AI show actions**, connect GPT-Live in **Conversation**, choose the speech output owner and press **Enable microphone**. Barge-in cancels queued speech; ambient Soundstage music ducks while the conversation is active and recovers afterwards. Voice Lab now reports microphone sample rate/channels, input RMS/peak/clipping, packet timing, VAD/interruption events, input-to-output latency, transport/ownership, echo-cancellation configuration and tool delegation outcomes.
+
+Run the offline evidence harness with `npm run audio:full-duplex-check`. See [full-duplex conversation](docs/FULL-DUPLEX.md) and the [offline evidence](docs/full-duplex-evidence.json). Physical microphone, HDMI output and live GPT-Live acceptance remain owner-run checks.
 
 ## Living Soundstage (four-channel audio)
 
@@ -164,11 +178,11 @@ Use the **Web Stage** panel to navigate, focus a drawing or 3D scene, and review
 
 To return to classic slides, activate a legacy production or restart without the feature flag. Custom executable components remain **disabled by default**. See [Web Stage architecture](docs/WEB-STAGE-ARCHITECTURE.md) and [Living Worlds](docs/LIVING-WORLDS.md).
 
-## Optional typed conversation
+## Optional conversation (spoken or typed)
 
 Copy `.env.example` to `.env` only if `.env` does not already exist. Keep `OPENAI_API_KEY` on the server and restart `npm run stage`. Live sessions may incur charges.
 
-In Director, enable **Allow AI show actions** and **Authoring**, then open **Conversation → Conversational canvas (typed GPT-Live)**. Choose where speech plays (Off, Director browser or Audience stage). No microphone, Ollama, Qdrant, HiveMind or dedicated GPU is required.
+In Director, enable **Allow AI show actions** and **Authoring**, then open **Conversation → Conversational canvas (full-duplex GPT-Live)**. Choose where speech plays (Off, Director browser or Audience stage). To speak, press **Enable microphone** explicitly; for a microphone-free flow, use typed input or leave the microphone off. No Ollama, Qdrant, HiveMind or dedicated GPU is required.
 
 [Conversational canvas](docs/CONVERSATIONAL-CANVAS.md) · [Director quickstart](docs/DIRECTOR-QUICKSTART.md) · [Canvas Studio for development](docs/CANVAS-STUDIO.md)
 
@@ -651,7 +665,7 @@ npm test
 npm run check
 ```
 
-Tests run offline, without a billable provider session. Some audio-pack tests require local fixtures; a clean clone may report a named skip rather than a failure. The current Mission 026 checkout records 896 tests: 892 passing and 4 expected named skips (audio-pack fixture and opt-in live-bridge tests), zero failures, with `npm run typecheck` clean, `npm run audio:integrity` producing deterministic evidence, `npm run audio:soundstage-check` verifying Soundstage conformance and measurements and the Studio timeline/draft/rehearsal/HTTP suites covering Cartridge Studio. All offline browser verification scripts remain available for an environment with Playwright/Chromium; this offline development environment does not include Chromium or a physical audio device. Run the checks above for the exact checkout in use.
+Tests run offline, without a billable provider session. Some audio-pack tests require local fixtures; a clean clone may report a named skip rather than a failure. The current Mission 028 checkout records 923 tests: 919 passing and 4 expected named skips (audio-pack fixture and opt-in live-bridge tests), zero failures, with `npm run typecheck` clean, `npm run audio:integrity`, `npm run audio:live-voice-check`, `npm run audio:soundstage-check` and `npm run audio:full-duplex-check` producing deterministic evidence. The full-duplex, Live Sketch, Studio timeline/draft/rehearsal/HTTP and Soundstage suites cover their contracts. All offline browser verification scripts remain available for an environment with Playwright/Chromium; this offline development environment does not include Chromium or a physical audio device. Run the checks above for the exact checkout in use.
 
 To exercise the live-canvas pipeline offline without GPT-Live, a microphone or a running server:
 
@@ -692,6 +706,8 @@ Stop the server before updating, then start it again using your usual launch com
 - [x] Audio integrity investigation, AudioWorklet ring-buffer PCM playback, Voice Diagnostics Lab and classified WebSocket error reporting (offline evidence and tests)
 - [x] Living Soundstage: four-channel mixer, intelligent ducking, cinematic scene transitions/cues, cartridge audio schema, Director Soundstage workspace, offline demonstration cartridge and emergency master mute (offline evidence and tests)
 - [x] Cartridge Studio: unified authoring workspace, visual scene editor, multitrack timeline, AI configuration with offline simulation, asset management, isolated versioned drafts, rehearsal mode, validated packaging and **The Curiosity Engine: Studio Edition** demo cartridge (offline tests and evidence)
+- [x] Full-duplex conversation: integrated production microphone capture, device/gain/mute/permission controls, VAD/turn-taking/barge-in, production briefing/tool delegation, Voice Lab diagnostics, Soundstage music ducking, Freedom to Chat acceptance cartridge and offline evidence
+- [ ] Verify physical microphone capture, HDMI output, music ducking and live GPT-Live full-duplex audio on the presentation laptop
 - [ ] Verify physical PipeWire/HDMI speaker output, Living Soundstage mix on physical speakers and live GPT-Live 1.2 audio in the Voice Diagnostics Lab
 - [x] GPT-Live 1.2 audio configuration and explicit 1.1 rollback (offline tests, [#59](https://github.com/meistro57/StageMind/issues/59))
 - [ ] Verify live 1.2 access, microphone audio, speech timing and session rollover
@@ -793,6 +809,8 @@ The unchecked items are planned capabilities, not shipped features. The modular 
 - [Audio integrity evidence (JSON)](docs/audio-integrity-evidence.json)
 - [Live voice transport and tool integration](docs/LIVE-VOICE-TRANSPORT.md)
 - [Live voice before/after evidence (JSON)](docs/live-voice-evidence.json)
+- [Full-duplex conversation](docs/FULL-DUPLEX.md)
+- [Full-duplex offline evidence (JSON)](docs/full-duplex-evidence.json)
 - [Living Soundstage](docs/SOUNDSTAGE.md)
 - [Living Soundstage evidence (JSON)](docs/soundstage-evidence.json)
 - [Cartridge Studio](docs/CARTRIDGE-STUDIO.md)
