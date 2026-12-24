@@ -1,0 +1,193 @@
+# Cartridge Studio (Mission 026)
+
+Status: implemented and verified offline on 2026-12-23. Version 0.13.0.
+No paid API call, microphone acquisition, physical HDMI/PipeWire measurement or
+live GPT-Live session was performed by the automated checks.
+
+## Design principle
+
+**Build the presentation in Studio, rehearse it privately, perform it confidently on Stage.**
+
+Cartridge Studio is a dedicated responsive authoring workspace at `/studio`,
+using the existing Living Hive honey theme and the production visual renderers.
+It edits an isolated draft on disk and never commands the live stage.
+
+## 1. Workspace
+
+Open `/studio` on the loopback server (or `http://127.0.0.1:3000/studio`). The
+Director console also links to it from the top bar.
+
+- Scene navigator with add, duplicate, delete and reorder.
+- Central live preview with fullscreen mode and immediate updates.
+- Context-sensitive inspector tabs: Scene, AI, Assets and History.
+- Multitrack timeline (visual, narration, music, sound effects, GPT-Live and
+  interactive cues) with transport, zoom, scrubbing, draggable clips, clip
+  trimming, waveform previews, scene boundaries, crossfade overlays, cue
+  markers, loop regions and authoritative wall-clock transport.
+- Asset library with local import, previews, metadata, missing-reference and
+  duplicate (SHA-256) detection, waveform preview and safe removal.
+- Save, autosave, undo, redo, validation, export, publication, duplication as a
+  new cartridge and history restore.
+- Keyboard shortcuts: `Ctrl/Cmd+S` save, `Ctrl/Cmd+Z` undo,
+  `Ctrl/Cmd+Shift+Z` redo, `Space` play/pause, arrow keys previous/next scene,
+  `F` fullscreen preview.
+
+The preview uses `client/visual.js` (`mountVisual`) for declarative visuals and
+the trusted Living Worlds / Effects Lab renderers (`client/living-scenes.js`,
+`client/living-lab.js`) for particle worlds; it does not create simplified
+duplicates.
+
+## 2. Scene and visual editing
+
+Each scene can edit:
+
+- stable scene id (unchanged on reorder), title, body/subtitle;
+- inline visual document reference;
+- Living World / particle effect, preset, parameter JSON and saved Effects Lab
+  look (existing `stagemind.effects-lab-looks.v1` looks are imported into the
+  draft's `studio.looks` when available);
+- background, typography (family, size, colour, alignment);
+- duration, manual/timed advancement, transition style and duration;
+- presenter notes (director-only, never in audience payloads);
+- interactive elements (AI prompt, poll, reveal, link);
+- scene audio assignment (music asset, loop, persistent, music-only
+  intermission, volume, crossfade) and narration script/audio.
+
+All preview edits update the local draft and preview immediately. Nothing sends
+a stage command.
+
+## 3. Multitrack timeline
+
+`server/studio.ts` exposes pure scheduling helpers:
+
+- `computeSceneSpans(manifest)` derives cumulative spans from studio scene
+  durations and advance modes.
+- `buildTimelineSchedule(manifest)` projects tracks and clips from scene
+  visuals, narration fixtures, production audio cues and studio cues. Scene
+  `scene-exit` offsets are relative to the scene end.
+- `snapTimeMs` snaps to scene boundaries or a time grid within a threshold.
+- `trimClip` trims clip edges with a minimum duration.
+- `computeWaveform` parses PCM16 WAV fixtures and falls back to deterministic
+  hash bars for other audio, exposed as `/api/studio/waveform`.
+
+The browser transport is a wall-clock module (`client/studio-core.js`), not an
+animation-frame counter. Rehearsal uses the server's wall-clock session clock.
+
+## 4. AI presentation configuration
+
+The optional production `studio.ai` block stores presenter-facing personality
+instructions, presentation knowledge, per-scene context, interaction rules,
+allowed presentation actions, voice preferences, discussion prompts and
+rehearsal instructions. Validation rejects unknown or forbidden actions; STOP,
+mute, blackout and private mode remain outside AI control.
+
+`POST /api/studio/drafts/<id>/ai/simulate` and
+`POST /api/studio/rehearsal/ai` run a deterministic offline simulator labeled
+`provider: "offline-simulation"`, `network: false`, `paid: false`. No provider
+is contacted. Existing Director authorization and safety controls are
+unchanged.
+
+## 5. Draft isolation, versioning and publication
+
+Drafts live outside the production directory under `STUDIO_DIR` (default
+`.stagemind/studio/`):
+
+```text
+.stagemind/studio/
+  drafts/<draftId>/draft.json
+  drafts/<draftId>/assets/{media,references}/...
+```
+
+- `POST /api/studio/drafts/create` starts a new editable draft.
+- `POST /api/studio/drafts/from-production` copies an installed production and
+  its declared assets into a draft; the installed production is untouched.
+- `POST /api/studio/drafts/import` imports a `.stagemind` archive into a draft.
+- Saves are atomic and expected-revision fenced; `autosave` records a recovery
+  point. Undo/redo and bounded revision history are stored server-side.
+- Validation reuses `preflightProduction` against the draft asset mirror plus
+  missing-asset and duplicate checks.
+- `POST /api/studio/drafts/<id>/publish` validates, stages, writes atomically
+  with a backup for replacement, and never activates, moves or clears STOP on
+  the live show. An active production id is refused; publish under a new id.
+- `GET /api/studio/export?id=<draftId>&includePrivate=1|0` uses the existing
+  cartridge packer. Sanitized exports remove briefing, director notes, scene
+  notes and authored Studio AI presenter/knowledge text.
+- Duplicate as new creates a separate draft with a new production id and
+  copied assets.
+
+## 6. Rehearsal mode
+
+`server/studio-rehearsal.ts` owns isolated rehearsal sessions with an injected
+wall-clock time source. It provides:
+
+- presentation clock, scene progress, timed or manual advancement;
+- presenter notes, rehearsal instructions and discussion prompts;
+- upcoming cues before the current cursor;
+- mixer configuration monitor and visual/world/transition monitor;
+- simulated AI turns (accepted rehearsal actions move only the rehearsal
+  cursor);
+- bounded event log with pause/resume/seek/previous/next/goto/reset;
+- loop-region wrapping and automatic completion latch.
+
+The rehearsal manager has no reference to the live stage, bus, production
+runtime or soundstage holder. Tests assert the live stage state and bus are
+untouched.
+
+## 7. Demonstration project
+
+`examples/productions/curiosity-engine-studio/` is **The Curiosity Engine:
+Studio Edition** — eight scenes covering authentic SVG visuals, Living Worlds /
+Effects Lab particle renderers, four ambient music beds, narration fixtures,
+three sound effects, ducking, crossfades, a music-only intermission, timed and
+manual advancement, interactive AI placeholders, presenter notes and
+visual-synchronised cues. All WAV fixtures are original offline procedural
+synthesis generated by `scripts/generate-curiosity-engine-audio.ts`.
+
+## 8. API summary
+
+Director-authenticated and origin-checked routes:
+
+```text
+GET    /api/studio/drafts
+POST   /api/studio/drafts/create
+POST   /api/studio/drafts/from-production
+POST   /api/studio/drafts/import
+GET    /api/studio/drafts/<id>
+POST   /api/studio/drafts/<id>/save | undo | redo | validate | publish | duplicate | restore
+GET    /api/studio/drafts/<id>/history | timeline | validate | assets
+POST   /api/studio/drafts/<id>/assets?filename=...
+DELETE /api/studio/drafts/<id>/assets?path=...&detach=0|1
+POST   /api/studio/drafts/<id>/ai/simulate
+GET    /api/studio/asset?draftId=...&path=...
+GET    /api/studio/waveform?draftId=...&path=...
+GET    /api/studio/export?id=...&includePrivate=0|1
+POST   /api/studio/rehearsal/start | control | ai | stop
+GET    /api/studio/rehearsal?sessionId=...
+```
+
+## 9. Limits and deferred functionality
+
+- Studio preview does not play show audio or claim show-audio ownership; audio
+  semantics are edited, timeline/waveforms previewed and rehearsal displays the
+  mixer configuration. Physical speaker acceptance remains owner-run.
+- The timeline is the authoritative cue position editor for `studio.cues` and
+  saved overrides for derived audio cues; production `audio.cues` themselves
+  remain the Stage runtime source and are edited through scene audio fields.
+- No video editing/transcoding; supported local video files are previewed as
+  assets only.
+- No paid-provider call, live GPT-Live session, microphone acquisition or
+  physical projector/HDMI/PipeWire test was run.
+- Drafts are local to the server machine; no multi-user collaboration lock is
+  implemented beyond draft revision fencing.
+- `docs/studio-browser-evidence.json` records the offline machine evidence;
+  run `PLAYWRIGHT_MODULE=... node scripts/studio-browser-check.ts` on an
+  environment with Chromium/Playwright to refresh browser screenshots and
+  interaction evidence.
+
+## 10. Verification
+
+- `npm run typecheck`
+- `node --test tests/studio-timeline.test.ts tests/studio.test.ts tests/studio-rehearsal.test.ts tests/studio-http.test.ts`
+- `npm run check`
+- Existing audio integrity and Living Soundstage tests remain green.
+- Browser interaction script: `scripts/studio-browser-check.ts`.

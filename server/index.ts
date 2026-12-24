@@ -34,6 +34,9 @@ import { handleProductionConversationRoute } from './production-conversation-htt
 import { createVisualMemoryServiceFromEnv } from './visual-memory.ts';
 import { createRehearsalService } from './rehearsal.ts';
 import { handleRehearsalRoute } from './rehearsal-http.ts';
+import { createStudioService } from './studio.ts';
+import { createStudioRehearsalManager } from './studio-rehearsal.ts';
+import { handleStudioRoute } from './studio-http.ts';
 import { handleProductionRoute } from './production-http.ts';
 import { createWebStageController } from './web-stage.ts';
 import { handleWebStageRoute } from './web-stage-http.ts';
@@ -329,6 +332,9 @@ const productionCanvasMemory = createProductionCanvasMemory({
 const cartridgeService = createCartridgeService({ productionsDir, runtime: productionRuntime });
 const rehearsalDir = process.env.REHEARSAL_DIR?.trim() || resolve(fileURLToPath(new URL('../', import.meta.url)), '.stagemind', 'rehearsal');
 const rehearsalService = createRehearsalService({ productionsDir, dir: rehearsalDir, runtime: productionRuntime, liveCanvas });
+const studioDir = process.env.STUDIO_DIR?.trim() || resolve(fileURLToPath(new URL('../', import.meta.url)), '.stagemind', 'studio');
+const studioService = createStudioService({ productionsDir, studioDir, runtime: productionRuntime });
+const studioRehearsal = createStudioRehearsalManager();
 if (context.enabled) {
   const parts = [context.memoryEnabled ? 'memory' : null, context.planEnabled ? 'presentation plan' : null].filter(Boolean).join(' + ');
   console.log(`Eli Context Gateway  -> active (private mode, read-only: ${parts}).`);
@@ -466,6 +472,8 @@ const server = createServer(
       // Health and update routes first: they are cheapest and they own their
       // own paths. They decline everything else, so ordering only matters for
       // correctness of ownership, not for behaviour.
+      const studioResult = await handleStudioRoute(req, res, { service: studioService, rehearsal: studioRehearsal, settings });
+      if (studioResult.handled) return studioResult;
       const rehearsalResult = await handleRehearsalRoute(req, res, { service: rehearsalService, settings });
       if (rehearsalResult.handled) return rehearsalResult;
       const productionConversationResult = await handleProductionConversationRoute(req, res, {

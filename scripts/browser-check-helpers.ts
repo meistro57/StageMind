@@ -18,6 +18,9 @@ import { createStage, handleStageRoute } from '../server/stage-http.ts';
 import { createProductionRuntime } from '../server/production-runtime.ts';
 import { createRehearsalService } from '../server/rehearsal.ts';
 import { handleRehearsalRoute } from '../server/rehearsal-http.ts';
+import { createStudioService } from '../server/studio.ts';
+import { createStudioRehearsalManager } from '../server/studio-rehearsal.ts';
+import { handleStudioRoute } from '../server/studio-http.ts';
 import { createCartridgeService } from '../server/cartridge.ts';
 import { handleCartridgeRoute } from '../server/cartridge-http.ts';
 import { handleProductionRoute } from '../server/production-http.ts';
@@ -168,6 +171,7 @@ export async function startDirectorFixture(options: DirectorFixtureOptions = {})
   const root = await mkdtemp(join(tmpdir(), 'stagemind-browser-'));
   const productionsDir = join(root, 'productions');
   const rehearsalDir = join(root, 'rehearsals');
+  const studioDir = join(root, 'studio');
   const updateRoot = join(root, 'update-root');
   const narrationDir = join(root, 'narration');
   await mkdir(productionsDir, { recursive: true });
@@ -260,6 +264,8 @@ export async function startDirectorFixture(options: DirectorFixtureOptions = {})
     initialScope: { productionId: 'alpha', productionRevision: 1, activationEpoch: 1, sessionGeneration: 1 },
   });
   const rehearsalService = createRehearsalService({ productionsDir, dir: rehearsalDir, runtime, liveCanvas });
+  const studioService = createStudioService({ productionsDir, studioDir, runtime });
+  const studioRehearsal = createStudioRehearsalManager();
   const cartridgeService = createCartridgeService({ productionsDir, runtime });
   const showControl = createShowControl(false);
   const showToolRegistry = createShowToolRegistry();
@@ -366,6 +372,8 @@ export async function startDirectorFixture(options: DirectorFixtureOptions = {})
     provider,
     continuity: { takeOpening: () => continuity.takeOpening() },
     stage: async (req, res) => {
+      const studio = await handleStudioRoute(req, res, { service: studioService, rehearsal: studioRehearsal, settings });
+      if (studio.handled) return studio;
       const web = await handleWebStageRoute(req, res, { webStage, runtime, stage, settings, safety: liveSafety });
       if (web.handled) return web;
       const rehearsal = await handleRehearsalRoute(req, res, { service: rehearsalService, settings });
@@ -452,6 +460,7 @@ export async function startDirectorFixture(options: DirectorFixtureOptions = {})
     root,
     productionsDir,
     rehearsalDir,
+    studioDir,
     settings,
     stage,
     bus,
@@ -460,6 +469,8 @@ export async function startDirectorFixture(options: DirectorFixtureOptions = {})
     soundstage,
     continuity,
     rehearsalService,
+    studioService,
+    studioRehearsal,
     cartridgeService,
     provider,
     showControl,

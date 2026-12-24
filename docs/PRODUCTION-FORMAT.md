@@ -267,3 +267,55 @@ timed cues. Existing manifests without `audio` are unchanged.
   workspace reads `GET /api/stage/audio/plan`; emergency master mute and cue
   triggers use director-only `POST /api/stage/audio/control`; show-audio
   ownership uses `POST /api/stage/audio/owner`.
+
+
+## Optional studio block (v0.13.0 / Mission 026)
+
+Productions may optionally declare a `studio` block holding Cartridge Studio
+authoring metadata. Existing manifests without `studio` are unchanged.
+
+```json
+{
+  "studio": {
+    "schemaVersion": 1,
+    "presentation": {
+      "defaultSceneDurationMs": 8000,
+      "loopRegion": null,
+      "snapToScenes": true,
+      "snapToTimeMs": 250,
+      "zoom": 1
+    },
+    "scenes": {
+      "opening": {
+        "durationMs": 8000,
+        "advance": "timed",
+        "transition": { "style": "crossfade", "durationMs": 600 },
+        "background": "#160f09",
+        "typography": { "family": "display", "size": 34, "color": "#f6e9d2", "align": "left" },
+        "world": { "sceneId": "cosmic-gravity", "preset": "deep-orbit", "params": {} },
+        "interactive": []
+      }
+    },
+    "tracks": [{ "id": "track-ai", "name": "GPT-Live & interactive", "kind": "ai" }],
+    "cues": [{ "id": "ai-cue", "trackId": "track-ai", "kind": "ai", "label": "Prompt", "startMs": 2000, "durationMs": 2000 }],
+    "looks": [{ "name": "Honey Spiral", "sceneId": "lab-fields", "params": { "world": "stars" } }],
+    "ai": {
+      "presenterInstructions": "…",
+      "presentationKnowledge": "…",
+      "sceneContext": { "opening": "…" },
+      "interactionRules": ["Never request STOP or mute."],
+      "allowedActions": ["next", "previous", "goto", "canvas-set", "canvas-reveal", "canvas-clear"],
+      "voice": { "model": "gpt-live-1.2", "voice": "honey", "speed": 1 },
+      "discussionPrompts": ["…"],
+      "rehearsalInstructions": ["…"]
+    }
+  }
+}
+```
+
+Studio references are validated during preflight: scene ids, track ids and
+audio asset ids must exist, and allowed AI actions are restricted to safe show
+actions. STOP, mute, toggle-mute, private, blackout and clear-emergency are
+rejected. Sanitized cartridge export (`includePrivate=0`) removes briefing,
+director notes, scene notes and authored Studio AI presenter/knowledge text.
+See [CARTRIDGE-STUDIO.md](CARTRIDGE-STUDIO.md).

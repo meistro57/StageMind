@@ -9,7 +9,7 @@
 <p align="center">Run a presentation from your laptop. Keep notes and controls in Director while your audience sees the show. Rehearse offline, or invite AI to help draw and explain ideas live.</p>
 
 <p align="center">
-  <a href="https://github.com/meistro57/StageMind/releases"><img alt="Version 0.12.0" src="https://img.shields.io/badge/release-v0.12.0-167a8c" /></a>
+  <a href="https://github.com/meistro57/StageMind/releases"><img alt="Version 0.13.0" src="https://img.shields.io/badge/release-v0.13.0-167a8c" /></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-8264ba" /></a>
   <img alt="Node 24.15 or newer" src="https://img.shields.io/badge/Node.js-%E2%89%A524.15-397c45" />
   <img alt="Offline rehearsal" src="https://img.shields.io/badge/rehearsal-offline-167a8c" />
@@ -63,13 +63,14 @@ For a first rehearsal, advance a slide in Director and check that the audience w
 | Pocket remote | Pair an Android phone on a trusted local network to navigate the show. |
 | Narration and music | Play local recordings per slide. Background music automatically softens under narration. |
 | Living Soundstage | Four-channel voice/narration/music/SFX mixer with master meters, clipping detection, intelligent ducking, scene atmospheres, crossfades, timed/visual cues, local audio import and mixer presets. Includes the offline Living Soundstage demo cartridge. |
+| Cartridge Studio | Dedicated `/studio` authoring workspace: scenes, live preview, multitrack timeline with waveforms and draggable clips, AI configuration with offline simulation, local assets, isolated drafts with autosave/undo/redo/history, validation, rehearsal mode and one-click validated export. Includes **The Curiosity Engine: Studio Edition** demo cartridge. |
 | Emergency STOP | Stop, mute and black out the show. Clearing STOP leaves playback paused. |
 | Live Web Stage | Present modular pages, live SVG sketches, interactive 3D models and Living Worlds scenes. Opt in with the demo below. |
 | Conversational canvas | Type a request in Director and review the draft privately before approving it. Requires an API key. |
 | Voice bench | Test microphone input and spoken replies separately from the show. Requires an API key. |
 | Voice Diagnostics Lab | Measure PCM buffers, jitter, underruns, waveform, rendering FPS correlation, latency and speech ownership offline, with optional opt-in live GPT-Live testing. |
 
-**Rehearsal status for v0.12.0.** The stage, phone remote and local audio have been rehearsed on hardware. The living-lab parity renderer (#65) is integrated and awaiting physical projector/laptop visual approval. The Living Soundstage mixer, ducking, transitions, cartridges and demonstration cartridge are verified by offline tests, VM client checks and loopback HTTP/evidence harnesses; physical PipeWire/HDMI speaker behavior and live GPT-Live 1.2 session validation still need [physical verification](docs/REHEARSAL-CHECKLIST.md).
+**Rehearsal status for v0.13.0.** The stage, phone remote and local audio have been rehearsed on hardware. Cartridge Studio authoring, draft isolation, timeline scheduling, rehearsal isolation, asset validation, cartridge round-trip and the Curiosity Engine demo are verified by offline tests and loopback HTTP harnesses; the Playwright browser interaction script remains available for an environment with Chromium. Physical HDMI/PipeWire speaker behavior, projector output and live GPT-Live 1.2 session validation still need [physical verification](docs/REHEARSAL-CHECKLIST.md).
 
 ## Voice Diagnostics Lab (audio integrity)
 
@@ -92,6 +93,27 @@ PRODUCTIONS_DIR=examples/productions npm run stage
 ```
 
 Open [Director](http://127.0.0.1:3000/director) → **Productions**, activate **Living Soundstage**, then open **Soundstage**. Press **Emergency master mute** for a show-wide silence that does not auto-resume when cleared. Replace the demo files in `examples/productions/living-soundstage/media/audio/` with produced tracks when available. Run `npm run audio:soundstage-check` for offline evidence and measurements. See [Living Soundstage](docs/SOUNDSTAGE.md), [production format](docs/PRODUCTION-FORMAT.md) and [evidence](docs/soundstage-evidence.json).
+
+
+## Cartridge Studio (v0.13.0)
+
+Open [Cartridge Studio](http://127.0.0.1:3000/studio) or use the **Cartridge Studio** link in the Director top bar. Build a complete interactive presentation without manually editing JSON:
+
+- scene navigator, live preview using the production visual/Living Worlds renderers, property inspector, fullscreen preview and duration/rehearsal clock;
+- multitrack timeline with visual, narration, music, sound-effect and GPT-Live/interactive tracks, authoritative wall-clock transport, drag/trim, waveform previews, snapping, crossfades, cue markers and loop regions;
+- cartridge-specific AI configuration with offline validation and simulation (no paid provider calls);
+- local asset import for images, audio, supported video and documents, with previews, metadata, missing-reference and duplicate detection;
+- isolated drafts stored under `.stagemind/studio` with autosave, undo/redo, bounded history, duplicate-as-new, validation and explicit publish/export that never alters the active audience production;
+- offline rehearsal mode with timed/manual advancement, notes, upcoming cues, mixer monitor, simulated AI and event log.
+
+Try the editable demonstration cartridge **The Curiosity Engine: Studio Edition** (eight scenes, original procedural audio fixtures):
+
+```bash
+cp -R examples/productions/curiosity-engine-studio ~/.stagemind/productions/
+npm run stage
+```
+
+Then open [Cartridge Studio](http://127.0.0.1:3000/studio), choose **Edit cartridge**, select `curiosity-engine-studio`, and explore scenes, timeline, AI configuration, assets and rehearsal mode. Generate the procedural fixtures with `npm run audio:curiosity-engine`. See [Cartridge Studio](docs/CARTRIDGE-STUDIO.md) and [offline evidence](docs/studio-evidence.json).
 
 ## Living Hive visual system (#52)
 
@@ -621,7 +643,7 @@ npm test
 npm run check
 ```
 
-Tests run offline, without a billable provider session. Some audio-pack tests require local fixtures; a clean clone may report a named skip rather than a failure. The current Mission 025 checkout records 881 tests: 877 passing and 4 expected skips (one audio-pack fixture and four opt-in live-bridge tests), zero failures, with `npm run typecheck` clean, `npm run audio:integrity` producing deterministic evidence and `npm run audio:soundstage-check` verifying Soundstage conformance and measurements. All offline browser verification scripts remain available for an environment with Playwright/Chromium; this offline development environment does not include Chromium or a physical audio device. Run the checks above for the exact checkout in use.
+Tests run offline, without a billable provider session. Some audio-pack tests require local fixtures; a clean clone may report a named skip rather than a failure. The current Mission 026 checkout records 896 tests: 892 passing and 4 expected named skips (audio-pack fixture and opt-in live-bridge tests), zero failures, with `npm run typecheck` clean, `npm run audio:integrity` producing deterministic evidence, `npm run audio:soundstage-check` verifying Soundstage conformance and measurements and the Studio timeline/draft/rehearsal/HTTP suites covering Cartridge Studio. All offline browser verification scripts remain available for an environment with Playwright/Chromium; this offline development environment does not include Chromium or a physical audio device. Run the checks above for the exact checkout in use.
 
 To exercise the live-canvas pipeline offline without GPT-Live, a microphone or a running server:
 
@@ -661,6 +683,7 @@ Stop the server before updating, then start it again using your usual launch com
 
 - [x] Audio integrity investigation, AudioWorklet ring-buffer PCM playback, Voice Diagnostics Lab and classified WebSocket error reporting (offline evidence and tests)
 - [x] Living Soundstage: four-channel mixer, intelligent ducking, cinematic scene transitions/cues, cartridge audio schema, Director Soundstage workspace, offline demonstration cartridge and emergency master mute (offline evidence and tests)
+- [x] Cartridge Studio: unified authoring workspace, visual scene editor, multitrack timeline, AI configuration with offline simulation, asset management, isolated versioned drafts, rehearsal mode, validated packaging and **The Curiosity Engine: Studio Edition** demo cartridge (offline tests and evidence)
 - [ ] Verify physical PipeWire/HDMI speaker output, Living Soundstage mix on physical speakers and live GPT-Live 1.2 audio in the Voice Diagnostics Lab
 - [x] GPT-Live 1.2 audio configuration and explicit 1.1 rollback (offline tests, [#59](https://github.com/meistro57/StageMind/issues/59))
 - [ ] Verify live 1.2 access, microphone audio, speech timing and session rollover
@@ -762,6 +785,8 @@ The unchecked items are planned capabilities, not shipped features. The modular 
 - [Audio integrity evidence (JSON)](docs/audio-integrity-evidence.json)
 - [Living Soundstage](docs/SOUNDSTAGE.md)
 - [Living Soundstage evidence (JSON)](docs/soundstage-evidence.json)
+- [Cartridge Studio](docs/CARTRIDGE-STUDIO.md)
+- [Cartridge Studio evidence (JSON)](docs/studio-evidence.json)
 - [Browser verification evidence (JSON)](docs/soundstage-browser-evidence.json)
 - [Changelog](CHANGELOG.md)
 - [Development handoff](docs/DEVELOPMENT-HANDOFF.md)

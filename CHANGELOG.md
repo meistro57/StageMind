@@ -3,6 +3,20 @@
 All notable changes to StageMind are recorded here. The application version is
 read from `package.json`.
 
+## 0.13.0 - 2026-12-23
+
+### Cartridge Studio (Mission 026)
+
+- Added a dedicated responsive `/studio` Cartridge Studio workspace with scene navigator, central live preview using the production SVG and Living Worlds renderers, context-sensitive property inspector, fullscreen preview, asset library, save/undo/redo, keyboard shortcuts and authoritative duration/clock.
+- Added scene authoring for titles, body, visual documents, Living Worlds/Effects Lab particle scenes and saved looks, parameters, backgrounds, typography, transitions, durations, presenter notes, interactive elements, narration and scene audio assignments, with immediate isolated preview.
+- Added a synchronized multitrack timeline for visual, narration, music, sound-effect and GPT-Live/interactive cues with play/pause/stop/seek, zoom, scrubbing, draggable cues, clip trimming, WAV waveform previews, snap-to-time/scene, crossfade overlays, cue markers and loop regions.
+- Added optional production `studio` configuration: scene settings, tracks/cues, saved looks and cartridge-specific GPT-Live AI configuration (personality, knowledge, per-scene context, interaction rules, allowed safe actions, voice preferences, prompts and rehearsal instructions) with offline validation and deterministic simulation and no paid provider calls.
+- Added local asset management for images, audio, supported video and documents/knowledge references with previews, metadata, safe basename handling, size limits, path traversal protection, SHA-256 duplicate detection and missing-reference reporting.
+- Added isolated drafts under `STUDIO_DIR` (default `.stagemind/studio`) with atomic autosave and recovery, server-side undo/redo, bounded revision history restore, duplicate-as-new, validation via existing preflight, sanitized/private cartridge export, and atomic publish with backup that never activates or moves the active production.
+- Added isolated offline rehearsal sessions with a wall-clock presentation clock, timed/manual advancement, scene progress, presenter notes, upcoming cues, mixer/visual monitors, simulated AI interactions and a bounded event log.
+- Added **The Curiosity Engine: Studio Edition** editable eight-scene demonstration cartridge with original procedural audio fixtures, authentic visuals, Living Worlds renderers, ambient music, narration fixtures, ducking, crossfades, timed/visual cues, interactive AI placeholders and presenter notes.
+- Added offline timeline/schema/draft/rehearsal/HTTP regression tests, a Playwright browser interaction script, machine-readable evidence and documentation. Physical HDMI/PipeWire and live GPT-Live acceptance remain pending owner validation.
+
 ## 0.12.0 - 2026-12-23
 
 ### Living Soundstage (Mission 025)

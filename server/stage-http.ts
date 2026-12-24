@@ -258,6 +258,7 @@ async function readJson(req: IncomingMessage, limit: number): Promise<unknown> {
 }
 
 const DIRECTORS = ['/director', '/director.html'];
+const STUDIOS = ['/studio', '/studio.html'];
 const AUDIENCE = ['/stage', '/stage.html'];
 // Locally bundled OFL fonts for the Living Hive design system. Exact names only:
 // no directory walk, no user-supplied path segment.
@@ -1310,14 +1311,15 @@ export async function handleStageRoute(
     return { handled: true };
   }
 
-  // --- the two views ---------------------------------------------------------
-  if (req.method === 'GET' && (AUDIENCE.includes(path) || DIRECTORS.includes(path))) {
+  // --- the views ------------------------------------------------------------
+  if (req.method === 'GET' && (AUDIENCE.includes(path) || DIRECTORS.includes(path) || STUDIOS.includes(path))) {
     const isDirector = DIRECTORS.includes(path);
-    const file = isDirector ? 'director.html' : 'stage.html';
+    const isStudio = STUDIOS.includes(path);
+    const file = isDirector ? 'director.html' : isStudio ? 'studio.html' : 'stage.html';
     let html = await readFile(resolve(root, 'client', file), 'utf8');
-    // Operator chrome goes on the director page only. The audience page is
+    // Operator chrome goes on director-facing pages only. The audience page is
     // returned byte-identical to what is on disk, by design.
-    if (isDirector) html = decorateOperatorHtml(html, readAppVersion());
+    if (isDirector || isStudio) html = decorateOperatorHtml(html, readAppVersion());
     // The audience page is handed a short-lived witness credential so it can
     // report what it HEARS. Placed in a meta tag rather than a cookie: a cookie
     // would ride along on every request to the host, and this credential should
@@ -1500,6 +1502,16 @@ export async function handleStageRoute(
       'x-content-type-options': 'nosniff',
     });
     res.end(js);
+    return { handled: true };
+  }
+  if (req.method === 'GET' && (path === '/studio.js' || path === '/studio-core.js' || path === '/studio.css')) {
+    const body = await readFile(resolve(root, 'client', path.slice(1)), 'utf8');
+    res.writeHead(200, {
+      'content-type': path.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8',
+      'cache-control': 'no-store',
+      'x-content-type-options': 'nosniff',
+    });
+    res.end(body);
     return { handled: true };
   }
   if (req.method === 'GET' && path === '/director.js') {
