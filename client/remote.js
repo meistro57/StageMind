@@ -45,6 +45,23 @@ let paired = false;
 let es = null;
 let retryTimer = null;
 let retryMs = 1000;
+/** Bumped whenever the stream is replaced, so a late callback can tell it is stale. */
+let streamGen = 0;
+
+/** No reply in this long means "we do not know", not "keep waiting". */
+const REQUEST_TIMEOUT_MS = 6000;
+/** STOP gives up on a dead request sooner, because it tries again. */
+const STOP_TIMEOUT_MS = 2500;
+const STOP_ATTEMPTS = 3;
+const STOP_RETRY_MS = 400;
+/** A second tap this soon after a STOP is a panicked double tap, not a clear. */
+const STOP_CLEAR_GUARD_MS = 1500;
+/** How often an idle remote checks the link is really alive. */
+const WATCHDOG_MS = 10000;
+
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+let stopLandedAt = -Infinity;
+let stopPending = false;
 
 function setConn(kind, title) {
   el.conn.className = 'dot ' + kind;
@@ -64,6 +81,8 @@ function fmtSlide(s) {
 
 /** Which control is "active" is derived from server state, never from the last tap. */
 function render(s) {
+  // SSE may confirm STOP before its HTTP response arrives.
+  if (s.stopped && !state?.stopped) stopLandedAt = Date.now();
   state = s;
   el.slideInfo.textContent = fmtSlide(s);
 
@@ -106,29 +125,61 @@ function render(s) {
   if (next && !s.stopped) next.disabled = s.slide >= s.total - 1;
 }
 
+/**
+ * One HTTP round trip that always settles.
+ *
+ * Never throws: a dead network comes back as `res.unreachable`, so no caller can
+ * forget to handle it and leave the screen saying "Next…" forever.
+ */
 async function getJson(url, opts = {}) {
-  const res = await fetch(url, { credentials: 'same-origin', cache: 'no-store', ...opts });
-  const text = await res.text();
-  let body = null;
+  const { timeoutMs = REQUEST_TIMEOUT_MS, ...init } = opts;
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), timeoutMs);
   try {
-    body = text ? JSON.parse(text) : null;
+    const res = await fetch(url, { credentials: 'same-origin', cache: 'no-store', ...init, signal: abort.signal });
+    const text = await res.text();
+    let body = null;
+    try {
+      body = text ? JSON.parse(text) : null;
+    } catch {
+      body = { error: 'Unreadable response.' };
+    }
+    return { res, body };
   } catch {
-    body = { error: 'Unreadable response.' };
+    return {
+      res: { ok: false, status: 0, unreachable: true },
+      body: { error: 'The laptop did not answer.' },
+    };
+  } finally {
+    clearTimeout(timer);
   }
-  return { res, body };
+}
+
+/**
+ * Adopt the state carried by a command reply, unless something newer is already
+ * on screen. Replies and stream frames travel separately and can cross.
+ *
+ * A lower number can also mean the server restarted and is counting from zero,
+ * so ask it again instead of assuming the reply was merely late.
+ */
+function adopt(next) {
+  if (!next) return;
+  if (state && next.revision < state.revision) void refresh();
+  else render(next);
 }
 
 async function refresh() {
+  const before = state;
   const { res, body } = await getJson('/api/remote/state');
   if (res.status === 401) {
     showGate('This device is no longer paired. Enter a new code.');
     return false;
   }
-  if (res.ok) {
-    render(body);
-    return true;
-  }
-  return false;
+  if (!res.ok) return false;
+  // If the stream moved us while this was in flight, this reply may be older.
+  // Otherwise take it as is: a restarted server legitimately counts from zero.
+  if (state === before || body.revision >= state.revision) render(body);
+  return true;
 }
 
 function showGate(message = '') {
@@ -147,6 +198,7 @@ function showRemote() {
 }
 
 function closeStream() {
+  streamGen++;
   if (es) {
     es.close();
     es = null;
@@ -156,6 +208,7 @@ function closeStream() {
 
 function openStream() {
   closeStream();
+  const gen = streamGen;
   setConn('connecting', 'Connecting');
   es = new EventSource('/api/remote/events', { withCredentials: true });
 
@@ -184,18 +237,47 @@ function openStream() {
     refreshLayout();
   };
 
-  es.onerror = async () => {
-    setConn('down', 'Reconnecting');
-    closeStream();
-    // Distinguish "server gone" from "no longer paired" before retrying forever
-    // against a 401, which EventSource reports as a generic error.
-    const ok = await refresh();
-    if (!ok && !paired) return;
-    retryTimer = setTimeout(() => {
-      retryMs = Math.min(retryMs * 2, 15000);
-      openStream();
-    }, retryMs);
+  es.onerror = () => {
+    if (gen === streamGen) void reconnect();
   };
+}
+
+/**
+ * The link is gone: say so, then keep trying until it is back.
+ *
+ * The next attempt must be scheduled whatever refresh() finds. An unreachable
+ * laptop is the ordinary case here, not an exception.
+ */
+async function reconnect() {
+  closeStream();
+  const gen = streamGen;
+  setConn('down', 'Reconnecting');
+  // Distinguish "server gone" from "no longer paired" before retrying forever
+  // against a 401, which EventSource reports as a generic error.
+  await refresh();
+  if (!paired || gen !== streamGen) return;
+  retryTimer = setTimeout(() => {
+    retryMs = Math.min(retryMs * 2, 15000);
+    openStream();
+  }, retryMs);
+}
+
+/**
+ * A phone that walks out of Wi-Fi range often gets no error at all: the socket
+ * just goes quiet and the dot stays green. Ask, rather than assume.
+ */
+async function checkLink() {
+  if (!paired || !es || document.visibilityState === 'hidden') return;
+  const gen = streamGen;
+  const ok = await refresh();
+  if (!ok && paired && gen === streamGen) await reconnect();
+}
+
+/** The phone woke up or rejoined the network: do not sit out the back-off. */
+function wakeUp() {
+  if (!paired || document.visibilityState === 'hidden') return;
+  retryMs = 1000;
+  openStream();
 }
 
 /** Send one command. Carries the current revision so a stale tap is refused. */
@@ -219,15 +301,25 @@ async function send(cmd, label, extra = {}) {
     showGate('This device is no longer paired. Enter a new code.');
     return;
   }
+  if (res.unreachable) {
+    // The tap may or may not have landed. Never repeat it blindly: a second
+    // "Next" would skip a slide. Re-read the stage and let the operator decide.
+    say(`${label}: no answer from the laptop. Check the stage before trying again.`, 'error');
+    await refresh();
+    return;
+  }
   if (res.status === 409) {
-    // Stale: the stage or its production moved. Adopt what the server kept.
-    if (body?.state) render(body.state);
+    // Three different refusals share this status. Adopt what the server kept
+    // and say which one it was.
+    adopt(body?.state);
     if (body?.layout) renderLayout(body.layout);
-    say(body?.stale ? 'Production changed — resynced.' : 'Stage moved elsewhere — resynced.', 'warn');
+    if (body?.layout) say('Production changed — resynced.', 'warn');
+    else if (body?.stale) say('Stage moved elsewhere — resynced.', 'warn');
+    else say(body?.refused ?? 'The stage refused that.', 'warn');
     return;
   }
   if (res.ok) {
-    if (body.state) render(body.state);
+    adopt(body.state);
     if (body.refused) say(body.refused, 'warn');
     else if (body.changed === false) say('No change.', '');
     else say('');
@@ -235,6 +327,40 @@ async function send(cmd, label, extra = {}) {
   }
   say(body?.error ?? `Command failed (${res.status}).`, 'error');
   await refresh();
+}
+
+/**
+ * STOP. Unlike every other command this one is repeated until it is confirmed:
+ * it is a latch, so landing twice is the same as landing once.
+ */
+async function sendStop() {
+  if (!paired) return;
+  say('STOP…', 'pending');
+  for (let attempt = 1; attempt <= STOP_ATTEMPTS; attempt++) {
+    const { res, body } = await getJson('/api/remote/command', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ type: 'emergency-stop' }),
+      timeoutMs: STOP_TIMEOUT_MS,
+    });
+    if (res.status === 401) {
+      showGate('NOT STOPPED: this device is no longer paired. Use the laptop.');
+      return;
+    }
+    // A retry of a STOP that did land is refused as "already latched". The
+    // state is the proof, not the status code.
+    if (body?.state?.stopped) {
+      stopLandedAt = Date.now();
+      adopt(body.state);
+      say('Stopped. Tap STOP again to clear.', '');
+      return;
+    }
+    if (attempt < STOP_ATTEMPTS) {
+      say(`STOP not confirmed, trying again (${attempt + 1} of ${STOP_ATTEMPTS})…`, 'error');
+      await wait(STOP_RETRY_MS);
+    }
+  }
+  say('STOP NOT CONFIRMED. Use the laptop.', 'error');
 }
 
 /**
@@ -259,11 +385,22 @@ async function onKey(event) {
 
   // ---- STOP: the one control that must never be lost ---------------------
   if (key.dataset.stop) {
-    // Clearing a latch is a different intent from latching it.
-    const cmd = state?.stopped ? { type: 'clear-emergency' } : { type: 'emergency-stop' };
-    // Never send a stale revision for STOP: a safety action must not be refused
-    // because someone else touched the deck. Strip the expected revision.
-    await send(cmd, state?.stopped ? 'Clearing stop' : 'STOP');
+    // Never clear while a STOP request could still land or retry, and do not
+    // start a duplicate retry loop on a panicked second tap.
+    if (stopPending) return;
+    if (!state?.stopped) {
+      stopPending = true;
+      try {
+        await sendStop();
+      } finally {
+        stopPending = false;
+      }
+      return;
+    }
+    // Clearing a latch is a different intent from latching it, and people hit
+    // an emergency button twice. Only a tap after a clear pause means "clear".
+    if (Date.now() - stopLandedAt < STOP_CLEAR_GUARD_MS) return;
+    await send({ type: 'clear-emergency' }, 'Clearing stop');
     return;
   }
 
@@ -284,6 +421,7 @@ el.liveClear?.addEventListener('click', async () => {
       showGate('This device is no longer paired. Enter a new code.');
       return;
     }
+    if (res.unreachable) throw new Error('unreachable');
     if (!res.ok) {
       if (el.liveClearNote) {
         el.liveClearNote.hidden = false;
@@ -535,7 +673,9 @@ async function tryPair(code) {
     body: JSON.stringify({ code, label: navigator.userAgent.slice(0, 40) }),
   });
   if (!res.ok) {
-    el.gateMsg.textContent = body?.error ?? 'Pairing failed.';
+    el.gateMsg.textContent = res.unreachable
+      ? 'The laptop did not answer. Check that both devices are on the same Wi-Fi.'
+      : (body?.error ?? 'Pairing failed.');
     el.code.select();
     return;
   }
@@ -591,6 +731,7 @@ el.unpair.addEventListener('click', async () => {
   let why = '';
   try {
     const { res, body } = await getJson('/api/remote/unpair', { method: 'POST' });
+    if (res.unreachable) throw new Error('unreachable');
     if (res.ok) {
       unpaired = true;
     } else {
@@ -614,23 +755,47 @@ el.unpair.addEventListener('click', async () => {
 });
 
 // ---- boot -----------------------------------------------------------------
-async function boot() {
+async function identify() {
   const { res, body } = await getJson('/api/remote/whoami');
+  if (res.unreachable) {
+    // Not the same as "not paired": keep the pairing and keep trying.
+    showGate('Looking for the StageMind laptop…');
+    setTimeout(() => {
+      if (!paired) void identify();
+    }, 3000);
+    return;
+  }
   if (res.ok && body?.director) {
     showRemote();
-    const ok = await refresh();
-    if (ok) openStream();
-  } else {
-    showGate();
+    // Open the stream even if this first read fails; it retries on its own.
+    await refresh();
+    if (paired) openStream();
+    return;
   }
+  // A code may have been accepted while this question was in flight.
+  if (!paired) showGate();
+}
+
+/** The OS drops a wake lock whenever the page is hidden, so ask again on return. */
+function keepAwake() {
+  navigator.wakeLock?.request?.('screen').catch(() => {});
+}
+
+async function boot() {
   // The screen must not go to sleep mid-show if the OS allows it, but this is
   // best-effort and never required for control to work.
-  addEventListener('click', () => {
-    navigator.wakeLock?.request?.('screen').catch(() => {});
-  }, { once: true });
+  addEventListener('click', keepAwake, { once: true });
+  addEventListener('online', wakeUp);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') return;
+    keepAwake();
+    wakeUp();
+  });
+  setInterval(() => void checkLink(), WATCHDOG_MS);
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('/sw.js').catch(() => {});
   }
+  await identify();
 }
 
 boot();

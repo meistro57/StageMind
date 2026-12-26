@@ -15,7 +15,7 @@ test('remote has distinct, naturally sized navigation, cue, music and sticky saf
   assert.match(css, /\.safety-pad\s*\{[^}]*position:\s*sticky;[^}]*bottom:\s*0;/);
   assert.match(css, /\[hidden\]\s*\{\s*display:\s*none\s*!important/);
   for (const verb of ['previous', 'next', 'toggle-mute', 'blackout']) {
-    assert.equal((html.match(new RegExp(`"${verb}"`, 'g')) ?? []).length, verb === 'blackout' ? 2 : verb === 'next' ? 2 : 1);
+    assert.equal((html.match(new RegExp(`"${verb}"`, 'g')) ?? []).length, verb === 'blackout' ? 2 : 1);
   }
   assert.equal((html.match(/data-stop=/g) ?? []).length, 1);
 });

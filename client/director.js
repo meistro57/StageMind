@@ -264,17 +264,68 @@ async function loadNotes(slide) {
   }
 }
 
-async function send(command) {
-  if (inFlight) return;
-  inFlight = true;
+// --- show commands ----------------------------------------------------------
+//
+// One ordinary command at a time, so a double click cannot skip a slide. STOP is
+// outside that queue: it is sent immediately whatever else is waiting, and
+// repeated until confirmed, because latching twice is the same as latching once.
+
+const COMMAND_TIMEOUT_MS = 8000;
+const STOP_TIMEOUT_MS = 2500;
+const STOP_ATTEMPTS = 3;
+const STOP_RETRY_MS = 400;
+
+async function postCommand(command, timeoutMs) {
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), timeoutMs);
   try {
     const response = await fetch('/api/stage/command', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(command),
+      signal: abort.signal,
     });
     const data = await response.json().catch(() => ({}));
-    if (data.state) render(data.state);
+    // A reply can arrive after a newer state; never paint backwards over it.
+    if (data.state && !(current && data.state.revision < current.revision)) render(data.state);
+    return { response, data };
+  } catch (error) {
+    if (abort.signal.aborted) throw new Error('no answer from the server');
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function sendStop() {
+  for (let attempt = 1; attempt <= STOP_ATTEMPTS; attempt++) {
+    try {
+      const { data } = await postCommand({ type: 'emergency-stop' }, STOP_TIMEOUT_MS);
+      // The state is the proof. A retry of a STOP that landed comes back refused.
+      if (data.state?.stopped) {
+        setStatus(`Emergency stop confirmed · rev ${data.state.revision}`);
+        return;
+      }
+    } catch {
+      // Fall through to the next attempt.
+    }
+    if (attempt < STOP_ATTEMPTS) {
+      setStatus(`STOP not confirmed; trying again (${attempt + 1} of ${STOP_ATTEMPTS}).`, true);
+      await new Promise((done) => setTimeout(done, STOP_RETRY_MS));
+    }
+  }
+  setStatus('STOP NOT CONFIRMED. Cut the projector and speakers by hand.', true);
+}
+
+async function send(command) {
+  if (command.type === 'emergency-stop') {
+    await sendStop();
+    return;
+  }
+  if (inFlight) return;
+  inFlight = true;
+  try {
+    const { response, data } = await postCommand(command, COMMAND_TIMEOUT_MS);
     if (!response.ok) {
       // 409 is a legitimate refusal (end of deck, stopped). Show the reason.
       setStatus(data.refused ?? data.error ?? `Refused (${response.status}).`, response.status >= 500);
