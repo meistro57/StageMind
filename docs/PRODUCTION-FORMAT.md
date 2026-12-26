@@ -319,3 +319,16 @@ actions. STOP, mute, toggle-mute, private, blackout and clear-emergency are
 rejected. Sanitized cartridge export (`includePrivate=0`) removes briefing,
 director notes, scene notes and authored Studio AI presenter/knowledge text.
 See [CARTRIDGE-STUDIO.md](CARTRIDGE-STUDIO.md).
+
+
+## Optional Node Composer graph (Mission 029 / issue #78)
+
+Productions and Studio drafts may optionally carry a top-level `nodeGraph` with
+`schemaVersion: 1`, typed nodes/edges, separate editor positions/viewport and a
+closed node registry (`start`, `scene`, `visual`, `world`, `audio`, `end`). A
+graph-enabled production's scenes, navigation cues/remote layout, generated
+visuals, graph audio assignments/cues and graph scene world settings are
+graph-owned and must match deterministic compilation; preflight rejects invalid
+or stale compiled graph fields with `graph.invalid`. Private graph/node notes
+are stripped from sanitized cartridge export. See
+[NODE-COMPOSER.md](NODE-COMPOSER.md).

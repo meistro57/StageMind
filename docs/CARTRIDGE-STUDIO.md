@@ -165,6 +165,19 @@ POST   /api/studio/rehearsal/start | control | ai | stop
 GET    /api/studio/rehearsal?sessionId=...
 ```
 
+## 8a. Node Composer workspace (Mission 029 / issue #78)
+
+The Studio toolbar exposes a **Node Composer** workspace for the first Node
+Composer vertical slice. It builds a small linear show from typed Start, Scene,
+Visual, Living World, Audio cue and End nodes, validates/compiles
+deterministically into the existing production format and previews with the
+real visual renderers. Graph-enabled drafts use the graph as the single source
+of truth for compiled fields; scene/timeline editors are locked and generic
+saves that change graph-owned fields are refused. Explicit **Create node graph**
+migration leaves legacy drafts untouched until chosen. Cartridge export/import
+round-trips the editable graph with private graph fields sanitized. Authoring
+still never activates the live show. See [NODE-COMPOSER.md](NODE-COMPOSER.md).
+
 ## 9. Limits and deferred functionality
 
 - Studio preview does not play show audio or claim show-audio ownership; audio

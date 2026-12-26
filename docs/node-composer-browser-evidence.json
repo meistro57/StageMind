@@ -1,0 +1,48 @@
+{
+  "schema": "stagemind.node-composer-browser-evidence",
+  "schemaVersion": 1,
+  "mission": "Mission 029: Node Composer foundation (issue #78)",
+  "recordedAt": "2026-12-26T00:00:00.000Z",
+  "environment": "offline development environment without Chromium/Playwright",
+  "status": "not-run-in-this-environment",
+  "playwrightAvailable": false,
+  "script": "scripts/node-composer-browser-check.ts",
+  "expectedScreenshots": [
+    "docs/assets/node-composer/node-composer-authoring-roundtrip.png",
+    "docs/assets/node-composer/node-composer-audience-activation.png"
+  ],
+  "scenarios": [
+    {
+      "name": "node-composer-authoring-roundtrip",
+      "status": "owner-run-pending",
+      "covers": [
+        "explicit starter graph creation in a new isolated draft",
+        "local audio fixture import",
+        "add, move (pointer and keyboard), wire and edit typed nodes",
+        "mismatched port refusal",
+        "validate and preview with the real visual renderer",
+        "compile and save without moving the live stage",
+        "sanitized cartridge export download and reopen import",
+        "graph positions, IDs, edges, properties and compiled result preserved"
+      ]
+    },
+    {
+      "name": "node-composer-audience-activation",
+      "status": "owner-run-pending",
+      "covers": [
+        "authoring never activates",
+        "separate explicit production activation",
+        "audience /stage renders compiled scene title and real visual SVG text",
+        "existing audio-plan SSE event path carries compiled local SFX cue",
+        "STOP refuses activation",
+        "no private graph material in audience state"
+      ]
+    }
+  ],
+  "constraints": [
+    "Physical speaker output, HDMI/PipeWire and microphone behavior are owner-run and untested here.",
+    "No paid provider or network call is performed."
+  ],
+  "offlineEquivalentEvidence": "docs/node-composer-evidence.json",
+  "note": "Run PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/node-composer-browser-check.ts on a machine with Chromium/Playwright to capture screenshots and overwrite this file with scenario results."
+}

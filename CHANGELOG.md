@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased — Node Composer foundation (issue #78)
+
+- Added a Node Composer graph workspace/tab inside `/studio`: closed typed graph schema v1 (Start, Scene, Visual, Living World, Audio cue, End), accessible node/edge editing, pan/zoom/fit, validation panel and real visual-renderer preview.
+- Added pure deterministic graph validation/compilation into existing production fields with preflight, stable IDs, graph-owned field locking, explicit legacy migration, failed-compile atomicity and preserved unrelated assets/private notes/metadata.
+- Added graph round-trip through the existing cartridge service with sanitized private-field handling, demo valid/invalid graph fixtures, compiled offline demo production and regression/browser-check coverage.
+
 All notable changes to StageMind are recorded here. The application version is
 read from `package.json`.
 

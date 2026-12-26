@@ -23,6 +23,7 @@ import { resolve, sep, relative, isAbsolute, extname } from 'node:path';
 import { validateVisual, type VisualDocument } from './visual.ts';
 import { validateWebStageDocument, type WebStageDocument } from './web-stage.ts';
 import { parseStudioConfig, validateStudioAi, type StudioConfig } from './studio-schema.ts';
+import { validateNodeGraph, validateNodeGraphCompilation, type NodeGraphV1 } from './node-composer.ts';
 
 // The reducer verbs a production may legally invoke. Kept in one place so the
 // allowlist cannot drift from server/stage.ts's Command union. "private" and
@@ -238,6 +239,8 @@ export interface Production {
   audio?: ProductionAudio;
   /** Optional Cartridge Studio authoring settings (v0.13.0 / Mission 026). */
   studio?: StudioConfig;
+  /** Optional Node Composer graph authoring source (Mission 029 / issue #78). */
+  nodeGraph?: NodeGraphV1;
 }
 
 /** A single named validation finding. Each distinct failure has its own code. */
@@ -266,7 +269,8 @@ export interface Finding {
     | 'reference.escape'
     | 'webstage.invalid'
     | 'audio.invalid'
-    | 'studio.invalid';
+    | 'studio.invalid'
+    | 'graph.invalid';
   /** Human-readable explanation; safe to show an operator, never a stack trace. */
   message: string;
 }
@@ -313,6 +317,7 @@ interface RawProduction {
   webStage?: unknown;
   audio?: unknown;
   studio?: unknown;
+  nodeGraph?: unknown;
 }
 
 const ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
@@ -917,6 +922,26 @@ export async function preflightProduction(
     }
   }
 
+  // -- optional Node Composer graph authoring source --------------------
+  let nodeGraph: NodeGraphV1 | undefined;
+  if (raw.nodeGraph !== undefined) {
+    const graphChecked = validateNodeGraph(raw.nodeGraph, { audioAssetIds });
+    if (!graphChecked.ok || !graphChecked.graph) {
+      for (const entry of graphChecked.findings) {
+        findings.push({ code: 'graph.invalid', message: `[${entry.code}] ${entry.message}` });
+      }
+    } else {
+      const compileFindings = validateNodeGraphCompilation(raw as Record<string, unknown>, graphChecked.graph);
+      if (compileFindings.length > 0) {
+        for (const entry of compileFindings) {
+          findings.push({ code: 'graph.invalid', message: `[${entry.code}] ${entry.message}` });
+        }
+      } else {
+        nodeGraph = graphChecked.graph;
+      }
+    }
+  }
+
   // Validate every audio reference after assets and scenes are known.
   const validateAssignmentRefs = (sceneId: string, assignment: SceneAudioAssignment) => {
     if (assignment.music && !audioAssetIds.has(assignment.music)) {
@@ -1016,6 +1041,7 @@ export async function preflightProduction(
         ...(webStage ? { webStage } : {}),
         ...(audio ? { audio } : {}),
         ...(studio ? { studio } : {}),
+        ...(nodeGraph ? { nodeGraph } : {}),
       }
     : undefined;
 

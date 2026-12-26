@@ -349,6 +349,15 @@ export async function handleStudioRoute(
         json(res, 200, { ok: true, timeline: view.timeline, revision: view.draft.revision });
         return { handled: true };
       }
+      if (method === 'GET' && tail === 'graph') {
+        const result = await service.readGraph(draftId);
+        if (!result.ok) {
+          json(res, 404, { error: result.error });
+          return { handled: true };
+        }
+        json(res, 200, { ok: true, view: result.view });
+        return { handled: true };
+      }
       if (method === 'DELETE' && tail === '') {
         json(res, 200, await service.deleteDraft(draftId));
         return { handled: true };
@@ -402,6 +411,48 @@ export async function handleStudioRoute(
           return { handled: true };
         }
         json(res, 200, { ok: true, draft: result.draft });
+        return { handled: true };
+      }
+      if (method === 'POST' && (tail === 'graph/validate' || tail === 'graph/compile')) {
+        let payload: unknown = null;
+        try {
+          payload = await readJson(req);
+        } catch (error) {
+          json(res, error instanceof BodyTooLarge ? 413 : 400, { error: 'A JSON body is required.' });
+          return { handled: true };
+        }
+        const record = (payload ?? {}) as Record<string, unknown>;
+        const expectedRevision = typeof record.expectedRevision === 'number' && Number.isInteger(record.expectedRevision)
+          ? record.expectedRevision
+          : undefined;
+        if (tail === 'graph/validate') {
+          const result = await service.validateGraph(draftId, record.graph !== undefined ? { graph: record.graph } : {});
+          if (!result.ok) {
+            json(res, 404, { error: result.error });
+            return { handled: true };
+          }
+          json(res, result.result.ok ? 200 : 422, { ok: result.result.ok, result: result.result });
+          return { handled: true };
+        }
+        if (record.graph === undefined) {
+          json(res, 400, { ok: false, error: 'graph is required.', findings: [{ code: 'graph.invalid', message: 'Node graph is required.' }] });
+          return { handled: true };
+        }
+        const result = await service.compileGraph(draftId, record.graph, {
+          ...(expectedRevision !== undefined ? { expectedRevision } : {}),
+        });
+        if (!result.ok) {
+          json(res, result.status ?? 422, result);
+          return { handled: true };
+        }
+        json(res, 200, {
+          ok: true,
+          view: result.view,
+          graph: result.graph,
+          compiled: result.view.manifest,
+          findings: [],
+          message: 'Compiled node graph into the isolated Studio draft. Nothing was activated.',
+        });
         return { handled: true };
       }
       if (method === 'POST' && (tail === 'undo' || tail === 'redo' || tail === 'save' || tail === 'validate' || tail === 'publish' || tail === 'duplicate' || tail === 'restore' || tail === 'ai/simulate')) {

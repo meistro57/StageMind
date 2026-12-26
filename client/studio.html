@@ -59,6 +59,8 @@
           <button id="studio-duplicate" type="button">Duplicate as new</button>
         </div>
         <div class="studio-toolbar-group">
+          <button id="studio-workspace-cartridge" type="button" aria-pressed="true">Cartridge workspace</button>
+          <button id="studio-workspace-composer" type="button" aria-pressed="false">Node Composer</button>
           <label class="studio-toggle"><input id="studio-export-private" type="checkbox" checked /> Include private content</label>
           <button id="studio-mode-author" type="button" aria-pressed="true">Author</button>
           <button id="studio-mode-rehearse" type="button" aria-pressed="false">Rehearse</button>
@@ -66,8 +68,82 @@
       </div>
       <div id="studio-status" class="studio-status" role="status" aria-live="polite">Loading drafts…</div>
       <div id="studio-findings" class="studio-findings" hidden></div>
+      <div id="studio-graph-ownership" class="studio-ownership" role="note" hidden>
+        <strong>Node Composer owns compiled fields.</strong>
+        Scenes, visuals, navigation and graph audio are regenerated from the node graph. Scene and timeline editors are locked for this draft; edit the graph instead.
+        <button id="studio-open-composer" type="button">Open Node Composer</button>
+      </div>
 
-      <div class="studio-workbench">
+      <section id="studio-composer-panel" class="studio-composer" aria-labelledby="composer-heading" hidden>
+        <header class="studio-panel-head">
+          <div>
+            <h3 id="composer-heading">Node Composer <span class="studio-chip">graph schema v1</span></h3>
+            <p class="studio-hint">Closed typed nodes, acyclic linear chain, deterministic compilation. Nothing here activates the live show.</p>
+          </div>
+          <div class="studio-toolbar-group">
+            <button id="composer-create-graph" type="button">Create node graph</button>
+            <button id="composer-validate" type="button">Validate &amp; preview</button>
+            <button id="composer-compile" type="button" class="primary">Compile &amp; save</button>
+            <button id="composer-fit" type="button">Fit</button>
+            <button id="composer-zoom-out" type="button" aria-label="Zoom out">−</button>
+            <span id="composer-zoom-label" class="studio-chip">100%</span>
+            <button id="composer-zoom-in" type="button" aria-label="Zoom in">+</button>
+          </div>
+        </header>
+        <p id="composer-notice" class="studio-hint">Create an explicit node graph to replace the compiled show fields, or open an existing graph draft or cartridge.</p>
+        <div class="studio-composer-grid">
+          <aside class="studio-panel composer-palette" aria-label="Node palette and connections">
+            <h4>Add node</h4>
+            <div id="composer-palette" class="composer-palette-buttons"></div>
+            <h4>Nodes</h4>
+            <ol id="composer-node-list" class="studio-list composer-node-list"></ol>
+            <h4>Connect typed ports</h4>
+            <div class="studio-form">
+              <label>Output node<select id="composer-connect-from-node" aria-label="Connection output node"></select></label>
+              <label>Output port<select id="composer-connect-from-port" aria-label="Connection output port"></select></label>
+              <label>Input node<select id="composer-connect-to-node" aria-label="Connection input node"></select></label>
+              <label>Input port<select id="composer-connect-to-port" aria-label="Connection input port"></select></label>
+              <button id="composer-connect" type="button">Connect typed ports</button>
+            </div>
+            <p class="studio-hint">Port buttons on the nodes also connect on click. Mismatched port types are refused.</p>
+            <h4>Edges</h4>
+            <ul id="composer-edge-list" class="studio-list composer-edge-list"></ul>
+          </aside>
+          <div class="composer-center">
+            <div id="composer-canvas" class="composer-canvas" tabindex="0" role="application" aria-label="Node graph canvas">
+              <div id="composer-viewport" class="composer-viewport">
+                <svg id="composer-edges" class="composer-edges" aria-hidden="true"></svg>
+                <div id="composer-nodes" class="composer-nodes"></div>
+              </div>
+            </div>
+            <p class="studio-hint">Select and drag nodes · drag empty canvas to pan · arrow keys move the selected node · Delete removes it · Tab reaches every port and control.</p>
+          </div>
+          <aside class="composer-side">
+            <div class="studio-panel">
+              <h4 id="composer-inspector-title">Node inspector</h4>
+              <div id="composer-inspector" class="studio-form"></div>
+              <div class="studio-row">
+                <button id="composer-delete-node" type="button" class="danger">Delete node</button>
+                <button id="composer-disconnect-node" type="button">Disconnect edges</button>
+              </div>
+            </div>
+            <div class="studio-panel">
+              <h4>Validation</h4>
+              <div id="composer-findings" class="studio-findings-inline" aria-live="polite">No validation run yet.</div>
+              <p id="composer-compile-summary" class="studio-hint"></p>
+            </div>
+            <div class="studio-panel">
+              <h4>Compiled preview <span class="studio-chip">real renderer</span></h4>
+              <label class="studio-field-inline" for="composer-preview-scene">Scene</label>
+              <select id="composer-preview-scene" aria-label="Compiled preview scene"></select>
+              <div id="composer-preview-stage" class="composer-preview-stage" aria-label="Compiled visual preview"></div>
+              <div id="composer-preview-meta" class="studio-output">No compiled preview yet.</div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <div id="studio-cartridge-workspace" class="studio-workbench">
         <aside class="studio-panel studio-scenes-panel" aria-label="Scene navigator">
           <div class="studio-panel-head">
             <h3>Scenes</h3>
