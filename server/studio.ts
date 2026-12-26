@@ -14,6 +14,15 @@ import { preflightProduction, resolveProductionAsset, type Finding, type Product
 import { createCartridgeService, type ExportResult } from './cartridge.ts';
 import type { ProductionRuntime } from './production-runtime.ts';
 import { audioAssetContentType } from './soundstage.ts';
+import {
+  compileNodeGraph,
+  nodeGraphOwnedSnapshot,
+  nodeGraphStableKey,
+  validateNodeGraph,
+  validateNodeGraphCompilation,
+  type NodeGraphFinding,
+  type NodeGraphV1,
+} from './node-composer.ts';
 
 export const STUDIO_DRAFT_SCHEMA_VERSION = 1 as const;
 export const STUDIO_MAX_MANIFEST_BYTES = 1024 * 1024;
@@ -729,6 +738,22 @@ export interface StudioValidateResult {
   assets: StudioAssetReport;
 }
 
+export interface StudioGraphView {
+  present: boolean;
+  graph?: unknown;
+  findings: NodeGraphFinding[];
+  compiled?: Record<string, unknown>;
+}
+
+export interface StudioGraphValidationResult {
+  present: boolean;
+  ok: boolean;
+  findings: NodeGraphFinding[];
+  preflightFindings: Array<{ code: string; message: string }>;
+  graph?: NodeGraphV1;
+  compiled?: Record<string, unknown>;
+}
+
 export type StudioPublishResult =
   | { ok: true; installed: { id: string; revision: number; directory: string }; backup?: string; draft: StudioDraft }
   | { ok: false; findings: Array<{ code: string; message: string }>; status?: number };
@@ -739,7 +764,7 @@ export interface StudioService {
   createFromProduction(id: string): Promise<{ ok: true; draft: StudioDraft } | { ok: false; error: string }>;
   importCartridge(buffer: Buffer): Promise<{ ok: true; draft: StudioDraft; warnings: string[] } | { ok: false; findings: Array<{ code: string; message: string }> }>;
   read(draftId: string): Promise<StudioDraftView | null>;
-  save(draftId: string, manifest: Record<string, unknown>, options?: { expectedRevision?: number; label?: string; autosave?: boolean }): Promise<{ ok: true; view: StudioDraftView } | { ok: false; error: string; conflict?: boolean; status?: number }>;
+  save(draftId: string, manifest: Record<string, unknown>, options?: { expectedRevision?: number; label?: string; autosave?: boolean }): Promise<{ ok: true; view: StudioDraftView } | { ok: false; error: string; conflict?: boolean; status?: number; findings?: Array<{ code: string; message: string }> }>;
   undo(draftId: string, expectedRevision?: number): Promise<{ ok: true; view: StudioDraftView } | { ok: false; error: string; conflict?: boolean }>;
   redo(draftId: string, expectedRevision?: number): Promise<{ ok: true; view: StudioDraftView } | { ok: false; error: string; conflict?: boolean }>;
   history(draftId: string): Promise<StudioHistoryEntry[]>;
@@ -755,6 +780,9 @@ export interface StudioService {
   readAsset(draftId: string, path: string): Promise<{ ok: true; path: string; contentType: string; buffer: Buffer } | { ok: false; error: string }>;
   waveform(draftId: string, path: string, bins?: number): Promise<{ ok: true; waveform: WaveformPreview } | { ok: false; error: string }>;
   simulateAi(draftId: string, input: { prompt?: string; sceneId?: string; action?: string; actionArgs?: Record<string, unknown> }): Promise<{ ok: true; result: StudioAiSimulationResult } | { ok: false; error: string }>;
+  readGraph(draftId: string): Promise<{ ok: true; view: StudioGraphView } | { ok: false; error: string }>;
+  validateGraph(draftId: string, input?: { graph?: unknown }): Promise<{ ok: true; result: StudioGraphValidationResult } | { ok: false; error: string }>;
+  compileGraph(draftId: string, graph: unknown, options?: { expectedRevision?: number }): Promise<{ ok: true; view: StudioDraftView; graph: NodeGraphV1; findings: [] } | { ok: false; error: string; findings: Array<{ code: string; message: string }>; conflict?: boolean; status?: number }>;
 }
 
 function safeAssetPath(path: string): string | null {
@@ -1168,6 +1196,56 @@ export function createStudioService(options: {
     return viewOf(draft);
   };
 
+  const audioContextFromManifest = (manifest: Record<string, unknown>) => {
+    const ids = new Set<string>();
+    if (isPlainObject(manifest.audio) && Array.isArray(manifest.audio.assets)) {
+      for (const entry of manifest.audio.assets) {
+        if (isPlainObject(entry) && typeof entry.id === 'string') ids.add(entry.id);
+      }
+    }
+    return { audioAssetIds: ids };
+  };
+
+  const preflightDraftManifest = async (draftId: string, manifest: Record<string, unknown>) => {
+    const assetsRoot = draftAssetsRoot(draftId);
+    const preflight = await preflightProduction(manifest, assetsRoot, {
+      exists: async (file) => {
+        const target = resolveProductionAsset(assetsRoot, file);
+        return target ? pathIsFile(target) : false;
+      },
+    });
+    const report = await reportAssets(manifest, assetsRoot);
+    return { preflight, report };
+  };
+
+  const graphFindingsToReport = (entries: NodeGraphFinding[]): Array<{ code: string; message: string }> =>
+    entries.map((entry) => ({ code: entry.code, message: entry.message }));
+
+  const persistDraftManifest = async (
+    draft: StudioDraft,
+    next: Record<string, unknown>,
+    options: { label: string; autosave?: boolean },
+  ): Promise<StudioDraftView> => {
+    draft.undo.push({ label: options.label, at: now(), manifest: cloneJson(draft.manifest) });
+    if (draft.undo.length > STUDIO_MAX_UNDO) draft.undo.splice(0, draft.undo.length - STUDIO_MAX_UNDO);
+    draft.redo = [];
+    draft.manifest = next;
+    draft.title = typeof next.title === 'string' && next.title.trim() ? next.title.trim() : draft.title;
+    draft.revision += 1;
+    draft.updatedAt = now();
+    if (options.autosave) draft.autosavedAt = draft.updatedAt;
+    draft.history.push({
+      id: random(4).toString('hex'),
+      revision: draft.revision,
+      label: options.label,
+      at: draft.updatedAt,
+      manifest: cloneJson(next),
+    });
+    if (draft.history.length > STUDIO_MAX_HISTORY) draft.history.splice(0, draft.history.length - STUDIO_MAX_HISTORY);
+    await writeDraftRecord(draft);
+    return viewOf(draft);
+  };
+
   const save: StudioService['save'] = async (draftId, manifest, saveOptions = {}) => {
     const draft = await readDraftRecord(draftId);
     if (!draft) return { ok: false, error: 'Draft not found.', status: 404 };
@@ -1180,24 +1258,84 @@ export function createStudioService(options: {
       return { ok: false, error: 'Manifest exceeds the 1 MiB Studio limit.', status: 413 };
     }
     const next = cloneJson(manifest);
-    draft.undo.push({ label: saveOptions.label ?? 'Edit draft', at: now(), manifest: cloneJson(draft.manifest) });
-    if (draft.undo.length > STUDIO_MAX_UNDO) draft.undo.splice(0, draft.undo.length - STUDIO_MAX_UNDO);
-    draft.redo = [];
-    draft.manifest = next;
-    draft.title = typeof next.title === 'string' && next.title.trim() ? next.title.trim() : draft.title;
-    draft.revision += 1;
-    draft.updatedAt = now();
-    if (saveOptions.autosave) draft.autosavedAt = draft.updatedAt;
-    draft.history.push({
-      id: random(4).toString('hex'),
-      revision: draft.revision,
+    const existingGraph = draft.manifest.nodeGraph;
+    const incomingGraph = next.nodeGraph;
+    let savedManifest = next;
+
+    if (existingGraph !== undefined && incomingGraph === undefined) {
+      return {
+        ok: false,
+        error: 'Graph-enabled drafts keep their node graph. Edit it in Node Composer instead of silently removing it.',
+        status: 409,
+        findings: [{ code: 'graph.required', message: 'A graph-enabled draft cannot drop nodeGraph through a generic manifest save.' }],
+      };
+    }
+    if (incomingGraph !== undefined) {
+      const context = audioContextFromManifest(next);
+      const graphChecked = validateNodeGraph(incomingGraph, context);
+      if (!graphChecked.ok || !graphChecked.graph) {
+        return {
+          ok: false,
+          error: 'Node graph validation failed; nothing was saved.',
+          status: 422,
+          findings: graphFindingsToReport(graphChecked.findings),
+        };
+      }
+      if (existingGraph !== undefined) {
+        const sameGraph = nodeGraphStableKey(incomingGraph) === nodeGraphStableKey(existingGraph);
+        const incomingOwned = nodeGraphOwnedSnapshot(next, existingGraph);
+        const existingOwned = nodeGraphOwnedSnapshot(draft.manifest, existingGraph);
+        if (incomingOwned !== existingOwned) {
+          return {
+            ok: false,
+            error: sameGraph
+              ? 'Graph-owned production fields cannot be edited through the scene or timeline editors; edit the node graph instead.'
+              : 'Graph changes must be accompanied by the graph editor; graph-owned fields are regenerated by compilation.',
+            status: 409,
+            findings: [{
+              code: 'graph.owned_field',
+              message: 'Scenes, cues, remote layout, generated visuals, graph audio assignments/cues and graph scene settings are owned by Node Composer and recompiled from the graph.',
+            }],
+          };
+        }
+      }
+      const compiled = compileNodeGraph(graphChecked.graph, next, { context, previousGraph: existingGraph });
+      if (!compiled.ok || !compiled.manifest) {
+        return {
+          ok: false,
+          error: 'Node graph compilation failed; nothing was saved.',
+          status: 422,
+          findings: graphFindingsToReport(compiled.findings),
+        };
+      }
+      const { preflight, report } = await preflightDraftManifest(draftId, compiled.manifest);
+      if (!preflight.ok || report.missing.length > 0) {
+        const findings = [
+          ...preflight.findings.map((entry) => ({ code: entry.code, message: entry.message })),
+          ...report.missing.map((entry) => ({ code: 'asset.missing', message: `Declared asset is missing: ${entry.path}` })),
+        ];
+        return { ok: false, error: 'Compiled node graph failed production preflight; nothing was saved.', status: 422, findings };
+      }
+      const consistency = validateNodeGraphCompilation(compiled.manifest, compiled.manifest.nodeGraph);
+      if (consistency.length > 0) {
+        return {
+          ok: false,
+          error: 'Compiled node graph did not match its production fields; nothing was saved.',
+          status: 422,
+          findings: graphFindingsToReport(consistency),
+        };
+      }
+      savedManifest = compiled.manifest;
+    }
+    const serializedSaved = JSON.stringify(savedManifest);
+    if (Buffer.byteLength(serializedSaved, 'utf8') > STUDIO_MAX_MANIFEST_BYTES) {
+      return { ok: false, error: 'Manifest exceeds the 1 MiB Studio limit.', status: 413 };
+    }
+    const view = await persistDraftManifest(draft, savedManifest, {
       label: saveOptions.label ?? (saveOptions.autosave ? 'Autosave' : 'Edit draft'),
-      at: draft.updatedAt,
-      manifest: cloneJson(next),
+      ...(saveOptions.autosave ? { autosave: true } : {}),
     });
-    if (draft.history.length > STUDIO_MAX_HISTORY) draft.history.splice(0, draft.history.length - STUDIO_MAX_HISTORY);
-    await writeDraftRecord(draft);
-    return { ok: true, view: viewOf(draft) };
+    return { ok: true, view };
   };
 
   const undo: StudioService['undo'] = async (draftId, expectedRevision) => {
@@ -1291,6 +1429,150 @@ export function createStudioService(options: {
     const draft = await readDraftRecord(draftId);
     if (!draft) return { ok: false, error: 'Draft not found.' };
     return { ok: true, result: await validateDraft(draft) };
+  };
+
+  const readGraph: StudioService['readGraph'] = async (draftId) => {
+    const draft = await readDraftRecord(draftId);
+    if (!draft) return { ok: false, error: 'Draft not found.' };
+    if (draft.manifest.nodeGraph === undefined) return { ok: true, view: { present: false, findings: [] } };
+    const context = audioContextFromManifest(draft.manifest);
+    const checked = validateNodeGraph(draft.manifest.nodeGraph, context);
+    const graphFindings: NodeGraphFinding[] = [...checked.findings];
+    let compiled: Record<string, unknown> | undefined;
+    if (checked.ok && checked.graph) {
+      const compiledResult = compileNodeGraph(checked.graph, draft.manifest, { context, previousGraph: checked.graph });
+      if (compiledResult.ok && compiledResult.manifest) {
+        compiled = compiledResult.manifest;
+        graphFindings.push(...validateNodeGraphCompilation(draft.manifest, checked.graph));
+      } else {
+        graphFindings.push(...compiledResult.findings);
+      }
+    }
+    return {
+      ok: true,
+      view: {
+        present: true,
+        graph: draft.manifest.nodeGraph,
+        findings: graphFindings,
+        ...(compiled ? { compiled } : {}),
+      },
+    };
+  };
+
+  const validateGraph: StudioService['validateGraph'] = async (draftId, input = {}) => {
+    const draft = await readDraftRecord(draftId);
+    if (!draft) return { ok: false, error: 'Draft not found.' };
+    const graphInput = input.graph !== undefined ? input.graph : draft.manifest.nodeGraph;
+    if (graphInput === undefined) {
+      return { ok: true, result: { present: false, ok: false, findings: [], preflightFindings: [] } };
+    }
+    const context = audioContextFromManifest(draft.manifest);
+    const checked = validateNodeGraph(graphInput, context);
+    if (!checked.ok || !checked.graph) {
+      return {
+        ok: true,
+        result: { present: true, ok: false, findings: checked.findings, preflightFindings: [] },
+      };
+    }
+    const compiledResult = compileNodeGraph(checked.graph, draft.manifest, {
+      context,
+      previousGraph: draft.manifest.nodeGraph,
+    });
+    if (!compiledResult.ok || !compiledResult.manifest) {
+      return {
+        ok: true,
+        result: { present: true, ok: false, findings: compiledResult.findings, preflightFindings: [] },
+      };
+    }
+    const { preflight, report } = await preflightDraftManifest(draftId, compiledResult.manifest);
+    const preflightFindings = [
+      ...preflight.findings.map((entry) => ({ code: entry.code, message: entry.message })),
+      ...report.missing.map((entry) => ({ code: 'asset.missing', message: `Declared asset is missing: ${entry.path}` })),
+    ];
+    const graphFindings = validateNodeGraphCompilation(compiledResult.manifest, checked.graph);
+    return {
+      ok: true,
+      result: {
+        present: true,
+        ok: graphFindings.length === 0 && preflightFindings.length === 0,
+        findings: graphFindings,
+        preflightFindings,
+        graph: checked.graph,
+        compiled: compiledResult.manifest,
+      },
+    };
+  };
+
+  const compileGraph: StudioService['compileGraph'] = async (draftId, graph, graphOptions = {}) => {
+    const draft = await readDraftRecord(draftId);
+    if (!draft) return { ok: false, error: 'Draft not found.', findings: [], status: 404 };
+    if (graphOptions.expectedRevision !== undefined && graphOptions.expectedRevision !== draft.revision) {
+      return {
+        ok: false,
+        conflict: true,
+        error: `Draft revision is ${draft.revision}, not ${graphOptions.expectedRevision}. Reload before saving.`,
+        findings: [{ code: 'draft.conflict', message: `Draft revision is ${draft.revision}, not ${graphOptions.expectedRevision}.` }],
+        status: 409,
+      };
+    }
+    if (!isPlainObject(graph)) {
+      return {
+        ok: false,
+        error: 'Graph must be a JSON object.',
+        findings: [{ code: 'graph.invalid', message: 'Node graph must be an object.' }],
+        status: 400,
+      };
+    }
+    const context = audioContextFromManifest(draft.manifest);
+    const checked = validateNodeGraph(graph, context);
+    if (!checked.ok || !checked.graph) {
+      return {
+        ok: false,
+        error: 'Node graph validation failed; nothing was saved.',
+        findings: graphFindingsToReport(checked.findings),
+        status: 422,
+      };
+    }
+    const compiledResult = compileNodeGraph(checked.graph, draft.manifest, {
+      context,
+      previousGraph: draft.manifest.nodeGraph,
+    });
+    if (!compiledResult.ok || !compiledResult.manifest) {
+      return {
+        ok: false,
+        error: 'Node graph compilation failed; nothing was saved.',
+        findings: graphFindingsToReport(compiledResult.findings),
+        status: 422,
+      };
+    }
+    const { preflight, report } = await preflightDraftManifest(draftId, compiledResult.manifest);
+    if (!preflight.ok || report.missing.length > 0) {
+      const findings = [
+        ...preflight.findings.map((entry) => ({ code: entry.code, message: entry.message })),
+        ...report.missing.map((entry) => ({ code: 'asset.missing', message: `Declared asset is missing: ${entry.path}` })),
+      ];
+      return { ok: false, error: 'Compiled node graph failed production preflight; nothing was saved.', findings, status: 422 };
+    }
+    const consistency = validateNodeGraphCompilation(compiledResult.manifest, checked.graph);
+    if (consistency.length > 0) {
+      return {
+        ok: false,
+        error: 'Compiled node graph did not match its production fields; nothing was saved.',
+        findings: graphFindingsToReport(consistency),
+        status: 422,
+      };
+    }
+    const serialized = JSON.stringify(compiledResult.manifest);
+    if (Buffer.byteLength(serialized, 'utf8') > STUDIO_MAX_MANIFEST_BYTES) {
+      return {
+        ok: false,
+        error: 'Compiled graph exceeds the 1 MiB Studio manifest limit; nothing was saved.',
+        findings: [{ code: 'graph.too_large', message: 'Compiled manifest exceeds the Studio manifest limit.' }],
+        status: 413,
+      };
+    }
+    const view = await persistDraftManifest(draft, compiledResult.manifest, { label: 'Compile node graph' });
+    return { ok: true, view, graph: checked.graph, findings: [] };
   };
 
   const copyAssetsToStaging = async (draft: StudioDraft, targetRoot: string, manifest: Record<string, unknown>): Promise<void> => {
@@ -1694,5 +1976,8 @@ export function createStudioService(options: {
     readAsset,
     waveform,
     simulateAi,
+    readGraph,
+    validateGraph,
+    compileGraph,
   };
 }

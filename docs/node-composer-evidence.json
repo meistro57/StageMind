@@ -1,0 +1,57 @@
+{
+  "schema": "stagemind.node-composer-evidence",
+  "schemaVersion": 1,
+  "mission": "Mission 029: Node Composer foundation (issue #78)",
+  "recordedAt": "2026-12-26T00:00:00.000Z",
+  "environment": "offline Node 24 test runner on loopback; no provider, network, microphone, physical HDMI/PipeWire or browser engine",
+  "commands": [
+    {
+      "command": "npm run typecheck",
+      "result": "passed",
+      "detail": "tsc --noEmit clean"
+    },
+    {
+      "command": "node --test tests/node-composer.test.ts tests/node-composer-http.test.ts tests/node-composer-client.test.ts",
+      "result": "passed",
+      "tests": 8,
+      "passed": 8,
+      "failed": 0,
+      "skipped": 0
+    },
+    {
+      "command": "npm run check",
+      "result": "passed",
+      "tests": 917,
+      "passed": 912,
+      "failed": 0,
+      "skipped": 5,
+      "note": "The 5 skips are pre-existing optional native-audio fixture cases unrelated to Node Composer."
+    },
+    {
+      "command": "npm run lint",
+      "result": "passed",
+      "detail": "ESLint reported 0 errors on touched files (pre-existing style warnings remain)."
+    }
+  ],
+  "covered": [
+    "graph schema v1 matched/mismatched typed connections, unknown types/ports/assets, duplicate IDs, cycles, disconnected required inputs, unsupported version and resource limits",
+    "deterministic compilation preserving unrelated assets, private notes, metadata and legacy fields; real visual/Living Worlds/audio cue output through preflight",
+    "graph draft compile with stale revision fencing, failed compile non-persistence, graph-owned field save refusal, undo/redo and non-owned edits",
+    "full and sanitized cartridge export/import round-trip preserving node positions, stable IDs, edges, properties and compiled result while stripping private graph/scene material",
+    "legacy non-graph drafts unaffected and explicit graph creation without automatic activation",
+    "explicit compiled production activation, audience state/visual/audio-plan event path, STOP refusal, and no graph/private leakage in public summaries"
+  ],
+  "not_run": [
+    {
+      "script": "scripts/node-composer-browser-check.ts",
+      "reason": "Chromium/Playwright and PLAYWRIGHT_MODULE are unavailable in this environment",
+      "status": "not-run-in-this-environment",
+      "evidence": "docs/node-composer-browser-evidence.json"
+    },
+    {
+      "name": "physical speaker/HDMI/PipeWire verification",
+      "reason": "No physical hardware or owner-run rehearsal was performed; audio semantics were verified through the existing audio-plan/runtime path only"
+    }
+  ],
+  "browserClaim": "No observed browser visuals or speaker output are claimed by these server-only results. The browser scenario script is provided for owner run with Playwright."
+}

@@ -1,0 +1,367 @@
+{
+  "id": "node-composer-demo",
+  "revision": 1,
+  "title": "Node Composer Foundation Demo",
+  "scenes": [
+    {
+      "id": "welcome",
+      "title": "Welcome to Node Composer",
+      "body": "Two connected scenes compiled offline from a typed graph.",
+      "notes": "PRIVATE DEMO SCENE NOTE - director only.",
+      "visual": "welcome-visual"
+    },
+    {
+      "id": "closing",
+      "title": "Closing Thought",
+      "body": "Visuals, worlds and local audio cues stay within existing StageMind authorities."
+    }
+  ],
+  "visuals": [
+    {
+      "version": 1,
+      "id": "welcome-visual",
+      "width": 1280,
+      "components": [
+        {
+          "id": "visual-welcome",
+          "title": "Welcome to Node Composer",
+          "illustrative": true,
+          "source": "Node Composer offline demo",
+          "kind": "progressive-text",
+          "steps": [
+            "Type a graph",
+            "Compile deterministically",
+            "Perform on Stage"
+          ]
+        }
+      ]
+    }
+  ],
+  "cues": [
+    {
+      "name": "Welcome to Node Composer",
+      "action": {
+        "verb": "goto",
+        "sceneId": "welcome"
+      }
+    },
+    {
+      "name": "Closing Thought",
+      "action": {
+        "verb": "goto",
+        "sceneId": "closing"
+      }
+    }
+  ],
+  "remoteLayout": {
+    "buttons": [
+      {
+        "label": "Welcome to Node Composer",
+        "action": {
+          "verb": "goto",
+          "sceneId": "welcome"
+        },
+        "order": 0,
+        "group": "scenes"
+      },
+      {
+        "label": "Closing Thought",
+        "action": {
+          "verb": "goto",
+          "sceneId": "closing"
+        },
+        "order": 1,
+        "group": "scenes"
+      },
+      {
+        "label": "Previous",
+        "action": {
+          "verb": "previous"
+        },
+        "order": 2,
+        "group": "nav"
+      },
+      {
+        "label": "Next",
+        "action": {
+          "verb": "next"
+        },
+        "order": 3,
+        "group": "nav"
+      }
+    ]
+  },
+  "briefing": "PRIVATE DEMO BRIEFING - director only.",
+  "directorNotes": "PRIVATE DEMO DIRECTOR NOTES - director only.",
+  "media": [
+    "media/audio/node-composer-chime.wav"
+  ],
+  "references": [],
+  "audio": {
+    "assets": [
+      {
+        "id": "chime",
+        "file": "media/audio/node-composer-chime.wav",
+        "label": "Node Composer chime",
+        "kind": "sfx",
+        "loop": false,
+        "volume": 0.6,
+        "license": "Original StageMind offline procedural synthesis fixture"
+      }
+    ],
+    "presets": [],
+    "scenes": {
+      "welcome": {
+        "sfx": [
+          "chime"
+        ]
+      }
+    },
+    "cues": [
+      {
+        "id": "graph-audio-chime",
+        "name": "Welcome chime",
+        "asset": "chime",
+        "channel": "sfx",
+        "sceneId": "welcome",
+        "offsetMs": 200,
+        "trigger": "scene-enter",
+        "action": "play",
+        "volume": 0.6,
+        "fadeMs": 40
+      }
+    ]
+  },
+  "nodeGraph": {
+    "schemaVersion": 1,
+    "nodes": [
+      {
+        "id": "start-1",
+        "type": "start",
+        "position": {
+          "x": 40,
+          "y": 170
+        },
+        "properties": {}
+      },
+      {
+        "id": "scene-welcome",
+        "type": "scene",
+        "position": {
+          "x": 300,
+          "y": 120
+        },
+        "properties": {
+          "sceneId": "welcome",
+          "title": "Welcome to Node Composer",
+          "body": "Two connected scenes compiled offline from a typed graph.",
+          "notes": "PRIVATE DEMO SCENE NOTE - director only.",
+          "durationMs": 8000,
+          "advance": "manual"
+        },
+        "privateNotes": "PRIVATE SCENE NODE NOTE"
+      },
+      {
+        "id": "scene-closing",
+        "type": "scene",
+        "position": {
+          "x": 680,
+          "y": 120
+        },
+        "properties": {
+          "sceneId": "closing",
+          "title": "Closing Thought",
+          "body": "Visuals, worlds and local audio cues stay within existing StageMind authorities.",
+          "durationMs": 6000,
+          "advance": "timed"
+        }
+      },
+      {
+        "id": "visual-welcome",
+        "type": "visual",
+        "position": {
+          "x": 280,
+          "y": 360
+        },
+        "properties": {
+          "visualId": "welcome-visual",
+          "template": "progressive-text",
+          "title": "Welcome to Node Composer",
+          "illustrative": true,
+          "source": "Node Composer offline demo",
+          "steps": [
+            "Type a graph",
+            "Compile deterministically",
+            "Perform on Stage"
+          ]
+        }
+      },
+      {
+        "id": "world-closing",
+        "type": "world",
+        "position": {
+          "x": 690,
+          "y": 360
+        },
+        "properties": {
+          "sceneId": "cosmic-gravity",
+          "preset": "deep-orbit",
+          "params": {
+            "density": 65,
+            "intensity": 75
+          }
+        }
+      },
+      {
+        "id": "audio-chime",
+        "type": "audio",
+        "position": {
+          "x": 280,
+          "y": 540
+        },
+        "properties": {
+          "assetId": "chime",
+          "channel": "sfx",
+          "label": "Welcome chime",
+          "trigger": "scene-enter",
+          "offsetMs": 200,
+          "volume": 0.6,
+          "fadeMs": 40
+        }
+      },
+      {
+        "id": "end-1",
+        "type": "end",
+        "position": {
+          "x": 1020,
+          "y": 170
+        },
+        "properties": {}
+      }
+    ],
+    "edges": [
+      {
+        "id": "edge-start-out-scene-welcome-in",
+        "from": {
+          "nodeId": "start-1",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "scene-welcome",
+          "portId": "in"
+        }
+      },
+      {
+        "id": "edge-visual-out-scene-welcome-visual",
+        "from": {
+          "nodeId": "visual-welcome",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "scene-welcome",
+          "portId": "visual"
+        }
+      },
+      {
+        "id": "edge-audio-out-scene-welcome-audio",
+        "from": {
+          "nodeId": "audio-chime",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "scene-welcome",
+          "portId": "audio"
+        }
+      },
+      {
+        "id": "edge-scene-welcome-out-scene-closing-in",
+        "from": {
+          "nodeId": "scene-welcome",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "scene-closing",
+          "portId": "in"
+        }
+      },
+      {
+        "id": "edge-world-out-scene-closing-world",
+        "from": {
+          "nodeId": "world-closing",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "scene-closing",
+          "portId": "world"
+        }
+      },
+      {
+        "id": "edge-scene-closing-out-end-in",
+        "from": {
+          "nodeId": "scene-closing",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "end-1",
+          "portId": "in"
+        }
+      }
+    ],
+    "viewport": {
+      "x": 20,
+      "y": 20,
+      "zoom": 1
+    },
+    "privateNotes": "PRIVATE GRAPH NOTE - NEVER EXPORT PUBLICLY"
+  },
+  "studio": {
+    "schemaVersion": 1,
+    "presentation": {
+      "defaultSceneDurationMs": 8000,
+      "loopRegion": null,
+      "snapToScenes": true,
+      "snapToTimeMs": 250,
+      "zoom": 1
+    },
+    "scenes": {
+      "welcome": {
+        "durationMs": 8000,
+        "advance": "manual"
+      },
+      "closing": {
+        "durationMs": 6000,
+        "advance": "timed",
+        "world": {
+          "sceneId": "cosmic-gravity",
+          "preset": "deep-orbit",
+          "params": {
+            "density": 65,
+            "intensity": 75
+          }
+        }
+      }
+    },
+    "tracks": [],
+    "cues": [],
+    "looks": [],
+    "ai": {
+      "presenterInstructions": "",
+      "presentationKnowledge": "",
+      "sceneContext": {},
+      "interactionRules": [],
+      "allowedActions": [
+        "next",
+        "previous",
+        "goto",
+        "canvas-set",
+        "canvas-reveal",
+        "canvas-clear"
+      ],
+      "voice": {
+        "speed": 1
+      },
+      "discussionPrompts": [],
+      "rehearsalInstructions": []
+    }
+  }
+}

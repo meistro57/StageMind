@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { finished } from 'node:stream/promises';
 import { preflightProduction, resolveProductionAsset, type Production, type PreflightResult } from './production.ts';
 import { sanitizeStudioForExport, type StudioConfig } from './studio-schema.ts';
+import { sanitizeNodeGraphForExport } from './node-composer.ts';
 import type { ProductionRuntime } from './production-runtime.ts';
 
 const nodeRequire = createRequire(import.meta.url);
@@ -400,6 +401,9 @@ function sanitiseManifest(manifest: Record<string, unknown>): Record<string, unk
     const sanitized = sanitizeStudioForExport(next.studio as StudioConfig);
     if (sanitized) next.studio = sanitized as unknown as Record<string, unknown>;
   }
+  if (next.nodeGraph !== undefined) {
+    next.nodeGraph = sanitizeNodeGraphForExport(next.nodeGraph);
+  }
   return next;
 }
 
@@ -676,7 +680,7 @@ export function createCartridgeService(options: {
       if (options.runtime.active()?.id === targetId) {
         return { ok: false, findings: [{ code: 'conflict.active', message: 'The active production cannot be replaced. Deactivate it first.' }] };
       }
-      let installedRevision: number | null = null;
+      let installedRevision: number | null;
       try {
         const existing = JSON.parse(await readFile(join(target, 'production.json'), 'utf8')) as { revision?: unknown };
         installedRevision = Number.isInteger(existing.revision) ? Number(existing.revision) : null;

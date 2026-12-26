@@ -613,7 +613,7 @@ export async function handleStageRoute(
     // as far as designing "send me the director token over the LAN", the right
     // answer is a rejection that says why, not a quiet success that leaves them
     // believing the token made the trip.
-    let payload: unknown = {};
+    let payload: unknown;
     try {
       const raw = await readJson(req, 2048);
       payload = raw ?? {};
@@ -1504,7 +1504,7 @@ export async function handleStageRoute(
     res.end(js);
     return { handled: true };
   }
-  if (req.method === 'GET' && (path === '/studio.js' || path === '/studio-core.js' || path === '/studio.css')) {
+  if (req.method === 'GET' && (path === '/studio.js' || path === '/studio-core.js' || path === '/studio.css' || path === '/node-composer.js')) {
     const body = await readFile(resolve(root, 'client', path.slice(1)), 'utf8');
     res.writeHead(200, {
       'content-type': path.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8',

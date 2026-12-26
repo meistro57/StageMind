@@ -35,6 +35,22 @@ import {
   trimClipInManifest,
   updateSceneInManifest,
 } from './studio-core.js';
+import {
+  NODE_COMPOSER_NODE_TYPES,
+  NODE_COMPOSER_REGISTRY,
+  NODE_COMPOSER_VISUAL_TEMPLATES,
+  addNode as addGraphNode,
+  cloneGraph,
+  connectPorts as connectGraphPorts,
+  deleteNode as deleteGraphNode,
+  disconnectEdge as disconnectGraphEdge,
+  disconnectNodeEdges as disconnectGraphNodeEdges,
+  graphNodeLabel,
+  moveNode as moveGraphNode,
+  setGraphPrivateNotes,
+  starterGraph,
+  updateNodeProperties as updateGraphNodeProperties,
+} from './node-composer.js';
 
 const byId = (id) => document.getElementById(id);
 const el = (tag, className, text) => {
@@ -199,6 +215,42 @@ const ui = {
   rehearsalAiRun: byId('studio-rehearsal-ai-run'),
   rehearsalAiOutput: byId('studio-rehearsal-ai-output'),
   rehearsalLog: byId('studio-rehearsal-log'),
+  // workspace + node composer
+  workspaceCartridge: byId('studio-workspace-cartridge'),
+  workspaceComposer: byId('studio-workspace-composer'),
+  cartridgeWorkspace: byId('studio-cartridge-workspace'),
+  graphOwnership: byId('studio-graph-ownership'),
+  openComposer: byId('studio-open-composer'),
+  composerPanel: byId('studio-composer-panel'),
+  composerCreateGraph: byId('composer-create-graph'),
+  composerValidate: byId('composer-validate'),
+  composerCompile: byId('composer-compile'),
+  composerFit: byId('composer-fit'),
+  composerZoomOut: byId('composer-zoom-out'),
+  composerZoomIn: byId('composer-zoom-in'),
+  composerZoomLabel: byId('composer-zoom-label'),
+  composerNotice: byId('composer-notice'),
+  composerPalette: byId('composer-palette'),
+  composerNodeList: byId('composer-node-list'),
+  composerEdgeList: byId('composer-edge-list'),
+  composerConnectFromNode: byId('composer-connect-from-node'),
+  composerConnectFromPort: byId('composer-connect-from-port'),
+  composerConnectToNode: byId('composer-connect-to-node'),
+  composerConnectToPort: byId('composer-connect-to-port'),
+  composerConnect: byId('composer-connect'),
+  composerCanvas: byId('composer-canvas'),
+  composerViewport: byId('composer-viewport'),
+  composerEdges: byId('composer-edges'),
+  composerNodes: byId('composer-nodes'),
+  composerInspectorTitle: byId('composer-inspector-title'),
+  composerInspector: byId('composer-inspector'),
+  composerDeleteNode: byId('composer-delete-node'),
+  composerDisconnectNode: byId('composer-disconnect-node'),
+  composerFindings: byId('composer-findings'),
+  composerCompileSummary: byId('composer-compile-summary'),
+  composerPreviewScene: byId('composer-preview-scene'),
+  composerPreviewStage: byId('composer-preview-stage'),
+  composerPreviewMeta: byId('composer-preview-meta'),
 };
 
 const state = {
@@ -225,6 +277,21 @@ const state = {
   rehearsal: { sessionId: null, snapshot: null, pollTimer: null, isolated: true },
   saving: false,
   lastSavedAt: 0,
+  workspace: 'cartridge',
+  selectedNodeId: null,
+  selectedEdgeId: null,
+  composer: {
+    panX: 24,
+    panY: 24,
+    zoom: 1,
+    pendingOutput: null,
+    findings: [],
+    preflightFindings: [],
+    compiled: null,
+    previewSceneId: null,
+    dragging: null,
+    panning: null,
+  },
 };
 
 const clock = createTransportClock({
@@ -954,10 +1021,868 @@ function commitManifest(next, options = {}) {
   scheduleAutosave();
 }
 
+
+// --- Node Composer workspace (Mission 029 / issue #78) ----------------------
+
+function currentGraph() {
+  return state.manifest?.nodeGraph && typeof state.manifest.nodeGraph === 'object' && !Array.isArray(state.manifest.nodeGraph)
+    ? state.manifest.nodeGraph
+    : null;
+}
+
+function selectedGraphNode() {
+  const graph = currentGraph();
+  if (!graph) return null;
+  return (graph.nodes ?? []).find((node) => node?.id === state.selectedNodeId) ?? null;
+}
+
+function commitGraph(nextGraph, options = {}) {
+  if (!state.manifest) return;
+  const next = cloneManifest(state.manifest);
+  next.nodeGraph = cloneGraph(nextGraph);
+  state.manifest = next;
+  state.composer.compiled = null;
+  state.composer.validated = false;
+  state.composer.findings = [];
+  state.composer.preflightFindings = [];
+  markDirty(true);
+  renderComposer({ preserveInspector: options.preserveInspector === true });
+  if (options.preserveInspector !== true) renderInspector();
+  syncDraftButtons();
+  scheduleAutosave();
+}
+
+function applyWorkspaceVisibility() {
+  const composer = state.workspace === 'composer';
+  if (ui.workspaceCartridge) ui.workspaceCartridge.setAttribute('aria-pressed', String(!composer));
+  if (ui.workspaceComposer) ui.workspaceComposer.setAttribute('aria-pressed', String(composer));
+  if (ui.composerPanel) ui.composerPanel.hidden = !composer;
+  if (ui.cartridgeWorkspace) ui.cartridgeWorkspace.hidden = composer;
+}
+
+function applyOwnershipLock() {
+  const locked = Boolean(currentGraph());
+  if (ui.graphOwnership) ui.graphOwnership.hidden = !locked;
+  const controls = [
+    ui.sceneAdd,
+    ui.sceneDuplicate,
+    ui.sceneDelete,
+    ui.sceneUp,
+    ui.sceneDown,
+    ui.timelineAddCue,
+  ];
+  for (const control of controls) if (control) control.disabled = locked;
+  if (typeof document.querySelectorAll === 'function') {
+    const sceneControls = document.querySelectorAll('#studio-inspector-scene input, #studio-inspector-scene select, #studio-inspector-scene textarea, #studio-inspector-scene button');
+    for (const control of sceneControls) control.disabled = locked;
+  }
+  if (ui.cartridgeWorkspace) ui.cartridgeWorkspace.classList.toggle('studio-graph-locked', locked);
+}
+
+function setWorkspace(workspace) {
+  state.workspace = workspace === 'composer' ? 'composer' : 'cartridge';
+  applyWorkspaceVisibility();
+  if (state.workspace === 'composer') {
+    renderComposer();
+  } else {
+    renderPreview();
+    renderInspector();
+  }
+}
+
+function composerNodeBox(node) {
+  const definition = NODE_COMPOSER_REGISTRY[node.type] ?? { inputs: [], outputs: [] };
+  const rows = Math.max(definition.inputs.length, definition.outputs.length);
+  return { width: 220, height: 62 + Math.max(1, rows) * 22 };
+}
+
+function composerPortAnchor(node, direction, portId) {
+  const definition = NODE_COMPOSER_REGISTRY[node.type];
+  const list = direction === 'input' ? definition?.inputs ?? [] : definition?.outputs ?? [];
+  const index = Math.max(0, list.findIndex((port) => port.id === portId));
+  const box = composerNodeBox(node);
+  return {
+    x: direction === 'output' ? node.position.x + box.width : node.position.x,
+    y: node.position.y + 62 + index * 22 + 11,
+  };
+}
+
+function applyComposerViewport() {
+  const { panX, panY, zoom } = state.composer;
+  if (ui.composerViewport) ui.composerViewport.style.transform = `translate(${panX}px, ${panY}px) scale(${zoom})`;
+  if (ui.composerZoomLabel) ui.composerZoomLabel.textContent = `${Math.round(zoom * 100)}%`;
+}
+
+function selectComposerNode(nodeId) {
+  state.selectedNodeId = nodeId;
+  state.composer.pendingOutput = null;
+  renderComposer();
+}
+
+function patchComposerNode(patch, options = {}) {
+  const graph = currentGraph();
+  if (!graph || !state.selectedNodeId) return;
+  const next = updateGraphNodeProperties(graph, state.selectedNodeId, patch, options);
+  commitGraph(next, { preserveInspector: options.preserveInspector === true });
+}
+
+function parseJsonTextarea(value, label) {
+  try {
+    return { ok: true, value: JSON.parse(value) };
+  } catch {
+    say(`${label} is not valid JSON.`, true);
+    return { ok: false };
+  }
+}
+
+function renderComposerPalette() {
+  if (!ui.composerPalette) return;
+  ui.composerPalette.replaceChildren();
+  for (const type of NODE_COMPOSER_NODE_TYPES) {
+    const definition = NODE_COMPOSER_REGISTRY[type];
+    const button = el('button', null, `Add ${definition.label}`);
+    button.type = 'button';
+    button.dataset.addNodeType = type;
+    button.setAttribute('aria-label', `Add ${definition.label} node`);
+    button.addEventListener('click', () => {
+      const graph = currentGraph();
+      if (!graph) return;
+      const result = addGraphNode(graph, type, { manifest: state.manifest });
+      if (!result.nodeId) return;
+      state.selectedNodeId = result.nodeId;
+      state.composer.pendingOutput = null;
+      commitGraph(result.graph);
+      say(`Added ${definition.label} node ${result.nodeId}.`);
+    });
+    ui.composerPalette.appendChild(button);
+  }
+}
+
+function renderComposerNodeList() {
+  if (!ui.composerNodeList) return;
+  const graph = currentGraph();
+  ui.composerNodeList.replaceChildren();
+  if (!graph) return;
+  for (const node of graph.nodes ?? []) {
+    const definition = NODE_COMPOSER_REGISTRY[node.type] ?? { label: node.type };
+    const li = el('li');
+    const button = el('button', 'composer-node-select', `${definition.label} · ${graphNodeLabel(node)} (${node.id})`);
+    button.type = 'button';
+    button.dataset.selectNodeId = node.id;
+    button.setAttribute('aria-current', String(node.id === state.selectedNodeId));
+    button.addEventListener('click', () => selectComposerNode(node.id));
+    li.appendChild(button);
+    ui.composerNodeList.appendChild(li);
+  }
+}
+
+function renderComposerConnectControls() {
+  const graph = currentGraph();
+  if (!graph || !ui.composerConnectFromNode || !ui.composerConnectToNode) return;
+  const prev = {
+    fromNode: ui.composerConnectFromNode.value,
+    fromPort: ui.composerConnectFromPort?.value,
+    toNode: ui.composerConnectToNode.value,
+    toPort: ui.composerConnectToPort?.value,
+  };
+  ui.composerConnectFromNode.replaceChildren();
+  ui.composerConnectToNode.replaceChildren();
+  for (const node of graph.nodes ?? []) {
+    const label = `${NODE_COMPOSER_REGISTRY[node.type]?.label ?? node.type} · ${node.id}`;
+    const fromOption = el('option', null, label);
+    fromOption.value = node.id;
+    ui.composerConnectFromNode.appendChild(fromOption);
+    const toOption = el('option', null, label);
+    toOption.value = node.id;
+    ui.composerConnectToNode.appendChild(toOption);
+  }
+  const restore = (select, value) => {
+    if (!select) return;
+    if (value && Array.from(select.options).some((option) => option.value === value)) select.value = value;
+  };
+  const firstWithPorts = (direction) => (graph.nodes ?? []).find((node) => {
+    const definition = NODE_COMPOSER_REGISTRY[node.type];
+    return direction === 'input' ? (definition?.inputs?.length ?? 0) > 0 : (definition?.outputs?.length ?? 0) > 0;
+  })?.id ?? '';
+  restore(ui.composerConnectFromNode, prev.fromNode);
+  if (!ui.composerConnectFromNode.value) ui.composerConnectFromNode.value = firstWithPorts('output');
+  restore(ui.composerConnectToNode, prev.toNode);
+  if (!ui.composerConnectToNode.value) ui.composerConnectToNode.value = firstWithPorts('input');
+  const fillPorts = (nodeSelect, portSelect, direction) => {
+    if (!nodeSelect || !portSelect) return;
+    const node = (graph.nodes ?? []).find((entry) => entry.id === nodeSelect.value) ?? null;
+    const definition = node ? NODE_COMPOSER_REGISTRY[node.type] : null;
+    const list = direction === 'input' ? definition?.inputs ?? [] : definition?.outputs ?? [];
+    portSelect.replaceChildren();
+    for (const port of list) {
+      const option = el('option', null, `${port.label} · ${port.id} (${port.type})`);
+      option.value = port.id;
+      portSelect.appendChild(option);
+    }
+    const wanted = direction === 'input' ? prev.toPort : prev.fromPort;
+    restore(portSelect, wanted);
+  };
+  fillPorts(ui.composerConnectFromNode, ui.composerConnectFromPort, 'output');
+  fillPorts(ui.composerConnectToNode, ui.composerConnectToPort, 'input');
+}
+
+function renderComposerEdgeList() {
+  if (!ui.composerEdgeList) return;
+  const graph = currentGraph();
+  ui.composerEdgeList.replaceChildren();
+  if (!graph) return;
+  if ((graph.edges ?? []).length === 0) {
+    ui.composerEdgeList.appendChild(el('li', 'studio-empty', 'No connections yet.'));
+    return;
+  }
+  for (const edge of graph.edges ?? []) {
+    const li = el('li');
+    li.dataset.edgeId = edge.id;
+    const label = el('span', 'studio-list-main', `${edge.from.nodeId}.${edge.from.portId} → ${edge.to.nodeId}.${edge.to.portId}`);
+    li.appendChild(label);
+    const remove = el('button', null, 'Disconnect');
+    remove.type = 'button';
+    remove.setAttribute('aria-label', `Disconnect ${edge.id}`);
+    remove.addEventListener('click', () => {
+      const current = currentGraph();
+      if (!current) return;
+      state.composer.pendingOutput = null;
+      commitGraph(disconnectGraphEdge(current, edge.id));
+      say('Disconnected edge.');
+    });
+    li.appendChild(remove);
+    ui.composerEdgeList.appendChild(li);
+  }
+}
+
+function handleComposerPortClick(nodeId, portId, direction, portType) {
+  const graph = currentGraph();
+  if (!graph) return;
+  if (direction === 'output') {
+    state.composer.pendingOutput = { nodeId, portId, type: portType };
+    renderComposer({ preserveInspector: true });
+    say(`Selected output ${nodeId}.${portId} (${portType}). Choose a matching input port.`);
+    return;
+  }
+  const from = state.composer.pendingOutput;
+  if (!from) {
+    say('Choose an output port first, or use the accessible connection controls.', true);
+    return;
+  }
+  const result = connectGraphPorts(graph, { nodeId: from.nodeId, portId: from.portId }, { nodeId, portId });
+  if (!result.ok) {
+    say(result.error ?? 'Connection refused.', true);
+    return;
+  }
+  state.composer.pendingOutput = null;
+  state.selectedEdgeId = result.edge?.id ?? null;
+  commitGraph(result.graph);
+  say('Connected matching typed ports.');
+}
+
+function renderComposerNodesAndEdges() {
+  if (!ui.composerNodes || !ui.composerEdges) return;
+  const graph = currentGraph();
+  ui.composerNodes.replaceChildren();
+  ui.composerEdges.replaceChildren();
+  if (!graph) return;
+  const nodeById = new Map((graph.nodes ?? []).map((node) => [node.id, node]));
+  let maxX = 1200;
+  let maxY = 800;
+  for (const node of graph.nodes ?? []) {
+    maxX = Math.max(maxX, node.position.x + 360);
+    maxY = Math.max(maxY, node.position.y + 320);
+    const definition = NODE_COMPOSER_REGISTRY[node.type] ?? { label: node.type, inputs: [], outputs: [] };
+    const nodeEl = el('div', 'composer-node');
+    nodeEl.dataset.nodeId = node.id;
+    nodeEl.dataset.type = node.type;
+    nodeEl.style.left = `${node.position.x}px`;
+    nodeEl.style.top = `${node.position.y}px`;
+    nodeEl.tabIndex = 0;
+    nodeEl.setAttribute('role', 'group');
+    nodeEl.setAttribute('aria-selected', String(node.id === state.selectedNodeId));
+    nodeEl.setAttribute('aria-label', `Node ${node.id}, ${definition.label}`);
+    const head = el('div', 'composer-node-head');
+    head.appendChild(el('strong', null, definition.label));
+    head.appendChild(el('small', null, node.id));
+    nodeEl.appendChild(head);
+    const props = node.properties ?? {};
+    const summary = node.type === 'scene'
+      ? `${props.sceneId ?? node.id} · ${props.title ?? 'Untitled'}`
+      : node.type === 'visual'
+        ? `${props.template ?? 'visual'} · ${props.visualId ?? node.id}`
+        : node.type === 'world'
+          ? `${props.sceneId ?? 'world'}${props.preset ? ` · ${props.preset}` : ''}`
+          : node.type === 'audio'
+            ? `${props.channel ?? 'audio'} · ${props.assetId ?? 'no asset'}`
+            : definition.description ?? '';
+    nodeEl.appendChild(el('div', 'composer-node-summary', summary));
+    const ports = el('div', 'composer-node-ports');
+    const portRow = (port, direction) => {
+      const row = el('div', 'composer-port-row');
+      const button = el('button', 'composer-port', `${direction === 'input' ? '◀' : '▶'} ${port.id} · ${port.type}`);
+      button.type = 'button';
+      button.dataset.nodeId = node.id;
+      button.dataset.portId = port.id;
+      button.dataset.direction = direction;
+      button.dataset.portType = port.type;
+      button.setAttribute('aria-label', `${direction} port ${port.id} (${port.type}) on node ${node.id}`);
+      const pending = state.composer.pendingOutput;
+      button.setAttribute('aria-pressed', String(direction === 'output' && pending?.nodeId === node.id && pending?.portId === port.id));
+      button.addEventListener('pointerdown', (event) => event.stopPropagation());
+      button.addEventListener('click', (event) => {
+        event.stopPropagation();
+        handleComposerPortClick(node.id, port.id, direction, port.type);
+      });
+      row.appendChild(button);
+      return row;
+    };
+    for (const port of definition.inputs ?? []) ports.appendChild(portRow(port, 'input'));
+    for (const port of definition.outputs ?? []) ports.appendChild(portRow(port, 'output'));
+    nodeEl.appendChild(ports);
+    nodeEl.addEventListener('pointerdown', (event) => {
+      if (event.button !== undefined && event.button !== 0) return;
+      if (event.target?.closest?.('.composer-port')) return;
+      event.stopPropagation();
+      if (state.selectedNodeId !== node.id) {
+        state.selectedNodeId = node.id;
+        state.composer.pendingOutput = null;
+        renderComposer();
+      }
+      const graphNow = currentGraph();
+      const liveNode = graphNow?.nodes?.find((entry) => entry.id === node.id);
+      if (!liveNode) return;
+      state.composer.dragging = {
+        nodeId: node.id,
+        startX: event.clientX,
+        startY: event.clientY,
+        originX: liveNode.position.x,
+        originY: liveNode.position.y,
+        moved: false,
+      };
+      const move = (moveEvent) => {
+        const dragging = state.composer.dragging;
+        if (!dragging) return;
+        const dx = (moveEvent.clientX - dragging.startX) / state.composer.zoom;
+        const dy = (moveEvent.clientY - dragging.startY) / state.composer.zoom;
+        if (Math.abs(dx) + Math.abs(dy) < 2 && !dragging.moved) return;
+        dragging.moved = true;
+        const graphLive = currentGraph();
+        if (!graphLive) return;
+        const nextGraph = moveGraphNode(graphLive, dragging.nodeId, { x: dragging.originX + dx, y: dragging.originY + dy });
+        const nextManifest = cloneManifest(state.manifest);
+        nextManifest.nodeGraph = nextGraph;
+        state.manifest = nextManifest;
+        markDirty(true);
+        renderComposer({ preserveInspector: true });
+      };
+      const up = () => {
+        const dragging = state.composer.dragging;
+        state.composer.dragging = null;
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', up);
+        window.removeEventListener('pointercancel', up);
+        if (dragging?.moved) {
+          state.composer.compiled = null;
+          state.composer.validated = false;
+          scheduleAutosave();
+          say(`Moved node ${dragging.nodeId}.`);
+        }
+      };
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', up);
+      window.addEventListener('pointercancel', up);
+    });
+    nodeEl.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      event.preventDefault();
+      selectComposerNode(node.id);
+    });
+    ui.composerNodes.appendChild(nodeEl);
+  }
+  for (const edge of graph.edges ?? []) {
+    const source = nodeById.get(edge.from.nodeId);
+    const target = nodeById.get(edge.to.nodeId);
+    if (!source || !target) continue;
+    const start = composerPortAnchor(source, 'output', edge.from.portId);
+    const end = composerPortAnchor(target, 'input', edge.to.portId);
+    const sourcePort = NODE_COMPOSER_REGISTRY[source.type]?.outputs?.find((port) => port.id === edge.from.portId);
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    const bend = Math.max(48, Math.abs(end.x - start.x) / 2);
+    path.setAttribute('d', `M ${start.x} ${start.y} C ${start.x + bend} ${start.y}, ${end.x - bend} ${end.y}, ${end.x} ${end.y}`);
+    path.setAttribute('class', 'composer-edge-path');
+    path.dataset.edgeId = edge.id;
+    path.dataset.type = sourcePort?.type ?? 'flow';
+    const title = document.createElementNS('http://www.w3.org/2000/svg', 'title');
+    title.textContent = `${edge.from.nodeId}.${edge.from.portId} → ${edge.to.nodeId}.${edge.to.portId}`;
+    path.appendChild(title);
+    ui.composerEdges.appendChild(path);
+  }
+  ui.composerEdges.setAttribute('width', String(maxX));
+  ui.composerEdges.setAttribute('height', String(maxY));
+}
+
+function renderComposerInspector() {
+  if (!ui.composerInspector) return;
+  ui.composerInspector.replaceChildren();
+  const graph = currentGraph();
+  if (!graph) {
+    if (ui.composerInspectorTitle) ui.composerInspectorTitle.textContent = 'Node inspector';
+    if (ui.composerDeleteNode) ui.composerDeleteNode.disabled = true;
+    if (ui.composerDisconnectNode) ui.composerDisconnectNode.disabled = true;
+    return;
+  }
+  const node = selectedGraphNode();
+  if (!node) {
+    if (ui.composerInspectorTitle) ui.composerInspectorTitle.textContent = 'Graph inspector';
+    if (ui.composerDeleteNode) ui.composerDeleteNode.disabled = true;
+    if (ui.composerDisconnectNode) ui.composerDisconnectNode.disabled = true;
+    const label = el('label', null, 'Graph private notes (director-only, sanitized from public export)');
+    const textarea = el('textarea');
+    textarea.rows = 4;
+    textarea.value = typeof graph.privateNotes === 'string' ? graph.privateNotes : '';
+    textarea.addEventListener('input', () => {
+      const current = currentGraph();
+      if (!current) return;
+      commitGraph(setGraphPrivateNotes(current, textarea.value), { preserveInspector: true });
+    });
+    label.appendChild(textarea);
+    ui.composerInspector.appendChild(label);
+    ui.composerInspector.appendChild(el('p', 'studio-hint', 'Select a node or add one from the palette. Positions are editor layout only; node properties compile the show.'));
+    return;
+  }
+  const definition = NODE_COMPOSER_REGISTRY[node.type] ?? { label: node.type };
+  if (ui.composerInspectorTitle) ui.composerInspectorTitle.textContent = `${definition.label} · ${node.id}`;
+  if (ui.composerDeleteNode) ui.composerDeleteNode.disabled = false;
+  if (ui.composerDisconnectNode) ui.composerDisconnectNode.disabled = !(graph.edges ?? []).some((edge) => edge.from.nodeId === node.id || edge.to.nodeId === node.id);
+  const textInput = (value, onInput) => {
+    const input = el('input');
+    input.type = 'text';
+    input.value = value === undefined || value === null ? '' : String(value);
+    input.addEventListener('input', () => onInput(input.value));
+    return input;
+  };
+  const numberInput = (value, onInput, min, max, step) => {
+    const input = el('input');
+    input.type = 'number';
+    if (value !== undefined && value !== null) input.value = String(value);
+    if (min !== undefined) input.min = String(min);
+    if (max !== undefined) input.max = String(max);
+    if (step !== undefined) input.step = String(step);
+    input.addEventListener('change', () => {
+      if (input.value === '') onInput(undefined);
+      else onInput(Number(input.value));
+    });
+    return input;
+  };
+  const textareaInput = (value, onInput) => {
+    const input = el('textarea');
+    input.rows = 3;
+    input.value = value === undefined || value === null ? '' : String(value);
+    input.addEventListener('input', () => onInput(input.value));
+    return input;
+  };
+  const selectInput = (options, value, onChange) => {
+    const select = el('select');
+    for (const optionDef of options) {
+      const option = el('option', null, optionDef.label);
+      option.value = optionDef.value;
+      select.appendChild(option);
+    }
+    select.value = value === undefined || value === null ? '' : String(value);
+    select.addEventListener('change', () => onChange(select.value));
+    return select;
+  };
+  const checkboxInput = (checked, onChange) => {
+    const input = el('input');
+    input.type = 'checkbox';
+    input.checked = Boolean(checked);
+    input.addEventListener('change', () => onChange(input.checked));
+    return input;
+  };
+  const labelFor = (text, input) => {
+    const label = el('label', null, text);
+    label.appendChild(input);
+    ui.composerInspector.appendChild(label);
+    return input;
+  };
+  const props = node.properties ?? {};
+  labelFor('Position X', numberInput(node.position.x, (value) => {
+    if (!Number.isFinite(value)) return;
+    const graphNow = currentGraph();
+    if (!graphNow) return;
+    commitGraph(moveGraphNode(graphNow, node.id, { x: value, y: node.position.y }), { preserveInspector: true });
+  }, undefined, undefined, 10));
+  labelFor('Position Y', numberInput(node.position.y, (value) => {
+    if (!Number.isFinite(value)) return;
+    const graphNow = currentGraph();
+    if (!graphNow) return;
+    commitGraph(moveGraphNode(graphNow, node.id, { x: node.position.x, y: value }), { preserveInspector: true });
+  }, undefined, undefined, 10));
+  if (node.type === 'scene') {
+    labelFor('Scene ID (stable)', textInput(props.sceneId ?? node.id, (value) => patchComposerNode({ sceneId: value }, { preserveInspector: true })));
+    labelFor('Title', textInput(props.title ?? '', (value) => patchComposerNode({ title: value }, { preserveInspector: true })));
+    labelFor('Body', textareaInput(props.body ?? '', (value) => patchComposerNode({ body: value }, { preserveInspector: true })));
+    labelFor('Presenter notes (private)', textareaInput(props.notes ?? '', (value) => patchComposerNode({ notes: value }, { preserveInspector: true })));
+    labelFor('Duration ms', numberInput(props.durationMs, (value) => patchComposerNode({ durationMs: value }, { preserveInspector: true }), 500, 600000, 100));
+    labelFor('Advance', selectInput([{ value: 'manual', label: 'Manual' }, { value: 'timed', label: 'Timed' }], props.advance ?? 'manual', (value) => patchComposerNode({ advance: value }, { preserveInspector: true })));
+  } else if (node.type === 'visual') {
+    labelFor('Visual ID (stable)', textInput(props.visualId ?? node.id, (value) => patchComposerNode({ visualId: value }, { preserveInspector: true })));
+    labelFor('Template', selectInput(
+      NODE_COMPOSER_VISUAL_TEMPLATES.map((value) => ({ value, label: value })),
+      props.template ?? 'progressive-text',
+      (value) => patchComposerNode({ template: value }),
+    ));
+    labelFor('Title', textInput(props.title ?? '', (value) => patchComposerNode({ title: value }, { preserveInspector: true })));
+    const illustrativeLabel = el('label', 'studio-toggle');
+    const illustrative = checkboxInput(props.illustrative !== false, (value) => patchComposerNode({ illustrative: value }, { preserveInspector: true }));
+    illustrativeLabel.appendChild(illustrative);
+    illustrativeLabel.appendChild(document.createTextNode(' Illustrative'));
+    ui.composerInspector.appendChild(illustrativeLabel);
+    labelFor('Source (required when illustrative is false)', textInput(props.source ?? '', (value) => patchComposerNode({ source: value }, { preserveInspector: true })));
+    const template = props.template ?? 'progressive-text';
+    if (template === 'progressive-text') {
+      labelFor('Steps (one per line)', textareaInput(Array.isArray(props.steps) ? props.steps.join('\n') : '', (value) => {
+        const steps = value.split(/\r?\n/).map((entry) => entry.trim()).filter(Boolean);
+        patchComposerNode({ steps }, { preserveInspector: true });
+      }));
+    } else if (template === 'bar' || template === 'line') {
+      const area = el('textarea');
+      area.rows = 4;
+      area.value = JSON.stringify(props.data ?? [], null, 2);
+      area.addEventListener('change', () => {
+        const parsed = parseJsonTextarea(area.value, 'Visual data');
+        if (parsed.ok) patchComposerNode({ data: parsed.value }, { preserveInspector: true });
+      });
+      labelFor('Data JSON', area);
+    } else if (template === 'counter') {
+      labelFor('Value', numberInput(props.value, (value) => patchComposerNode({ value }, { preserveInspector: true })));
+      labelFor('Target (optional)', numberInput(props.target, (value) => patchComposerNode({ target: value }, { preserveInspector: true })));
+    } else if (template === 'timeline') {
+      const area = el('textarea');
+      area.rows = 4;
+      area.value = JSON.stringify(props.events ?? [], null, 2);
+      area.addEventListener('change', () => {
+        const parsed = parseJsonTextarea(area.value, 'Timeline events');
+        if (parsed.ok) patchComposerNode({ events: parsed.value }, { preserveInspector: true });
+      });
+      labelFor('Events JSON', area);
+      labelFor('From (optional)', numberInput(props.from, (value) => patchComposerNode({ from: value }, { preserveInspector: true })));
+      labelFor('To (optional)', numberInput(props.to, (value) => patchComposerNode({ to: value }, { preserveInspector: true })));
+    } else if (template === 'node-link') {
+      const nodesArea = el('textarea');
+      nodesArea.rows = 3;
+      nodesArea.value = JSON.stringify(props.nodes ?? [], null, 2);
+      nodesArea.addEventListener('change', () => {
+        const parsed = parseJsonTextarea(nodesArea.value, 'Node-link nodes');
+        if (parsed.ok) patchComposerNode({ nodes: parsed.value }, { preserveInspector: true });
+      });
+      labelFor('Nodes JSON', nodesArea);
+      const linksArea = el('textarea');
+      linksArea.rows = 3;
+      linksArea.value = JSON.stringify(props.links ?? [], null, 2);
+      linksArea.addEventListener('change', () => {
+        const parsed = parseJsonTextarea(linksArea.value, 'Node-link links');
+        if (parsed.ok) patchComposerNode({ links: parsed.value }, { preserveInspector: true });
+      });
+      labelFor('Links JSON', linksArea);
+    }
+  } else if (node.type === 'world') {
+    labelFor('Living World scene', selectInput(
+      STUDIO_LIVING_WORLDS.map((value) => ({ value, label: value })),
+      props.sceneId ?? 'cosmic-gravity',
+      (value) => patchComposerNode({ sceneId: value }, { preserveInspector: true }),
+    ));
+    labelFor('Preset', textInput(props.preset ?? '', (value) => patchComposerNode({ preset: value }, { preserveInspector: true })));
+    const paramsArea = el('textarea');
+    paramsArea.rows = 3;
+    paramsArea.value = JSON.stringify(props.params ?? {}, null, 2);
+    paramsArea.addEventListener('change', () => {
+      const parsed = parseJsonTextarea(paramsArea.value, 'World params');
+      if (parsed.ok) patchComposerNode({ params: parsed.value }, { preserveInspector: true });
+    });
+    labelFor('Params JSON', paramsArea);
+  } else if (node.type === 'audio') {
+    const assets = Array.isArray(state.manifest?.audio?.assets) ? state.manifest.audio.assets : [];
+    const assetOptions = assets.filter((asset) => asset?.id).map((asset) => ({ value: asset.id, label: `${asset.id} · ${asset.file ?? ''}` }));
+    if (props.assetId && !assetOptions.some((option) => option.value === props.assetId)) assetOptions.push({ value: props.assetId, label: `${props.assetId} (missing)` });
+    labelFor('Local audio asset', selectInput(assetOptions, props.assetId ?? '', (value) => patchComposerNode({ assetId: value }, { preserveInspector: true })));
+    labelFor('Channel', selectInput([{ value: 'music', label: 'Music bed' }, { value: 'sfx', label: 'Sound effect cue' }], props.channel ?? 'sfx', (value) => patchComposerNode({ channel: value }, { preserveInspector: true })));
+    labelFor('Label', textInput(props.label ?? '', (value) => patchComposerNode({ label: value }, { preserveInspector: true })));
+    const loopLabel = el('label', 'studio-toggle');
+    const loop = checkboxInput(props.loop === true, (value) => patchComposerNode({ loop: value }, { preserveInspector: true }));
+    loopLabel.appendChild(loop);
+    loopLabel.appendChild(document.createTextNode(' Loop'));
+    ui.composerInspector.appendChild(loopLabel);
+    const persistentLabel = el('label', 'studio-toggle');
+    const persistent = checkboxInput(props.persistent === true, (value) => patchComposerNode({ persistent: value }, { preserveInspector: true }));
+    persistentLabel.appendChild(persistent);
+    persistentLabel.appendChild(document.createTextNode(' Persistent'));
+    ui.composerInspector.appendChild(persistentLabel);
+    labelFor('Volume', numberInput(props.volume ?? 0.7, (value) => patchComposerNode({ volume: value }, { preserveInspector: true }), 0, 1, 0.05));
+    labelFor('Offset ms', numberInput(props.offsetMs ?? 0, (value) => patchComposerNode({ offsetMs: value }, { preserveInspector: true }), 0, 600000, 50));
+    labelFor('Fade ms', numberInput(props.fadeMs ?? 40, (value) => patchComposerNode({ fadeMs: value }, { preserveInspector: true }), 0, 30000, 10));
+    labelFor('Trigger', selectInput(
+      [{ value: 'scene-enter', label: 'Scene enter' }, { value: 'scene-exit', label: 'Scene exit' }, { value: 'manual', label: 'Manual' }],
+      props.trigger ?? 'scene-enter',
+      (value) => patchComposerNode({ trigger: value }, { preserveInspector: true }),
+    ));
+    labelFor('Action', selectInput(
+      [{ value: 'play', label: 'Play' }, { value: 'stop', label: 'Stop' }, { value: 'crossfade', label: 'Crossfade' }, { value: 'duck', label: 'Duck' }],
+      props.action ?? 'play',
+      (value) => patchComposerNode({ action: value }, { preserveInspector: true }),
+    ));
+  } else {
+    ui.composerInspector.appendChild(el('p', 'studio-hint', definition.description ?? 'This node has no editable semantic properties.'));
+  }
+  const privateLabel = el('label', null, 'Node private notes (director-only, sanitized from public export)');
+  const privateArea = el('textarea');
+  privateArea.rows = 2;
+  privateArea.value = typeof node.privateNotes === 'string' ? node.privateNotes : '';
+  privateArea.addEventListener('input', () => {
+    const graphNow = currentGraph();
+    if (!graphNow) return;
+    commitGraph(updateGraphNodeProperties(graphNow, node.id, {}, { privateNotes: privateArea.value }), { preserveInspector: true });
+  });
+  privateLabel.appendChild(privateArea);
+  ui.composerInspector.appendChild(privateLabel);
+}
+
+function renderComposerFindings() {
+  if (!ui.composerFindings) return;
+  ui.composerFindings.replaceChildren();
+  if (!state.composer.validated) {
+    ui.composerFindings.textContent = 'No validation run yet.';
+    return;
+  }
+  const all = [
+    ...(state.composer.findings ?? []).map((entry) => ({ ...entry, source: 'graph' })),
+    ...(state.composer.preflightFindings ?? []).map((entry) => ({ ...entry, source: 'preflight' })),
+  ];
+  if (all.length === 0) {
+    ui.composerFindings.textContent = 'Graph validates cleanly offline. Compile & save persists the isolated draft.';
+    return;
+  }
+  ui.composerFindings.textContent = `${all.length} validation issue${all.length === 1 ? '' : 's'}:`;
+  const list = el('ul', 'composer-findings-list');
+  for (const entry of all) {
+    const li = el('li', null, `${entry.code}: ${entry.message}${entry.nodeId ? ` [node ${entry.nodeId}]` : ''}`);
+    if (entry.nodeId) {
+      li.tabIndex = 0;
+      li.addEventListener('click', () => selectComposerNode(entry.nodeId));
+      li.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          selectComposerNode(entry.nodeId);
+        }
+      });
+    }
+    list.appendChild(li);
+  }
+  ui.composerFindings.appendChild(list);
+}
+
+function compiledComposerManifest() {
+  if (state.composer.compiled) return state.composer.compiled;
+  if (state.manifest?.nodeGraph) return state.manifest;
+  return null;
+}
+
+function renderComposerPreview() {
+  if (!ui.composerPreviewStage || !ui.composerPreviewMeta) return;
+  const compiled = compiledComposerManifest();
+  const sceneList = Array.isArray(compiled?.scenes) ? compiled.scenes : [];
+  if (ui.composerPreviewScene) {
+    const previous = state.composer.previewSceneId ?? ui.composerPreviewScene.value;
+    ui.composerPreviewScene.replaceChildren();
+    for (const scene of sceneList) {
+      if (!scene?.id) continue;
+      const option = el('option', null, `${scene.id} · ${scene.title ?? ''}`);
+      option.value = scene.id;
+      ui.composerPreviewScene.appendChild(option);
+    }
+    if (previous && sceneList.some((scene) => scene.id === previous)) {
+      ui.composerPreviewScene.value = previous;
+    } else if (sceneList.length > 0) {
+      ui.composerPreviewScene.value = sceneList[0].id;
+      state.composer.previewSceneId = sceneList[0].id;
+    }
+  }
+  ui.composerPreviewStage.replaceChildren();
+  if (!compiled || sceneList.length === 0) {
+    ui.composerPreviewMeta.textContent = 'No compiled preview yet.';
+    return;
+  }
+  const sceneId = state.composer.previewSceneId && sceneList.some((scene) => scene.id === state.composer.previewSceneId)
+    ? state.composer.previewSceneId
+    : sceneList[0].id;
+  state.composer.previewSceneId = sceneId;
+  const scene = sceneList.find((entry) => entry.id === sceneId);
+  const visuals = Array.isArray(compiled.visuals) ? compiled.visuals : [];
+  const visualDoc = scene?.visual ? visuals.find((visual) => visual?.id === scene.visual) : null;
+  if (visualDoc) {
+    try {
+      mountVisual(ui.composerPreviewStage, visualDoc, { reducedMotion: false });
+    } catch (error) {
+      ui.composerPreviewStage.textContent = `Visual preview unavailable: ${error?.message ?? error}`;
+    }
+  } else {
+    const copy = el('div', 'studio-hint');
+    copy.appendChild(el('strong', null, scene?.title ?? sceneId));
+    copy.appendChild(el('div', null, scene?.body ?? ''));
+    ui.composerPreviewStage.appendChild(copy);
+  }
+  const audio = compiled.audio && typeof compiled.audio === 'object' ? compiled.audio : null;
+  ui.composerPreviewMeta.textContent = JSON.stringify({
+    graphSchemaVersion: compiled.nodeGraph?.schemaVersion,
+    scenes: sceneList.map((entry) => ({ id: entry.id, title: entry.title, visual: entry.visual ?? null })),
+    visuals: visuals.map((entry) => entry?.id).filter(Boolean),
+    audioAssets: Array.isArray(audio?.assets) ? audio.assets.map((entry) => entry?.id).filter(Boolean) : [],
+    audioCues: Array.isArray(audio?.cues) ? audio.cues.map((entry) => ({ id: entry?.id, asset: entry?.asset, sceneId: entry?.sceneId })) : [],
+    sceneAudio: audio?.scenes ?? {},
+  }, null, 2);
+}
+
+function renderComposer(options = {}) {
+  const graph = currentGraph();
+  if (ui.composerCreateGraph) ui.composerCreateGraph.hidden = Boolean(graph);
+  if (ui.composerValidate) ui.composerValidate.disabled = !graph;
+  if (ui.composerCompile) ui.composerCompile.disabled = !graph;
+  if (ui.composerFit) ui.composerFit.disabled = !graph;
+  if (ui.composerZoomIn) ui.composerZoomIn.disabled = !graph;
+  if (ui.composerZoomOut) ui.composerZoomOut.disabled = !graph;
+  if (ui.composerConnect) ui.composerConnect.disabled = !graph;
+  if (ui.composerNotice) {
+    ui.composerNotice.textContent = graph
+      ? `Editing ${(graph.nodes ?? []).length} node(s) and ${(graph.edges ?? []).length} connection(s). Compilation updates the isolated draft only; the live stage is never activated automatically.`
+      : 'This draft has no node graph. Create one explicitly to replace compiled show fields; legacy drafts stay untouched until you do.';
+  }
+  if (!graph) {
+    if (ui.composerNodes) ui.composerNodes.replaceChildren();
+    if (ui.composerEdges) ui.composerEdges.replaceChildren();
+    if (ui.composerPalette) ui.composerPalette.replaceChildren();
+    if (ui.composerNodeList) ui.composerNodeList.replaceChildren();
+    if (ui.composerEdgeList) ui.composerEdgeList.replaceChildren();
+    if (ui.composerInspector) ui.composerInspector.replaceChildren();
+    renderComposerFindings();
+    renderComposerPreview();
+    return;
+  }
+  if (!state.selectedNodeId || !(graph.nodes ?? []).some((node) => node.id === state.selectedNodeId)) {
+    state.selectedNodeId = (graph.nodes ?? []).find((node) => node.type === 'scene')?.id ?? graph.nodes?.[0]?.id ?? null;
+  }
+  renderComposerPalette();
+  renderComposerNodeList();
+  renderComposerConnectControls();
+  renderComposerEdgeList();
+  renderComposerNodesAndEdges();
+  applyComposerViewport();
+  if (options.preserveInspector !== true) renderComposerInspector();
+  renderComposerFindings();
+  renderComposerPreview();
+}
+
+function fitComposerView() {
+  const graph = currentGraph();
+  if (!graph || !ui.composerCanvas) return;
+  if ((graph.nodes ?? []).length === 0) {
+    state.composer.panX = 24;
+    state.composer.panY = 24;
+    state.composer.zoom = 1;
+    applyComposerViewport();
+    return;
+  }
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const node of graph.nodes) {
+    const box = composerNodeBox(node);
+    minX = Math.min(minX, node.position.x);
+    minY = Math.min(minY, node.position.y);
+    maxX = Math.max(maxX, node.position.x + box.width);
+    maxY = Math.max(maxY, node.position.y + box.height);
+  }
+  const canvasWidth = ui.composerCanvas.clientWidth || 720;
+  const canvasHeight = ui.composerCanvas.clientHeight || 560;
+  const zoom = clamp(Math.min((canvasWidth - 80) / Math.max(1, maxX - minX), (canvasHeight - 80) / Math.max(1, maxY - minY)), 0.3, 1.5);
+  state.composer.zoom = zoom;
+  state.composer.panX = Math.round(40 - minX * zoom);
+  state.composer.panY = Math.round(40 - minY * zoom);
+  applyComposerViewport();
+}
+
+async function validateComposerGraph() {
+  if (!state.draftId) return;
+  const graph = currentGraph();
+  if (!graph) {
+    say('Create a node graph first.', true);
+    return;
+  }
+  const response = await api(`/api/studio/drafts/${state.draftId}/graph/validate`, {
+    method: 'POST',
+    body: { graph },
+  });
+  const result = response.body?.result;
+  if (!result) {
+    say(response.body?.error ?? 'Graph validation failed.', true);
+    return;
+  }
+  state.composer.validated = true;
+  state.composer.findings = result.findings ?? [];
+  state.composer.preflightFindings = result.preflightFindings ?? [];
+  state.composer.compiled = result.compiled ?? null;
+  renderComposerFindings();
+  renderComposerPreview();
+  const total = (state.composer.findings.length + state.composer.preflightFindings.length);
+  say(total === 0 ? 'Graph validates cleanly offline and previews with the real visual renderer.' : `Graph validation found ${total} issue(s).`, total > 0);
+}
+
+async function compileComposerGraph() {
+  if (!state.draftId) return;
+  const graph = currentGraph();
+  if (!graph) {
+    say('Create a node graph first.', true);
+    return;
+  }
+  if (state.autosaveTimer) {
+    clearTimeout(state.autosaveTimer);
+    state.autosaveTimer = null;
+  }
+  const response = await api(`/api/studio/drafts/${state.draftId}/graph/compile`, {
+    method: 'POST',
+    body: { graph, expectedRevision: state.revision },
+  });
+  if (!response.ok) {
+    const findings = response.body?.findings ?? [];
+    state.composer.validated = true;
+    state.composer.findings = findings;
+    state.composer.preflightFindings = [];
+    renderComposerFindings();
+    say(response.body?.error ?? 'Node graph compile failed; nothing was saved.', true);
+    return;
+  }
+  state.manifest = cloneManifest(response.body.view.manifest);
+  state.revision = response.body.view.draft.revision;
+  state.composer.compiled = response.body.view.manifest;
+  state.composer.validated = true;
+  state.composer.findings = [];
+  state.composer.preflightFindings = [];
+  markDirty(false);
+  renderAll();
+  renderComposer();
+  say('Compiled node graph into the isolated draft. Nothing was activated.');
+  scheduleHistoryRefresh();
+}
+
 // --- pointer timeline interactions ---------------------------------------
 
 function beginScrub(event) {
   if (event.button !== undefined && event.button !== 0) return;
+  if (currentGraph()) {
+    say('Node Composer owns scenes and timeline cues; edit the graph instead.', true);
+    return;
+  }
   event.preventDefault();
   const rect = ui.timelineContent.getBoundingClientRect();
   const seek = (clientX) => {
@@ -985,6 +1910,10 @@ function beginScrub(event) {
 }
 
 function beginClipPointer(event, clip, node) {
+  if (currentGraph()) {
+    say('Node Composer owns scenes and timeline cues; edit the graph instead.', true);
+    return;
+  }
   if (event.button !== undefined && event.button !== 0) return;
   if (clip.editable === false) return;
   const handle = event.target?.closest?.('.studio-clip-handle');
@@ -1162,6 +2091,29 @@ function loadView(view) {
   }
   state.selectedClipId = null;
   state.waveformCache.clear();
+  const graph = currentGraph();
+  state.composer.findings = [];
+  state.composer.preflightFindings = [];
+  state.composer.validated = false;
+  state.composer.pendingOutput = null;
+  state.composer.compiled = null;
+  state.composer.dragging = null;
+  state.composer.panning = null;
+  if (graph) {
+    const viewport = graph.viewport && typeof graph.viewport === 'object' ? graph.viewport : null;
+    state.composer.panX = Number.isFinite(viewport?.x) ? viewport.x : 24;
+    state.composer.panY = Number.isFinite(viewport?.y) ? viewport.y : 24;
+    state.composer.zoom = clamp(Number(viewport?.zoom) || 1, 0.2, 4);
+    if (!state.selectedNodeId || !(graph.nodes ?? []).some((node) => node.id === state.selectedNodeId)) {
+      state.selectedNodeId = (graph.nodes ?? []).find((node) => node.type === 'scene')?.id ?? graph.nodes?.[0]?.id ?? null;
+    }
+    state.composer.previewSceneId = sceneList[0]?.id ?? null;
+    state.workspace = 'composer';
+  } else {
+    state.selectedNodeId = null;
+    state.composer.previewSceneId = null;
+    if (state.workspace === 'composer') state.workspace = 'cartridge';
+  }
   renderAll();
   renderFindings([]);
   void refreshAssets();
@@ -1177,6 +2129,9 @@ function renderAll() {
   renderPreview();
   syncDraftButtons();
   updatePlayhead(clock.position());
+  applyWorkspaceVisibility();
+  applyOwnershipLock();
+  renderComposer();
   if (ui.duplicateId && !ui.duplicateId.value && state.manifest?.id) ui.duplicateId.value = `${state.manifest.id}-remix`;
   if (ui.previewTitle) ui.previewTitle.tabIndex = -1;
 }
@@ -1213,6 +2168,7 @@ async function saveDraft(options = {}) {
     clearTimeout(state.autosaveTimer);
     state.autosaveTimer = null;
   }
+  const sentGraphKey = JSON.stringify(state.manifest?.nodeGraph ?? null);
   state.saving = true;
   try {
     const response = await api(`/api/studio/drafts/${state.draftId}/save`, {
@@ -1231,6 +2187,20 @@ async function saveDraft(options = {}) {
     }
     state.revision = response.body.view.draft.revision;
     state.lastSavedAt = Date.now();
+    const returnedManifest = response.body.view?.manifest;
+    const currentGraphKey = JSON.stringify(state.manifest?.nodeGraph ?? null);
+    if (returnedManifest && currentGraphKey === sentGraphKey) {
+      state.manifest = cloneManifest(returnedManifest);
+      if (state.manifest?.nodeGraph) state.composer.compiled = null;
+      if (state.workspace === 'composer' && state.manifest?.nodeGraph) {
+        renderTimeline();
+        renderSceneList();
+        renderPreview();
+        renderComposer({ preserveInspector: true });
+      } else {
+        renderAll();
+      }
+    }
     markDirty(false);
     if (ui.undo) ui.undo.disabled = false;
     if (ui.redo) ui.redo.disabled = false;
@@ -1986,6 +2956,156 @@ function bindAiInspector() {
   ui.aiSimulate?.addEventListener('click', () => void simulateAi());
 }
 
+function bindComposerControls() {
+  ui.workspaceCartridge?.addEventListener('click', () => setWorkspace('cartridge'));
+  ui.workspaceComposer?.addEventListener('click', () => setWorkspace('composer'));
+  ui.openComposer?.addEventListener('click', () => setWorkspace('composer'));
+  ui.composerCreateGraph?.addEventListener('click', () => {
+    if (!state.manifest) return;
+    const graph = starterGraph();
+    state.selectedNodeId = 'scene-1';
+    state.composer.pendingOutput = null;
+    state.composer.panX = graph.viewport?.x ?? 24;
+    state.composer.panY = graph.viewport?.y ?? 24;
+    state.composer.zoom = graph.viewport?.zoom ?? 1;
+    commitGraph(graph);
+    setWorkspace('composer');
+    say('Created an explicit node graph for this draft. Existing non-graph drafts are never migrated automatically.');
+  });
+  ui.composerValidate?.addEventListener('click', () => void validateComposerGraph());
+  ui.composerCompile?.addEventListener('click', () => void compileComposerGraph());
+  ui.composerFit?.addEventListener('click', () => fitComposerView());
+  ui.composerZoomIn?.addEventListener('click', () => {
+    state.composer.zoom = clamp(state.composer.zoom * 1.15, 0.25, 2.5);
+    applyComposerViewport();
+  });
+  ui.composerZoomOut?.addEventListener('click', () => {
+    state.composer.zoom = clamp(state.composer.zoom / 1.15, 0.25, 2.5);
+    applyComposerViewport();
+  });
+  ui.composerPreviewScene?.addEventListener('change', () => {
+    state.composer.previewSceneId = ui.composerPreviewScene.value || null;
+    renderComposerPreview();
+  });
+  ui.composerDeleteNode?.addEventListener('click', () => {
+    const graph = currentGraph();
+    if (!graph || !state.selectedNodeId) return;
+    const removed = state.selectedNodeId;
+    state.selectedNodeId = null;
+    state.composer.pendingOutput = null;
+    commitGraph(deleteGraphNode(graph, removed));
+    say(`Deleted node ${removed}.`);
+  });
+  ui.composerDisconnectNode?.addEventListener('click', () => {
+    const graph = currentGraph();
+    if (!graph || !state.selectedNodeId) return;
+    const id = state.selectedNodeId;
+    state.composer.pendingOutput = null;
+    commitGraph(disconnectGraphNodeEdges(graph, id));
+    say(`Disconnected all edges for node ${id}.`);
+  });
+  ui.composerConnect?.addEventListener('click', () => {
+    const graph = currentGraph();
+    if (!graph) return;
+    const fromNode = ui.composerConnectFromNode?.value ?? '';
+    const fromPort = ui.composerConnectFromPort?.value ?? '';
+    const toNode = ui.composerConnectToNode?.value ?? '';
+    const toPort = ui.composerConnectToPort?.value ?? '';
+    const result = connectGraphPorts(graph, { nodeId: fromNode, portId: fromPort }, { nodeId: toNode, portId: toPort });
+    if (!result.ok) {
+      say(result.error ?? 'Connection refused.', true);
+      return;
+    }
+    state.composer.pendingOutput = null;
+    state.selectedEdgeId = result.edge?.id ?? null;
+    commitGraph(result.graph);
+    say(`Connected ${fromNode}.${fromPort} to ${toNode}.${toPort}.`);
+  });
+  ui.composerConnectFromNode?.addEventListener('change', () => renderComposerConnectControls());
+  ui.composerConnectToNode?.addEventListener('change', () => renderComposerConnectControls());
+  ui.composerCanvas?.addEventListener('pointerdown', (event) => {
+    if (event.button !== undefined && event.button !== 0) return;
+    if (event.target?.closest?.('.composer-node')) return;
+    if (!currentGraph()) return;
+    state.composer.panning = {
+      startX: event.clientX,
+      startY: event.clientY,
+      originX: state.composer.panX,
+      originY: state.composer.panY,
+    };
+    const move = (moveEvent) => {
+      const panning = state.composer.panning;
+      if (!panning) return;
+      state.composer.panX = panning.originX + (moveEvent.clientX - panning.startX);
+      state.composer.panY = panning.originY + (moveEvent.clientY - panning.startY);
+      applyComposerViewport();
+    };
+    const up = () => {
+      state.composer.panning = null;
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+  });
+  ui.composerCanvas?.addEventListener('wheel', (event) => {
+    if (!event.ctrlKey && !event.metaKey) return;
+    event.preventDefault();
+    const factor = event.deltaY < 0 ? 1.1 : 0.9;
+    state.composer.zoom = clamp(state.composer.zoom * factor, 0.25, 2.5);
+    applyComposerViewport();
+  });
+  ui.composerCanvas?.addEventListener('keydown', (event) => {
+    const target = event.target;
+    const tag = String(target?.tagName ?? '').toLowerCase();
+    if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) return;
+    const graph = currentGraph();
+    if (!graph) return;
+    const node = selectedGraphNode();
+    if (event.key === 'Escape') {
+      state.composer.pendingOutput = null;
+      renderComposer({ preserveInspector: true });
+      return;
+    }
+    if (event.key === 'Delete' || event.key === 'Backspace') {
+      if (!node) return;
+      event.preventDefault();
+      const removed = node.id;
+      state.selectedNodeId = null;
+      state.composer.pendingOutput = null;
+      commitGraph(deleteGraphNode(graph, removed));
+      say(`Deleted node ${removed}.`);
+      return;
+    }
+    if (event.key === '+' || event.key === '=') {
+      event.preventDefault();
+      state.composer.zoom = clamp(state.composer.zoom * 1.15, 0.25, 2.5);
+      applyComposerViewport();
+      return;
+    }
+    if (event.key === '-' || event.key === '_') {
+      event.preventDefault();
+      state.composer.zoom = clamp(state.composer.zoom / 1.15, 0.25, 2.5);
+      applyComposerViewport();
+      return;
+    }
+    if (event.key.toLowerCase() === 'f') {
+      event.preventDefault();
+      fitComposerView();
+      return;
+    }
+    const arrows = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+    const delta = arrows[event.key];
+    if (!delta || !node) return;
+    event.preventDefault();
+    const step = event.shiftKey ? 50 : 10;
+    const next = moveGraphNode(graph, node.id, { x: node.position.x + delta[0] * step, y: node.position.y + delta[1] * step });
+    commitGraph(next, { preserveInspector: true });
+  });
+}
+
 function bindTabs() {
   for (const tab of ui.tabs) {
     tab.addEventListener('click', () => {
@@ -2236,6 +3356,7 @@ async function boot() {
   bindTabs();
   bindSceneInspector();
   bindAiInspector();
+  bindComposerControls();
   bindGlobalControls();
   await refreshDrafts();
   const requested = new URLSearchParams(location.search).get('draft');
@@ -2272,6 +3393,13 @@ async function boot() {
     transportPause,
     transportStop,
     toggleMode: toggleStudioMode,
+    setWorkspace,
+    renderComposer,
+    validateComposerGraph,
+    compileComposerGraph,
+    fitComposerView,
+    selectComposerNode,
+    currentGraph,
   };
   if (new URLSearchParams(location.search).get('rehearse') === '1') {
     if (ui.modeRehearse) ui.modeRehearse.click();
