@@ -1650,6 +1650,7 @@ function bootDirector(options: { omitIds?: string[]; failUrls?: Record<string, n
   };
 
   const ctx: vm.Context = vm.createContext({
+    AbortController,
     ...win,
     window: win,
     document: doc,

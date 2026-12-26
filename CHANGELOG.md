@@ -3,6 +3,27 @@
 All notable changes to StageMind are recorded here. The application version is
 read from `package.json`.
 
+## Unreleased
+
+### Show-control resilience
+
+- Pocket Remote reconnects after the server or Wi-Fi drops. Previously an
+  unreachable server threw inside the error handler and no retry was scheduled.
+- Pocket Remote detects a silently dead link, and reconnects at once when the
+  phone wakes or rejoins the network.
+- STOP is repeated until confirmed on the phone and in Director, and reports
+  `STOP NOT CONFIRMED` if it never lands. In Director it is no longer dropped
+  while another command is waiting for a reply.
+- A quick second tap on the phone's STOP no longer clears the stop, including
+  when the state stream confirms the latch before the HTTP reply; duplicate
+  STOP retry loops are suppressed.
+- Commands time out instead of waiting forever. Navigation is never repeated
+  automatically.
+- Older replies no longer overwrite newer state on screen.
+- Refused, stale and changed-production commands show the correct message.
+- Android: the Next volume key works again. A `data-alias` attribute hid the
+  only Next button from the app; installed APKs need no update.
+
 ## 0.13.0 - 2026-12-23
 
 ### Cartridge Studio (Mission 026)
