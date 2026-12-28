@@ -1,0 +1,53 @@
+{
+  "schema": "stagemind.full-duplex-evidence",
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-24T07:05:53.751Z",
+  "mission": "Mission 028: Full Duplex Conversation",
+  "offline": true,
+  "providerCalls": 0,
+  "microphoneInput": {
+    "sampleRate": 24000,
+    "channels": 1,
+    "chunkMs": 100,
+    "chunkCount": 10,
+    "acceptedChunks": 10,
+    "bytes": 48000,
+    "peak": 0.036621,
+    "rms": 0.028367,
+    "clippingChunks": 0,
+    "duplicateRejected": true,
+    "speechStarts": 1,
+    "speechEnds": 1,
+    "measuredInputToOutputLatencyMs": 340,
+    "bargeInInterruptions": 1,
+    "releaseHysteresisMs": 350
+  },
+  "vadFixture": {
+    "speechStartAt100ms": true,
+    "heldDuringReleaseWindow": true,
+    "endedAfterHangover": true
+  },
+  "soundstageDucking": {
+    "musicGainBase": 0.8,
+    "duckAttackGain": 0.2,
+    "duckRecoveredGain": 0.8,
+    "duckStartAmount": 0,
+    "duckAttackAmount": 1,
+    "duckHeldAmount": 1,
+    "duckReleaseAmount": 0.30769,
+    "duckRecoveredAmount": 0
+  },
+  "freedomToChat": {
+    "preflightOk": true,
+    "title": "Freedom to Chat: The Open Mind",
+    "sceneCount": 6,
+    "cueCount": 7,
+    "briefingPresent": true,
+    "noAutomaticNarration": true
+  },
+  "verification": {
+    "testFile": "tests/full-duplex.test.ts",
+    "suite": "npm run check",
+    "ownerRun": "Physical microphone, HDMI/output gain, music ducking under real audio and live GPT-Live entitlement/session acceptance remain owner-run."
+  }
+}

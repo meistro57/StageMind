@@ -116,6 +116,34 @@ switches. See [Director quickstart](DIRECTOR-QUICKSTART.md).
 Physical confirmation of the Director upload progress and download prompt remains
 Mark's test; the offline suite only proves the server and DOM contract.
 
+## Full-duplex conversation (Mission 028)
+
+Offline first: `npm run check` and `npm run audio:full-duplex-check`. Then on the
+presentation laptop with an approved key:
+
+1. Activate **Freedom to Chat** and open Director Conversation.
+2. Connect GPT-Live deliberately, choose the output owner and confirm session
+   time remaining is visible.
+3. Press **Enable microphone** explicitly, grant permission, choose the device
+   and confirm the waveform and input meter move.
+4. Speak a question about the current scene/briefing; confirm the answer matches
+   the active production and never claims to see the screen.
+5. Request a scene change and a live-canvas drawing; confirm the scene changes,
+   the canvas stays pending until exact approval and the microphone stays live.
+6. Interrupt while the assistant speaks; confirm output stops immediately, no
+   stale speech replays and the interrupted indicator appears.
+7. Enable ambient music and converse; confirm ducking during conversation and
+   smooth recovery.
+8. Press STOP while speaking; confirm output and microphone stop immediately.
+   Clear STOP and confirm capture does not restart without Enable microphone.
+9. Exercise mute, push-to-talk, device disconnect and session expiry, then check
+   Voice Lab for microphone sample rate/channels, RMS/peak/clipping, packet
+   timing, VAD/interruption events, input-to-output latency, transport/ownership,
+   echo-cancellation configuration and delegation counters with no credentials.
+
+The complete checklist and offline coverage are in
+[full-duplex conversation](FULL-DUPLEX.md).
+
 ## Live AI-authored canvas
 
 Offline first: run the live canvas, sketch renderer, patch, continuity and HTTP

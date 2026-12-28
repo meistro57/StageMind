@@ -1,6 +1,7 @@
 import { renderVisual } from './visual.js';
 import { createLiveSpeechPlayer, liveSpeechAllowedState } from './live-speech-player.js';
 import { mountVoiceLab } from './voice-lab.js';
+import { createMicrophoneCapture } from './microphone-capture.js';
 import { mountSoundstage } from './soundstage.js';
 import { mountLivingSceneBlock } from './living-scenes.js';
 import { mountLivingLabBlock } from './living-lab.js';
@@ -73,6 +74,8 @@ let inFlight = false;
 let notesFor = null; // slide index whose notes are on screen
 const directorLiveSpeech = createLiveSpeechPlayer({ owner: 'director' });
 window.__directorLiveSpeech = directorLiveSpeech;
+let productionMicController = null;
+let productionConversationActivity = null;
 window.addEventListener('pointerdown', () => directorLiveSpeech.arm(), { once: true });
 window.addEventListener('keydown', () => directorLiveSpeech.arm(), { once: true });
 
@@ -240,6 +243,9 @@ function render(state) {
 
   if (notesEl && notesFor !== state.slide) void loadNotes(state.slide);
   directorLiveSpeech.setAllowed(liveSpeechAllowedState(state));
+  if (!liveSpeechAllowedState(state) && productionMicController) {
+    stopProductionMicrophoneLocal('safety', { notifyServer: false });
+  }
 
   // Let the narration panel re-evaluate its buttons: a stop, mute or blackout
   // makes Play unavailable, and the console should show that rather than
@@ -559,6 +565,14 @@ function connect() {
       directorLiveSpeech.handleEvent(JSON.parse(event.data)?.payload ?? {});
     } catch {
       // Ignore a malformed speech frame; late packets are dropped by the player.
+    }
+  });
+  source.addEventListener('conversation-activity', (event) => {
+    try {
+      productionConversationActivity = JSON.parse(event.data)?.payload ?? null;
+      renderConversationMic();
+    } catch {
+      // Ignore a malformed activity frame.
     }
   });
   source.addEventListener('error', () => {
@@ -2894,13 +2908,379 @@ const convRefreshBtn = document.getElementById('live-conv-refresh');
 const convToolsEl = document.getElementById('live-conv-tools');
 const convUsageEl = document.getElementById('live-conv-usage');
 const convMessageEl = document.getElementById('live-conv-message');
+const convMicEnableBtn = document.getElementById('live-conv-mic-enable');
+const convMicDisableBtn = document.getElementById('live-conv-mic-disable');
+const convMicMuteBtn = document.getElementById('live-conv-mic-mute');
+const convMicDeviceEl = document.getElementById('live-conv-mic-device');
+const convMicRefreshBtn = document.getElementById('live-conv-mic-refresh');
+const convMicModeEl = document.getElementById('live-conv-mic-mode');
+const convMicGainEl = document.getElementById('live-conv-mic-gain');
+const convMicGainOut = document.getElementById('live-conv-mic-gain-output');
+const convMicPttBtn = document.getElementById('live-conv-mic-ptt');
+const convMicWaveformEl = document.getElementById('live-conv-mic-waveform');
+const convMicMeterEl = document.getElementById('live-conv-mic-meter');
+const convMicMeterFillEl = document.getElementById('live-conv-mic-meter-fill');
+const convMicIndicatorEl = document.getElementById('live-conv-mic-indicator');
+const convMicPermissionEl = document.getElementById('live-conv-mic-permission');
+const convMicConnectionEl = document.getElementById('live-conv-mic-connection');
+const convMicSessionTimeEl = document.getElementById('live-conv-mic-session-time');
+const convMicTransmitEl = document.getElementById('live-conv-mic-transmit');
+const convMicLevelEl = document.getElementById('live-conv-mic-level');
+const convMicEchoEl = document.getElementById('live-conv-mic-echo');
+const convMicStatusEl = document.getElementById('live-conv-mic-status');
 let productionConversation = null;
 let conversationSending = false;
+let productionMicState = { active: false, transmitting: false, permission: 'unknown', devices: [], waveform: [] };
+let microphoneStarting = false;
+let micDeviceSignature = '';
+let lastMicInterruptedAt = 0;
+let lastVoiceInterruptionCount = 0;
+let micStatusOverride = null;
 
 function conversationSay(text, error = false) {
   if (!convMessageEl) return;
   convMessageEl.textContent = text;
   convMessageEl.dataset.error = String(error);
+}
+
+function drawMicWaveform(samples) {
+  if (!convMicWaveformEl || typeof convMicWaveformEl.getContext !== 'function') return;
+  const ctx = convMicWaveformEl.getContext('2d');
+  if (!ctx) return;
+  const width = convMicWaveformEl.width || 480;
+  const height = convMicWaveformEl.height || 64;
+  ctx.fillStyle = '#0b0805';
+  ctx.fillRect(0, 0, width, height);
+  ctx.strokeStyle = 'rgba(242, 169, 59, 0.16)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(0, height / 2);
+  ctx.lineTo(width, height / 2);
+  for (let x = 0; x <= width; x += 48) {
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, height);
+  }
+  ctx.stroke();
+  const values = Array.isArray(samples) ? samples : [];
+  if (values.length === 0) {
+    ctx.fillStyle = 'rgba(244, 233, 210, 0.4)';
+    ctx.font = '11px ui-monospace, monospace';
+    ctx.fillText('Microphone is off', 10, height / 2 + 4);
+    return;
+  }
+  ctx.strokeStyle = '#ffd27a';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  for (let index = 0; index < values.length; index += 1) {
+    const value = Math.max(-1, Math.min(1, Number(values[index]) || 0));
+    const x = (index / Math.max(1, values.length - 1)) * width;
+    const y = height / 2 - value * (height * 0.4);
+    if (index === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.stroke();
+}
+
+function updateMicMeter(levels = {}) {
+  const peak = Number.isFinite(levels.peak) ? levels.peak : 0;
+  const rms = Number.isFinite(levels.rms) ? levels.rms : 0;
+  if (convMicMeterFillEl) convMicMeterFillEl.style.width = `${Math.min(100, Math.round(peak * 100))}%`;
+  if (convMicMeterEl) convMicMeterEl.dataset.clipping = String(Boolean(levels.clipping || productionMicState.clipping));
+  if (convMicLevelEl) convMicLevelEl.textContent = `${rms.toFixed(3)} RMS / ${peak.toFixed(3)} peak`;
+  drawMicWaveform(levels.waveform ?? productionMicState.waveform ?? []);
+}
+
+function micPermissionLabel(permission) {
+  switch (permission) {
+    case 'granted': return 'Granted';
+    case 'denied': return 'Denied';
+    case 'prompt': return 'Prompt required';
+    case 'unavailable': return 'Unavailable';
+    default: return 'Unknown';
+  }
+}
+
+function formatSessionTime(session) {
+  if (!session || session.maxSeconds === null || session.maxSeconds === undefined) return 'No fixed limit reported';
+  if (session.remainingSeconds === null || session.remainingSeconds === undefined) return 'Not connected';
+  const seconds = Math.max(0, Math.round(session.remainingSeconds));
+  const minutes = Math.floor(seconds / 60);
+  const rest = String(seconds % 60).padStart(2, '0');
+  return `${minutes}:${rest} remaining of ${Math.round(session.maxSeconds)}s`;
+}
+
+function renderConversationMic() {
+  const local = productionMicController?.snapshot?.() ?? productionMicState ?? {};
+  const serverMic = productionConversation?.microphone ?? {};
+  const live = productionConversation?.live ?? {};
+  const status = live.status ?? 'disconnected';
+  const session = productionConversation?.session ?? null;
+  const voice = productionConversation?.voice ?? {};
+  const safetyAllowed = !current || liveSpeechAllowedState(current);
+  const active = Boolean(local.active || serverMic.active);
+  const transmitting = Boolean(local.active && local.transmitting && serverMic.active && serverMic.transmitting && safetyAllowed);
+  const speaking = Boolean(
+    productionConversation?.speech?.activeUtteranceId ||
+    voice.outputActive ||
+    productionConversationActivity?.speaking ||
+    directorLiveSpeech.stats?.().playingUtteranceId,
+  );
+  const thinking = Boolean(live.turnInFlight || voice.thinking || productionConversationActivity?.thinking);
+  const justInterrupted = Date.now() - lastMicInterruptedAt < 3500;
+  const denied = local.permission === 'denied' || local.errorCode === 'denied';
+  let indicatorState = 'idle';
+  let indicatorText = 'Idle';
+  if (denied || local.errorCode === 'insecure' || local.errorCode === 'unsupported') {
+    indicatorState = 'error';
+    indicatorText = 'Permission issue';
+  } else if (justInterrupted) {
+    indicatorState = 'interrupted';
+    indicatorText = 'Interrupted';
+  } else if (speaking) {
+    indicatorState = 'speaking';
+    indicatorText = 'Speaking';
+  } else if (thinking) {
+    indicatorState = 'thinking';
+    indicatorText = 'Thinking';
+  } else if (transmitting) {
+    indicatorState = 'listening';
+    indicatorText = local.muted ? 'Muted' : 'Listening';
+  } else if (active) {
+    indicatorState = 'idle';
+    indicatorText = local.muted ? 'Muted' : 'Microphone ready';
+  }
+  if (convMicIndicatorEl) {
+    convMicIndicatorEl.dataset.state = indicatorState;
+    convMicIndicatorEl.textContent = indicatorText;
+  }
+  const blocked = Boolean(current && !liveSpeechAllowedState(current));
+  if (convMicEnableBtn) {
+    convMicEnableBtn.disabled = microphoneStarting || active || status !== 'connected' || blocked;
+  }
+  if (convMicDisableBtn) convMicDisableBtn.disabled = !active && !microphoneStarting;
+  if (convMicMuteBtn) {
+    convMicMuteBtn.disabled = !active;
+    convMicMuteBtn.setAttribute('aria-pressed', String(Boolean(local.muted)));
+    convMicMuteBtn.textContent = local.muted ? 'Unmute input' : 'Mute input';
+  }
+  if (convMicPttBtn) {
+    convMicPttBtn.disabled = !active || local.mode !== 'push-to-talk';
+    convMicPttBtn.setAttribute('aria-pressed', String(Boolean(local.pushToTalk)));
+  }
+  if (convMicDeviceEl) convMicDeviceEl.disabled = active;
+  if (convMicRefreshBtn) convMicRefreshBtn.disabled = active;
+  if (convMicModeEl) {
+    if (local.mode && convMicModeEl.value !== local.mode) convMicModeEl.value = local.mode;
+  }
+  if (convMicGainEl && !convMicGainEl.dataset.dragging) {
+    const percent = Math.round((Number.isFinite(local.gain) ? local.gain : 1) * 100);
+    if (convMicGainEl.value !== String(percent)) convMicGainEl.value = String(percent);
+    if (convMicGainOut) convMicGainOut.textContent = `${percent}%`;
+  } else if (convMicGainOut) {
+    convMicGainOut.textContent = `${convMicGainEl?.value ?? 100}%`;
+  }
+  if (convMicPermissionEl) convMicPermissionEl.textContent = micPermissionLabel(local.permission);
+  if (convMicConnectionEl) convMicConnectionEl.textContent = status === 'connected' ? (transmitting ? 'Connected · microphone live' : 'Connected') : status;
+  if (convMicSessionTimeEl) convMicSessionTimeEl.textContent = formatSessionTime(session);
+  if (convMicTransmitEl) {
+    convMicTransmitEl.textContent = transmitting
+      ? `Transmitting${local.captureId || serverMic.captureId ? ` (${String(local.captureId || serverMic.captureId).slice(0, 12)})` : ''}`
+      : active ? 'Open, not transmitting' : 'Not transmitting';
+  }
+  if (convMicEchoEl) {
+    const echo = local.echoCancellation ?? serverMic.constraints?.echoCancellation;
+    const noise = local.noiseSuppression ?? serverMic.constraints?.noiseSuppression;
+    const agc = local.autoGainControl ?? serverMic.constraints?.autoGainControl;
+    convMicEchoEl.textContent = echo === false ? 'Off' : `${echo === true ? 'On' : 'Not reported'}${noise === true ? ' · noise suppression' : ''}${agc === true ? ' · AGC' : ''}`;
+  }
+  if (convMicStatusEl) {
+    let message;
+    let isError = false;
+    if (micStatusOverride) {
+      message = micStatusOverride.text;
+      isError = micStatusOverride.error === true;
+    } else if (local.lastError || serverMic.stoppedReason || (local.stoppedReason && local.stoppedReason !== 'operator' && local.stoppedReason !== 'pagehide')) {
+      const reason = local.lastError || serverMic.stoppedReason || local.stoppedReason;
+      message = local.errorCode === 'denied' || blocked || local.stoppedReason === 'device-disconnected'
+        ? `Microphone stopped: ${reason}`
+        : `Microphone: ${reason}`;
+      isError = Boolean(local.lastError) || blocked || local.stoppedReason === 'device-disconnected';
+    } else if (transmitting) {
+      message = local.muted ? 'Microphone is open but muted.' : 'Microphone is transmitting to the active GPT-Live session.';
+    } else if (active) {
+      message = local.mode === 'push-to-talk'
+        ? 'Microphone is open. Hold the talk button (or key) to transmit.'
+        : 'Microphone is open. Speak naturally; the assistant listens and can be interrupted.';
+    } else if (status !== 'connected') {
+      message = 'Connect GPT-Live, then press Enable microphone to open capture explicitly.';
+    } else {
+      message = 'Microphone is off. It opens only when you choose Enable microphone.';
+    }
+    convMicStatusEl.textContent = message;
+    convMicStatusEl.dataset.error = String(isError);
+  }
+  updateMicMeter({ peak: local.peak ?? 0, rms: local.rms ?? 0, clipping: local.clipping, waveform: local.waveform ?? [] });
+  syncMicDeviceOptions(local.devices ?? []);
+}
+
+function syncMicDeviceOptions(devices) {
+  if (!convMicDeviceEl) return;
+  const local = productionMicController?.snapshot?.() ?? productionMicState ?? {};
+  const list = Array.isArray(devices) ? devices : [];
+  const signature = JSON.stringify(list.map((device) => [device.deviceId, device.label])) + `|${local.deviceId ?? ''}`;
+  if (signature === micDeviceSignature) return;
+  micDeviceSignature = signature;
+  const currentValue = convMicDeviceEl.value;
+  convMicDeviceEl.textContent = '';
+  const defaultOption = document.createElement('option');
+  defaultOption.value = '';
+  defaultOption.textContent = 'System default';
+  convMicDeviceEl.appendChild(defaultOption);
+  for (const device of list) {
+    if (!device?.deviceId) continue;
+    const option = document.createElement('option');
+    option.value = device.deviceId;
+    option.textContent = device.label || 'Microphone';
+    convMicDeviceEl.appendChild(option);
+  }
+  const desired = local.deviceId || currentValue;
+  if (desired && Array.from(convMicDeviceEl.options ?? []).some((option) => option.value === desired)) {
+    convMicDeviceEl.value = desired;
+  }
+}
+
+function handleMicState(nextState) {
+  const wasActive = Boolean(productionMicState?.active);
+  productionMicState = nextState;
+  if (wasActive && !nextState.active && nextState.stoppedReason && !microphoneStarting) {
+    const localOnlyReasons = new Set(['operator', 'safety', 'session-disconnected', 'server-start-refused', 'server-start-failed', 'dispose', 'pagehide', 'pipeline-failed']);
+    if (!localOnlyReasons.has(nextState.stoppedReason)) {
+      const reason = nextState.stoppedReason;
+      micStatusOverride = { text: `Microphone stopped: ${reason}.`, error: true };
+      void productionConversationCommand('/api/live-canvas/conversation/microphone/stop', { reason }, 'Microphone stopped; capture tracks closed.');
+    }
+  }
+  renderConversationMic();
+}
+
+function handleMicLevels(levels) {
+  updateMicMeter(levels);
+}
+
+function handleMicVad(event) {
+  if (event?.speechStart) {
+    const speakingNow = Boolean(
+      productionConversation?.speech?.activeUtteranceId ||
+      productionConversation?.voice?.outputActive ||
+      directorLiveSpeech.stats?.().playingUtteranceId,
+    );
+    if (speakingNow) {
+      lastMicInterruptedAt = Date.now();
+      try { directorLiveSpeech.cancel?.('barge-in'); } catch { /* ignore */ }
+      void productionConversationCommand('/api/live-canvas/conversation/interrupt', { reason: 'barge-in' }, '');
+    }
+  }
+  renderConversationMic();
+}
+
+function handleMicPacketResponse(response) {
+  if (response && response.ok === true && response.bargeIn) {
+    lastMicInterruptedAt = Date.now();
+  }
+  renderConversationMic();
+}
+
+function stopProductionMicrophoneLocal(reason = 'operator', options = {}) {
+  const { notifyServer = true } = options;
+  if (!productionMicController) return;
+  const before = productionMicController.snapshot();
+  if (!before.active && !before.capturing && !before.transmitting) return;
+  productionMicController.stop(reason);
+  productionMicState = productionMicController.snapshot();
+  if (notifyServer) {
+    void productionConversationCommand('/api/live-canvas/conversation/microphone/stop', { reason }, '');
+  }
+  renderConversationMic();
+}
+
+async function enableProductionMicrophone() {
+  if (!productionMicController || microphoneStarting) return;
+  const status = productionConversation?.live?.status ?? 'disconnected';
+  if (status !== 'connected') {
+    conversationSay('Connect GPT-Live before enabling the microphone.', true);
+    return;
+  }
+  if (current && !liveSpeechAllowedState(current)) {
+    conversationSay('Microphone is blocked by the current stage safety state. Clear STOP/mute/Private first.', true);
+    return;
+  }
+  microphoneStarting = true;
+  micStatusOverride = null;
+  renderConversationMic();
+  directorLiveSpeech.arm();
+  const mode = convMicModeEl?.value === 'push-to-talk' ? 'push-to-talk' : 'hands-free';
+  const gain = Number(convMicGainEl?.value ?? 100) / 100;
+  const deviceId = convMicDeviceEl?.value || undefined;
+  const enabled = await productionMicController.enable({ deviceId, mode, gain });
+  if (!enabled.ok) {
+    microphoneStarting = false;
+    micStatusOverride = { text: `Microphone: ${enabled.error}`, error: true };
+    conversationSay(enabled.error, true);
+    renderConversationMic();
+    return;
+  }
+  const local = productionMicController.snapshot();
+  const started = await productionConversationCommand('/api/live-canvas/conversation/microphone/start', {
+    mode: local.mode,
+    gain: local.gain,
+    muted: local.muted,
+    echoCancellation: local.echoCancellation !== false,
+    noiseSuppression: local.noiseSuppression !== false,
+    autoGainControl: local.autoGainControl !== false,
+    sampleRate: local.sampleRate,
+    channels: local.channels,
+    deviceSelected: Boolean(local.deviceId),
+    ...(local.deviceLabel ? { deviceLabel: local.deviceLabel } : {}),
+    permission: local.permission,
+    ...(Number.isFinite(local.browserSampleRate) ? { browserSampleRate: local.browserSampleRate } : {}),
+  }, 'Microphone ready. Speak naturally; press Stop microphone to close capture.');
+  microphoneStarting = false;
+  if (!started?.captureId) {
+    productionMicController.stop('server-start-refused');
+    productionMicState = productionMicController.snapshot();
+    renderConversationMic();
+    return;
+  }
+  productionMicController.beginStreaming(started.captureId);
+  productionMicState = productionMicController.snapshot();
+  renderConversationMic();
+}
+
+async function disableProductionMicrophone(reason = 'operator') {
+  if (!productionMicController) return;
+  productionMicController.stop(reason);
+  productionMicState = productionMicController.snapshot();
+  micStatusOverride = null;
+  await productionConversationCommand('/api/live-canvas/conversation/microphone/stop', { reason }, 'Microphone stopped; capture tracks closed.');
+  renderConversationMic();
+}
+
+async function toggleProductionMicrophoneMute() {
+  if (!productionMicController) return;
+  const next = !productionMicController.snapshot().muted;
+  productionMicController.setMuted(next);
+  productionMicState = productionMicController.snapshot();
+  await productionConversationCommand('/api/live-canvas/conversation/microphone/mute', { muted: next }, next ? 'Microphone input muted.' : 'Microphone input unmuted.');
+  renderConversationMic();
+}
+
+async function refreshConversationMicDevices() {
+  if (!productionMicController) return;
+  const devices = await productionMicController.listDevices();
+  await productionMicController.refreshPermission();
+  productionMicState = productionMicController.snapshot();
+  syncMicDeviceOptions(devices);
+  renderConversationMic();
 }
 
 function renderProductionConversation(state) {
@@ -2910,6 +3290,23 @@ function renderProductionConversation(state) {
   updateFirstRunChecklist();
   const live = state.live ?? {};
   const status = live.status ?? 'disconnected';
+  const voice = state.voice ?? {};
+  if (Number.isFinite(voice.interruptionCount) && voice.interruptionCount > lastVoiceInterruptionCount) {
+    lastVoiceInterruptionCount = voice.interruptionCount;
+    lastMicInterruptedAt = Date.now();
+  } else if (Number.isFinite(voice.interruptionCount)) {
+    lastVoiceInterruptionCount = voice.interruptionCount;
+  }
+  if (productionMicController && !microphoneStarting) {
+    const local = productionMicController.snapshot();
+    if ((local.active || local.transmitting) && status !== 'connected') {
+      productionMicController.stop('session-disconnected');
+      productionMicState = productionMicController.snapshot();
+    } else if ((local.active || local.transmitting) && state.microphone && state.microphone.active === false && state.microphone.stoppedReason) {
+      productionMicController.stop(state.microphone.stoppedReason);
+      productionMicState = productionMicController.snapshot();
+    }
+  }
   if (convStatusEl) {
     const usage = live.usage ?? {};
     const metrics = live.metrics ?? {};
@@ -2932,7 +3329,7 @@ function renderProductionConversation(state) {
     const messages = Array.isArray(live.messages) ? live.messages : [];
     if (messages.length === 0) {
       const empty = document.createElement('div');
-      empty.textContent = 'No typed GPT-Live messages yet. Enable Allow AI show actions, connect, then type a request.';
+      empty.textContent = 'No GPT-Live messages yet. Enable Allow AI show actions, connect, then enable the microphone or type a request.';
       convMessagesEl.appendChild(empty);
     } else {
       for (const message of messages) {
@@ -2984,6 +3381,7 @@ function renderProductionConversation(state) {
       `audio ${metrics.lastAudioResponseLatencyMs ?? '?'}ms, tool avg ${metrics.averageToolRoundTripMs ?? '?'}ms`;
   }
   directorLiveSpeech.setAllowed(liveSpeechAllowedState(current));
+  renderConversationMic();
 }
 
 async function loadProductionConversation() {
@@ -3059,12 +3457,81 @@ async function sendProductionConversationMessage() {
 }
 
 initializePanel('live-conversation', () => {
-  convConnectBtn?.addEventListener('click', () => void productionConversationCommand('/api/live-canvas/conversation/connect', {}, 'GPT-Live typed session connected.'));
+  if (!productionMicController) {
+    productionMicController = createMicrophoneCapture({
+      onState: handleMicState,
+      onLevels: handleMicLevels,
+      onVad: handleMicVad,
+      onPacketResponse: handleMicPacketResponse,
+      onStopRequired: ({ code, error }) => {
+        conversationSay(error || `Microphone stopped (${code}).`, true);
+        void productionConversationCommand('/api/live-canvas/conversation/microphone/stop', { reason: code }, '');
+      },
+    });
+    productionMicState = productionMicController.snapshot();
+  }
+  convConnectBtn?.addEventListener('click', () => void productionConversationCommand('/api/live-canvas/conversation/connect', {}, 'GPT-Live session connected.'));
   convDisconnectBtn?.addEventListener('click', () => void productionConversationCommand('/api/live-canvas/conversation/disconnect', {}, 'GPT-Live disconnected.'));
   convTerminateBtn?.addEventListener('click', () => void productionConversationCommand('/api/live-canvas/conversation/terminate', {}, 'GPT-Live session ended cleanly.'));
   convInterruptBtn?.addEventListener('click', () => void productionConversationCommand('/api/live-canvas/conversation/interrupt', { reason: 'director' }, 'Speech interrupted.'));
   convAudioOwnerEl?.addEventListener('change', () => {
     void productionConversationCommand('/api/live-canvas/conversation/audio-output', { owner: convAudioOwnerEl.value }, `Speech output owner: ${convAudioOwnerEl.value}.`);
+  });
+  convMicEnableBtn?.addEventListener('click', () => void enableProductionMicrophone());
+  convMicDisableBtn?.addEventListener('click', () => void disableProductionMicrophone('operator'));
+  convMicMuteBtn?.addEventListener('click', () => void toggleProductionMicrophoneMute());
+  convMicRefreshBtn?.addEventListener('click', () => void refreshConversationMicDevices());
+  convMicDeviceEl?.addEventListener('change', () => {
+    if (productionMicController?.snapshot?.().active) return;
+    renderConversationMic();
+  });
+  convMicModeEl?.addEventListener('change', () => {
+    const mode = convMicModeEl.value === 'push-to-talk' ? 'push-to-talk' : 'hands-free';
+    productionMicController?.setMode?.(mode);
+    productionMicState = productionMicController?.snapshot?.() ?? productionMicState;
+    renderConversationMic();
+  });
+  convMicGainEl?.addEventListener('input', () => {
+    convMicGainEl.dataset.dragging = 'true';
+    const percent = Number(convMicGainEl.value);
+    if (convMicGainOut) convMicGainOut.textContent = `${Number.isFinite(percent) ? percent : 100}%`;
+    productionMicController?.setGain?.(Number.isFinite(percent) ? percent / 100 : 1);
+    productionMicState = productionMicController?.snapshot?.() ?? productionMicState;
+  });
+  convMicGainEl?.addEventListener('change', () => {
+    delete convMicGainEl.dataset.dragging;
+    renderConversationMic();
+  });
+  const pttStart = (event) => {
+    if (event?.pointerType !== undefined) event.preventDefault?.();
+    if (productionMicController?.snapshot?.().mode !== 'push-to-talk') return;
+    directorLiveSpeech.arm();
+    productionMicController.setPushToTalk(true);
+    productionMicState = productionMicController.snapshot();
+    renderConversationMic();
+  };
+  const pttEnd = () => {
+    if (productionMicController?.snapshot?.().mode !== 'push-to-talk') return;
+    productionMicController.setPushToTalk(false);
+    productionMicState = productionMicController.snapshot();
+    renderConversationMic();
+  };
+  convMicPttBtn?.addEventListener('pointerdown', pttStart);
+  convMicPttBtn?.addEventListener('pointerup', pttEnd);
+  convMicPttBtn?.addEventListener('pointerleave', pttEnd);
+  convMicPttBtn?.addEventListener('pointercancel', pttEnd);
+  convMicPttBtn?.addEventListener('blur', pttEnd);
+  convMicPttBtn?.addEventListener('keydown', (event) => {
+    if (event.key === ' ' || event.key === 'Enter') {
+      event.preventDefault();
+      pttStart(event);
+    }
+  });
+  convMicPttBtn?.addEventListener('keyup', (event) => {
+    if (event.key === ' ' || event.key === 'Enter') {
+      event.preventDefault();
+      pttEnd();
+    }
   });
   convSendBtn?.addEventListener('click', () => void sendProductionConversationMessage());
   convInputEl?.addEventListener('input', () => {
@@ -3078,7 +3545,24 @@ initializePanel('live-conversation', () => {
   });
   convRefreshBtn?.addEventListener('click', () => void loadProductionConversation());
   void loadProductionConversation();
-  setInterval(() => void loadProductionConversation(), 2500);
+  void refreshConversationMicDevices();
+  setInterval(() => {
+    void loadProductionConversation();
+    renderConversationMic();
+  }, 2500);
+  window.addEventListener('pagehide', () => {
+    if (productionMicController?.snapshot?.().active) {
+      productionMicController.stop('pagehide');
+      try {
+        navigator.sendBeacon?.(
+          '/api/live-canvas/conversation/microphone/stop',
+          new Blob([JSON.stringify({ reason: 'pagehide' })], { type: 'application/json' }),
+        );
+      } catch {
+        // Best-effort stop; the server also stops on disconnect/shutdown.
+      }
+    }
+  });
 });
 
 // --- production visual memory ----------------------------------------------
@@ -3524,11 +4008,38 @@ function voiceLabProductionDiagnostics() {
       return null;
     }
   })();
+  const localMic = (() => {
+    try {
+      return productionMicController?.diagnostics?.() ?? productionMicController?.snapshot?.() ?? productionMicState;
+    } catch {
+      return productionMicState;
+    }
+  })();
+  const serverMic = productionConversation?.microphone ?? live?.audioInput ?? null;
+  const localVoice = productionConversation?.voice ?? live?.voiceSession ?? null;
+  const mergedMic = serverMic
+    ? {
+        ...serverMic,
+        local: localMic,
+        error: localMic?.lastError ?? localMic?.error ?? null,
+        permission: localMic?.permission ?? serverMic.permission ?? null,
+        deviceLabel: localMic?.deviceLabel ?? serverMic.deviceLabel ?? null,
+        echoCancellation: localMic?.echoCancellation ?? serverMic.constraints?.echoCancellation ?? null,
+      }
+    : localMic;
   return {
     transport: 'server-relayed-pcm-sse',
+    microphoneTransport: serverMic?.transport ?? null,
     playbackOwner: directorLiveSpeech.owner,
     outputOwner: productionConversation?.audioOutput ?? null,
     conversationStatus: live?.status ?? null,
+    sessionOwner: productionConversation?.session?.scope?.productionId ?? null,
+    microphone: mergedMic,
+    voice: localVoice,
+    voiceSession: localVoice,
+    session: productionConversation?.session
+      ? { ...productionConversation.session, status: live?.status ?? null, sessionGeneration: live?.generation ?? null }
+      : null,
     remoteMediaTrack: { available: false, state: 'not-present', transport: 'server-relayed-pcm-sse' },
     playerStats,
     delegation: {

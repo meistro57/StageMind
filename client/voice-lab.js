@@ -78,6 +78,33 @@ export function buildVoiceLabReport(input = {}) {
   const production = input.productionDiagnostics ?? {};
   const delegation = input.delegation ?? production.delegation ?? snapshot.delegation ?? {};
   const engineSource = input.engineSource ?? production.engineSource ?? null;
+  const productionMic = production.microphone ?? input.productionMicrophone ?? null;
+  const localMic = microphone ?? {};
+  const micMetrics = productionMic?.metrics ?? {};
+  const micIntervals = micMetrics.intervalMs ?? {};
+  const micVad = productionMic?.vad ?? localMic.vad ?? {};
+  const micVoice = production.voice ?? production.voiceSession ?? {};
+  const micSession = production.session ?? null;
+  const micConstraints = productionMic?.constraints ?? {};
+  const micActive = productionMic ? Boolean(productionMic.active) : Boolean(localMic.active);
+  const micTransmitting = productionMic ? Boolean(productionMic.transmitting) : Boolean(localMic.transmitting);
+  const micPeak = Number.isFinite(micMetrics.peak) ? micMetrics.peak : localMic.peak ?? null;
+  const micRms = Number.isFinite(micMetrics.rms) ? micMetrics.rms : localMic.rms ?? null;
+  const micClip = productionMic ? Boolean(micMetrics.clippingChunks > 0) : Boolean(localMic.clipping);
+  const micSampleRate = productionMic?.sampleRate ?? (Number.isFinite(localMic.sampleRate) ? localMic.sampleRate : null);
+  const micChannels = productionMic?.channels ?? (Number.isFinite(localMic.channelCount) ? localMic.channelCount : (Number.isFinite(localMic.channels) ? localMic.channels : null));
+  const packetTiming = {
+    chunks: metric(Number.isFinite(micMetrics.chunks) ? micMetrics.chunks : localMic.chunksSent ?? null, '', 'measured'),
+    bytes: metric(Number.isFinite(micMetrics.bytes) ? micMetrics.bytes : localMic.bytesSent ?? null, 'bytes', 'measured'),
+    durationMs: metric(Number.isFinite(micMetrics.durationMs) ? micMetrics.durationMs : null, 'ms', 'measured'),
+    lastIntervalMs: metric(micIntervals.last ?? localMic.lastIntervalMs ?? null, 'ms', 'measured'),
+    averageIntervalMs: metric(micIntervals.average ?? localMic.averageIntervalMs ?? null, 'ms', 'measured'),
+    minIntervalMs: metric(micIntervals.min ?? localMic.minIntervalMs ?? null, 'ms', 'measured'),
+    maxIntervalMs: metric(micIntervals.max ?? localMic.maxIntervalMs ?? null, 'ms', 'measured'),
+    jitterMs: metric(micIntervals.jitter ?? null, 'ms', 'measured'),
+    droppedChunks: metric(Number.isFinite(micMetrics.droppedChunks) ? micMetrics.droppedChunks : localMic.packetsDropped ?? null, '', 'measured'),
+    duplicateChunks: metric(Number.isFinite(micMetrics.duplicateChunks) ? micMetrics.duplicateChunks : null, '', 'measured'),
+  };
   const inputRate = Number.isFinite(engine?.inputSampleRate) && engine.inputSampleRate > 0 ? engine.inputSampleRate : 24000;
   const receivedMs = metric(
     Number.isFinite(engine?.receivedMs) ? engine.receivedMs
@@ -176,6 +203,18 @@ export function buildVoiceLabReport(input = {}) {
         ),
         audioContextState: metric(capabilities.contextState ?? null, '', 'measured'),
         audioContextSampleRate: metric(capabilities.contextSampleRate ?? null, 'Hz', 'measured'),
+        microphoneTransport: metric(productionMic?.transport ?? production.microphoneTransport ?? null, '', 'measured'),
+        microphoneState: metric(productionMic ? (productionMic.transmitting ? 'transmitting' : productionMic.active ? 'open' : 'stopped') : null, '', 'measured'),
+        microphoneOwner: metric(production.sessionOwner ?? production.outputOwner ?? null, '', 'measured'),
+        sessionStatus: metric(micSession?.status ?? production.conversationStatus ?? null, '', 'measured'),
+        sessionGeneration: metric(micSession?.sessionGeneration ?? ownership.sessionGeneration ?? null, '', 'measured'),
+      },
+      latency: {
+        inputToOutputMs: metric(micVoice.inputToOutputLatencyMs ?? null, 'ms', 'measured'),
+        lastChunkToPlaybackMs: metric(latency.lastChunkToPlaybackMs ?? null, 'ms', 'measured'),
+        contextBaseLatencyMs: metric(latency.contextBaseLatencyMs ?? null, 'ms', 'measured'),
+        contextOutputLatencyMs: metric(latency.contextOutputLatencyMs ?? null, 'ms', 'measured'),
+        totalLatencyMs: metric(latency.totalLatencyMs ?? null, 'ms', 'measured'),
       },
       playback: {
         receivedMs,
@@ -224,15 +263,50 @@ export function buildVoiceLabReport(input = {}) {
           }
         : null,
       mixer: input.mixer ?? null,
-      microphone: microphone
-        ? {
-            active: metric(Boolean(microphone.active), '', 'measured'),
-            sampleRate: metric(microphone.sampleRate ?? null, 'Hz', 'measured'),
-            peak: metric(microphone.peak ?? null, '', 'measured'),
-            rms: metric(microphone.rms ?? null, '', 'measured'),
-            error: microphone.error ? redactDiagnosticText(microphone.error, 160) : null,
-          }
-        : null,
+      microphone: {
+        active: metric(micActive, '', 'measured'),
+        transmitting: metric(micTransmitting, '', 'measured'),
+        muted: metric(Boolean(productionMic?.muted ?? localMic.muted), '', 'measured'),
+        mode: metric(productionMic?.mode ?? localMic.mode ?? null, '', 'measured'),
+        gain: metric(productionMic?.gain ?? localMic.gain ?? null, '', 'measured'),
+        sampleRate: metric(micSampleRate, 'Hz', 'measured'),
+        channels: metric(micChannels, '', 'measured'),
+        browserSampleRate: metric(productionMic?.browserSampleRate ?? localMic.browserSampleRate ?? null, 'Hz', 'measured'),
+        peak: metric(micPeak, '', 'measured'),
+        rms: metric(micRms, '', 'measured'),
+        clipping: metric(Boolean(micClip), '', 'measured'),
+        clippingChunks: metric(Number.isFinite(micMetrics.clippingChunks) ? micMetrics.clippingChunks : null, '', 'measured'),
+        clippedSamples: metric(Number.isFinite(micMetrics.clippedSamples) ? micMetrics.clippedSamples : localMic.clippedSamples ?? null, '', 'measured'),
+        packetTiming,
+        vad: {
+          active: metric(Boolean(micVad.active), '', 'measured'),
+          speechStarts: metric(Number.isFinite(micVad.speechStarts) ? micVad.speechStarts : null, '', 'measured'),
+          speechEnds: metric(Number.isFinite(micVad.speechEnds) ? micVad.speechEnds : null, '', 'measured'),
+          lastEvent: metric(micVad.lastEvent ?? null, '', 'measured'),
+          lastEventAt: metric(micVad.lastEventAt ?? null, 'ms', 'measured'),
+        },
+        interruptions: {
+          count: metric(Number.isFinite(micVoice.interruptionCount) ? micVoice.interruptionCount : null, '', 'measured'),
+          lastReason: metric(micVoice.lastInterruptionReason ?? null, '', 'measured'),
+          interrupted: metric(typeof micVoice.interrupted === 'boolean' ? micVoice.interrupted : null, '', 'measured'),
+        },
+        config: {
+          echoCancellation: metric(typeof micConstraints.echoCancellation === 'boolean' ? micConstraints.echoCancellation : localMic.echoCancellation ?? null, '', 'measured'),
+          noiseSuppression: metric(typeof micConstraints.noiseSuppression === 'boolean' ? micConstraints.noiseSuppression : localMic.noiseSuppression ?? null, '', 'measured'),
+          autoGainControl: metric(typeof micConstraints.autoGainControl === 'boolean' ? micConstraints.autoGainControl : localMic.autoGainControl ?? null, '', 'measured'),
+          deviceSelected: metric(Boolean(productionMic?.deviceSelected ?? localMic.deviceId), '', 'measured'),
+          deviceLabel: productionMic?.deviceLabel ?? localMic.deviceLabel ? redactDiagnosticText(String(productionMic?.deviceLabel ?? localMic.deviceLabel), 80) : null,
+        },
+        permission: metric(productionMic?.permission ?? localMic.permission ?? null, '', 'measured'),
+        stoppedReason: productionMic?.stoppedReason ? redactDiagnosticText(productionMic.stoppedReason, 120) : null,
+        error: localMic.error ? redactDiagnosticText(localMic.error, 160) : (localMic.lastError ? redactDiagnosticText(localMic.lastError, 160) : null),
+      },
+      conversation: {
+        microphoneActive: metric(productionMic ? Boolean(productionMic.active) : null, '', 'measured'),
+        transmitting: metric(productionMic ? Boolean(productionMic.transmitting) : null, '', 'measured'),
+        sessionRemainingSeconds: metric(micSession?.remainingSeconds ?? null, 's', 'measured'),
+        sessionExpired: metric(typeof micSession?.expired === 'boolean' ? micSession.expired : null, '', 'measured'),
+      },
     },
     limitations: [
       'Synthetic PCM and jitter values are generated locally in the browser; they measure this pipeline without network or provider calls.',
@@ -1113,6 +1187,13 @@ export function mountVoiceLab(options = {}) {
 
     const production = readProductionDiagnostics();
     const delegation = production?.delegation ?? snapshot.delegation ?? {};
+    const productionMic = production?.microphone ?? null;
+    const productionVoice = production?.voice ?? production?.voiceSession ?? null;
+    const productionSession = production?.session ?? null;
+    const micMetrics = productionMic?.metrics ?? {};
+    const micIntervals = micMetrics.intervalMs ?? {};
+    const micVad = productionMic?.vad ?? {};
+    const micConstraints = productionMic?.constraints ?? {};
     const playbackInfo = playbackSnapshot();
     const playbackMeta = playbackInfo.playback ?? {};
     const transportLabel = production?.transport ?? playbackMeta.transport ?? null;
@@ -1135,6 +1216,40 @@ export function mountVoiceLab(options = {}) {
     setMetric('delegation-requests', Number.isFinite(delegation.requests) ? delegation.requests : null);
     setMetric('delegation-results', Number.isFinite(delegation.results) ? delegation.results : null);
     setMetric('delegation-failures', Number.isFinite(delegation.failures) ? delegation.failures : null);
+    setMetric('mic-state', productionMic ? (productionMic.transmitting ? 'transmitting' : productionMic.active ? 'open (not transmitting)' : 'stopped') : null);
+    setMetric('mic-transport', productionMic?.transport ?? null);
+    setMetric('mic-owner', productionSession?.scope?.productionId
+      ? `${productionSession.scope.productionId} r${productionSession.scope.productionRevision} · output ${production?.outputOwner ?? 'off'}`
+      : production?.outputOwner ?? null);
+    setMetric('mic-sample-rate', productionMic?.sampleRate ?? null, { unit: 'Hz', digits: 0 });
+    setMetric('mic-channels', productionMic?.channels ?? null);
+    setMetric('mic-input-rms', Number.isFinite(micMetrics.rms) ? micMetrics.rms : null);
+    setMetric('mic-input-peak', Number.isFinite(micMetrics.peak) ? micMetrics.peak : null);
+    setMetric('mic-clipping', productionMic ? Boolean(micMetrics.clippingChunks > 0) : null);
+    const micTimingText = Number.isFinite(micMetrics.chunks) && micMetrics.chunks > 0
+      ? `avg ${formatMetricValue(micIntervals.average, 'ms')} · last ${formatMetricValue(micIntervals.last, 'ms')} · range ${formatMetricValue(micIntervals.min, 'ms')}–${formatMetricValue(micIntervals.max, 'ms')} · ${micMetrics.chunks} chunks`
+      : null;
+    setMetric('mic-packet-timing', micTimingText, { noValueText: 'No microphone packets yet' });
+    const micVadText = productionMic
+      ? `${Number.isFinite(micVad.speechStarts) ? micVad.speechStarts : 0} starts / ${Number.isFinite(micVad.speechEnds) ? micVad.speechEnds : 0} ends · ${micVad.active ? 'speech active' : 'idle'}`
+      : null;
+    setMetric('mic-vad-events', micVadText, { noValueText: 'No voice activity events yet' });
+    const micInterruptionText = productionVoice
+      ? `${Number.isFinite(productionVoice.interruptionCount) ? productionVoice.interruptionCount : 0} interruptions${productionVoice.lastInterruptionReason ? ` · last ${productionVoice.lastInterruptionReason}` : ''}`
+      : null;
+    setMetric('mic-interruption-events', micInterruptionText, { noValueText: 'No interruption events yet' });
+    const echoText = productionMic
+      ? `echo ${micConstraints.echoCancellation === false ? 'off' : micConstraints.echoCancellation === true ? 'on' : 'unknown'} · noise ${micConstraints.noiseSuppression === false ? 'off' : micConstraints.noiseSuppression === true ? 'on' : 'unknown'} · AGC ${micConstraints.autoGainControl === false ? 'off' : micConstraints.autoGainControl === true ? 'on' : 'unknown'}`
+      : null;
+    setMetric('mic-echo-cancellation', echoText, { noValueText: 'No microphone capture active' });
+    setMetric('latency-input-output', Number.isFinite(productionVoice?.inputToOutputLatencyMs) ? productionVoice.inputToOutputLatencyMs : null, { unit: 'ms' });
+    const recentDelegation = Array.isArray(delegation.recent) && delegation.recent.length > 0 ? delegation.recent[delegation.recent.length - 1] : null;
+    const delegationResultText = recentDelegation
+      ? `${recentDelegation.tool ?? 'tool'} ${recentDelegation.ok ? 'ok' : 'failed'}${recentDelegation.code ? ` [${recentDelegation.code}]` : ''}`
+      : Number.isFinite(delegation.results) && Number.isFinite(delegation.failures)
+        ? `${delegation.results} ok / ${delegation.failures} failed`
+        : null;
+    setMetric('delegation-last-result', delegationResultText, { noValueText: 'No tool delegation yet' });
     setMetric('occupancy', workletActive ? engineStats.occupancyMs ?? null : null, { unit: 'ms' });
     setMetric('adaptive-prebuffer', workletActive ? engineStats.adaptivePrebufferMs ?? engineStats.prebufferMs ?? null : null, { unit: 'ms' });
     setMetric('underruns', workletActive ? engineStats.underrunEvents ?? null : null);

@@ -617,6 +617,39 @@
       #ws-dir-scene-selected {
         margin-top: .55rem; font-family: var(--hive-font-display); font-size: 1rem; color: var(--hive-wax);
       }
+      .mic-panel {
+        margin-top:.65rem; padding:.65rem; border:1px solid var(--hive-line);
+        border-radius:.55rem; background:linear-gradient(155deg, rgba(64, 39, 16, 0.55), rgba(24, 15, 8, 0.75));
+      }
+      .mic-head { display:flex; align-items:center; justify-content:space-between; gap:.5rem; flex-wrap:wrap; }
+      .mic-head h3 { margin:0; font-size:.72rem; letter-spacing:.12em; text-transform:uppercase; color:var(--hive-honey-bright); }
+      .mic-indicator {
+        display:inline-flex; align-items:center; gap:.35rem; padding:.18rem .55rem; border-radius:999px;
+        border:1px solid var(--hive-line); font-size:.72rem; color:var(--hive-ink-soft); background:rgba(12, 8, 5, 0.6);
+      }
+      .mic-indicator::before { content:''; width:.5rem; height:.5rem; border-radius:50%; background:var(--hive-ink-dim); }
+      .mic-indicator[data-state="listening"] { border-color:var(--hive-honey); color:var(--hive-honey-bright); }
+      .mic-indicator[data-state="listening"]::before { background:var(--hive-honey-bright); box-shadow:0 0 8px var(--hive-honey); }
+      .mic-indicator[data-state="speaking"] { border-color:var(--hive-violet-soft); color:var(--hive-violet-soft); }
+      .mic-indicator[data-state="speaking"]::before { background:var(--hive-violet-soft); box-shadow:0 0 8px var(--hive-violet-soft); }
+      .mic-indicator[data-state="thinking"] { border-color:var(--hive-warn); color:var(--hive-warn); }
+      .mic-indicator[data-state="interrupted"] { border-color:var(--danger); color:#ff9a9d; }
+      .mic-indicator[data-state="error"], .mic-indicator[data-state="denied"] { border-color:var(--danger); color:#ff9a9d; }
+      .mic-controls { display:grid; gap:.45rem; margin-top:.5rem; }
+      .mic-row { display:flex; flex-wrap:wrap; gap:.45rem; align-items:center; }
+      .mic-row label { font-size:.76rem; color:var(--hive-ink-dim); display:flex; gap:.3rem; align-items:center; }
+      .mic-row select, .mic-row input[type="range"] { accent-color:var(--hive-honey); }
+      .mic-row input[type="range"] { flex:1 1 7rem; min-width:6rem; }
+      #live-conv-mic-waveform {
+        width:100%; height:64px; display:block; border-radius:.4rem;
+        border:1px solid var(--hive-line); background:#0b0805;
+      }
+      .mic-meter { position:relative; height:.55rem; border-radius:999px; overflow:hidden; background:rgba(12, 8, 5, 0.8); border:1px solid var(--hive-line); }
+      .mic-meter-fill { position:absolute; inset:0 auto 0 0; width:0%; background:linear-gradient(90deg, var(--hive-honey), var(--hive-honey-bright)); transition:width 60ms linear; }
+      .mic-meter[data-clipping="true"] .mic-meter-fill { background:linear-gradient(90deg, var(--hive-warn), var(--danger)); }
+      .mic-meta { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:.2rem .6rem; margin-top:.45rem; font-size:.74rem; color:var(--hive-ink-dim); font-family:var(--hive-font-mono); }
+      .mic-meta strong { color:var(--hive-honey-bright); font-weight:600; }
+      #live-conv-mic-status { margin-top:.4rem; }
       .voice-lab-layout { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(18rem, .85fr); gap: 1rem; align-items: start; }
       .voice-lab-metric-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .25rem .9rem; margin-top: .65rem; }
       .voice-lab-metric {
@@ -1133,25 +1166,28 @@
             <div>
               <p class="workspace-eyebrow">Workspace 02 · Conversational canvas</p>
               <h2 id="workspace-conversation-title" class="workspace-title" tabindex="-1">Conversation</h2>
-              <p class="workspace-subtitle">Typed GPT-Live session, persistent composer, Director-private pending drafts and the approved audience canvas.</p>
+              <p class="workspace-subtitle">Full-duplex GPT-Live conversation with an explicitly enabled microphone, typed fallback, Director-private pending drafts and the approved audience canvas.</p>
             </div>
           </header>
           <p class="bench-link">
-            Production canvas conversation uses the typed, microphone-free GPT-Live session below.
-            The separate experimental microphone bench is still at
-            <a href="/" target="_blank" rel="noopener noreferrer">the local voice bench</a>
-            and is not integrated live microphone support in this console.
+            Production conversation uses the active production's GPT-Live session. Microphone capture
+            opens only after you press Enable microphone and stops immediately on STOP, mute, blackout,
+            Private or disconnect. Typed input remains available as a fallback. The standalone
+            <a href="/" target="_blank" rel="noopener noreferrer">local voice bench</a> is retained for diagnostics.
           </p>
           <div id="conversation-layout" class="conversation-layout">
             <div class="panel" id="live-conversation-panel">
-              <h2>Conversational canvas (typed GPT-Live)</h2>
+              <h2>Conversational canvas (full-duplex GPT-Live)</h2>
               <details class="help">
                 <summary>Session and safety behavior</summary>
                 <p>
-                  Microphone-free typed GPT-Live session using the active production's single
-                  live canvas. Pending edits stay director-only until exact approval. Speech
-                  output has one explicit owner (Director browser or audience stage) and is
-                  always cut by STOP, mute, blackout and Private. Approval never starts playback.
+                  Spoken or typed GPT-Live conversation using the active production's single
+                  live canvas. The microphone never opens automatically and never restarts after
+                  STOP or disconnect. Pending edits stay director-only until exact approval.
+                  Speech output has one explicit owner (Director browser or audience stage) and
+                  is always cut by STOP, mute, blackout and Private. Approval never starts playback.
+                  The model receives structured show state and authorised briefing only; it never
+                  claims visual perception.
                 </p>
               </details>
               <div id="live-conv-status" class="update-status" aria-live="polite">Disconnected.</div>
@@ -1174,10 +1210,54 @@
                 </select>
                 <label class="pair-hint"><input id="live-conv-speak" type="checkbox"> Reply with audio</label>
               </div>
+              <div id="live-conv-mic-panel" class="mic-panel" aria-label="Microphone controls">
+                <div class="mic-head">
+                  <h3>Microphone</h3>
+                  <span id="live-conv-mic-indicator" class="mic-indicator" data-state="idle">Idle</span>
+                </div>
+                <div class="mic-controls">
+                  <div class="mic-row">
+                    <button id="live-conv-mic-enable" type="button" class="primary">Enable microphone</button>
+                    <button id="live-conv-mic-disable" type="button" disabled>Stop microphone</button>
+                    <button id="live-conv-mic-mute" type="button" aria-pressed="false" disabled>Mute input</button>
+                  </div>
+                  <div class="mic-row">
+                    <label for="live-conv-mic-device">Device</label>
+                    <select id="live-conv-mic-device" aria-label="Microphone device">
+                      <option value="">System default</option>
+                    </select>
+                    <button id="live-conv-mic-refresh" type="button">Refresh devices</button>
+                  </div>
+                  <div class="mic-row">
+                    <label for="live-conv-mic-mode">Mode</label>
+                    <select id="live-conv-mic-mode">
+                      <option value="hands-free">Hands-free</option>
+                      <option value="push-to-talk">Push-to-talk</option>
+                    </select>
+                    <button id="live-conv-mic-ptt" type="button" aria-pressed="false" disabled>Hold to talk</button>
+                  </div>
+                  <div class="mic-row">
+                    <label for="live-conv-mic-gain">Input gain <output id="live-conv-mic-gain-output">100%</output></label>
+                    <input id="live-conv-mic-gain" type="range" min="0" max="200" step="5" value="100">
+                  </div>
+                  <canvas id="live-conv-mic-waveform" width="480" height="64" aria-label="Microphone input waveform"></canvas>
+                  <div id="live-conv-mic-meter" class="mic-meter" data-clipping="false" role="meter" aria-label="Microphone input level"><div id="live-conv-mic-meter-fill" class="mic-meter-fill"></div></div>
+                  <div class="mic-meta">
+                    <span>Permission: <strong id="live-conv-mic-permission">Unknown</strong></span>
+                    <span>Connection: <strong id="live-conv-mic-connection">Disconnected</strong></span>
+                    <span>Session time: <strong id="live-conv-mic-session-time">Not connected</strong></span>
+                    <span>Capture: <strong id="live-conv-mic-transmit">Not transmitting</strong></span>
+                    <span>Input: <strong id="live-conv-mic-level">0.000 RMS / 0.000 peak</strong></span>
+                    <span>Echo cancel: <strong id="live-conv-mic-echo">On</strong></span>
+                  </div>
+                  <div id="live-conv-mic-status" class="pair-ttl">Microphone is off. It opens only when you choose Enable microphone.</div>
+                </div>
+              </div>
               <div id="live-conv-messages" class="audience-list conversation-messages" aria-live="polite"></div>
               <div class="composer">
+                <div class="pair-ttl">Typed input fallback</div>
                 <div class="row">
-                  <textarea id="live-conv-input" rows="2" placeholder="Type a drawing request, inspection or correction."></textarea>
+                  <textarea id="live-conv-input" rows="2" placeholder="Type a drawing request, question, inspection or correction."></textarea>
                 </div>
                 <div class="row" style="margin-top:.4rem">
                   <button id="live-conv-send" type="button" class="primary" disabled>Send typed request</button>
@@ -1778,6 +1858,26 @@
                     <div class="voice-lab-metric" data-voice-lab-metric="delegation-requests" data-source="unavailable"><span>Delegation requests</span><span class="voice-lab-value">Unavailable</span></div>
                     <div class="voice-lab-metric" data-voice-lab-metric="delegation-results" data-source="unavailable"><span>Delegation results</span><span class="voice-lab-value">Unavailable</span></div>
                     <div class="voice-lab-metric" data-voice-lab-metric="delegation-failures" data-source="unavailable"><span>Delegation failures</span><span class="voice-lab-value">Unavailable</span></div>
+                  </div>
+                </div>
+
+                <div class="panel">
+                  <h2>Microphone &amp; full-duplex diagnostics</h2>
+                  <div class="voice-lab-metric-grid" style="grid-template-columns:1fr">
+                    <div class="voice-lab-metric" data-voice-lab-metric="mic-state" data-source="unavailable"><span>Microphone transport state</span><span class="voice-lab-value">Unavailable</span></div>
+                    <div class="voice-lab-metric" data-voice-lab-metric="mic-transport" data-source="unavailable"><span>Microphone transport</span><span class="voice-lab-value">Unavailable</span></div>
+                    <div class="voice-lab-metric" data-voice-lab-metric="mic-owner" data-source="unavailable"><span>Session / playback owner</span><span class="voice-lab-value">Unavailable</span></div>
+                    <div class="voice-lab-metric" data-voice-lab-metric="mic-sample-rate" data-source="unavailable"><span>Microphone sample rate</span><span class="voice-lab-value">Unavailable</span></div>
+                    <div class="voice-lab-metric" data-voice-lab-metric="mic-channels" data-source="unavailable"><span>Microphone channels</span><span class="voice-lab-value">Unavailable</span></div>
+                    <div class="voice-lab-metric" data-voice-lab-metric="mic-input-rms" data-source="unavailable"><span>Input RMS</span><span class="voice-lab-value">Unavailable</span></div>
+                    <div class="voice-lab-metric" data-voice-lab-metric="mic-input-peak" data-source="unavailable"><span>Input peak</span><span class="voice-lab-value">Unavailable</span></div>
+                    <div class="voice-lab-metric" data-voice-lab-metric="mic-clipping" data-source="unavailable"><span>Input clipping</span><span class="voice-lab-value">Unavailable</span></div>
+                    <div class="voice-lab-metric" data-voice-lab-metric="mic-packet-timing" data-source="unavailable"><span>Input packet / chunk timing</span><span class="voice-lab-value">Unavailable</span></div>
+                    <div class="voice-lab-metric" data-voice-lab-metric="mic-vad-events" data-source="unavailable"><span>Voice activity events</span><span class="voice-lab-value">Unavailable</span></div>
+                    <div class="voice-lab-metric" data-voice-lab-metric="mic-interruption-events" data-source="unavailable"><span>Conversation interruption events</span><span class="voice-lab-value">Unavailable</span></div>
+                    <div class="voice-lab-metric" data-voice-lab-metric="mic-echo-cancellation" data-source="unavailable"><span>Echo cancellation configuration</span><span class="voice-lab-value">Unavailable</span></div>
+                    <div class="voice-lab-metric" data-voice-lab-metric="latency-input-output" data-source="unavailable"><span>Input to output latency</span><span class="voice-lab-value">Unavailable</span></div>
+                    <div class="voice-lab-metric" data-voice-lab-metric="delegation-last-result" data-source="unavailable"><span>Last tool delegation result</span><span class="voice-lab-value">Unavailable</span></div>
                   </div>
                 </div>
 

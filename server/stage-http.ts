@@ -1383,7 +1383,9 @@ export async function handleStageRoute(
     || path === '/audio-simulator.js'
     || path === '/voice-lab.js'
     || path === '/soundstage.js'
+    || path === '/microphone-capture.js'
     || path === '/pcm-ring-player.worklet.js'
+    || path === '/pcm-capture.worklet.js'
   )) {
     const js = await readFile(resolve(root, 'client', path.slice(1)), 'utf8');
     res.writeHead(200, {

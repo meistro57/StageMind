@@ -1,10 +1,10 @@
 {
   "name": "stagemind",
-  "version": "0.13.1",
+  "version": "0.14.0",
   "private": true,
   "license": "MIT",
   "type": "module",
-  "description": "StageMind — local browser voice test bench for OpenAI GPT-Live",
+  "description": "StageMind \u2014 local browser voice test bench for OpenAI GPT-Live",
   "engines": {
     "node": ">=24.15.0"
   },
@@ -31,7 +31,8 @@
     "audio:living-soundstage": "node scripts/generate-living-soundstage-audio.ts",
     "audio:soundstage-check": "node scripts/soundstage-check.ts",
     "audio:curiosity-engine": "node scripts/generate-curiosity-engine-audio.ts",
-    "studio:browser-check": "node scripts/studio-browser-check.ts"
+    "studio:browser-check": "node scripts/studio-browser-check.ts",
+    "audio:full-duplex-check": "node scripts/full-duplex-integrity-check.ts"
   },
   "dependencies": {
     "openai": "7.9.0",

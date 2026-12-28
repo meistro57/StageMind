@@ -71,7 +71,7 @@ export const SHOW_TOOL_DEFINITIONS = [
     type: 'function' as const,
     name: 'read_show_state',
     strict: true,
-    description: 'Read the current show state from structured data only: active production/cartridge identity and revision, current scene id/title/content, position and scene count, stage mode/mute/STOP, current visual/canvas and Web Stage metadata, available stage actions, and speaker notes only when the Director explicitly disclosed them. It does not see rendered pixels or images. Read-only.',
+    description: 'Read the current show state from structured data only: active production/cartridge identity and revision, authorised cartridge briefing, current scene id/title/content, position and scene count, stage mode/mute/STOP, current visual/canvas and Web Stage metadata, available stage actions, and speaker notes only when the Director explicitly disclosed them. It does not see rendered pixels or images. Read-only.',
     parameters: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
@@ -275,6 +275,8 @@ export interface ShowToolDeps {
   liveSafety?: LiveSafety;
   /** Active production/cartridge metadata, read from the production runtime. */
   production?: ShowToolProductionInfo | null;
+  /** Authorised cartridge AI briefing for the active production. Never director notes. */
+  briefing?: string | null;
   /** Presenter-note disclosure; notes are returned only for explicit 'current'. */
   noteDisclosure?: 'off' | 'current';
   apply(command: Command): { ok: boolean; status: number; body: unknown };
@@ -481,6 +483,7 @@ export function executeShowTool(name: string, rawArguments: string, deps: ShowTo
         muted: deps.state.muted,
         stopped: deps.state.stopped,
         production: deps.production ? { ...deps.production, ...(deps.production.visualIds ? { visualIds: deps.production.visualIds.slice(0, 40) } : {}) } : null,
+        briefing: typeof deps.briefing === 'string' && deps.briefing.trim() ? boundedText(deps.briefing.trim(), 1600) : null,
         canvas: deps.state.canvas,
         visualId: deps.state.visualId ?? null,
         visual: visualDocument

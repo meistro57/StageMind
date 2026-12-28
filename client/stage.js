@@ -838,6 +838,7 @@ const MUSIC_RAMP_MS = 120;   // STOP must read as instant; this is below percept
 
 let musicRamp = null;
 let musicAttempt = 0;
+let conversationActivity = null;
 
 function invalidateMusicRequest() {
   music.requested = false;
@@ -850,7 +851,10 @@ function musicAllowed() {
 
 /** Ramp the element toward the gain the rules say is correct. */
 function applyMusicGain(immediate) {
-  const legacyDuck = showAudio.plan ? showAudio.duckAmount : (shouldDuck(narration.playingSlide >= 0 && !AUDIO.paused) ? 1 : 0);
+  const conversationDuck = Boolean(conversationActivity?.active && lastState && !lastState.stopped && !lastState.muted);
+  const legacyDuck = showAudio.plan
+    ? showAudio.duckAmount
+    : (shouldDuck(narration.playingSlide >= 0 && !AUDIO.paused || conversationDuck) ? 1 : 0);
   mixPlan.setDuckEnvelope(legacyDuck, { depth: DUCK_DEPTH });
   const mixGain = mixPlan.effectiveGains().music * mixPlan.masterGain();
   const target = mixGain <= 0
@@ -1190,6 +1194,7 @@ function speechLevelNow() {
     // Diagnostics absence is not evidence of speech.
   }
   if (narration.playingSlide >= 0 && !AUDIO.paused) level = Math.max(level, 1);
+  if (conversationActivity?.active && lastState && !lastState.stopped && !lastState.muted) level = Math.max(level, 1);
   return level;
 }
 
@@ -2008,6 +2013,15 @@ function connect() {
       liveSpeechPlayer.handleEvent(JSON.parse(event.data)?.payload ?? {});
     } catch {
       // A malformed speech frame is ignored; late frames are dropped by the player.
+    }
+  });
+  source.addEventListener('conversation-activity', (event) => {
+    try {
+      conversationActivity = JSON.parse(event.data)?.payload ?? null;
+      if (showAudio.plan && conversationActivity?.active) ensureShowTicker();
+      applyMusicGain(false);
+    } catch {
+      // A malformed activity frame is ignored.
     }
   });
 

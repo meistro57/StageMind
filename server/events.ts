@@ -121,6 +121,24 @@ export type StageEvent =
       };
     }
   | { type: 'live-speech'; payload: LiveSpeechPayload }
+  /**
+   * Audience-safe conversation activity for soundstage ducking and stage
+   * indicators. Fixed booleans/enums and an opaque generation only: no
+   * transcript, notes, briefing, device labels or credentials.
+   */
+  | {
+      type: 'conversation-activity';
+      payload: {
+        active: boolean;
+        listening: boolean;
+        thinking: boolean;
+        speaking: boolean;
+        status: 'disconnected' | 'connecting' | 'connected' | 'closing' | 'error';
+        owner: 'off' | 'director' | 'stage';
+        sessionGeneration: number | null;
+        at: number;
+      };
+    }
   | { type: 'web-stage'; payload: import('./web-stage.ts').WebStageEventPayload }
   /**
    * Whether a score exists. A single availability flag, an initial volume and
@@ -215,6 +233,9 @@ const AUDIENCE_VISIBLE: Record<StageEvent['type'], boolean> = {
   // Routed by explicit owner below so a director-owned utterance never reaches
   // the stage and a stage-owned utterance never reaches the director console.
   'live-speech': true,
+  // Fixed activity booleans and enums only; used by the stage to duck ambient
+  // music during conversation. It cannot carry transcripts, notes or briefings.
+  'conversation-activity': true,
   // Structurally safe: WebStageEventPayload carries validated declarative
   // pages/blocks, an opaque hashed productionKey and revision/seq fences.
   // Speaker notes, briefings and directorNotes cannot exist on this type.

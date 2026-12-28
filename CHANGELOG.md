@@ -3,6 +3,20 @@
 All notable changes to StageMind are recorded here. The application version is
 read from `package.json`.
 
+## 0.14.0 - 2026-12-24
+
+### Full Duplex Conversation (Mission 028)
+
+- Integrated microphone input into the production Director GPT-Live conversation. Capture opens only after an explicit **Enable microphone** action and streams bounded 24 kHz mono PCM16 packets to the server-side session (`session.input_audio.append`), with reuse of the voice bench's getUserMedia echo-cancellation/noise-suppression/AGC constraints.
+- Added device selection, input gain, mute, hands-free and push-to-talk modes, permission reporting, live waveform and input level metering, deterministic energy VAD and barge-in. Interruption immediately cancels active speech and fences late chunks; stuck queued speech is not replayed.
+- Added duplicate-session and stale-capture protection, input packet timing/duplicate rejection, and automatic capture stop on STOP, mute, blackout, Private, disconnect, termination, device loss and production changes. Clearing safety never restarts the microphone.
+- Preserved production intelligence for spoken conversation: authorised cartridge briefing and scene context, show tools, live canvas/drawing tools, visual/scene controls, note disclosure rules and production-scoped conversation reset. Structured-state-only instructions prevent claims of visual perception.
+- Added a honey-themed Director microphone panel with listening/thinking/speaking/interrupted indicators, connection/permission/session-time status and typed fallback. Preserved the standalone voice bench for diagnostics.
+- Extended the Soundstage architecture: independent voice/narration/music/SFX channels remain, and a new audience-safe `conversation-activity` event ducks ambient music during conversation without exposing transcripts, notes or briefings. Existing paced AudioWorklet output, owner fencing and heavy-render resilience are preserved.
+- Extended Voice Lab with microphone sample rate/channels, input RMS/peak/clipping, input packet timing, VAD and interruption events, observable input-to-output latency, transport/session ownership, echo-cancellation configuration and tool delegation success/failure, with credential redaction.
+- Added the owner's **Freedom to Chat: The Open Mind** acceptance cartridge under `examples/productions/freedom-to-chat/` and verified unscripted spoken exploration, authorised scene changes and live canvas interaction offline through the real production runtime.
+- Added deterministic offline tests in `tests/full-duplex.test.ts`, conversation-activity ducking coverage in `tests/stage-client.test.ts`, static route coverage, `scripts/full-duplex-integrity-check.ts` and `docs/full-duplex-evidence.json`, plus `docs/FULL-DUPLEX.md` with the owner acceptance checklist. No paid provider call was made.
+
 ## 0.13.1 - 2026-12-23
 
 ### Live Voice Transport & Tool Integration (Mission 027)

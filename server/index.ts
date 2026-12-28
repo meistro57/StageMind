@@ -292,6 +292,7 @@ const productionConversation = createProductionConversation({
   showControl,
   bus,
   liveSafety,
+  maxSessionSeconds: settings.maxSessionSeconds,
   resolveContext: () => {
     const state = stage.state();
     const active = productionRuntime.active();
@@ -324,6 +325,7 @@ const productionConversation = createProductionConversation({
             cueCount: 0,
             visualIds: [],
           },
+      briefing: productionRuntime.active()?.briefing ?? null,
       noteDisclosure: settings.presenterNotes,
       apply: (command: Parameters<typeof stage.apply>[0]) => stage.apply(command, { privileged: true }),
     };
