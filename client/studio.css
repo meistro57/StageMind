@@ -117,6 +117,8 @@
 .studio-help-card h4 { margin: 0 0 .35rem; font-family: var(--hive-font-display); font-size: .82rem; color: var(--hive-wax); }
 .studio-help-list { margin: 0; padding-left: 1.05rem; display: grid; gap: .28rem; font-size: .72rem; color: var(--hive-ink-soft); line-height: 1.4; }
 .studio-help-list li { list-style-position: outside; }
+.studio-help-list:has(.composer-dot) { list-style: none; padding-left: 0; }
+.studio-help-list .composer-dot { margin-right: .38rem; vertical-align: middle; }
 .studio-shortcuts-list { list-style: none; padding-left: 0; }
 kbd {
   display: inline-block;

@@ -1126,6 +1126,14 @@ function renderComposerCanvasHud() {
   if (!ui.composerCanvasHud || !ui.composerCanvasHudText) return;
   const pending = state.composer.pendingPort;
   const selectedEdge = selectedGraphEdge();
+  if (state.composer.hudToast && state.composer.hudToastError) {
+    ui.composerCanvasHud.hidden = false;
+    ui.composerCanvasHud.dataset.error = 'true';
+    ui.composerCanvasHudText.textContent = state.composer.hudToast;
+    if (ui.composerDisconnectSelectedEdge) ui.composerDisconnectSelectedEdge.hidden = true;
+    if (ui.composerCancelWire) ui.composerCancelWire.hidden = !pending;
+    return;
+  }
   if (pending) {
     const portMeta = NODE_COMPOSER_PORT_META[pending.type] ?? { shortLabel: pending.type };
     const wantDir = pending.direction === 'output' ? 'input' : 'output';
@@ -1302,7 +1310,7 @@ function applyComposerViewport() {
 function zoomComposerBy(factor, clientX = null, clientY = null) {
   if (!ui.composerCanvas) return;
   const oldZoom = state.composer.zoom;
-  const newZoom = clamp(oldZoom * factor, 0.12, 2.5);
+  const newZoom = clamp(oldZoom * factor, 0.08, 2.5);
   if (Math.abs(newZoom - oldZoom) < 0.0001) return;
   const rect = ui.composerCanvas.getBoundingClientRect();
   const anchorX = clientX !== null ? clientX - rect.left : rect.width / 2;
@@ -2385,7 +2393,7 @@ function fitComposerView() {
   const contentW = Math.max(1, maxX - minX);
   const contentH = Math.max(1, maxY - minY);
   const pad = 48;
-  const zoom = clamp(Math.min((canvasWidth - pad * 2) / contentW, (canvasHeight - pad * 2) / contentH), 0.12, 1.35);
+  const zoom = clamp(Math.min((canvasWidth - pad * 2) / contentW, (canvasHeight - pad * 2) / contentH), 0.08, 1.35);
   state.composer.zoom = zoom;
   state.composer.panX = Math.round((canvasWidth - contentW * zoom) / 2 - minX * zoom);
   state.composer.panY = Math.round((canvasHeight - contentH * zoom) / 2 - minY * zoom);
@@ -2444,6 +2452,8 @@ async function compileComposerGraph() {
   }
   state.composer.compileBusy = 'Compiling…';
   updateComposerCompileStatus();
+  const desiredTitle = state.manifest?.title;
+  const desiredId = state.manifest?.id;
   try {
     const response = await api(`/api/studio/drafts/${state.draftId}/graph/compile`, {
       method: 'POST',
@@ -2464,7 +2474,12 @@ async function compileComposerGraph() {
     }
     state.manifest = cloneManifest(response.body.view.manifest);
     state.revision = response.body.view.draft.revision;
-    state.composer.compiled = response.body.view.manifest;
+    if ((desiredTitle && state.manifest.title !== desiredTitle) || (desiredId && state.manifest.id !== desiredId)) {
+      if (desiredTitle) state.manifest.title = desiredTitle;
+      if (desiredId) state.manifest.id = desiredId;
+      await saveDraft({ quiet: true, label: 'Update show identity' });
+    }
+    state.composer.compiled = state.manifest;
     state.composer.compiledGraphKey = JSON.stringify(state.manifest?.nodeGraph ?? null);
     state.composer.validated = true;
     state.composer.findings = [];
@@ -2472,6 +2487,7 @@ async function compileComposerGraph() {
     markDirty(false);
     renderAll();
     renderComposer();
+    await refreshDrafts(state.draftId);
     const okMsg = `Compiled & saved node graph (revision ${state.revision}). Live stage untouched.`;
     say(okMsg);
     showComposerHudToast(okMsg, false, 4000);

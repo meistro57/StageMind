@@ -165,18 +165,38 @@ POST   /api/studio/rehearsal/start | control | ai | stop
 GET    /api/studio/rehearsal?sessionId=...
 ```
 
-## 8a. Node Composer workspace (Mission 029 / issue #78)
+## 8a. Node Composer workspace & Creator Experience (Mission 029 & 030)
 
-The Studio toolbar exposes a **Node Composer** workspace for the first Node
-Composer vertical slice. It builds a small linear show from typed Start, Scene,
-Visual, Living World, Audio cue and End nodes, validates/compiles
-deterministically into the existing production format and previews with the
-real visual renderers. Graph-enabled drafts use the graph as the single source
-of truth for compiled fields; scene/timeline editors are locked and generic
+The Studio toolbar exposes a **Node Composer** workspace for typed linear show
+graphs. It builds a show from typed Start, Scene, Visual, Living World, Audio
+cue and End nodes, validates/compiles deterministically into the existing
+production format and previews with the real visual renderers. Mission 030
+enhances first-time creator usability across both workspaces:
+
+- **Direct draft identity editing**: edit **Show title** and **Production ID**
+  in the Studio header for both conventional and graph drafts.
+- **Contextual help & optional first-run guided tour**: non-blocking first-run
+  welcome strip, collapsible **Help & shortcuts** Quick Guide drawer, and a
+  5-step interactive guided tour replayable anytime from the top bar.
+- **Upgraded Node Composer ergonomics**: two-column color-coded typed ports
+  (`Flow`, `Visual`, `World`, `Audio`), click-or-drag wiring with live
+  rubber-band preview and target compatibility highlighting, clickable/deletable
+  wires, collision-free node spawning, **Tidy** auto-layout, **Center** selected
+  node, full-graph **Fit**, node search filter, actionable **Fix:** validation
+  hints, and an always-visible compilation/save status pill.
+- **Data-loss & layout fixes**: importing local assets preserves unsaved
+  in-memory node-graph edits; long multitrack timelines scroll cleanly without
+  horizontal page overflow on desktop (`1440×900`) and laptop (`1280×760`)
+  displays; progressive-text visuals render step text reliably in both motion
+  and reduced-motion modes.
+
+Graph-enabled drafts use the graph as the single source of truth for compiled
+fields; scene/timeline editors are locked in Cartridge workspace and generic
 saves that change graph-owned fields are refused. Explicit **Create node graph**
 migration leaves legacy drafts untouched until chosen. Cartridge export/import
 round-trips the editable graph with private graph fields sanitized. Authoring
-still never activates the live show. See [NODE-COMPOSER.md](NODE-COMPOSER.md).
+still never activates the live show. See [NODE-COMPOSER.md](NODE-COMPOSER.md)
+and [STAGEMIND-WORKSHOP.md](STAGEMIND-WORKSHOP.md).
 
 ## 9. Limits and deferred functionality
 

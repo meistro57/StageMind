@@ -1,0 +1,26 @@
+{
+  "schema": "stagemind.creator-experience-browser-evidence",
+  "schemaVersion": 1,
+  "mission": "Mission 030: StageMind Creator Experience",
+  "recordedAt": "2026-12-30T15:33:02.443Z",
+  "environment": "loopback Chromium/Playwright; offline; no paid API calls, microphone, network calls, physical HDMI/PipeWire or speaker verification",
+  "passed": 2,
+  "failed": 0,
+  "constraints": [
+    "Browser DOM, layouts (1440x900 and 1280x760), interactions, and safety boundaries were checked; physical projector and speaker output remain owner-run."
+  ],
+  "results": [
+    {
+      "name": "desktop-help-tour-and-composer-ux",
+      "status": "passed",
+      "screenshot": "/home/mark/StageMind-mission-030/docs/assets/creator-experience/creator-composer-desktop-1440.png",
+      "detail": "Desktop 1440x900 verified welcome banner, Quick Guide (/home/mark/StageMind-mission-030/docs/assets/creator-experience/creator-help-and-welcome-1440.png), 5-step tour, empty-state CTA, collision-free add, actionable fix hints, asset import preserving unsaved graph, canvas wire disconnect, port compatibility highlighting, Tidy/Fit, Compiled status pill, sanitized round-trip, and zero impact on active /stage"
+    },
+    {
+      "name": "laptop-1280-layout-workshop-and-awakening-practice",
+      "status": "passed",
+      "screenshot": "/home/mark/StageMind-mission-030/docs/assets/creator-experience/creator-awakening-minds-laptop-1280.png",
+      "detail": "Laptop 1280x760 verified Awakening Minds 3-scene practice cartridge, 43-node expanded workshop fitting cleanly in canvas (/home/mark/StageMind-mission-030/docs/assets/creator-experience/creator-workshop-43nodes-laptop-1280.png), zero horizontal overflow (composer=1280px, 19-scene timeline=1280px), and STOP/blackout/mute/private boundaries"
+    }
+  ]
+}

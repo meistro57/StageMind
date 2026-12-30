@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased — StageMind Creator Experience (Mission 030)
+
+- Overhauled Node Composer usability in `/studio`: two-column left-input / right-output color-coded typed ports (`Flow`, `Visual`, `Living World`, `Audio`) with exact socket wire anchors, port legend, click-or-drag wiring with live rubber-band preview and target compatibility highlighting, clickable/selectable/deletable canvas wires, collision-free node placement, **Tidy** auto-layout, **Center** selected node, zoom-toward-cursor, full-graph **Fit** down to 8% for large graphs, node search filter, always-visible compilation/save status pill, and actionable `Fix:` hints with canvas error badges.
+- Added contextual help and onboarding to Cartridge Studio: collapsible **Help & shortcuts** Quick Guide drawer, non-blocking first-run welcome banner, an optional 5-step **Guided tour** replayable from the top bar, and direct **Show title** & **Production ID** editing in the Studio header.
+- Fixed real creator-workflow bugs uncovered during the 16-lesson workshop walkthrough: importing an audio asset no longer wipes unsaved in-memory `nodeGraph` edits, `progressive-text` SVG visuals now render step text when motion is enabled, 16+ scene multitrack timelines no longer cause horizontal page overflow, the timeline ruler aligns with tracks/playhead, duplicate topbar version badges are removed, and 1280px laptop layouts keep a balanced 3-column workspace.
+- Expanded **StageMind Workshop — Build a Cartridge** from 16 to 19 lessons with the **Awakening Minds** three-scene practice project and added the standalone compiled & editable `examples/productions/awakening-minds-practice/` reference cartridge (3 scenes, 11 nodes, 10 typed edges, `emergent-network` Living World, `node-link` visual, original procedural WAV fixtures, and director-only private notes).
+- Added offline regression tests and desktop (`1440×900`) / laptop (`1280×760`) Playwright browser verification (`scripts/creator-experience-browser-check.ts`, `docs/creator-experience-browser-evidence.json`) confirming sanitized/private round-trips, authoring isolation, and STOP/blackout/mute/private boundaries.
+
 ## Unreleased — Node Composer foundation (issue #78)
 
 - Added a Node Composer graph workspace/tab inside `/studio`: closed typed graph schema v1 (Start, Scene, Visual, Living World, Audio cue, End), accessible node/edge editing, pan/zoom/fit, validation panel and real visual-renderer preview.
