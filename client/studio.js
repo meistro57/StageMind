@@ -319,6 +319,13 @@ const state = {
   transportTicker: null,
   rehearsal: { sessionId: null, snapshot: null, pollTimer: null, isolated: true },
   saving: false,
+  compiling: false,
+  importingAssets: 0,
+  editGeneration: 0,
+  loadSequence: 0,
+  inFlightSave: null,
+  inFlightCompile: null,
+  inFlightAssetOp: null,
   lastSavedAt: 0,
   workspace: 'cartridge',
   selectedNodeId: null,
@@ -373,15 +380,20 @@ async function api(path, options = {}) {
       init.headers['content-type'] = 'application/json';
     }
   }
-  const response = await fetch(path, init);
-  let body;
-  const contentType = response.headers.get('content-type') ?? '';
-  if (contentType.includes('application/json')) body = await response.json().catch(() => null);
-  else body = await response.text().catch(() => '');
-  return { ok: response.ok, status: response.status, body };
+  try {
+    const response = await fetch(path, init);
+    let body;
+    const contentType = response.headers.get('content-type') ?? '';
+    if (contentType.includes('application/json')) body = await response.json().catch(() => null);
+    else body = await response.text().catch(() => '');
+    return { ok: response.ok, status: response.status, body };
+  } catch (error) {
+    return { ok: false, status: 0, networkError: true, body: { error: `Request failed: ${error?.message ?? error}` } };
+  }
 }
 
-function markDirty(dirty = true) {
+function markDirty(dirty = true, options = {}) {
+  if (dirty && options.bumpGeneration !== false) state.editGeneration += 1;
   state.dirty = dirty;
   if (ui.dirty) {
     ui.dirty.dataset.dirty = String(dirty);
@@ -389,12 +401,17 @@ function markDirty(dirty = true) {
   }
 }
 
-function scheduleAutosave() {
+function scheduleAutosave(delayMs = 1200) {
   if (state.autosaveTimer) clearTimeout(state.autosaveTimer);
   state.autosaveTimer = setTimeout(() => {
     state.autosaveTimer = null;
-    if (state.dirty && state.draftId && !state.saving) void saveDraft({ autosave: true, quiet: true });
-  }, 1200);
+    if (!state.dirty || !state.draftId) return;
+    if (state.saving || state.compiling || state.importingAssets > 0) {
+      scheduleAutosave(400);
+      return;
+    }
+    void saveDraft({ autosave: true, quiet: true });
+  }, delayMs);
 }
 
 function syncDraftButtons() {
@@ -2322,7 +2339,7 @@ function renderComposer(options = {}) {
   if (ui.composerCreateGraph) ui.composerCreateGraph.hidden = Boolean(graph);
   if (ui.composerEmptyState) ui.composerEmptyState.hidden = Boolean(graph);
   if (ui.composerValidate) ui.composerValidate.disabled = !graph;
-  if (ui.composerCompile) ui.composerCompile.disabled = !graph;
+  if (ui.composerCompile) ui.composerCompile.disabled = !graph || state.compiling;
   if (ui.composerTidy) ui.composerTidy.disabled = !graph;
   if (ui.composerFit) ui.composerFit.disabled = !graph;
   if (ui.composerFocusSelected) ui.composerFocusSelected.disabled = !graph;
@@ -2440,62 +2457,164 @@ async function validateComposerGraph() {
 }
 
 async function compileComposerGraph() {
-  if (!state.draftId) return;
-  const graph = currentGraph();
-  if (!graph) {
+  if (!state.draftId) return false;
+  if (state.compiling) {
+    say('Compilation is already in progress…');
+    return false;
+  }
+  if (!currentGraph()) {
     say('Create a node graph first.', true);
-    return;
+    return false;
   }
   if (state.autosaveTimer) {
     clearTimeout(state.autosaveTimer);
     state.autosaveTimer = null;
   }
+  const initialDraftId = state.draftId;
+  state.compiling = true;
   state.composer.compileBusy = 'Compiling…';
+  if (ui.composerCompile) ui.composerCompile.disabled = true;
   updateComposerCompileStatus();
-  const desiredTitle = state.manifest?.title;
-  const desiredId = state.manifest?.id;
-  try {
-    const response = await api(`/api/studio/drafts/${state.draftId}/graph/compile`, {
-      method: 'POST',
-      body: { graph, expectedRevision: state.revision },
-    });
-    if (!response.ok) {
-      const findings = response.body?.findings ?? [];
+
+  const runCompile = async () => {
+    try {
+      // Serialize behind any in-flight save or asset import on this draft so revisions never race.
+      if (state.inFlightSave) await state.inFlightSave.catch(() => false);
+      if (state.inFlightAssetOp) await state.inFlightAssetOp.catch(() => undefined);
+      if (state.draftId !== initialDraftId) return false;
+
+      const targetDraftId = state.draftId;
+      const graph = currentGraph();
+      if (!graph) {
+        say('Create a node graph first.', true);
+        return false;
+      }
+      const sentGeneration = state.editGeneration;
+      const sentGraph = cloneGraph(graph);
+      const sentRevision = state.revision;
+      const sentTitle = typeof state.manifest?.title === 'string' ? state.manifest.title.trim() : undefined;
+      const sentId = typeof state.manifest?.id === 'string' ? state.manifest.id.trim() : undefined;
+
+      const response = await api(`/api/studio/drafts/${targetDraftId}/graph/compile`, {
+        method: 'POST',
+        body: {
+          graph: sentGraph,
+          expectedRevision: sentRevision,
+          ...(sentTitle ? { title: sentTitle } : {}),
+          ...(sentId ? { id: sentId } : {}),
+        },
+      });
+
+      // Ignore late response if the user switched to a different draft while compiling.
+      if (state.draftId !== targetDraftId) return Boolean(response.ok);
+
+      if (!response.ok) {
+        const findings = response.body?.findings ?? [];
+        state.composer.validated = findings.length > 0;
+        state.composer.findings = findings;
+        state.composer.preflightFindings = [];
+        // Keep all local edits (graph, title, ID) intact & recoverable; never clear dirty or claim compiled!
+        markDirty(true, { bumpGeneration: false });
+        renderComposerNodesAndEdges();
+        renderComposerNodeList();
+        renderComposerFindings();
+        const errMsg = response.status === 409
+          ? (response.body?.error ?? 'Draft conflict while compiling; your local edits were preserved. Reload or retry.')
+          : (response.body?.error ?? 'Node graph compile failed; nothing was saved.');
+        say(errMsg, true);
+        showComposerHudToast(errMsg, true, 5500);
+        return false;
+      }
+
+      const serverView = response.body.view;
+      state.revision = serverView.draft.revision;
+      const serverManifest = cloneManifest(serverView.manifest);
+      const serverGraphKey = JSON.stringify(serverManifest?.nodeGraph ?? null);
+
+      // Defense-in-depth: verify requested show title & production ID persisted on the server.
+      const titleNeedsFollowup = Boolean(sentTitle && serverManifest.title !== sentTitle);
+      const idNeedsFollowup = Boolean(sentId && serverManifest.id !== sentId);
+      if (titleNeedsFollowup || idNeedsFollowup) {
+        const nextManifest = state.editGeneration === sentGeneration ? cloneManifest(serverManifest) : cloneManifest(state.manifest);
+        if (titleNeedsFollowup) nextManifest.title = sentTitle;
+        if (idNeedsFollowup) nextManifest.id = sentId;
+        state.manifest = nextManifest;
+        const identitySaved = await saveDraft({
+          quiet: true,
+          label: 'Update show identity',
+          allowDuringCompile: true,
+          requireExactGeneration: true,
+        });
+        if (!identitySaved) {
+          // Persistence failed: never show "Compiled & saved", keep edits recoverable & dirty!
+          state.composer.compiled = null;
+          state.composer.compiledGraphKey = null;
+          markDirty(true, { bumpGeneration: false });
+          renderAll();
+          renderComposer();
+          const failMsg = 'Graph compiled, but saving Show title/Production ID failed. Your edits are still unsaved locally.';
+          say(failMsg, true);
+          showComposerHudToast(failMsg, true, 5500);
+          return false;
+        }
+        if (state.draftId !== targetDraftId) return true;
+        if (state.editGeneration === sentGeneration) {
+          state.composer.compiled = state.manifest;
+          state.composer.compiledGraphKey = JSON.stringify(state.manifest?.nodeGraph ?? null);
+          state.composer.validated = true;
+          state.composer.findings = [];
+          state.composer.preflightFindings = [];
+          markDirty(false);
+          renderAll();
+          renderComposer();
+          await refreshDrafts(targetDraftId);
+          const okMsg = `Compiled & saved node graph (revision ${state.revision}). Live stage untouched.`;
+          say(okMsg);
+          showComposerHudToast(okMsg, false, 4000);
+          scheduleHistoryRefresh();
+          return true;
+        }
+      }
+
+      // If newer local edits arrived while compile was in flight, preserve them and keep dirty!
+      if (state.editGeneration !== sentGeneration) {
+        state.composer.compiled = serverManifest;
+        state.composer.compiledGraphKey = serverGraphKey;
+        markDirty(true, { bumpGeneration: false });
+        updateComposerCompileStatus();
+        scheduleAutosave();
+        const newerMsg = `Compiled revision ${state.revision}, preserving your newer unsaved edits.`;
+        say(newerMsg);
+        showComposerHudToast(newerMsg, false, 4000);
+        return true;
+      }
+
+      state.manifest = serverManifest;
+      state.composer.compiled = serverManifest;
+      state.composer.compiledGraphKey = serverGraphKey;
       state.composer.validated = true;
-      state.composer.findings = findings;
+      state.composer.findings = [];
       state.composer.preflightFindings = [];
-      renderComposerNodesAndEdges();
-      renderComposerNodeList();
-      renderComposerFindings();
-      const errMsg = response.body?.error ?? 'Node graph compile failed; nothing was saved.';
-      say(errMsg, true);
-      showComposerHudToast(errMsg, true, 5000);
-      return;
+      markDirty(false);
+      renderAll();
+      renderComposer();
+      await refreshDrafts(targetDraftId);
+      const okMsg = `Compiled & saved node graph (revision ${state.revision}). Live stage untouched.`;
+      say(okMsg);
+      showComposerHudToast(okMsg, false, 4000);
+      scheduleHistoryRefresh();
+      return true;
+    } finally {
+      state.compiling = false;
+      state.inFlightCompile = null;
+      state.composer.compileBusy = null;
+      if (ui.composerCompile) ui.composerCompile.disabled = !currentGraph();
+      updateComposerCompileStatus();
     }
-    state.manifest = cloneManifest(response.body.view.manifest);
-    state.revision = response.body.view.draft.revision;
-    if ((desiredTitle && state.manifest.title !== desiredTitle) || (desiredId && state.manifest.id !== desiredId)) {
-      if (desiredTitle) state.manifest.title = desiredTitle;
-      if (desiredId) state.manifest.id = desiredId;
-      await saveDraft({ quiet: true, label: 'Update show identity' });
-    }
-    state.composer.compiled = state.manifest;
-    state.composer.compiledGraphKey = JSON.stringify(state.manifest?.nodeGraph ?? null);
-    state.composer.validated = true;
-    state.composer.findings = [];
-    state.composer.preflightFindings = [];
-    markDirty(false);
-    renderAll();
-    renderComposer();
-    await refreshDrafts(state.draftId);
-    const okMsg = `Compiled & saved node graph (revision ${state.revision}). Live stage untouched.`;
-    say(okMsg);
-    showComposerHudToast(okMsg, false, 4000);
-    scheduleHistoryRefresh();
-  } finally {
-    state.composer.compileBusy = null;
-    updateComposerCompileStatus();
-  }
+  };
+
+  state.inFlightCompile = runCompile();
+  return state.inFlightCompile;
 }
 
 // --- pointer timeline interactions ---------------------------------------
@@ -2701,6 +2820,12 @@ function mergeEffectsLabLooks() {
 
 function loadView(view) {
   if (!view) return;
+  if (state.autosaveTimer) {
+    clearTimeout(state.autosaveTimer);
+    state.autosaveTimer = null;
+  }
+  state.loadSequence += 1;
+  state.editGeneration += 1;
   state.manifest = cloneManifest(view.manifest);
   state.revision = view.draft.revision;
   state.draftId = view.draft.draftId;
@@ -2775,8 +2900,11 @@ function renderAll() {
 }
 
 async function loadDraft(draftId) {
+  const seq = state.loadSequence + 1;
+  state.loadSequence = seq;
   say('Loading draft…');
   const response = await api(`/api/studio/drafts/${encodeURIComponent(draftId)}`);
+  if (state.loadSequence !== seq) return;
   if (!response.ok) {
     say(response.body?.error ?? 'Could not load draft.', true);
     return;
@@ -2789,7 +2917,10 @@ async function loadDraft(draftId) {
 }
 
 async function createDraftFromServer(payload, message) {
+  const seq = state.loadSequence + 1;
+  state.loadSequence = seq;
   const response = await api('/api/studio/drafts/create', { method: 'POST', body: payload });
+  if (state.loadSequence !== seq) return;
   if (!response.ok) {
     say(response.body?.error ?? 'Could not create draft.', true);
     return;
@@ -2801,57 +2932,116 @@ async function createDraftFromServer(payload, message) {
 }
 
 async function saveDraft(options = {}) {
-  if (!state.draftId || !state.manifest || state.saving) return false;
+  if (!state.draftId || !state.manifest) return false;
+  if (state.compiling && !options.allowDuringCompile) {
+    if (options.waitForInFlight && state.inFlightCompile) {
+      await state.inFlightCompile.catch(() => false);
+      if (!state.dirty || !state.draftId) return true;
+    } else {
+      if (state.dirty) scheduleAutosave(400);
+      return false;
+    }
+  }
+  if (state.importingAssets > 0 && !options.allowDuringAssetImport) {
+    if (options.waitForInFlight && state.inFlightAssetOp) {
+      await state.inFlightAssetOp.catch(() => undefined);
+      if (!state.dirty || !state.draftId) return true;
+    } else {
+      if (state.dirty) scheduleAutosave(400);
+      return false;
+    }
+  }
+  if (state.saving) {
+    if (options.waitForInFlight && state.inFlightSave) {
+      await state.inFlightSave.catch(() => false);
+      if (!state.dirty || !state.draftId) return true;
+    } else {
+      if (state.dirty) scheduleAutosave(400);
+      return false;
+    }
+  }
   if (state.autosaveTimer) {
     clearTimeout(state.autosaveTimer);
     state.autosaveTimer = null;
   }
-  const sentGraphKey = JSON.stringify(state.manifest?.nodeGraph ?? null);
+
+  const targetDraftId = state.draftId;
+  const sentGeneration = state.editGeneration;
+  const sentManifest = cloneManifest(state.manifest);
+  const sentRevision = state.revision;
+
   state.saving = true;
-  try {
-    const response = await api(`/api/studio/drafts/${state.draftId}/save`, {
-      method: 'POST',
-      body: {
-        manifest: state.manifest,
-        expectedRevision: state.revision,
-        ...(options.label ? { label: options.label } : {}),
-        ...(options.autosave ? { autosave: true } : {}),
-      },
-    });
-    if (!response.ok) {
-      if (!options.quiet) say(response.body?.error ?? 'Save failed.', true);
-      if (response.status === 409) say('Draft conflict: another window or tab changed this draft. Reload before saving.', true);
-      return false;
-    }
-    state.revision = response.body.view.draft.revision;
-    state.lastSavedAt = Date.now();
-    const returnedManifest = response.body.view?.manifest;
-    const currentGraphKey = JSON.stringify(state.manifest?.nodeGraph ?? null);
-    if (returnedManifest && currentGraphKey === sentGraphKey) {
-      state.manifest = cloneManifest(returnedManifest);
-      if (state.manifest?.nodeGraph) {
-        state.composer.compiled = state.manifest;
-        state.composer.compiledGraphKey = JSON.stringify(state.manifest.nodeGraph);
+  const runSave = async () => {
+    try {
+      const response = await api(`/api/studio/drafts/${targetDraftId}/save`, {
+        method: 'POST',
+        body: {
+          manifest: sentManifest,
+          expectedRevision: sentRevision,
+          ...(options.label ? { label: options.label } : {}),
+          ...(options.autosave ? { autosave: true } : {}),
+        },
+      });
+      // Ignore late response if the user switched to a different draft while saving.
+      if (state.draftId !== targetDraftId) return Boolean(response.ok);
+
+      if (!response.ok) {
+        // Keep dirty & local manifest intact so edits are never lost.
+        markDirty(true, { bumpGeneration: false });
+        updateComposerCompileStatus();
+        if (response.status === 409) {
+          say('Draft conflict: another window or tab changed this draft. Your local edits were preserved; reload before saving.', true);
+        } else if (!options.quiet) {
+          say(response.body?.error ?? 'Save failed.', true);
+        }
+        return false;
       }
-      if (state.workspace === 'composer' && state.manifest?.nodeGraph) {
-        renderTimeline();
-        renderSceneList();
-        renderPreview();
-        renderComposer({ preserveInspector: true });
-      } else {
-        renderAll();
+
+      state.revision = response.body.view.draft.revision;
+      state.lastSavedAt = Date.now();
+      const returnedManifest = response.body.view?.manifest;
+
+      // Only adopt server manifest and clear dirty if NO newer local edits occurred while saving!
+      if (state.editGeneration === sentGeneration) {
+        if (returnedManifest) {
+          state.manifest = cloneManifest(returnedManifest);
+          if (state.manifest?.nodeGraph) {
+            state.composer.compiled = state.manifest;
+            state.composer.compiledGraphKey = JSON.stringify(state.manifest.nodeGraph);
+          }
+          if (state.workspace === 'composer' && state.manifest?.nodeGraph) {
+            renderTimeline();
+            renderSceneList();
+            renderPreview();
+            renderComposer({ preserveInspector: true });
+          } else {
+            renderAll();
+          }
+        }
+        markDirty(false);
+        updateComposerCompileStatus();
+        if (ui.undo) ui.undo.disabled = false;
+        if (ui.redo) ui.redo.disabled = false;
+        if (!options.quiet) say(options.autosave ? 'Autosaved draft.' : 'Saved draft.');
+        scheduleHistoryRefresh();
+        return true;
       }
+
+      // Newer local edits arrived during this save: preserve them, keep dirty, and reschedule save!
+      markDirty(true, { bumpGeneration: false });
+      updateComposerCompileStatus();
+      if (ui.undo) ui.undo.disabled = false;
+      if (ui.redo) ui.redo.disabled = false;
+      scheduleAutosave(400);
+      return options.requireExactGeneration ? false : true;
+    } finally {
+      state.saving = false;
+      state.inFlightSave = null;
     }
-    markDirty(false);
-    updateComposerCompileStatus();
-    if (ui.undo) ui.undo.disabled = false;
-    if (ui.redo) ui.redo.disabled = false;
-    if (!options.quiet) say(options.autosave ? 'Autosaved draft.' : 'Saved draft.');
-    scheduleHistoryRefresh();
-    return true;
-  } finally {
-    state.saving = false;
-  }
+  };
+
+  state.inFlightSave = runSave();
+  return state.inFlightSave;
 }
 
 let historyRefreshTimer = null;
@@ -2911,7 +3101,7 @@ async function validateDraft() {
 
 async function exportDraft() {
   if (!state.draftId) return;
-  if (state.dirty && !(await saveDraft({ quiet: true }))) return;
+  if (state.dirty && !(await saveDraft({ quiet: true, waitForInFlight: true }))) return;
   const includePrivate = ui.exportPrivate?.checked ? '1' : '0';
   say('Building portable .stagemind cartridge…');
   try {
@@ -2942,7 +3132,7 @@ async function exportDraft() {
 
 async function publishDraft() {
   if (!state.draftId) return;
-  if (state.dirty && !(await saveDraft({ quiet: true }))) return;
+  if (state.dirty && !(await saveDraft({ quiet: true, waitForInFlight: true }))) return;
   const send = async (payload) => api(`/api/studio/drafts/${state.draftId}/publish`, {
     method: 'POST',
     body: { expectedRevision: state.revision, ...payload },
@@ -3033,19 +3223,30 @@ async function editExistingProduction() {
 
 // --- assets -----------------------------------------------------------------
 
-async function refreshAssets() {
-  if (!state.draftId) return;
-  const response = await api(`/api/studio/drafts/${state.draftId}/assets`);
-  if (!response.ok) return;
+function mergeServerAssetsIntoLocalManifest(localManifest, serverManifest) {
+  const merged = cloneManifest(localManifest);
+  merged.media = cloneManifest(serverManifest?.media ?? merged.media ?? []);
+  merged.references = cloneManifest(serverManifest?.references ?? merged.references ?? []);
+  if (serverManifest?.audio) {
+    merged.audio = merged.audio && typeof merged.audio === 'object' ? merged.audio : {};
+    merged.audio.assets = cloneManifest(serverManifest.audio.assets ?? []);
+  }
+  return merged;
+}
+
+async function refreshAssets(expectedDraftId = state.draftId) {
+  if (!expectedDraftId) return;
+  const response = await api(`/api/studio/drafts/${expectedDraftId}/assets`);
+  if (!response.ok || state.draftId !== expectedDraftId) return;
   state.assetReport = response.body;
   renderAssetReport();
   if (ui.sceneNarrationAudio) renderInspector();
 }
 
-async function refreshHistory() {
-  if (!state.draftId) return;
-  const response = await api(`/api/studio/drafts/${state.draftId}/history`);
-  if (!response.ok) return;
+async function refreshHistory(expectedDraftId = state.draftId) {
+  if (!expectedDraftId) return;
+  const response = await api(`/api/studio/drafts/${expectedDraftId}/history`);
+  if (!response.ok || state.draftId !== expectedDraftId) return;
   state.history = response.body?.history ?? [];
   renderHistory();
 }
@@ -3161,14 +3362,47 @@ function renderAssetReport() {
     const remove = el('button', null, asset.declared ? 'Detach & remove' : 'Remove');
     remove.type = 'button';
     remove.addEventListener('click', async () => {
-      const response = await api(`/api/studio/drafts/${state.draftId}/assets?path=${encodeURIComponent(asset.path)}&detach=${asset.declared ? '1' : '0'}`, { method: 'DELETE' });
-      if (!response.ok) {
-        say(response.body?.error ?? 'Could not remove asset.', true);
-        return;
+      const targetDraftId = state.draftId;
+      if (!targetDraftId) return;
+      if (state.autosaveTimer) {
+        clearTimeout(state.autosaveTimer);
+        state.autosaveTimer = null;
       }
-      const view = await api(`/api/studio/drafts/${state.draftId}`);
-      if (view.ok) loadView(view.body.view);
-      say(`Removed ${asset.path}.`);
+      if (state.inFlightSave) await state.inFlightSave.catch(() => false);
+      if (state.inFlightCompile) await state.inFlightCompile.catch(() => false);
+      if (state.draftId !== targetDraftId) return;
+      const hadDirty = state.dirty;
+      const genBefore = state.editGeneration;
+      state.importingAssets += 1;
+      try {
+        const response = await api(`/api/studio/drafts/${targetDraftId}/assets?path=${encodeURIComponent(asset.path)}&detach=${asset.declared ? '1' : '0'}`, { method: 'DELETE' });
+        if (state.draftId !== targetDraftId) return;
+        if (!response.ok) {
+          say(response.body?.error ?? 'Could not remove asset.', true);
+          return;
+        }
+        const view = await api(`/api/studio/drafts/${targetDraftId}`);
+        if (state.draftId !== targetDraftId) return;
+        if (view.ok && view.body?.view) {
+          const serverView = view.body.view;
+          const hasUnsaved = hadDirty || state.dirty || state.editGeneration !== genBefore;
+          if (hasUnsaved) {
+            state.revision = serverView.draft.revision;
+            state.manifest = mergeServerAssetsIntoLocalManifest(state.manifest, serverView.manifest);
+            markDirty(true, { bumpGeneration: false });
+            renderAll();
+          } else {
+            const currentWs = state.workspace;
+            loadView(serverView);
+            if (currentWs !== state.workspace) setWorkspace(currentWs);
+          }
+        }
+        await refreshAssets(targetDraftId);
+        say(`Removed ${asset.path}.`);
+      } finally {
+        state.importingAssets = Math.max(0, state.importingAssets - 1);
+        if (state.dirty && state.draftId === targetDraftId) scheduleAutosave();
+      }
     });
     actions.appendChild(remove);
     card.appendChild(actions);
@@ -3182,52 +3416,87 @@ async function importSelectedAsset() {
     say('Choose a local asset file first.', true);
     return;
   }
-  const previousWorkspace = state.workspace;
-  // Preserve any unsaved draft/nodeGraph edits before server asset import reloads the draft
-  let preservedGraph = null;
-  if (state.dirty) {
-    const saved = await saveDraft({ autosave: true, quiet: true });
-    if (!saved && currentGraph()) {
-      preservedGraph = cloneGraph(currentGraph());
-    }
+  const targetDraftId = state.draftId;
+  if (!targetDraftId) {
+    say('Load or create a draft before importing assets.', true);
+    return;
   }
   const params = new URLSearchParams({ filename: file.name });
   if (ui.assetKind?.value) params.set('kind', ui.assetKind.value);
   if (ui.assetLabel?.value?.trim()) params.set('label', ui.assetLabel.value.trim());
   if (ui.assetAudioKind?.value) params.set('audioKind', ui.assetAudioKind.value);
-  say(`Importing ${file.name}…`);
-  const buffer = await file.arrayBuffer();
-  const response = await api(`/api/studio/drafts/${state.draftId}/assets?${params.toString()}`, { method: 'POST', body: buffer });
-  if (!response.ok) {
-    say(response.body?.error ?? 'Asset import refused.', true);
-    return;
+
+  if (state.autosaveTimer) {
+    clearTimeout(state.autosaveTimer);
+    state.autosaveTimer = null;
   }
-  if (response.body.view) {
-    if (preservedGraph) {
-      // Merge newly imported assets into the live manifest without wiping an uncompiled in-memory graph
-      const serverView = response.body.view;
-      state.revision = serverView.draft.revision;
-      const merged = cloneManifest(state.manifest);
-      merged.media = cloneManifest(serverView.manifest.media ?? merged.media ?? []);
-      merged.references = cloneManifest(serverView.manifest.references ?? merged.references ?? []);
-      if (serverView.manifest.audio) {
-        merged.audio = merged.audio && typeof merged.audio === 'object' ? merged.audio : {};
-        merged.audio.assets = cloneManifest(serverView.manifest.audio.assets ?? []);
+
+  const runAssetImport = async () => {
+    state.importingAssets += 1;
+    try {
+      // Wait for any in-flight save or compile so we do not race revision numbers.
+      if (state.inFlightSave) await state.inFlightSave.catch(() => false);
+      if (state.inFlightCompile) await state.inFlightCompile.catch(() => false);
+      if (state.draftId !== targetDraftId) return;
+
+      // Flush cleanable edits to the originating draft before upload if possible.
+      if (state.dirty) {
+        await saveDraft({ autosave: true, quiet: true, allowDuringAssetImport: true });
       }
-      merged.nodeGraph = preservedGraph;
-      state.manifest = merged;
-      markDirty(true);
-      renderAll();
-      if (previousWorkspace === 'cartridge') setWorkspace('cartridge');
-    } else {
-      loadView(response.body.view);
-      if (previousWorkspace === 'cartridge') setWorkspace('cartridge');
+      if (state.draftId !== targetDraftId) return;
+
+      const hadDirtyBeforeUpload = state.dirty;
+      const generationBeforeUpload = state.editGeneration;
+      say(`Importing ${file.name}…`);
+      const buffer = await file.arrayBuffer();
+      const response = await api(`/api/studio/drafts/${targetDraftId}/assets?${params.toString()}`, { method: 'POST', body: buffer });
+
+      // Never allow a late upload response to mutate or hijack a different active draft!
+      if (state.draftId !== targetDraftId) {
+        if (response.ok) {
+          void refreshDrafts(state.draftId);
+          say(`Imported ${file.name} into draft ${targetDraftId}; current draft unchanged.`);
+        }
+        return;
+      }
+
+      if (!response.ok) {
+        say(response.body?.error ?? 'Asset import refused.', true);
+        return;
+      }
+
+      if (response.body.view) {
+        const serverView = response.body.view;
+        const hasUnsavedLocalChanges = hadDirtyBeforeUpload || state.dirty || state.editGeneration !== generationBeforeUpload;
+        if (hasUnsavedLocalChanges) {
+          // Preserve ALL live unsaved local edits (incomplete graph, newer graph edits, title/ID/scenes/AI)
+          // and merge only the server's updated asset declarations + revision.
+          const currentWs = state.workspace;
+          state.revision = serverView.draft.revision;
+          state.manifest = mergeServerAssetsIntoLocalManifest(state.manifest, serverView.manifest);
+          markDirty(true, { bumpGeneration: false });
+          renderAll();
+          if (currentWs !== state.workspace) setWorkspace(currentWs);
+        } else {
+          const currentWs = state.workspace;
+          loadView(serverView);
+          if (currentWs !== state.workspace) setWorkspace(currentWs);
+        }
+      }
+      await refreshAssets(targetDraftId);
+      if (state.draftId === targetDraftId) {
+        say(response.body.message ?? `Imported ${file.name}.`);
+      }
+    } finally {
+      state.importingAssets = Math.max(0, state.importingAssets - 1);
+      if (state.importingAssets === 0) state.inFlightAssetOp = null;
+      if (state.dirty && state.draftId === targetDraftId) scheduleAutosave();
     }
-  } else {
-    await refreshAssets();
-  }
-  await refreshAssets();
-  say(response.body.message ?? `Imported ${file.name}.`);
+  };
+
+  const op = runAssetImport();
+  state.inFlightAssetOp = op;
+  return op;
 }
 
 // --- AI configuration -------------------------------------------------------
@@ -4032,7 +4301,7 @@ function toggleStudioMode(mode) {
 }
 
 function bindGlobalControls() {
-  ui.save?.addEventListener('click', () => void saveDraft());
+  ui.save?.addEventListener('click', () => void saveDraft({ waitForInFlight: true }));
   ui.undo?.addEventListener('click', () => void undoDraft());
   ui.redo?.addEventListener('click', () => void redoDraft());
   ui.validate?.addEventListener('click', () => void validateDraft());
@@ -4215,6 +4484,7 @@ function bindGlobalControls() {
     next.title = ui.manifestTitle.value;
     state.manifest = next;
     markDirty(true);
+    updateComposerCompileStatus();
     scheduleAutosave();
   });
   ui.manifestId?.addEventListener('change', () => {
@@ -4230,6 +4500,7 @@ function bindGlobalControls() {
     ui.manifestId.value = cleaned;
     state.manifest = next;
     markDirty(true);
+    updateComposerCompileStatus();
     if (ui.duplicateId) ui.duplicateId.value = `${cleaned}-remix`;
     scheduleAutosave();
     say(`Updated draft production ID to "${cleaned}".`);

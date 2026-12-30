@@ -349,6 +349,317 @@ await runScenario('laptop-1280-layout-workshop-and-awakening-practice', { width:
   };
 });
 
+await runScenario('concurrency-save-asset-compile-integrity', { width: 1440, height: 900 }, async ({ app, page }) => {
+  await page.goto(`${app.base}/studio`, { waitUntil: 'domcontentloaded' });
+  await waitFor(page, () => Boolean((window as any).__studio?.state?.manifest), null, 'Studio boot for concurrency checks');
+  await page.click('#studio-first-run-dismiss');
+
+  // --- 1. Asynchronous Save Integrity ---
+  // Delay the first /save request; make rapid consecutive edits while in flight; verify
+  // newer edits are NEVER overwritten, dirty stays true, and follow-up save persists them.
+  let releaseFirstSave: (() => void) | null = null;
+  let saveRequestCount = 0;
+  await page.route('**/api/studio/drafts/*/save', async (route: any) => {
+    saveRequestCount += 1;
+    if (saveRequestCount === 1) {
+      await new Promise<void>((resolveDelay) => { releaseFirstSave = resolveDelay; });
+    }
+    await route.continue();
+  });
+
+  await page.fill('#studio-scene-title', 'Edit A (in-flight)');
+  const firstSavePromise = page.evaluate(() => (window as any).__studio.saveDraft());
+  await waitFor(page, () => (window as any).__studio.state.saving === true, null, 'first save in flight');
+
+  // Rapid consecutive edits while first save is delayed
+  await page.fill('#studio-scene-title', 'Edit B (mid-flight)');
+  await page.fill('#studio-scene-title', 'Edit C (latest local)');
+  releaseFirstSave!();
+  await firstSavePromise;
+
+  const immediatelyAfterFirstSave = await page.evaluate(() => ({
+    sceneTitle: (window as any).__studio.state.manifest.scenes[0].title,
+    dirty: (window as any).__studio.state.dirty,
+  }));
+  assert.equal(immediatelyAfterFirstSave.sceneTitle, 'Edit C (latest local)', 'in-flight save must never overwrite newer local edits');
+  assert.equal(immediatelyAfterFirstSave.dirty, true, 'dirty must stay true when newer local edits exist');
+
+  // Wait for rescheduled autosave to persist Edit C and clear dirty
+  await waitFor(page, () => (window as any).__studio.state.dirty === false, null, 'rescheduled save persisted Edit C');
+  const persistedEditC = await page.evaluate(async () => {
+    const id = (window as any).__studio.state.draftId;
+    return (await fetch(`/api/studio/drafts/${id}`)).json();
+  });
+  assert.equal(persistedEditC.view.manifest.scenes[0].title, 'Edit C (latest local)');
+
+  // Draft switch during a delayed save must not contaminate the newly loaded draft.
+  const draftA = await page.evaluate(() => (window as any).__studio.state.draftId);
+  await page.click('#studio-draft-new');
+  await waitFor(page, (prev: string) => (window as any).__studio.state.draftId !== prev, draftA, 'created Draft B');
+  const draftB = await page.evaluate(() => (window as any).__studio.state.draftId);
+  await page.evaluate((id: string) => (window as any).__studio.loadDraft(id), draftA);
+  await waitFor(page, (id: string) => (window as any).__studio.state.draftId === id, draftA, 'back on Draft A');
+
+  let releaseDraftASave: (() => void) | null = null;
+  await page.unroute('**/api/studio/drafts/*/save');
+  await page.route('**/api/studio/drafts/*/save', async (route: any) => {
+    if (route.request().url().includes(`/drafts/${draftA}/save`)) {
+      await new Promise<void>((r) => { releaseDraftASave = r; });
+    }
+    await route.continue();
+  });
+  await page.fill('#studio-scene-title', 'Draft A delayed save');
+  const draftASavePromise = page.evaluate(() => (window as any).__studio.saveDraft());
+  await waitFor(page, () => (window as any).__studio.state.saving === true, null, 'Draft A save in flight');
+  await page.evaluate((id: string) => (window as any).__studio.loadDraft(id), draftB);
+  await waitFor(page, (id: string) => (window as any).__studio.state.draftId === id, draftB, 'switched to Draft B');
+  const draftBRevBefore = await page.evaluate(() => (window as any).__studio.state.revision);
+  releaseDraftASave!();
+  await draftASavePromise;
+  const draftBAfterLateSave = await page.evaluate(() => ({
+    draftId: (window as any).__studio.state.draftId,
+    revision: (window as any).__studio.state.revision,
+    sceneTitle: (window as any).__studio.state.manifest.scenes[0].title,
+  }));
+  assert.equal(draftBAfterLateSave.draftId, draftB);
+  assert.equal(draftBAfterLateSave.revision, draftBRevBefore);
+  assert.notEqual(draftBAfterLateSave.sceneTitle, 'Draft A delayed save');
+  await page.unroute('**/api/studio/drafts/*/save');
+
+  // --- 2. Asset Import Integrity ---
+  // Create an incomplete graph + unsaved title edits, start a delayed asset upload,
+  // make MORE edits during upload -> verify all edits survive and new asset merges cleanly!
+  await page.fill('#studio-manifest-title', 'Unsaved Title Before Upload');
+  await page.click('#studio-workspace-composer');
+  await page.click('#composer-create-graph-cta');
+  await waitFor(page, () => Boolean((window as any).__studio.state.manifest.nodeGraph), null, 'starter graph on Draft B');
+  await page.click('#composer-palette [data-add-node-type="world"]'); // intentionally unwired -> incomplete graph!
+  await waitFor(page, () => (window as any).__studio.state.manifest.nodeGraph.nodes.length === 5, null, 'unwired world node added');
+
+  let releaseUpload1: (() => void) | null = null;
+  await page.route('**/api/studio/drafts/*/assets?*', async (route: any) => {
+    if (route.request().method() === 'POST') {
+      await new Promise<void>((r) => { releaseUpload1 = r; });
+    }
+    await route.continue();
+  });
+
+  const chimeWav = await readFile(resolve('examples/productions/awakening-minds-practice/media/audio/awakening-chime.wav'));
+  await page.click('#studio-workspace-cartridge');
+  await page.click('#studio-tab-assets');
+  await page.selectOption('#studio-asset-audio-kind', 'sfx');
+  await page.setInputFiles('#studio-asset-file', { name: 'chime-mid-edit.wav', mimeType: 'audio/wav', buffer: chimeWav });
+  await page.click('#studio-asset-import');
+  await waitFor(page, () => (window as any).__studio.state.importingAssets > 0, null, 'asset upload in flight');
+
+  // While upload is delayed, edit Show title AND add another node to the graph!
+  await page.fill('#studio-manifest-title', 'Title Edited During Upload');
+  await page.click('#studio-workspace-composer');
+  await page.click('#composer-palette [data-add-node-type="audio"]');
+  await waitFor(page, () => (window as any).__studio.state.manifest.nodeGraph.nodes.length === 6, null, 'audio node added during upload');
+
+  releaseUpload1!();
+  await waitFor(page, () => (window as any).__studio.state.importingAssets === 0, null, 'upload completed');
+  const afterMidEditUpload = await page.evaluate(() => ({
+    draftId: (window as any).__studio.state.draftId,
+    title: (window as any).__studio.state.manifest.title,
+    nodeCount: (window as any).__studio.state.manifest.nodeGraph?.nodes?.length ?? 0,
+    audioAssets: (window as any).__studio.state.manifest.audio?.assets?.map((a: any) => a.file) ?? [],
+    dirty: (window as any).__studio.state.dirty,
+  }));
+  assert.equal(afterMidEditUpload.draftId, draftB);
+  assert.equal(afterMidEditUpload.title, 'Title Edited During Upload', 'non-graph unsaved title edit must survive asset import');
+  assert.equal(afterMidEditUpload.nodeCount, 6, 'incomplete graph + mid-upload node edit must survive asset import');
+  assert.ok(afterMidEditUpload.audioAssets.some((f: string) => f.includes('chime-mid-edit.wav')), 'imported asset must merge into manifest');
+  assert.equal(afterMidEditUpload.dirty, true, 'dirty must remain true when unsaved local edits exist');
+
+  // Draft switch during a delayed upload must NOT hijack or contaminate the newly selected draft!
+  let releaseUpload2: (() => void) | null = null;
+  await page.unroute('**/api/studio/drafts/*/assets?*');
+  await page.route('**/api/studio/drafts/*/assets?*', async (route: any) => {
+    if (route.request().method() === 'POST') {
+      await new Promise<void>((r) => { releaseUpload2 = r; });
+    }
+    await route.continue();
+  });
+  await page.click('#studio-workspace-cartridge');
+  await page.click('#studio-tab-assets');
+  await page.setInputFiles('#studio-asset-file', { name: 'late-upload-draft-b.wav', mimeType: 'audio/wav', buffer: chimeWav });
+  await page.click('#studio-asset-import');
+  await waitFor(page, () => (window as any).__studio.state.importingAssets > 0, null, 'second upload in flight');
+
+  // Switch to Draft A while Draft B's upload is still in flight!
+  await page.evaluate((id: string) => (window as any).__studio.loadDraft(id), draftA);
+  await waitFor(page, (id: string) => (window as any).__studio.state.draftId === id, draftA, 'switched to Draft A during upload');
+  const draftAStateBeforeLateUpload = await page.evaluate(() => ({
+    draftId: (window as any).__studio.state.draftId,
+    revision: (window as any).__studio.state.revision,
+    assets: (window as any).__studio.state.manifest.audio?.assets?.length ?? 0,
+  }));
+  releaseUpload2!();
+  await waitFor(page, () => (window as any).__studio.state.importingAssets === 0, null, 'late upload finished');
+  const draftAStateAfterLateUpload = await page.evaluate(() => ({
+    draftId: (window as any).__studio.state.draftId,
+    revision: (window as any).__studio.state.revision,
+    assets: (window as any).__studio.state.manifest.audio?.assets?.length ?? 0,
+  }));
+  assert.deepEqual(draftAStateAfterLateUpload, draftAStateBeforeLateUpload, 'late upload for Draft B must never hijack or modify Draft A');
+  await page.unroute('**/api/studio/drafts/*/assets?*');
+
+  // --- 3. Compilation Integrity ---
+  const beforeDraftC = await page.evaluate(() => (window as any).__studio.state.draftId);
+  await page.click('#studio-draft-new');
+  await waitFor(page, (prev: string) => (window as any).__studio.state.draftId !== prev, beforeDraftC, 'created Draft C');
+  const draftC = await page.evaluate(() => (window as any).__studio.state.draftId);
+
+  await page.fill('#studio-manifest-title', 'Atomic Hardened Show');
+  await page.fill('#studio-manifest-id', 'atomic-hardened-show');
+  await page.dispatchEvent('#studio-manifest-id', 'change');
+  await page.click('#studio-workspace-composer');
+  await page.click('#composer-create-graph-cta');
+  await waitFor(page, () => Boolean((window as any).__studio.state.manifest.nodeGraph), null, 'starter graph on Draft C');
+
+  // 3a. Concurrent compile calls while delayed -> only ONE HTTP request sent!
+  let releaseCompile1: (() => void) | null = null;
+  let compileHits = 0;
+  await page.route('**/api/studio/drafts/*/graph/compile', async (route: any) => {
+    compileHits += 1;
+    if (compileHits === 1) {
+      await new Promise<void>((r) => { releaseCompile1 = r; });
+    }
+    await route.continue();
+  });
+  const revBeforeCompile = await page.evaluate(() => (window as any).__studio.state.revision);
+  const compileCall1 = page.evaluate(() => (window as any).__studio.compileComposerGraph());
+  await waitFor(page, () => (window as any).__studio.state.compiling === true, null, 'compile in flight');
+  const compileCall2Result = await page.evaluate(() => (window as any).__studio.compileComposerGraph());
+  assert.equal(compileCall2Result, false, 'concurrent compile must be rejected while one is in flight');
+  assert.equal(compileHits, 1, 'only one /graph/compile request must be dispatched');
+  releaseCompile1!();
+  const compileCall1Result = await compileCall1;
+  assert.equal(compileCall1Result, true);
+
+  // Verify title + ID + graph persisted atomically in ONE revision bump!
+  const persistedC = await page.evaluate(async (id: string) => (await fetch(`/api/studio/drafts/${id}`)).json(), draftC);
+  assert.equal(persistedC.view.draft.revision, revBeforeCompile + 1, 'compile + identity persisted atomically in one revision');
+  assert.equal(persistedC.view.manifest.title, 'Atomic Hardened Show');
+  assert.equal(persistedC.view.manifest.id, 'atomic-hardened-show');
+  assert.equal(await page.locator('#composer-compile-status').getAttribute('data-state'), 'compiled');
+  await page.unroute('**/api/studio/drafts/*/graph/compile');
+
+  // 3b. Simulated 409 conflict on /graph/compile -> never show "Compiled & saved", keep local edits recoverable!
+  await page.fill('#studio-manifest-title', 'Recoverable Conflict Title');
+  await page.getByLabel('Title', { exact: true }).fill('Recoverable Scene Title');
+  await page.route('**/api/studio/drafts/*/graph/compile', async (route: any) => {
+    await route.fulfill({
+      status: 409,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        ok: false,
+        conflict: true,
+        error: 'Simulated revision conflict during compile.',
+        findings: [{ code: 'draft.conflict', message: 'Draft revision mismatch.' }],
+      }),
+    });
+  });
+  const conflictResult = await page.evaluate(() => (window as any).__studio.compileComposerGraph());
+  assert.equal(conflictResult, false);
+  const afterConflict = await page.evaluate(() => ({
+    pillState: document.querySelector('#composer-compile-status')?.getAttribute('data-state'),
+    dirty: (window as any).__studio.state.dirty,
+    title: (window as any).__studio.state.manifest.title,
+    scene1Title: (window as any).__studio.state.manifest.nodeGraph.nodes.find((n: any) => n.id === 'scene-1').properties.title,
+  }));
+  assert.notEqual(afterConflict.pillState, 'compiled', '409 conflict must never display compiled status');
+  assert.equal(afterConflict.dirty, true, '409 conflict must preserve dirty state');
+  assert.equal(afterConflict.title, 'Recoverable Conflict Title', '409 conflict must preserve local show title');
+  assert.equal(afterConflict.scene1Title, 'Recoverable Scene Title', '409 conflict must preserve local graph edits');
+  await page.unroute('**/api/studio/drafts/*/graph/compile');
+
+  // 3c. Defense-in-depth: if a partial server fails to persist identity and fallback /save returns 409,
+  // never display "Compiled & saved", keep dirty=true and local title recoverable!
+  await page.route('**/api/studio/drafts/*/graph/compile', async (route: any) => {
+    const upstream = await route.fetch();
+    const json = await upstream.json();
+    // Simulate a server that compiled graph but left old title on manifest
+    if (json?.view?.manifest) json.view.manifest.title = 'Old Server Title';
+    await route.fulfill({ status: upstream.status(), contentType: 'application/json', body: JSON.stringify(json) });
+  });
+  await page.route('**/api/studio/drafts/*/save', async (route: any) => {
+    await route.fulfill({
+      status: 409,
+      contentType: 'application/json',
+      body: JSON.stringify({ ok: false, conflict: true, error: 'Simulated identity follow-up save 409.' }),
+    });
+  });
+  const partialResult = await page.evaluate(() => (window as any).__studio.compileComposerGraph());
+  assert.equal(partialResult, false, 'failed fallback identity persistence must fail compile');
+  const afterPartial = await page.evaluate(() => ({
+    pillState: document.querySelector('#composer-compile-status')?.getAttribute('data-state'),
+    dirty: (window as any).__studio.state.dirty,
+    title: (window as any).__studio.state.manifest.title,
+  }));
+  assert.notEqual(afterPartial.pillState, 'compiled', 'failed identity persistence must never display Compiled & saved');
+  assert.equal(afterPartial.dirty, true, 'failed identity persistence must keep dirty true');
+  assert.equal(afterPartial.title, 'Recoverable Conflict Title', 'failed identity persistence must keep local title recoverable');
+  await page.unroute('**/api/studio/drafts/*/graph/compile');
+  await page.unroute('**/api/studio/drafts/*/save');
+
+  // 3d. Compile while an autosave is delayed in flight + newer edits made DURING an in-flight compile!
+  // First resolve the local draft back to a valid state by compiling cleanly, then test both races.
+  const cleanCompile = await page.evaluate(() => (window as any).__studio.compileComposerGraph());
+  assert.equal(cleanCompile, true);
+
+  let releaseInFlightAutosave: (() => void) | null = null;
+  let releaseSerializedCompile: (() => void) | null = null;
+  let markCompileDispatched: (() => void) | null = null;
+  const compileDispatchedPromise = new Promise<void>((r) => { markCompileDispatched = r; });
+  let sawCompileDuringAutosave = false;
+  await page.route('**/api/studio/drafts/*/save', async (route: any) => {
+    await new Promise<void>((r) => { releaseInFlightAutosave = r; });
+    await route.continue();
+  });
+  await page.route('**/api/studio/drafts/*/graph/compile', async (route: any) => {
+    if (releaseInFlightAutosave) sawCompileDuringAutosave = true;
+    markCompileDispatched?.();
+    await new Promise<void>((r) => { releaseSerializedCompile = r; });
+    await route.continue();
+  });
+
+  await page.fill('#studio-manifest-title', 'Autosave Then Compile');
+  const autosavePromise = page.evaluate(() => (window as any).__studio.saveDraft({ autosave: true, quiet: true }));
+  await waitFor(page, () => (window as any).__studio.state.saving === true, null, 'autosave in flight before compile');
+  // Click compile while autosave is still in flight -> must wait for autosave first!
+  const serializedCompilePromise = page.evaluate(() => (window as any).__studio.compileComposerGraph());
+  await new Promise((r) => setTimeout(r, 80));
+  assert.equal(sawCompileDuringAutosave, false, 'compile must wait for in-flight autosave before sending request');
+  const releaseAuto = releaseInFlightAutosave!;
+  releaseInFlightAutosave = null;
+  releaseAuto();
+  await autosavePromise;
+  await compileDispatchedPromise;
+
+  // Make a newer local edit WHILE the serialized compile is in flight!
+  await page.fill('#studio-manifest-title', 'Newer Title Edited Mid-Compile');
+  releaseSerializedCompile!();
+  const serializedResult = await serializedCompilePromise;
+  assert.equal(serializedResult, true, 'serialized compile must succeed without 409');
+  const afterMidCompileEdit = await page.evaluate(() => ({
+    title: (window as any).__studio.state.manifest.title,
+    dirty: (window as any).__studio.state.dirty,
+    pillState: document.querySelector('#composer-compile-status')?.getAttribute('data-state'),
+  }));
+  assert.equal(afterMidCompileEdit.title, 'Newer Title Edited Mid-Compile', 'mid-compile local edit must not be overwritten');
+  assert.equal(afterMidCompileEdit.dirty, true, 'mid-compile local edit must keep dirty=true');
+  assert.notEqual(afterMidCompileEdit.pillState, 'compiled', 'mid-compile local edit must not display Compiled & saved');
+  await page.unroute('**/api/studio/drafts/*/save');
+  await page.unroute('**/api/studio/drafts/*/graph/compile');
+
+  return {
+    detail: 'Verified async save generation tracking & rescheduling, draft-switch isolation during delayed saves & uploads, mid-upload incomplete-graph + title preservation, autosave->compile serialization, mid-compile edit preservation, concurrent compile lock, atomic compile+identity persistence, 409 conflict recovery, and honest failure status when persistence fails',
+  };
+});
+
 await browser.close();
 const passed = results.filter((entry) => entry.status === 'passed').length;
 const evidence = {

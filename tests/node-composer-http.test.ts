@@ -231,3 +231,71 @@ test('Node Composer HTTP workspace validates, compiles, guards ownership, export
     await app.close();
   }
 });
+
+test('POST /graph/compile persists title and production id atomically and rejects invalid identity without writing', async () => {
+  const app = await startServer();
+  try {
+    const opened = await post(app, '/api/studio/drafts/from-production', { productionId: 'node-composer-demo' });
+    assert.equal(opened.status, 200);
+    const openedBody = await opened.json();
+    const draftId = openedBody.draft.draftId as string;
+    const initialRevision = openedBody.draft.revision as number;
+    const graph = structuredClone(openedBody.view.manifest.nodeGraph);
+
+    // Invalid production ID is rejected atomically (422) without bumping revision or writing to disk.
+    const badId = await post(app, `/api/studio/drafts/${draftId}/graph/compile`, {
+      graph,
+      expectedRevision: initialRevision,
+      id: '../INVALID ID!',
+      title: 'Should Not Persist',
+    });
+    assert.equal(badId.status, 422);
+    const afterBadId = await (await fetch(`${app.base}/api/studio/drafts/${draftId}`)).json();
+    assert.equal(afterBadId.view.draft.revision, initialRevision);
+    assert.equal(afterBadId.view.manifest.id, 'node-composer-demo');
+
+    // Empty title is rejected atomically (422) without writing.
+    const badTitle = await post(app, `/api/studio/drafts/${draftId}/graph/compile`, {
+      graph,
+      expectedRevision: initialRevision,
+      title: '   ',
+    });
+    assert.equal(badTitle.status, 422);
+    const afterBadTitle = await (await fetch(`${app.base}/api/studio/drafts/${draftId}`)).json();
+    assert.equal(afterBadTitle.view.draft.revision, initialRevision);
+
+    // Valid graph + title + id persist together in ONE single atomic revision bump.
+    const welcomeNode = graph.nodes.find((node: any) => node.id === 'scene-welcome');
+    welcomeNode.properties.title = 'Atomic Compile Welcome';
+    const compiled = await post(app, `/api/studio/drafts/${draftId}/graph/compile`, {
+      graph,
+      expectedRevision: initialRevision,
+      title: 'Atomic Show Title',
+      id: 'atomic-show-id',
+    });
+    assert.equal(compiled.status, 200, JSON.stringify(await compiled.clone().json()));
+    const compiledBody = await compiled.json();
+    assert.equal(compiledBody.view.draft.revision, initialRevision + 1, 'single atomic revision bump');
+    assert.equal(compiledBody.view.manifest.title, 'Atomic Show Title');
+    assert.equal(compiledBody.view.manifest.id, 'atomic-show-id');
+    assert.equal(compiledBody.view.manifest.scenes[0].title, 'Atomic Compile Welcome');
+
+    // Verify persisted on disk via fresh GET.
+    const reread = await (await fetch(`${app.base}/api/studio/drafts/${draftId}`)).json();
+    assert.equal(reread.view.draft.revision, initialRevision + 1);
+    assert.equal(reread.view.manifest.title, 'Atomic Show Title');
+    assert.equal(reread.view.manifest.id, 'atomic-show-id');
+
+    // Stale revision conflict (409) leaves persisted manifest untouched.
+    const stale = await post(app, `/api/studio/drafts/${draftId}/graph/compile`, {
+      graph,
+      expectedRevision: initialRevision,
+      title: 'Stale Overwrite',
+    });
+    assert.equal(stale.status, 409);
+    const afterStale = await (await fetch(`${app.base}/api/studio/drafts/${draftId}`)).json();
+    assert.equal(afterStale.view.manifest.title, 'Atomic Show Title');
+  } finally {
+    await app.close();
+  }
+});

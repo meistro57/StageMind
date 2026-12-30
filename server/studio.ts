@@ -782,7 +782,7 @@ export interface StudioService {
   simulateAi(draftId: string, input: { prompt?: string; sceneId?: string; action?: string; actionArgs?: Record<string, unknown> }): Promise<{ ok: true; result: StudioAiSimulationResult } | { ok: false; error: string }>;
   readGraph(draftId: string): Promise<{ ok: true; view: StudioGraphView } | { ok: false; error: string }>;
   validateGraph(draftId: string, input?: { graph?: unknown }): Promise<{ ok: true; result: StudioGraphValidationResult } | { ok: false; error: string }>;
-  compileGraph(draftId: string, graph: unknown, options?: { expectedRevision?: number }): Promise<{ ok: true; view: StudioDraftView; graph: NodeGraphV1; findings: [] } | { ok: false; error: string; findings: Array<{ code: string; message: string }>; conflict?: boolean; status?: number }>;
+  compileGraph(draftId: string, graph: unknown, options?: { expectedRevision?: number; title?: string; id?: string }): Promise<{ ok: true; view: StudioDraftView; graph: NodeGraphV1; findings: [] } | { ok: false; error: string; findings: Array<{ code: string; message: string }>; conflict?: boolean; status?: number }>;
 }
 
 function safeAssetPath(path: string): string | null {
@@ -1523,7 +1523,32 @@ export function createStudioService(options: {
         status: 400,
       };
     }
-    const context = audioContextFromManifest(draft.manifest);
+    const baseManifest = cloneJson(draft.manifest);
+    if (graphOptions.id !== undefined) {
+      const nextId = typeof graphOptions.id === 'string' ? graphOptions.id.trim() : '';
+      if (!ID_PATTERN.test(nextId)) {
+        return {
+          ok: false,
+          error: 'Production ID is invalid; nothing was saved.',
+          findings: [{ code: 'manifest.invalid_id', message: `Production ID "${nextId}" must match ${ID_PATTERN.source}.` }],
+          status: 422,
+        };
+      }
+      baseManifest.id = nextId;
+    }
+    if (graphOptions.title !== undefined) {
+      const nextTitle = typeof graphOptions.title === 'string' ? graphOptions.title.trim() : '';
+      if (!nextTitle || nextTitle.includes('\0') || nextTitle.length > 160) {
+        return {
+          ok: false,
+          error: 'Show title must be a non-empty string up to 160 characters; nothing was saved.',
+          findings: [{ code: 'manifest.invalid_title', message: 'Show title must be 1–160 characters with no null bytes.' }],
+          status: 422,
+        };
+      }
+      baseManifest.title = nextTitle;
+    }
+    const context = audioContextFromManifest(baseManifest);
     const checked = validateNodeGraph(graph, context);
     if (!checked.ok || !checked.graph) {
       return {
@@ -1533,7 +1558,7 @@ export function createStudioService(options: {
         status: 422,
       };
     }
-    const compiledResult = compileNodeGraph(checked.graph, draft.manifest, {
+    const compiledResult = compileNodeGraph(checked.graph, baseManifest, {
       context,
       previousGraph: draft.manifest.nodeGraph,
     });

@@ -2,9 +2,9 @@
   "schema": "stagemind.creator-experience-browser-evidence",
   "schemaVersion": 1,
   "mission": "Mission 030: StageMind Creator Experience",
-  "recordedAt": "2026-12-30T15:33:02.443Z",
+  "recordedAt": "2026-12-30T15:56:28.551Z",
   "environment": "loopback Chromium/Playwright; offline; no paid API calls, microphone, network calls, physical HDMI/PipeWire or speaker verification",
-  "passed": 2,
+  "passed": 3,
   "failed": 0,
   "constraints": [
     "Browser DOM, layouts (1440x900 and 1280x760), interactions, and safety boundaries were checked; physical projector and speaker output remain owner-run."
@@ -21,6 +21,11 @@
       "status": "passed",
       "screenshot": "/home/mark/StageMind-mission-030/docs/assets/creator-experience/creator-awakening-minds-laptop-1280.png",
       "detail": "Laptop 1280x760 verified Awakening Minds 3-scene practice cartridge, 43-node expanded workshop fitting cleanly in canvas (/home/mark/StageMind-mission-030/docs/assets/creator-experience/creator-workshop-43nodes-laptop-1280.png), zero horizontal overflow (composer=1280px, 19-scene timeline=1280px), and STOP/blackout/mute/private boundaries"
+    },
+    {
+      "name": "concurrency-save-asset-compile-integrity",
+      "status": "passed",
+      "detail": "Verified async save generation tracking & rescheduling, draft-switch isolation during delayed saves & uploads, mid-upload incomplete-graph + title preservation, autosave->compile serialization, mid-compile edit preservation, concurrent compile lock, atomic compile+identity persistence, 409 conflict recovery, and honest failure status when persistence fails"
     }
   ]
 }

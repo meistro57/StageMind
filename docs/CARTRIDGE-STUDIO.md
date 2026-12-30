@@ -184,11 +184,17 @@ enhances first-time creator usability across both workspaces:
   wires, collision-free node spawning, **Tidy** auto-layout, **Center** selected
   node, full-graph **Fit**, node search filter, actionable **Fix:** validation
   hints, and an always-visible compilation/save status pill.
-- **Data-loss & layout fixes**: importing local assets preserves unsaved
-  in-memory node-graph edits; long multitrack timelines scroll cleanly without
-  horizontal page overflow on desktop (`1440×900`) and laptop (`1280×760`)
-  displays; progressive-text visuals render step text reliably in both motion
-  and reduced-motion modes.
+- **Data-loss, concurrency & layout fixes**: asynchronous saves track exact edit
+  generations and originating draft IDs so delayed responses never overwrite
+  newer local edits or clear `dirty` prematurely; local asset imports bind to
+  their originating draft, serialize with in-flight saves/compiles, and merge
+  asset declarations without clobbering incomplete graphs or other unsaved edits
+  made before or during upload; Node Composer compilation persists `title` and
+  `id` atomically with compiled output and never claims `Compiled & saved` if
+  persistence fails; long multitrack timelines scroll cleanly without horizontal
+  page overflow on desktop (`1440×900`) and laptop (`1280×760`) displays;
+  progressive-text visuals render step text reliably in both motion and
+  reduced-motion modes.
 
 Graph-enabled drafts use the graph as the single source of truth for compiled
 fields; scene/timeline editors are locked in Cartridge workspace and generic
