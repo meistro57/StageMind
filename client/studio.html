@@ -21,6 +21,8 @@
         </div>
       </div>
       <nav class="studio-topnav" aria-label="Studio navigation">
+        <button id="studio-tour-start" type="button" class="studio-nav-btn">Guided tour</button>
+        <button id="studio-help-toggle" type="button" class="studio-nav-btn" aria-expanded="false" aria-controls="studio-help-drawer">Help &amp; shortcuts</button>
         <a class="studio-link" href="/director">Director</a>
         <a class="studio-link" href="/stage" target="_blank" rel="noopener">Audience stage</a>
         <span id="studio-version" class="studio-chip">v0.13.0</span>
@@ -29,19 +31,78 @@
     </header>
 
     <main id="studio-main" class="studio-shell">
-      <header class="studio-header">
-        <div>
-          <p class="studio-eyebrow">Mission 026 · Local-first authoring</p>
-          <h2 id="studio-heading" class="studio-title" tabindex="-1">Cartridge Studio</h2>
-          <p class="studio-subtitle">Author scenes, visuals, sound, GPT-Live configuration and rehearsal entirely offline. Draft edits never touch the active audience presentation until you explicitly publish or export.</p>
+      <div id="studio-first-run-banner" class="studio-welcome-banner" role="region" aria-label="First-time creator welcome" hidden>
+        <div class="studio-welcome-copy">
+          <strong>New to Cartridge Studio?</strong>
+          <span>Everything here edits an isolated local draft — your live audience Stage is never touched until you explicitly publish and activate in Director.</span>
         </div>
-        <div class="studio-draft-bar">
-          <label class="studio-field-inline" for="studio-draft-select">Draft</label>
-          <select id="studio-draft-select" aria-label="Studio draft"></select>
-          <button id="studio-draft-new" type="button">New draft</button>
-          <button id="studio-draft-from-production" type="button">Edit cartridge</button>
-          <button id="studio-draft-import" type="button">Import .stagemind</button>
-          <input id="studio-draft-import-file" type="file" accept=".stagemind,.zip" hidden />
+        <div class="studio-toolbar-group">
+          <button id="studio-first-run-tour" type="button" class="primary">Take 5-step tour</button>
+          <button id="studio-first-run-help" type="button">Quick guide</button>
+          <button id="studio-first-run-dismiss" type="button">Dismiss</button>
+        </div>
+      </div>
+
+      <section id="studio-help-drawer" class="studio-help-drawer" aria-label="Studio quick guide and shortcuts" hidden>
+        <div class="studio-panel-head">
+          <h3>Creator Quick Guide <span class="studio-chip">offline &amp; isolated</span></h3>
+          <button id="studio-help-close" type="button">Close guide</button>
+        </div>
+        <div class="studio-help-grid">
+          <div class="studio-help-card">
+            <h4>1. Safe authoring lifecycle</h4>
+            <ol class="studio-help-list">
+              <li><strong>Draft</strong> — Create or open a cartridge in Studio. Edits stay local in your draft.</li>
+              <li><strong>Validate &amp; preview</strong> — Check scenes, assets, or node graph offline with real renderers.</li>
+              <li><strong>Compile &amp; save</strong> — In Node Composer, compile turns your graph into production scenes, visuals, worlds, and audio cues.</li>
+              <li><strong>Publish or export</strong> — Export a portable <code>.stagemind</code> file or publish a revision.</li>
+              <li><strong>Activate in Director</strong> — Only explicit Director activation changes the audience <code>/stage</code>. STOP, blackout, and mute always stay authoritative.</li>
+            </ol>
+          </div>
+          <div class="studio-help-card">
+            <h4>2. Node Composer typed ports</h4>
+            <ul class="studio-help-list">
+              <li><span class="composer-dot" data-type="flow"></span><strong>Flow (amber)</strong> — Orders scenes in a linear chain: <code>Start → Scene → … → End</code>.</li>
+              <li><span class="composer-dot" data-type="visual"></span><strong>Visual (cyan)</strong> — Attaches a progressive-text, chart, timeline, or node-link SVG visual to a Scene.</li>
+              <li><span class="composer-dot" data-type="world"></span><strong>World (violet)</strong> — Attaches a trusted Living World particle backdrop to a Scene.</li>
+              <li><span class="composer-dot" data-type="audio"></span><strong>Audio (green)</strong> — Attaches a local music bed or SFX cue imported via the Assets tab.</li>
+            </ul>
+            <p class="studio-hint">Click any port to highlight matching targets, or drag a wire from one port to another. Click any wire to select or disconnect it.</p>
+          </div>
+          <div class="studio-help-card">
+            <h4>3. Keyboard &amp; canvas shortcuts</h4>
+            <ul class="studio-help-list studio-shortcuts-list">
+              <li><kbd>Ctrl/Cmd</kbd>+<kbd>S</kbd> Save draft · <kbd>Ctrl/Cmd</kbd>+<kbd>Z</kbd> Undo</li>
+              <li><kbd>F</kbd> Fit full graph (Composer) or fullscreen preview</li>
+              <li><kbd>+</kbd> / <kbd>−</kbd> or <kbd>Ctrl</kbd>+wheel Zoom canvas · Drag empty canvas to pan</li>
+              <li><kbd>Arrow keys</kbd> Move selected node (<kbd>Shift</kbd> for 50 px)</li>
+              <li><kbd>Delete</kbd> Remove selected node or selected wire · <kbd>Esc</kbd> Cancel wiring</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <header class="studio-header">
+        <div class="studio-header-intro">
+          <p class="studio-eyebrow">Local-first authoring · Private draft workspace</p>
+          <h2 id="studio-heading" class="studio-title" tabindex="-1">Cartridge Studio</h2>
+          <p class="studio-subtitle">Author scenes, visuals, sound, node graphs and rehearsal offline. Draft edits never touch the active audience presentation until you explicitly publish and activate in Director.</p>
+        </div>
+        <div class="studio-header-controls">
+          <div class="studio-draft-bar">
+            <label class="studio-field-inline" for="studio-draft-select">Draft</label>
+            <select id="studio-draft-select" aria-label="Studio draft"></select>
+            <button id="studio-draft-new" type="button">New draft</button>
+            <button id="studio-draft-from-production" type="button">Edit cartridge</button>
+            <button id="studio-draft-import" type="button">Import .stagemind</button>
+            <input id="studio-draft-import-file" type="file" accept=".stagemind,.zip" hidden />
+          </div>
+          <div class="studio-identity-bar" aria-label="Draft identity">
+            <label class="studio-field-inline" for="studio-manifest-title">Show title</label>
+            <input id="studio-manifest-title" type="text" maxlength="160" placeholder="My First Show" aria-label="Show title" />
+            <label class="studio-field-inline" for="studio-manifest-id">Production ID</label>
+            <input id="studio-manifest-id" type="text" maxlength="64" placeholder="workshop-practice" aria-label="Production ID" title="Lowercase letters, numbers, dots, underscores, or hyphens" />
+          </div>
         </div>
       </header>
 
@@ -61,7 +122,7 @@
         <div class="studio-toolbar-group">
           <button id="studio-workspace-cartridge" type="button" aria-pressed="true">Cartridge workspace</button>
           <button id="studio-workspace-composer" type="button" aria-pressed="false">Node Composer</button>
-          <label class="studio-toggle"><input id="studio-export-private" type="checkbox" checked /> Include private content</label>
+          <label class="studio-toggle" title="Uncheck for a sanitized export that strips presenter notes, graph private notes, briefing and AI instructions."><input id="studio-export-private" type="checkbox" checked /> Include private content</label>
           <button id="studio-mode-author" type="button" aria-pressed="true">Author</button>
           <button id="studio-mode-rehearse" type="button" aria-pressed="false">Rehearse</button>
         </div>
@@ -70,74 +131,118 @@
       <div id="studio-findings" class="studio-findings" hidden></div>
       <div id="studio-graph-ownership" class="studio-ownership" role="note" hidden>
         <strong>Node Composer owns compiled fields.</strong>
-        Scenes, visuals, navigation and graph audio are regenerated from the node graph. Scene and timeline editors are locked for this draft; edit the graph instead.
+        Scenes, visuals, navigation and graph audio are regenerated from the node graph. Scene and timeline editors are locked here; edit them in Node Composer (AI &amp; Assets tabs remain editable).
         <button id="studio-open-composer" type="button">Open Node Composer</button>
       </div>
 
       <section id="studio-composer-panel" class="studio-composer" aria-labelledby="composer-heading" hidden>
-        <header class="studio-panel-head">
+        <header class="studio-panel-head composer-topbar">
           <div>
-            <h3 id="composer-heading">Node Composer <span class="studio-chip">graph schema v1</span></h3>
-            <p class="studio-hint">Closed typed nodes, acyclic linear chain, deterministic compilation. Nothing here activates the live show.</p>
+            <div class="studio-row">
+              <h3 id="composer-heading">Node Composer <span class="studio-chip">graph schema v1</span></h3>
+              <button id="composer-compile-status" type="button" class="composer-status-pill" data-state="idle" title="Compilation and save status">No graph yet</button>
+            </div>
+            <p id="composer-notice" class="studio-hint">Create an explicit node graph to replace the compiled show fields, or open an existing graph draft or cartridge.</p>
           </div>
           <div class="studio-toolbar-group">
-            <button id="composer-create-graph" type="button">Create node graph</button>
+            <button id="composer-create-graph" type="button" class="primary">Create node graph</button>
             <button id="composer-validate" type="button">Validate &amp; preview</button>
             <button id="composer-compile" type="button" class="primary">Compile &amp; save</button>
-            <button id="composer-fit" type="button">Fit</button>
-            <button id="composer-zoom-out" type="button" aria-label="Zoom out">−</button>
-            <span id="composer-zoom-label" class="studio-chip">100%</span>
-            <button id="composer-zoom-in" type="button" aria-label="Zoom in">+</button>
+            <span class="composer-divider" aria-hidden="true"></span>
+            <button id="composer-tidy" type="button" title="Arrange flow chain and attachments cleanly">Tidy</button>
+            <button id="composer-fit" type="button" title="Fit entire graph in view (F)">Fit</button>
+            <button id="composer-focus-selected" type="button" title="Center view on selected node">Center</button>
+            <button id="composer-zoom-out" type="button" aria-label="Zoom out" title="Zoom out (-)">−</button>
+            <button id="composer-zoom-reset" type="button" class="composer-zoom-btn" title="Reset zoom to 100%"><span id="composer-zoom-label">100%</span></button>
+            <button id="composer-zoom-in" type="button" aria-label="Zoom in" title="Zoom in (+)">+</button>
           </div>
         </header>
-        <p id="composer-notice" class="studio-hint">Create an explicit node graph to replace the compiled show fields, or open an existing graph draft or cartridge.</p>
+
         <div class="studio-composer-grid">
           <aside class="studio-panel composer-palette" aria-label="Node palette and connections">
             <h4>Add node</h4>
             <div id="composer-palette" class="composer-palette-buttons"></div>
-            <h4>Nodes</h4>
-            <ol id="composer-node-list" class="studio-list composer-node-list"></ol>
-            <h4>Connect typed ports</h4>
-            <div class="studio-form">
-              <label>Output node<select id="composer-connect-from-node" aria-label="Connection output node"></select></label>
-              <label>Output port<select id="composer-connect-from-port" aria-label="Connection output port"></select></label>
-              <label>Input node<select id="composer-connect-to-node" aria-label="Connection input node"></select></label>
-              <label>Input port<select id="composer-connect-to-port" aria-label="Connection input port"></select></label>
-              <button id="composer-connect" type="button">Connect typed ports</button>
+            <div class="composer-section-head">
+              <h4>Nodes <span id="composer-node-count" class="studio-chip">0</span></h4>
             </div>
-            <p class="studio-hint">Port buttons on the nodes also connect on click. Mismatched port types are refused.</p>
-            <h4>Edges</h4>
+            <input id="composer-node-filter" type="search" class="composer-filter-input" placeholder="Filter nodes by title or id…" aria-label="Filter graph nodes" />
+            <ol id="composer-node-list" class="studio-list composer-node-list"></ol>
+            <details class="composer-details">
+              <summary>Keyboard wire builder</summary>
+              <div class="studio-form composer-connect-box">
+                <label>Output node<select id="composer-connect-from-node" aria-label="Connection output node"></select></label>
+                <label>Output port<select id="composer-connect-from-port" aria-label="Connection output port"></select></label>
+                <label>Input node<select id="composer-connect-to-node" aria-label="Connection input node"></select></label>
+                <label>Input port<select id="composer-connect-to-port" aria-label="Connection input port"></select></label>
+                <button id="composer-connect" type="button">Connect typed ports</button>
+              </div>
+              <p class="studio-hint">Or click/drag matching port dots on the canvas. Mismatched types are refused.</p>
+            </details>
+            <div class="composer-section-head">
+              <h4>Edges <span id="composer-edge-count" class="studio-chip">0</span></h4>
+            </div>
             <ul id="composer-edge-list" class="studio-list composer-edge-list"></ul>
           </aside>
+
           <div class="composer-center">
+            <div class="composer-legend" aria-label="Port color legend">
+              <span class="composer-legend-item"><span class="composer-dot" data-type="flow"></span>Flow chain</span>
+              <span class="composer-legend-item"><span class="composer-dot" data-type="visual"></span>Visual</span>
+              <span class="composer-legend-item"><span class="composer-dot" data-type="world"></span>Living World</span>
+              <span class="composer-legend-item"><span class="composer-dot" data-type="audio"></span>Audio cue</span>
+              <span class="composer-legend-tip">Inputs on left · Outputs on right · Click a wire to disconnect</span>
+            </div>
             <div id="composer-canvas" class="composer-canvas" tabindex="0" role="application" aria-label="Node graph canvas">
+              <div id="composer-empty-state" class="composer-empty-state" hidden>
+                <h4>Start a Node Composer graph</h4>
+                <p>Build a linear presentation visually from typed <strong>Start</strong>, <strong>Scene</strong>, <strong>Visual</strong>, <strong>Living World</strong>, <strong>Audio cue</strong>, and <strong>End</strong> nodes. Your existing non-graph drafts stay untouched until you create a graph.</p>
+                <button id="composer-create-graph-cta" type="button" class="primary">Create starter node graph</button>
+              </div>
               <div id="composer-viewport" class="composer-viewport">
                 <svg id="composer-edges" class="composer-edges" aria-hidden="true"></svg>
                 <div id="composer-nodes" class="composer-nodes"></div>
               </div>
+              <div id="composer-canvas-hud" class="composer-canvas-hud" role="status" aria-live="polite" hidden>
+                <span id="composer-canvas-hud-text"></span>
+                <button id="composer-disconnect-selected-edge" type="button" class="danger" hidden>Disconnect wire</button>
+                <button id="composer-cancel-wire" type="button" hidden>Cancel (Esc)</button>
+              </div>
             </div>
-            <p class="studio-hint">Select and drag nodes · drag empty canvas to pan · arrow keys move the selected node · Delete removes it · Tab reaches every port and control.</p>
+            <p class="studio-hint">Drag nodes to organize · Drag empty canvas to pan · Click or drag matching ports to wire · Click any wire + Delete to disconnect · <kbd>F</kbd> Fit · <kbd>Arrows</kbd> Nudge.</p>
           </div>
+
           <aside class="composer-side">
             <div class="studio-panel">
-              <h4 id="composer-inspector-title">Node inspector</h4>
+              <div class="studio-panel-head">
+                <h4 id="composer-inspector-title">Node inspector</h4>
+                <span id="composer-inspector-type" class="studio-chip" hidden></span>
+              </div>
+              <p id="composer-inspector-help" class="studio-hint composer-inspector-help" hidden></p>
               <div id="composer-inspector" class="studio-form"></div>
-              <div class="studio-row">
+              <div class="studio-row composer-inspector-actions">
                 <button id="composer-delete-node" type="button" class="danger">Delete node</button>
                 <button id="composer-disconnect-node" type="button">Disconnect edges</button>
               </div>
             </div>
-            <div class="studio-panel">
-              <h4>Validation</h4>
+            <div class="studio-panel" id="composer-validation-panel">
+              <div class="studio-panel-head">
+                <h4>Validation</h4>
+                <span id="composer-findings-badge" class="studio-chip">Not run</span>
+              </div>
               <div id="composer-findings" class="studio-findings-inline" aria-live="polite">No validation run yet.</div>
               <p id="composer-compile-summary" class="studio-hint"></p>
             </div>
             <div class="studio-panel">
-              <h4>Compiled preview <span class="studio-chip">real renderer</span></h4>
+              <div class="studio-panel-head">
+                <h4>Compiled preview <span class="studio-chip">real renderer</span></h4>
+              </div>
               <label class="studio-field-inline" for="composer-preview-scene">Scene</label>
               <select id="composer-preview-scene" aria-label="Compiled preview scene"></select>
               <div id="composer-preview-stage" class="composer-preview-stage" aria-label="Compiled visual preview"></div>
-              <div id="composer-preview-meta" class="studio-output">No compiled preview yet.</div>
+              <details class="composer-details composer-meta-details">
+                <summary>Compiled manifest summary</summary>
+                <div id="composer-preview-meta" class="studio-output">No compiled preview yet.</div>
+              </details>
             </div>
           </aside>
         </div>
@@ -432,6 +537,19 @@
         </div>
       </section>
     </main>
+
+    <aside id="studio-tour-popover" class="studio-tour-popover" role="dialog" aria-labelledby="studio-tour-title" aria-describedby="studio-tour-body" hidden>
+      <div class="studio-tour-head">
+        <span id="studio-tour-step" class="studio-chip">Step 1 of 5</span>
+        <button id="studio-tour-close" type="button" aria-label="Close guided tour">Skip</button>
+      </div>
+      <h4 id="studio-tour-title">Welcome to Cartridge Studio</h4>
+      <p id="studio-tour-body"></p>
+      <div class="studio-tour-actions">
+        <button id="studio-tour-prev" type="button">Back</button>
+        <button id="studio-tour-next" type="button" class="primary">Next</button>
+      </div>
+    </aside>
 
     <script type="module" src="/hive.js"></script>
     <script type="module" src="/studio.js"></script>
