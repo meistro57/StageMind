@@ -1,0 +1,1874 @@
+{
+  "id": "stagemind-workshop",
+  "revision": 1,
+  "title": "StageMind Workshop — Build a Cartridge",
+  "scenes": [
+    {
+      "id": "welcome",
+      "title": "01 — Your first cartridge",
+      "body": "Build a tiny show, then build it again as a graph.",
+      "notes": "Keep the tutorial in Director/Stage. Open Studio in a separate tab. These lessons advance manually; take as long as needed. Use a separate practice draft, never change this tutorial or your active show.",
+      "visual": "visual-welcome"
+    },
+    {
+      "id": "launch",
+      "title": "02 — Open the workspaces",
+      "body": "Run npm run stage from your StageMind checkout.",
+      "notes": "Open http://127.0.0.1:3000/director for the tutorial controls, /stage for the audience, and /studio for authoring. Use separate browser windows if you have a projector. This tutorial works offline and requires no provider key.",
+      "visual": "visual-launch"
+    },
+    {
+      "id": "draft",
+      "title": "03 — Create a practice draft",
+      "body": "In Cartridge Studio, choose New draft.",
+      "notes": "Use a new ID workshop-practice (or a unique name if taken) and title My First Show. Start with a conventional non-graph draft. Use Save after editing. Drafts are isolated from installed productions and the live stage.",
+      "visual": "visual-draft"
+    },
+    {
+      "id": "scenes",
+      "title": "04 — Make two scenes",
+      "body": "Create Welcome and Closing using the scene navigator.",
+      "notes": "Set Welcome body to Hello from StageMind. Add a second scene titled Closing with body Thanks for exploring. Add a private presenter note to Welcome. Set manual advance on Welcome; try a duration of 8000 ms on Closing. Duplicate or reorder a scene if you like, then undo.",
+      "visual": "visual-scenes"
+    },
+    {
+      "id": "timeline",
+      "title": "05 — Assets and timeline",
+      "body": "Bring in a local sound effect, image or your own media.",
+      "notes": "Choose Assets, select audio kind SFX for a sound file, then import a local asset. You can use the tiny training click at media/audio/workshop-click.wav from this example or another authorised sound. Use the scene inspector to assign audio. Examine waveform and transport in the timeline; drag/trim supported clips. Studio preview does not own live show playback.",
+      "visual": "visual-timeline"
+    },
+    {
+      "id": "ai",
+      "title": "06 — Configure AI offline",
+      "body": "Use the AI tab without starting a live session.",
+      "notes": "Set presenter instructions to Explain this show clearly and briefly. Add presentation knowledge and per-scene context if desired. Leave paid provider calls disabled. Validate and try offline simulation with next scene. The simulator is labelled offline-simulation, not a live conversation.",
+      "visual": "visual-ai"
+    },
+    {
+      "id": "rehearse",
+      "title": "07 — Rehearse privately",
+      "body": "Validate the draft and use Rehearsal mode.",
+      "notes": "Choose manual or timed rehearsal, start, navigate, pause, then stop. Watch the scene clock, notes, upcoming cues and event log. The audience tutorial should remain unchanged. Save your conventional draft before moving on.",
+      "visual": "visual-rehearse"
+    },
+    {
+      "id": "graph",
+      "title": "08 — Create a node graph",
+      "body": "Start a second practice draft, separate from the first.",
+      "notes": "Name it My First Graph using a unique ID. Click Node Composer in the Studio toolbar, then Create node graph. The starter already has Start, Scene, End and a progressive-text Visual attachment. There is no automatic reverse conversion of your existing scenes. Graph-owned scene/timeline controls are locked after compilation.",
+      "visual": "visual-graph"
+    },
+    {
+      "id": "chain",
+      "title": "09 — Wire a second scene",
+      "body": "Add a Scene node from the palette.",
+      "notes": "Select the new node; set Title to Closing and Body to Thanks for exploring. Remove the existing edge from the first Scene out to End in via the edge list. Click first Scene out then new Scene in; click new Scene out then End in. Fit the graph to inspect it. Dragging a node changes layout, not execution order.",
+      "visual": "visual-chain"
+    },
+    {
+      "id": "visual",
+      "title": "10 — Attach a visual",
+      "body": "Select the starter Visual node and edit its steps.",
+      "notes": "Choose progressive-text template, title What I learned, illustrative true, and enter two steps on separate lines: Build a graph; Compile a show. Its out port must connect to the first Scene visual input, not the flow input. Try a mismatched connection; it should be refused.",
+      "visual": "visual-visual"
+    },
+    {
+      "id": "world",
+      "title": "11 — Attach a Living World",
+      "body": "Try a real particle world in the second scene.",
+      "notes": "Add a Living World node. Select cosmic-gravity and preset deep-orbit; optional parameters density 65 and intensity 75 match the verified demo. Connect world.out to the second Scene.world, not to its flow input. The attached world in this tutorial is a real trusted world, not a static screenshot.",
+      "visual": "visual-world"
+    },
+    {
+      "id": "audio",
+      "title": "12 — Attach an audio cue",
+      "body": "Use an audio asset already imported into the graph draft.",
+      "notes": "In the Assets tab import a local SFX (the training click is available in this cartridge source). Return to Node Composer, add Audio cue, choose the Local audio asset, choose SFX, set a label and volume. Wire Audio.out to Scene.audio. This lesson itself contains a short click cue. Studio preview does not automatically play the live audio.",
+      "visual": "visual-audio"
+    },
+    {
+      "id": "compile",
+      "title": "13 — Validate and compile",
+      "body": "Check it before you save it.",
+      "notes": "Click Validate & preview; inspect node-specific findings and the real preview. Fix disconnected nodes or mismatched/busy ports. Click Compile & save once validation succeeds. Graph-owned fields are now generated from the graph. Edit them in the graph, not the locked scene/timeline editor.",
+      "visual": "visual-compile"
+    },
+    {
+      "id": "export",
+      "title": "14 — Export and import",
+      "body": "Package your show as a portable .stagemind file.",
+      "notes": "Use Studio Export and choose whether to include private material. Sanitized export removes private graph and scene notes/briefing/AI text while keeping editable nodes and edges. Import the exported cartridge back into Studio as a separate draft; check scene order, graph layout and assets. Publish only when ready, using a new ID if the original is active.",
+      "visual": "visual-export"
+    },
+    {
+      "id": "perform",
+      "title": "15 — Perform your first show",
+      "body": "Move from the private studio to Director and Stage.",
+      "notes": "In Director Productions, select your published practice production and run Preflight. Activate explicitly when you are ready to replace the tutorial on Stage. Advance with Next/Previous. Unlock audience audio if prompted. Test mute and STOP; clearing STOP must not resume playback automatically. Do this during rehearsal, not a live event.",
+      "visual": "visual-perform"
+    },
+    {
+      "id": "challenge",
+      "title": "16 — Make it yours",
+      "body": "You can now build, inspect and export a show.",
+      "notes": "Open this tutorial cartridge in Studio as an editable draft; duplicate as new before experimenting. Select Node Composer and Fit, inspect the actual nodes and wires, change a lesson title and compile your copy. The current graph schema supports a linear Start-to-End chain, not live branching, loops or arbitrary code. See docs/NODE-COMPOSER.md and docs/CARTRIDGE-STUDIO.md.",
+      "visual": "visual-challenge"
+    }
+  ],
+  "visuals": [
+    {
+      "version": 1,
+      "id": "visual-welcome",
+      "width": 1280,
+      "components": [
+        {
+          "id": "v-welcome",
+          "title": "01 — Your first cartridge",
+          "illustrative": true,
+          "source": "StageMind workshop, original training instructions",
+          "kind": "progressive-text",
+          "steps": [
+            "Cartridge = portable package of scenes, assets and settings.",
+            "Studio = private editor and rehearsal room.",
+            "Node Composer = visual graph that compiles into a cartridge."
+          ]
+        }
+      ]
+    },
+    {
+      "version": 1,
+      "id": "visual-launch",
+      "width": 1280,
+      "components": [
+        {
+          "id": "v-launch",
+          "title": "02 — Open the workspaces",
+          "illustrative": true,
+          "source": "StageMind workshop, original training instructions",
+          "kind": "progressive-text",
+          "steps": [
+            "Director: control the tutorial.",
+            "Stage: see the current lesson.",
+            "Studio: build and test your own work."
+          ]
+        }
+      ]
+    },
+    {
+      "version": 1,
+      "id": "visual-draft",
+      "width": 1280,
+      "components": [
+        {
+          "id": "v-draft",
+          "title": "03 — Create a practice draft",
+          "illustrative": true,
+          "source": "StageMind workshop, original training instructions",
+          "kind": "progressive-text",
+          "steps": [
+            "Make a new draft called My First Show.",
+            "Select the scene inspector and change the opening title.",
+            "Save; check that the tutorial stage has not changed."
+          ]
+        }
+      ]
+    },
+    {
+      "version": 1,
+      "id": "visual-scenes",
+      "width": 1280,
+      "components": [
+        {
+          "id": "v-scenes",
+          "title": "04 — Make two scenes",
+          "illustrative": true,
+          "source": "StageMind workshop, original training instructions",
+          "kind": "progressive-text",
+          "steps": [
+            "Add and edit scenes in the navigator.",
+            "Use the Scene inspector for text, duration and notes.",
+            "Try Undo and Redo; observe the private preview."
+          ]
+        }
+      ]
+    },
+    {
+      "version": 1,
+      "id": "visual-timeline",
+      "width": 1280,
+      "components": [
+        {
+          "id": "v-timeline",
+          "title": "05 — Assets and timeline",
+          "illustrative": true,
+          "source": "StageMind workshop, original training instructions",
+          "kind": "progressive-text",
+          "steps": [
+            "Import a local asset and check its metadata.",
+            "Assign audio and inspect its waveform or cue.",
+            "Play/pause the private timeline; inspect the timing."
+          ]
+        }
+      ]
+    },
+    {
+      "version": 1,
+      "id": "visual-ai",
+      "width": 1280,
+      "components": [
+        {
+          "id": "v-ai",
+          "title": "06 — Configure AI offline",
+          "illustrative": true,
+          "source": "StageMind workshop, original training instructions",
+          "kind": "progressive-text",
+          "steps": [
+            "AI tab: instructions, knowledge, allowed actions.",
+            "Validate and simulate a next-scene request.",
+            "STOP, mute and blackout remain under human control."
+          ]
+        }
+      ]
+    },
+    {
+      "version": 1,
+      "id": "visual-rehearse",
+      "width": 1280,
+      "components": [
+        {
+          "id": "v-rehearse",
+          "title": "07 — Rehearse privately",
+          "illustrative": true,
+          "source": "StageMind workshop, original training instructions",
+          "kind": "progressive-text",
+          "steps": [
+            "Validate: resolve any missing assets or bad references.",
+            "Rehearse: check scene order, notes and cues.",
+            "Stop rehearsal; keep the original draft intact."
+          ]
+        }
+      ]
+    },
+    {
+      "version": 1,
+      "id": "visual-graph",
+      "width": 1280,
+      "components": [
+        {
+          "id": "v-graph",
+          "title": "08 — Create a node graph",
+          "illustrative": true,
+          "source": "StageMind workshop, original training instructions",
+          "kind": "progressive-text",
+          "steps": [
+            "New draft → Node Composer → Create node graph.",
+            "Start → Scene → End is the flow chain.",
+            "The Visual attachment feeds the Scene visual port."
+          ]
+        }
+      ]
+    },
+    {
+      "version": 1,
+      "id": "visual-chain",
+      "width": 1280,
+      "components": [
+        {
+          "id": "v-chain",
+          "title": "09 — Wire a second scene",
+          "illustrative": true,
+          "source": "StageMind workshop, original training instructions",
+          "kind": "progressive-text",
+          "steps": [
+            "Disconnect first Scene.out → End.in.",
+            "Connect first Scene.out → new Scene.in.",
+            "Connect new Scene.out → End.in."
+          ]
+        }
+      ]
+    },
+    {
+      "version": 1,
+      "id": "visual-visual",
+      "width": 1280,
+      "components": [
+        {
+          "id": "v-visual",
+          "title": "10 — Attach a visual",
+          "illustrative": true,
+          "source": "StageMind workshop, original training instructions",
+          "kind": "progressive-text",
+          "steps": [
+            "Visual.out → Scene.visual",
+            "Scene.out → Scene.in or End.in",
+            "Visual is content; flow defines scene order."
+          ]
+        }
+      ]
+    },
+    {
+      "version": 1,
+      "id": "visual-world",
+      "width": 1280,
+      "components": [
+        {
+          "id": "v-world",
+          "title": "11 — Attach a Living World",
+          "illustrative": true,
+          "source": "StageMind workshop, original training instructions",
+          "kind": "progressive-text",
+          "steps": [
+            "Add Living World from the palette.",
+            "Choose cosmic-gravity / deep-orbit.",
+            "Wire World.out → Scene.world; preview the result."
+          ]
+        }
+      ]
+    },
+    {
+      "version": 1,
+      "id": "visual-audio",
+      "width": 1280,
+      "components": [
+        {
+          "id": "v-audio",
+          "title": "12 — Attach an audio cue",
+          "illustrative": true,
+          "source": "StageMind workshop, original training instructions",
+          "kind": "progressive-text",
+          "steps": [
+            "Import a local SFX asset first.",
+            "Add Audio cue; select that asset and channel SFX.",
+            "Connect Audio.out → Scene.audio."
+          ]
+        }
+      ]
+    },
+    {
+      "version": 1,
+      "id": "visual-compile",
+      "width": 1280,
+      "components": [
+        {
+          "id": "v-compile",
+          "title": "13 — Validate and compile",
+          "illustrative": true,
+          "source": "StageMind workshop, original training instructions",
+          "kind": "progressive-text",
+          "steps": [
+            "Validate & preview: no draft changes.",
+            "Compile & save: write compiled scenes to the draft.",
+            "Reopen Node Composer; verify the graph persists."
+          ]
+        }
+      ]
+    },
+    {
+      "version": 1,
+      "id": "visual-export",
+      "width": 1280,
+      "components": [
+        {
+          "id": "v-export",
+          "title": "14 — Export and import",
+          "illustrative": true,
+          "source": "StageMind workshop, original training instructions",
+          "kind": "progressive-text",
+          "steps": [
+            "Export the validated draft.",
+            "Import the file into Studio and inspect the editable graph.",
+            "Publish the new production; publishing does not activate it."
+          ]
+        }
+      ]
+    },
+    {
+      "version": 1,
+      "id": "visual-perform",
+      "width": 1280,
+      "components": [
+        {
+          "id": "v-perform",
+          "title": "15 — Perform your first show",
+          "illustrative": true,
+          "source": "StageMind workshop, original training instructions",
+          "kind": "progressive-text",
+          "steps": [
+            "Director → Productions → Preflight → Activate.",
+            "Check Stage output, navigation and audio.",
+            "Test STOP; clear it and resume deliberately."
+          ]
+        }
+      ]
+    },
+    {
+      "version": 1,
+      "id": "visual-challenge",
+      "width": 1280,
+      "components": [
+        {
+          "id": "v-challenge",
+          "title": "16 — Make it yours",
+          "illustrative": true,
+          "source": "StageMind workshop, original training instructions",
+          "kind": "progressive-text",
+          "steps": [
+            "Change a lesson in a duplicate of this cartridge.",
+            "Compile, validate and export your own version.",
+            "Next challenge: create a three-scene Awakening Minds show."
+          ]
+        }
+      ]
+    }
+  ],
+  "media": [
+    "media/audio/workshop-click.wav"
+  ],
+  "references": [],
+  "studio": {
+    "schemaVersion": 1,
+    "presentation": {
+      "defaultSceneDurationMs": 8000,
+      "loopRegion": null,
+      "snapToScenes": true,
+      "snapToTimeMs": 250,
+      "zoom": 1
+    },
+    "scenes": {
+      "welcome": {
+        "durationMs": 45000,
+        "advance": "manual"
+      },
+      "launch": {
+        "durationMs": 45000,
+        "advance": "manual"
+      },
+      "draft": {
+        "durationMs": 45000,
+        "advance": "manual"
+      },
+      "scenes": {
+        "durationMs": 45000,
+        "advance": "manual"
+      },
+      "timeline": {
+        "durationMs": 45000,
+        "advance": "manual"
+      },
+      "ai": {
+        "durationMs": 45000,
+        "advance": "manual"
+      },
+      "rehearse": {
+        "durationMs": 45000,
+        "advance": "manual"
+      },
+      "graph": {
+        "durationMs": 45000,
+        "advance": "manual"
+      },
+      "chain": {
+        "durationMs": 45000,
+        "advance": "manual"
+      },
+      "visual": {
+        "durationMs": 45000,
+        "advance": "manual"
+      },
+      "world": {
+        "durationMs": 45000,
+        "advance": "manual",
+        "world": {
+          "sceneId": "cosmic-gravity",
+          "preset": "deep-orbit",
+          "params": {
+            "density": 65,
+            "intensity": 75
+          }
+        }
+      },
+      "audio": {
+        "durationMs": 45000,
+        "advance": "manual"
+      },
+      "compile": {
+        "durationMs": 45000,
+        "advance": "manual"
+      },
+      "export": {
+        "durationMs": 45000,
+        "advance": "manual"
+      },
+      "perform": {
+        "durationMs": 45000,
+        "advance": "manual"
+      },
+      "challenge": {
+        "durationMs": 45000,
+        "advance": "manual"
+      }
+    },
+    "tracks": [],
+    "cues": [],
+    "looks": [],
+    "ai": {
+      "presenterInstructions": "Coach the operator through the tutorial one step at a time. Ask them to check visible results; never claim to observe their screen.",
+      "presentationKnowledge": "The tutorial covers conventional Cartridge Studio editing, typed Node Composer graph editing, offline rehearsal, import/export, publish and separate activation.",
+      "sceneContext": {},
+      "interactionRules": [],
+      "allowedActions": [
+        "next",
+        "previous",
+        "goto",
+        "canvas-set",
+        "canvas-reveal",
+        "canvas-clear"
+      ],
+      "voice": {
+        "speed": 1
+      },
+      "discussionPrompts": [],
+      "rehearsalInstructions": []
+    }
+  },
+  "audio": {
+    "assets": [
+      {
+        "id": "workshop-click",
+        "file": "media/audio/workshop-click.wav",
+        "label": "Workshop click",
+        "kind": "sfx",
+        "loop": false,
+        "volume": 0.5,
+        "license": "Original procedural non-musical click"
+      }
+    ],
+    "presets": [],
+    "scenes": {
+      "audio": {
+        "sfx": [
+          "workshop-click"
+        ]
+      }
+    },
+    "cues": [
+      {
+        "id": "graph-audio-demo",
+        "name": "Workshop click",
+        "asset": "workshop-click",
+        "channel": "sfx",
+        "sceneId": "audio",
+        "offsetMs": 200,
+        "trigger": "scene-enter",
+        "action": "play",
+        "volume": 0.5,
+        "fadeMs": 10
+      }
+    ]
+  },
+  "briefing": "An offline self-paced workshop for beginning StageMind creators.",
+  "directorNotes": "Advance manually. Keep this cartridge running in Director/Stage while using a separate Studio browser tab for the practice drafts.",
+  "cues": [
+    {
+      "name": "01 — Your first cartridge",
+      "action": {
+        "verb": "goto",
+        "sceneId": "welcome"
+      }
+    },
+    {
+      "name": "02 — Open the workspaces",
+      "action": {
+        "verb": "goto",
+        "sceneId": "launch"
+      }
+    },
+    {
+      "name": "03 — Create a practice draft",
+      "action": {
+        "verb": "goto",
+        "sceneId": "draft"
+      }
+    },
+    {
+      "name": "04 — Make two scenes",
+      "action": {
+        "verb": "goto",
+        "sceneId": "scenes"
+      }
+    },
+    {
+      "name": "05 — Assets and timeline",
+      "action": {
+        "verb": "goto",
+        "sceneId": "timeline"
+      }
+    },
+    {
+      "name": "06 — Configure AI offline",
+      "action": {
+        "verb": "goto",
+        "sceneId": "ai"
+      }
+    },
+    {
+      "name": "07 — Rehearse privately",
+      "action": {
+        "verb": "goto",
+        "sceneId": "rehearse"
+      }
+    },
+    {
+      "name": "08 — Create a node graph",
+      "action": {
+        "verb": "goto",
+        "sceneId": "graph"
+      }
+    },
+    {
+      "name": "09 — Wire a second scene",
+      "action": {
+        "verb": "goto",
+        "sceneId": "chain"
+      }
+    },
+    {
+      "name": "10 — Attach a visual",
+      "action": {
+        "verb": "goto",
+        "sceneId": "visual"
+      }
+    },
+    {
+      "name": "11 — Attach a Living World",
+      "action": {
+        "verb": "goto",
+        "sceneId": "world"
+      }
+    },
+    {
+      "name": "12 — Attach an audio cue",
+      "action": {
+        "verb": "goto",
+        "sceneId": "audio"
+      }
+    },
+    {
+      "name": "13 — Validate and compile",
+      "action": {
+        "verb": "goto",
+        "sceneId": "compile"
+      }
+    },
+    {
+      "name": "14 — Export and import",
+      "action": {
+        "verb": "goto",
+        "sceneId": "export"
+      }
+    },
+    {
+      "name": "15 — Perform your first show",
+      "action": {
+        "verb": "goto",
+        "sceneId": "perform"
+      }
+    },
+    {
+      "name": "16 — Make it yours",
+      "action": {
+        "verb": "goto",
+        "sceneId": "challenge"
+      }
+    }
+  ],
+  "remoteLayout": {
+    "buttons": [
+      {
+        "label": "01 — Your first cartridge",
+        "action": {
+          "verb": "goto",
+          "sceneId": "welcome"
+        },
+        "order": 0,
+        "group": "scenes"
+      },
+      {
+        "label": "02 — Open the workspaces",
+        "action": {
+          "verb": "goto",
+          "sceneId": "launch"
+        },
+        "order": 1,
+        "group": "scenes"
+      },
+      {
+        "label": "03 — Create a practice draft",
+        "action": {
+          "verb": "goto",
+          "sceneId": "draft"
+        },
+        "order": 2,
+        "group": "scenes"
+      },
+      {
+        "label": "04 — Make two scenes",
+        "action": {
+          "verb": "goto",
+          "sceneId": "scenes"
+        },
+        "order": 3,
+        "group": "scenes"
+      },
+      {
+        "label": "05 — Assets and timeline",
+        "action": {
+          "verb": "goto",
+          "sceneId": "timeline"
+        },
+        "order": 4,
+        "group": "scenes"
+      },
+      {
+        "label": "06 — Configure AI offline",
+        "action": {
+          "verb": "goto",
+          "sceneId": "ai"
+        },
+        "order": 5,
+        "group": "scenes"
+      },
+      {
+        "label": "07 — Rehearse privately",
+        "action": {
+          "verb": "goto",
+          "sceneId": "rehearse"
+        },
+        "order": 6,
+        "group": "scenes"
+      },
+      {
+        "label": "08 — Create a node graph",
+        "action": {
+          "verb": "goto",
+          "sceneId": "graph"
+        },
+        "order": 7,
+        "group": "scenes"
+      },
+      {
+        "label": "09 — Wire a second scene",
+        "action": {
+          "verb": "goto",
+          "sceneId": "chain"
+        },
+        "order": 8,
+        "group": "scenes"
+      },
+      {
+        "label": "10 — Attach a visual",
+        "action": {
+          "verb": "goto",
+          "sceneId": "visual"
+        },
+        "order": 9,
+        "group": "scenes"
+      },
+      {
+        "label": "11 — Attach a Living World",
+        "action": {
+          "verb": "goto",
+          "sceneId": "world"
+        },
+        "order": 10,
+        "group": "scenes"
+      },
+      {
+        "label": "12 — Attach an audio cue",
+        "action": {
+          "verb": "goto",
+          "sceneId": "audio"
+        },
+        "order": 11,
+        "group": "scenes"
+      },
+      {
+        "label": "13 — Validate and compile",
+        "action": {
+          "verb": "goto",
+          "sceneId": "compile"
+        },
+        "order": 12,
+        "group": "scenes"
+      },
+      {
+        "label": "14 — Export and import",
+        "action": {
+          "verb": "goto",
+          "sceneId": "export"
+        },
+        "order": 13,
+        "group": "scenes"
+      },
+      {
+        "label": "15 — Perform your first show",
+        "action": {
+          "verb": "goto",
+          "sceneId": "perform"
+        },
+        "order": 14,
+        "group": "scenes"
+      },
+      {
+        "label": "16 — Make it yours",
+        "action": {
+          "verb": "goto",
+          "sceneId": "challenge"
+        },
+        "order": 15,
+        "group": "scenes"
+      },
+      {
+        "label": "Previous",
+        "action": {
+          "verb": "previous"
+        },
+        "order": 16,
+        "group": "nav"
+      },
+      {
+        "label": "Next",
+        "action": {
+          "verb": "next"
+        },
+        "order": 17,
+        "group": "nav"
+      }
+    ]
+  },
+  "nodeGraph": {
+    "schemaVersion": 1,
+    "nodes": [
+      {
+        "id": "start",
+        "type": "start",
+        "position": {
+          "x": 40,
+          "y": 100
+        },
+        "properties": {}
+      },
+      {
+        "id": "s-welcome",
+        "type": "scene",
+        "position": {
+          "x": 310,
+          "y": 100
+        },
+        "properties": {
+          "sceneId": "welcome",
+          "title": "01 — Your first cartridge",
+          "body": "Build a tiny show, then build it again as a graph.",
+          "notes": "Keep the tutorial in Director/Stage. Open Studio in a separate tab. These lessons advance manually; take as long as needed. Use a separate practice draft, never change this tutorial or your active show.",
+          "durationMs": 45000,
+          "advance": "manual"
+        }
+      },
+      {
+        "id": "v-welcome",
+        "type": "visual",
+        "position": {
+          "x": 310,
+          "y": 380
+        },
+        "properties": {
+          "visualId": "visual-welcome",
+          "template": "progressive-text",
+          "title": "01 — Your first cartridge",
+          "illustrative": true,
+          "source": "StageMind workshop, original training instructions",
+          "steps": [
+            "Cartridge = portable package of scenes, assets and settings.",
+            "Studio = private editor and rehearsal room.",
+            "Node Composer = visual graph that compiles into a cartridge."
+          ]
+        }
+      },
+      {
+        "id": "s-launch",
+        "type": "scene",
+        "position": {
+          "x": 640,
+          "y": 100
+        },
+        "properties": {
+          "sceneId": "launch",
+          "title": "02 — Open the workspaces",
+          "body": "Run npm run stage from your StageMind checkout.",
+          "notes": "Open http://127.0.0.1:3000/director for the tutorial controls, /stage for the audience, and /studio for authoring. Use separate browser windows if you have a projector. This tutorial works offline and requires no provider key.",
+          "durationMs": 45000,
+          "advance": "manual"
+        }
+      },
+      {
+        "id": "v-launch",
+        "type": "visual",
+        "position": {
+          "x": 640,
+          "y": 380
+        },
+        "properties": {
+          "visualId": "visual-launch",
+          "template": "progressive-text",
+          "title": "02 — Open the workspaces",
+          "illustrative": true,
+          "source": "StageMind workshop, original training instructions",
+          "steps": [
+            "Director: control the tutorial.",
+            "Stage: see the current lesson.",
+            "Studio: build and test your own work."
+          ]
+        }
+      },
+      {
+        "id": "s-draft",
+        "type": "scene",
+        "position": {
+          "x": 970,
+          "y": 100
+        },
+        "properties": {
+          "sceneId": "draft",
+          "title": "03 — Create a practice draft",
+          "body": "In Cartridge Studio, choose New draft.",
+          "notes": "Use a new ID workshop-practice (or a unique name if taken) and title My First Show. Start with a conventional non-graph draft. Use Save after editing. Drafts are isolated from installed productions and the live stage.",
+          "durationMs": 45000,
+          "advance": "manual"
+        }
+      },
+      {
+        "id": "v-draft",
+        "type": "visual",
+        "position": {
+          "x": 970,
+          "y": 380
+        },
+        "properties": {
+          "visualId": "visual-draft",
+          "template": "progressive-text",
+          "title": "03 — Create a practice draft",
+          "illustrative": true,
+          "source": "StageMind workshop, original training instructions",
+          "steps": [
+            "Make a new draft called My First Show.",
+            "Select the scene inspector and change the opening title.",
+            "Save; check that the tutorial stage has not changed."
+          ]
+        }
+      },
+      {
+        "id": "s-scenes",
+        "type": "scene",
+        "position": {
+          "x": 1300,
+          "y": 100
+        },
+        "properties": {
+          "sceneId": "scenes",
+          "title": "04 — Make two scenes",
+          "body": "Create Welcome and Closing using the scene navigator.",
+          "notes": "Set Welcome body to Hello from StageMind. Add a second scene titled Closing with body Thanks for exploring. Add a private presenter note to Welcome. Set manual advance on Welcome; try a duration of 8000 ms on Closing. Duplicate or reorder a scene if you like, then undo.",
+          "durationMs": 45000,
+          "advance": "manual"
+        }
+      },
+      {
+        "id": "v-scenes",
+        "type": "visual",
+        "position": {
+          "x": 1300,
+          "y": 380
+        },
+        "properties": {
+          "visualId": "visual-scenes",
+          "template": "progressive-text",
+          "title": "04 — Make two scenes",
+          "illustrative": true,
+          "source": "StageMind workshop, original training instructions",
+          "steps": [
+            "Add and edit scenes in the navigator.",
+            "Use the Scene inspector for text, duration and notes.",
+            "Try Undo and Redo; observe the private preview."
+          ]
+        }
+      },
+      {
+        "id": "s-timeline",
+        "type": "scene",
+        "position": {
+          "x": 1630,
+          "y": 100
+        },
+        "properties": {
+          "sceneId": "timeline",
+          "title": "05 — Assets and timeline",
+          "body": "Bring in a local sound effect, image or your own media.",
+          "notes": "Choose Assets, select audio kind SFX for a sound file, then import a local asset. You can use the tiny training click at media/audio/workshop-click.wav from this example or another authorised sound. Use the scene inspector to assign audio. Examine waveform and transport in the timeline; drag/trim supported clips. Studio preview does not own live show playback.",
+          "durationMs": 45000,
+          "advance": "manual"
+        }
+      },
+      {
+        "id": "v-timeline",
+        "type": "visual",
+        "position": {
+          "x": 1630,
+          "y": 380
+        },
+        "properties": {
+          "visualId": "visual-timeline",
+          "template": "progressive-text",
+          "title": "05 — Assets and timeline",
+          "illustrative": true,
+          "source": "StageMind workshop, original training instructions",
+          "steps": [
+            "Import a local asset and check its metadata.",
+            "Assign audio and inspect its waveform or cue.",
+            "Play/pause the private timeline; inspect the timing."
+          ]
+        }
+      },
+      {
+        "id": "s-ai",
+        "type": "scene",
+        "position": {
+          "x": 1960,
+          "y": 100
+        },
+        "properties": {
+          "sceneId": "ai",
+          "title": "06 — Configure AI offline",
+          "body": "Use the AI tab without starting a live session.",
+          "notes": "Set presenter instructions to Explain this show clearly and briefly. Add presentation knowledge and per-scene context if desired. Leave paid provider calls disabled. Validate and try offline simulation with next scene. The simulator is labelled offline-simulation, not a live conversation.",
+          "durationMs": 45000,
+          "advance": "manual"
+        }
+      },
+      {
+        "id": "v-ai",
+        "type": "visual",
+        "position": {
+          "x": 1960,
+          "y": 380
+        },
+        "properties": {
+          "visualId": "visual-ai",
+          "template": "progressive-text",
+          "title": "06 — Configure AI offline",
+          "illustrative": true,
+          "source": "StageMind workshop, original training instructions",
+          "steps": [
+            "AI tab: instructions, knowledge, allowed actions.",
+            "Validate and simulate a next-scene request.",
+            "STOP, mute and blackout remain under human control."
+          ]
+        }
+      },
+      {
+        "id": "s-rehearse",
+        "type": "scene",
+        "position": {
+          "x": 2290,
+          "y": 100
+        },
+        "properties": {
+          "sceneId": "rehearse",
+          "title": "07 — Rehearse privately",
+          "body": "Validate the draft and use Rehearsal mode.",
+          "notes": "Choose manual or timed rehearsal, start, navigate, pause, then stop. Watch the scene clock, notes, upcoming cues and event log. The audience tutorial should remain unchanged. Save your conventional draft before moving on.",
+          "durationMs": 45000,
+          "advance": "manual"
+        }
+      },
+      {
+        "id": "v-rehearse",
+        "type": "visual",
+        "position": {
+          "x": 2290,
+          "y": 380
+        },
+        "properties": {
+          "visualId": "visual-rehearse",
+          "template": "progressive-text",
+          "title": "07 — Rehearse privately",
+          "illustrative": true,
+          "source": "StageMind workshop, original training instructions",
+          "steps": [
+            "Validate: resolve any missing assets or bad references.",
+            "Rehearse: check scene order, notes and cues.",
+            "Stop rehearsal; keep the original draft intact."
+          ]
+        }
+      },
+      {
+        "id": "s-graph",
+        "type": "scene",
+        "position": {
+          "x": 2620,
+          "y": 100
+        },
+        "properties": {
+          "sceneId": "graph",
+          "title": "08 — Create a node graph",
+          "body": "Start a second practice draft, separate from the first.",
+          "notes": "Name it My First Graph using a unique ID. Click Node Composer in the Studio toolbar, then Create node graph. The starter already has Start, Scene, End and a progressive-text Visual attachment. There is no automatic reverse conversion of your existing scenes. Graph-owned scene/timeline controls are locked after compilation.",
+          "durationMs": 45000,
+          "advance": "manual"
+        }
+      },
+      {
+        "id": "v-graph",
+        "type": "visual",
+        "position": {
+          "x": 2620,
+          "y": 380
+        },
+        "properties": {
+          "visualId": "visual-graph",
+          "template": "progressive-text",
+          "title": "08 — Create a node graph",
+          "illustrative": true,
+          "source": "StageMind workshop, original training instructions",
+          "steps": [
+            "New draft → Node Composer → Create node graph.",
+            "Start → Scene → End is the flow chain.",
+            "The Visual attachment feeds the Scene visual port."
+          ]
+        }
+      },
+      {
+        "id": "s-chain",
+        "type": "scene",
+        "position": {
+          "x": 2950,
+          "y": 100
+        },
+        "properties": {
+          "sceneId": "chain",
+          "title": "09 — Wire a second scene",
+          "body": "Add a Scene node from the palette.",
+          "notes": "Select the new node; set Title to Closing and Body to Thanks for exploring. Remove the existing edge from the first Scene out to End in via the edge list. Click first Scene out then new Scene in; click new Scene out then End in. Fit the graph to inspect it. Dragging a node changes layout, not execution order.",
+          "durationMs": 45000,
+          "advance": "manual"
+        }
+      },
+      {
+        "id": "v-chain",
+        "type": "visual",
+        "position": {
+          "x": 2950,
+          "y": 380
+        },
+        "properties": {
+          "visualId": "visual-chain",
+          "template": "progressive-text",
+          "title": "09 — Wire a second scene",
+          "illustrative": true,
+          "source": "StageMind workshop, original training instructions",
+          "steps": [
+            "Disconnect first Scene.out → End.in.",
+            "Connect first Scene.out → new Scene.in.",
+            "Connect new Scene.out → End.in."
+          ]
+        }
+      },
+      {
+        "id": "s-visual",
+        "type": "scene",
+        "position": {
+          "x": 3280,
+          "y": 100
+        },
+        "properties": {
+          "sceneId": "visual",
+          "title": "10 — Attach a visual",
+          "body": "Select the starter Visual node and edit its steps.",
+          "notes": "Choose progressive-text template, title What I learned, illustrative true, and enter two steps on separate lines: Build a graph; Compile a show. Its out port must connect to the first Scene visual input, not the flow input. Try a mismatched connection; it should be refused.",
+          "durationMs": 45000,
+          "advance": "manual"
+        }
+      },
+      {
+        "id": "v-visual",
+        "type": "visual",
+        "position": {
+          "x": 3280,
+          "y": 380
+        },
+        "properties": {
+          "visualId": "visual-visual",
+          "template": "progressive-text",
+          "title": "10 — Attach a visual",
+          "illustrative": true,
+          "source": "StageMind workshop, original training instructions",
+          "steps": [
+            "Visual.out → Scene.visual",
+            "Scene.out → Scene.in or End.in",
+            "Visual is content; flow defines scene order."
+          ]
+        }
+      },
+      {
+        "id": "s-world",
+        "type": "scene",
+        "position": {
+          "x": 3610,
+          "y": 100
+        },
+        "properties": {
+          "sceneId": "world",
+          "title": "11 — Attach a Living World",
+          "body": "Try a real particle world in the second scene.",
+          "notes": "Add a Living World node. Select cosmic-gravity and preset deep-orbit; optional parameters density 65 and intensity 75 match the verified demo. Connect world.out to the second Scene.world, not to its flow input. The attached world in this tutorial is a real trusted world, not a static screenshot.",
+          "durationMs": 45000,
+          "advance": "manual"
+        }
+      },
+      {
+        "id": "v-world",
+        "type": "visual",
+        "position": {
+          "x": 3610,
+          "y": 380
+        },
+        "properties": {
+          "visualId": "visual-world",
+          "template": "progressive-text",
+          "title": "11 — Attach a Living World",
+          "illustrative": true,
+          "source": "StageMind workshop, original training instructions",
+          "steps": [
+            "Add Living World from the palette.",
+            "Choose cosmic-gravity / deep-orbit.",
+            "Wire World.out → Scene.world; preview the result."
+          ]
+        }
+      },
+      {
+        "id": "s-audio",
+        "type": "scene",
+        "position": {
+          "x": 3940,
+          "y": 100
+        },
+        "properties": {
+          "sceneId": "audio",
+          "title": "12 — Attach an audio cue",
+          "body": "Use an audio asset already imported into the graph draft.",
+          "notes": "In the Assets tab import a local SFX (the training click is available in this cartridge source). Return to Node Composer, add Audio cue, choose the Local audio asset, choose SFX, set a label and volume. Wire Audio.out to Scene.audio. This lesson itself contains a short click cue. Studio preview does not automatically play the live audio.",
+          "durationMs": 45000,
+          "advance": "manual"
+        }
+      },
+      {
+        "id": "v-audio",
+        "type": "visual",
+        "position": {
+          "x": 3940,
+          "y": 380
+        },
+        "properties": {
+          "visualId": "visual-audio",
+          "template": "progressive-text",
+          "title": "12 — Attach an audio cue",
+          "illustrative": true,
+          "source": "StageMind workshop, original training instructions",
+          "steps": [
+            "Import a local SFX asset first.",
+            "Add Audio cue; select that asset and channel SFX.",
+            "Connect Audio.out → Scene.audio."
+          ]
+        }
+      },
+      {
+        "id": "s-compile",
+        "type": "scene",
+        "position": {
+          "x": 4270,
+          "y": 100
+        },
+        "properties": {
+          "sceneId": "compile",
+          "title": "13 — Validate and compile",
+          "body": "Check it before you save it.",
+          "notes": "Click Validate & preview; inspect node-specific findings and the real preview. Fix disconnected nodes or mismatched/busy ports. Click Compile & save once validation succeeds. Graph-owned fields are now generated from the graph. Edit them in the graph, not the locked scene/timeline editor.",
+          "durationMs": 45000,
+          "advance": "manual"
+        }
+      },
+      {
+        "id": "v-compile",
+        "type": "visual",
+        "position": {
+          "x": 4270,
+          "y": 380
+        },
+        "properties": {
+          "visualId": "visual-compile",
+          "template": "progressive-text",
+          "title": "13 — Validate and compile",
+          "illustrative": true,
+          "source": "StageMind workshop, original training instructions",
+          "steps": [
+            "Validate & preview: no draft changes.",
+            "Compile & save: write compiled scenes to the draft.",
+            "Reopen Node Composer; verify the graph persists."
+          ]
+        }
+      },
+      {
+        "id": "s-export",
+        "type": "scene",
+        "position": {
+          "x": 4600,
+          "y": 100
+        },
+        "properties": {
+          "sceneId": "export",
+          "title": "14 — Export and import",
+          "body": "Package your show as a portable .stagemind file.",
+          "notes": "Use Studio Export and choose whether to include private material. Sanitized export removes private graph and scene notes/briefing/AI text while keeping editable nodes and edges. Import the exported cartridge back into Studio as a separate draft; check scene order, graph layout and assets. Publish only when ready, using a new ID if the original is active.",
+          "durationMs": 45000,
+          "advance": "manual"
+        }
+      },
+      {
+        "id": "v-export",
+        "type": "visual",
+        "position": {
+          "x": 4600,
+          "y": 380
+        },
+        "properties": {
+          "visualId": "visual-export",
+          "template": "progressive-text",
+          "title": "14 — Export and import",
+          "illustrative": true,
+          "source": "StageMind workshop, original training instructions",
+          "steps": [
+            "Export the validated draft.",
+            "Import the file into Studio and inspect the editable graph.",
+            "Publish the new production; publishing does not activate it."
+          ]
+        }
+      },
+      {
+        "id": "s-perform",
+        "type": "scene",
+        "position": {
+          "x": 4930,
+          "y": 100
+        },
+        "properties": {
+          "sceneId": "perform",
+          "title": "15 — Perform your first show",
+          "body": "Move from the private studio to Director and Stage.",
+          "notes": "In Director Productions, select your published practice production and run Preflight. Activate explicitly when you are ready to replace the tutorial on Stage. Advance with Next/Previous. Unlock audience audio if prompted. Test mute and STOP; clearing STOP must not resume playback automatically. Do this during rehearsal, not a live event.",
+          "durationMs": 45000,
+          "advance": "manual"
+        }
+      },
+      {
+        "id": "v-perform",
+        "type": "visual",
+        "position": {
+          "x": 4930,
+          "y": 380
+        },
+        "properties": {
+          "visualId": "visual-perform",
+          "template": "progressive-text",
+          "title": "15 — Perform your first show",
+          "illustrative": true,
+          "source": "StageMind workshop, original training instructions",
+          "steps": [
+            "Director → Productions → Preflight → Activate.",
+            "Check Stage output, navigation and audio.",
+            "Test STOP; clear it and resume deliberately."
+          ]
+        }
+      },
+      {
+        "id": "s-challenge",
+        "type": "scene",
+        "position": {
+          "x": 5260,
+          "y": 100
+        },
+        "properties": {
+          "sceneId": "challenge",
+          "title": "16 — Make it yours",
+          "body": "You can now build, inspect and export a show.",
+          "notes": "Open this tutorial cartridge in Studio as an editable draft; duplicate as new before experimenting. Select Node Composer and Fit, inspect the actual nodes and wires, change a lesson title and compile your copy. The current graph schema supports a linear Start-to-End chain, not live branching, loops or arbitrary code. See docs/NODE-COMPOSER.md and docs/CARTRIDGE-STUDIO.md.",
+          "durationMs": 45000,
+          "advance": "manual"
+        }
+      },
+      {
+        "id": "v-challenge",
+        "type": "visual",
+        "position": {
+          "x": 5260,
+          "y": 380
+        },
+        "properties": {
+          "visualId": "visual-challenge",
+          "template": "progressive-text",
+          "title": "16 — Make it yours",
+          "illustrative": true,
+          "source": "StageMind workshop, original training instructions",
+          "steps": [
+            "Change a lesson in a duplicate of this cartridge.",
+            "Compile, validate and export your own version.",
+            "Next challenge: create a three-scene Awakening Minds show."
+          ]
+        }
+      },
+      {
+        "id": "end",
+        "type": "end",
+        "position": {
+          "x": 5590,
+          "y": 100
+        },
+        "properties": {}
+      },
+      {
+        "id": "world-demo",
+        "type": "world",
+        "position": {
+          "x": 3610,
+          "y": 650
+        },
+        "properties": {
+          "sceneId": "cosmic-gravity",
+          "preset": "deep-orbit",
+          "params": {
+            "density": 65,
+            "intensity": 75
+          }
+        }
+      },
+      {
+        "id": "audio-demo",
+        "type": "audio",
+        "position": {
+          "x": 3940,
+          "y": 650
+        },
+        "properties": {
+          "assetId": "workshop-click",
+          "channel": "sfx",
+          "label": "Workshop click",
+          "trigger": "scene-enter",
+          "offsetMs": 200,
+          "volume": 0.5,
+          "fadeMs": 10
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e-start-s-welcome-in",
+        "from": {
+          "nodeId": "start",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "s-welcome",
+          "portId": "in"
+        }
+      },
+      {
+        "id": "e-v-welcome-s-welcome-visual",
+        "from": {
+          "nodeId": "v-welcome",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "s-welcome",
+          "portId": "visual"
+        }
+      },
+      {
+        "id": "e-s-welcome-s-launch-in",
+        "from": {
+          "nodeId": "s-welcome",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "s-launch",
+          "portId": "in"
+        }
+      },
+      {
+        "id": "e-v-launch-s-launch-visual",
+        "from": {
+          "nodeId": "v-launch",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "s-launch",
+          "portId": "visual"
+        }
+      },
+      {
+        "id": "e-s-launch-s-draft-in",
+        "from": {
+          "nodeId": "s-launch",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "s-draft",
+          "portId": "in"
+        }
+      },
+      {
+        "id": "e-v-draft-s-draft-visual",
+        "from": {
+          "nodeId": "v-draft",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "s-draft",
+          "portId": "visual"
+        }
+      },
+      {
+        "id": "e-s-draft-s-scenes-in",
+        "from": {
+          "nodeId": "s-draft",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "s-scenes",
+          "portId": "in"
+        }
+      },
+      {
+        "id": "e-v-scenes-s-scenes-visual",
+        "from": {
+          "nodeId": "v-scenes",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "s-scenes",
+          "portId": "visual"
+        }
+      },
+      {
+        "id": "e-s-scenes-s-timeline-in",
+        "from": {
+          "nodeId": "s-scenes",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "s-timeline",
+          "portId": "in"
+        }
+      },
+      {
+        "id": "e-v-timeline-s-timeline-visual",
+        "from": {
+          "nodeId": "v-timeline",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "s-timeline",
+          "portId": "visual"
+        }
+      },
+      {
+        "id": "e-s-timeline-s-ai-in",
+        "from": {
+          "nodeId": "s-timeline",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "s-ai",
+          "portId": "in"
+        }
+      },
+      {
+        "id": "e-v-ai-s-ai-visual",
+        "from": {
+          "nodeId": "v-ai",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "s-ai",
+          "portId": "visual"
+        }
+      },
+      {
+        "id": "e-s-ai-s-rehearse-in",
+        "from": {
+          "nodeId": "s-ai",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "s-rehearse",
+          "portId": "in"
+        }
+      },
+      {
+        "id": "e-v-rehearse-s-rehearse-visual",
+        "from": {
+          "nodeId": "v-rehearse",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "s-rehearse",
+          "portId": "visual"
+        }
+      },
+      {
+        "id": "e-s-rehearse-s-graph-in",
+        "from": {
+          "nodeId": "s-rehearse",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "s-graph",
+          "portId": "in"
+        }
+      },
+      {
+        "id": "e-v-graph-s-graph-visual",
+        "from": {
+          "nodeId": "v-graph",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "s-graph",
+          "portId": "visual"
+        }
+      },
+      {
+        "id": "e-s-graph-s-chain-in",
+        "from": {
+          "nodeId": "s-graph",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "s-chain",
+          "portId": "in"
+        }
+      },
+      {
+        "id": "e-v-chain-s-chain-visual",
+        "from": {
+          "nodeId": "v-chain",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "s-chain",
+          "portId": "visual"
+        }
+      },
+      {
+        "id": "e-s-chain-s-visual-in",
+        "from": {
+          "nodeId": "s-chain",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "s-visual",
+          "portId": "in"
+        }
+      },
+      {
+        "id": "e-v-visual-s-visual-visual",
+        "from": {
+          "nodeId": "v-visual",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "s-visual",
+          "portId": "visual"
+        }
+      },
+      {
+        "id": "e-s-visual-s-world-in",
+        "from": {
+          "nodeId": "s-visual",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "s-world",
+          "portId": "in"
+        }
+      },
+      {
+        "id": "e-v-world-s-world-visual",
+        "from": {
+          "nodeId": "v-world",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "s-world",
+          "portId": "visual"
+        }
+      },
+      {
+        "id": "e-s-world-s-audio-in",
+        "from": {
+          "nodeId": "s-world",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "s-audio",
+          "portId": "in"
+        }
+      },
+      {
+        "id": "e-v-audio-s-audio-visual",
+        "from": {
+          "nodeId": "v-audio",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "s-audio",
+          "portId": "visual"
+        }
+      },
+      {
+        "id": "e-s-audio-s-compile-in",
+        "from": {
+          "nodeId": "s-audio",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "s-compile",
+          "portId": "in"
+        }
+      },
+      {
+        "id": "e-v-compile-s-compile-visual",
+        "from": {
+          "nodeId": "v-compile",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "s-compile",
+          "portId": "visual"
+        }
+      },
+      {
+        "id": "e-s-compile-s-export-in",
+        "from": {
+          "nodeId": "s-compile",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "s-export",
+          "portId": "in"
+        }
+      },
+      {
+        "id": "e-v-export-s-export-visual",
+        "from": {
+          "nodeId": "v-export",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "s-export",
+          "portId": "visual"
+        }
+      },
+      {
+        "id": "e-s-export-s-perform-in",
+        "from": {
+          "nodeId": "s-export",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "s-perform",
+          "portId": "in"
+        }
+      },
+      {
+        "id": "e-v-perform-s-perform-visual",
+        "from": {
+          "nodeId": "v-perform",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "s-perform",
+          "portId": "visual"
+        }
+      },
+      {
+        "id": "e-s-perform-s-challenge-in",
+        "from": {
+          "nodeId": "s-perform",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "s-challenge",
+          "portId": "in"
+        }
+      },
+      {
+        "id": "e-v-challenge-s-challenge-visual",
+        "from": {
+          "nodeId": "v-challenge",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "s-challenge",
+          "portId": "visual"
+        }
+      },
+      {
+        "id": "e-s-challenge-end-in",
+        "from": {
+          "nodeId": "s-challenge",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "end",
+          "portId": "in"
+        }
+      },
+      {
+        "id": "e-world-demo-s-world-world",
+        "from": {
+          "nodeId": "world-demo",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "s-world",
+          "portId": "world"
+        }
+      },
+      {
+        "id": "e-audio-demo-s-audio-audio",
+        "from": {
+          "nodeId": "audio-demo",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "s-audio",
+          "portId": "audio"
+        }
+      }
+    ],
+    "viewport": {
+      "x": 20,
+      "y": 20,
+      "zoom": 0.5
+    }
+  }
+}

@@ -115,6 +115,10 @@ npm run stage
 
 Then open [Cartridge Studio](http://127.0.0.1:3000/studio), choose **Edit cartridge**, select `curiosity-engine-studio`, and explore scenes, timeline, AI configuration, assets and rehearsal mode. Generate the procedural fixtures with `npm run audio:curiosity-engine`. See [Cartridge Studio](docs/CARTRIDGE-STUDIO.md) and [offline evidence](docs/studio-evidence.json).
 
+### Learn Studio and Node Composer interactively
+
+Try the self-paced **StageMind Workshop — Build a Cartridge**: 16 manual lessons covering conventional drafts, assets/timeline, offline rehearsal, typed graph wiring, compilation, export/import and activation. The tutorial is itself an editable node-graph cartridge. See [the workshop guide](docs/STAGEMIND-WORKSHOP.md).
+
 ## Living Hive visual system (#52)
 
 The audience stage, Director and Canvas Studio share a locally bundled honeycomb background and fonts. In Director, open **Setup → Atmosphere & accessibility** to adjust intensity, switch to a static background or increase projector contrast. The audience window shares these settings in the same browser on the same origin. Reduced-motion preferences take priority. STOP hides the background and pauses its animation.
