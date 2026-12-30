@@ -156,21 +156,12 @@ save.
 
 Open `/studio` and choose **Node Composer** in the toolbar.
 
-- Add Start, Scene, Visual, Living World, Audio cue and End nodes from the
-  palette; select, drag, arrow-key move and delete nodes; disconnect node edges.
-- Edit typed node properties in the node inspector. Invalid JSON parameters are
-  rejected before changing the graph.
-- Connect via port buttons (output then matching input) or the keyboard-accessible
-  connection dropdown controls. Mismatched port types are refused.
-- Pan by dragging empty canvas; zoom with buttons, Ctrl/Cmd+wheel or `+`/`-`;
-  fit with the Fit button or `F` key.
-- **Validate & preview** runs pure graph validation plus compiled production
-  preflight without persisting. It previews the real existing visual renderer
-  and shows node-specific findings.
-- **Compile & save** validates, compiles, preflights and persists into the
-  isolated draft with existing undo/redo/history/revision fencing.
-- **Create node graph** is an explicit action for a legacy draft and shows a
-  starter Start→Scene→End chain with a progressive-text visual already wired.
+- **Clear typed ports & connections**: node cards place inputs on the left and outputs on the right with color-coded sockets (**Flow** amber, **Visual** cyan, **Living World** violet, **Audio** green) plus an always-visible port legend. Click or drag between any matching ports; selecting a port highlights compatible targets, dims incompatible/busy ports, draws a live rubber-band wire, and shows refusal messages right inside the canvas HUD. Accessible keyboard connection dropdowns filter to nodes with matching outputs/inputs.
+- **Better node selection, placement & wire visibility**: newly added nodes use collision-free placement relative to the active scene. Clicking a node highlights its connected wires; clicking any wire selects it and offers an inline **Disconnect wire** button (or press `Delete`). **Tidy** arranges the Start → Scene → End chain cleanly with attachments beneath each scene.
+- **Comfortable zoom, pan, fit & search**: pan by dragging empty canvas; zoom toward the cursor with Ctrl/Cmd+wheel or `+`/`-`/buttons and reset with `100%`; **Fit** (`F`) scales down to 8% so 19-scene (43-node) graphs fit completely; **Center** focuses the selected node; a node search filter navigates large graphs quickly.
+- **Obvious compilation & save status**: an always-visible status pill (`No graph yet`, `Uncompiled graph edits`, `Valid · click Compile & save`, `Compiled & saved · rN`, or `N issue(s) to fix`) sits beside **Validate & preview** and **Compile & save**. Validation findings include actionable **Fix:** hints, badge invalid nodes on the canvas, and center the failing node on click.
+- **Empty-state onboarding & asset safety**: legacy drafts show an explicit empty-state starter card; importing an audio asset via the Assets tab preserves unsaved in-memory node-graph edits instead of discarding them.
+- **Create node graph** is an explicit action for a legacy draft and shows a starter Start→Scene→End chain with a progressive-text visual already wired.
 
 All edits use the existing Studio draft save/autosave, undo/redo and bounded
 history workflow. Nothing in authoring activates or moves the live stage.
@@ -183,7 +174,7 @@ family:
 ```text
 GET  /api/studio/drafts/<id>/graph
 POST /api/studio/drafts/<id>/graph/validate   { graph? }
-POST /api/studio/drafts/<id>/graph/compile    { graph, expectedRevision }
+POST /api/studio/drafts/<id>/graph/compile    { graph, expectedRevision, manifest?, title?, id? }
 ```
 
 - `GET .../graph` returns the editable graph, validation findings and a compiled
@@ -191,8 +182,16 @@ POST /api/studio/drafts/<id>/graph/compile    { graph, expectedRevision }
 - `POST .../graph/validate` returns graph findings, preflight findings and
   compiled manifest preview without changing the draft.
 - `POST .../graph/compile` validates/compiles/preflights and atomically persists
-  with expected-revision fencing. A stale revision returns 409; invalid graph or
-  failed preflight returns 422 and leaves the draft unchanged.
+  all permitted non-graph-owned manifest edits (AI config, briefing, director
+  notes, presentation settings, looks, mixer/presets, custom metadata, `title`,
+  `id`) with expected-revision fencing in one revision bump while keeping
+  graph-owned fields and server-managed asset lists strictly authoritative. A
+  stale revision returns 409; invalid graph, invalid identity, invalid studio AI
+  or failed preflight returns 422 and leaves the draft unchanged. The browser
+  client routes all draft mutations (save, compile, asset import/delete, undo,
+  redo, restore, export, publish) through a single deadlock-free FIFO per-draft
+  mutation queue, preserves newer local edits made while a request is in flight,
+  and never displays a `Compiled & saved` badge if persistence fails.
 
 ## 6. Cartridge export/import
 
