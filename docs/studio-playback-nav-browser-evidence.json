@@ -1,0 +1,37 @@
+{
+  "checkedAt": "2026-12-30T17:04:19.491Z",
+  "smallGraphNav": {
+    "smallFitZoom": 0.464,
+    "afterWheelZoom": 0.529
+  },
+  "workshopPanelHeights": {
+    "edgeCount": 42,
+    "edgeListHeight": 210,
+    "nodeListHeight": 210,
+    "paletteHeight": 682,
+    "sideHeight": 660,
+    "singleRowFitZoom": 0.10164997053624042
+  },
+  "workshopMultiRow": {
+    "zoom": 0.2853470437017995,
+    "distinctRowBands": 9,
+    "transform": "translate(81px, 28px) scale(0.285347)"
+  },
+  "awakeningPlayback": {
+    "elapsedAfterPlayMs": 483,
+    "openingChimeStatus": "playing",
+    "scene2Bed": "awakening-pulse",
+    "rulerScrubMs": 5250,
+    "manualHoldVerified": true,
+    "timedRehearsalAutoAdvanced": true
+  },
+  "workshopPlayback": {
+    "lesson12ClockMs": 495000,
+    "lesson12ClickCueStatus": "playing"
+  },
+  "liveStageUntouched": true,
+  "screenshots": [
+    "docs/assets/stage-visibility/composer-workshop-multirow-grid.png",
+    "docs/assets/stage-visibility/composer-fullscreen-minimap.png"
+  ]
+}

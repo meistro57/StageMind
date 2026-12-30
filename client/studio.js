@@ -113,6 +113,8 @@ const ui = {
   transportStop: byId('studio-transport-stop'),
   transportPrev: byId('studio-transport-prev'),
   transportNext: byId('studio-transport-next'),
+  audioMute: byId('studio-audio-mute'),
+  playbackStatus: byId('studio-playback-status'),
   timelineZoom: byId('studio-timeline-zoom'),
   snapToggle: byId('studio-snap-toggle'),
   loopStart: byId('studio-loop-start'),
@@ -255,12 +257,27 @@ const ui = {
   composerValidate: byId('composer-validate'),
   composerCompile: byId('composer-compile'),
   composerTidy: byId('composer-tidy'),
+  composerTidyGrid: byId('composer-tidy-grid'),
   composerFit: byId('composer-fit'),
   composerFocusSelected: byId('composer-focus-selected'),
   composerZoomOut: byId('composer-zoom-out'),
   composerZoomReset: byId('composer-zoom-reset'),
   composerZoomIn: byId('composer-zoom-in'),
   composerZoomLabel: byId('composer-zoom-label'),
+  composerMinimapToggle: byId('composer-minimap-toggle'),
+  composerFullscreen: byId('composer-fullscreen'),
+  composerCenter: byId('composer-center'),
+  composerFsControls: byId('composer-fs-controls'),
+  composerFsTidyGrid: byId('composer-fs-tidy-grid'),
+  composerFsFit: byId('composer-fs-fit'),
+  composerFsCenter: byId('composer-fs-center'),
+  composerFsZoomOut: byId('composer-fs-zoom-out'),
+  composerFsZoomReset: byId('composer-fs-zoom-reset'),
+  composerFsZoomIn: byId('composer-fs-zoom-in'),
+  composerFsZoomLabel: byId('composer-fs-zoom-label'),
+  composerFsExit: byId('composer-fs-exit'),
+  composerMinimap: byId('composer-minimap'),
+  composerMinimapSvg: byId('composer-minimap-svg'),
   composerNotice: byId('composer-notice'),
   composerPalette: byId('composer-palette'),
   composerNodeCount: byId('composer-node-count'),
@@ -317,6 +334,23 @@ const state = {
   livingKey: null,
   pointerDrag: null,
   transportTicker: null,
+  playbackLastElapsedMs: 0,
+  playbackHoldSceneId: null,
+  playbackTransitionTimer: null,
+  playbackAudio: {
+    muted: false,
+    bedAudio: null,
+    bedAssetId: null,
+    bedFile: null,
+    bedPersistent: false,
+    narrationAudio: null,
+    activeSfx: [],
+    playedCueIds: new Set(),
+    rehearsalPlayedSeq: 0,
+    rehearsalSceneId: null,
+    firedHistory: [],
+    lastError: null,
+  },
   rehearsal: { sessionId: null, snapshot: null, pollTimer: null, isolated: true },
   saving: false,
   compiling: false,
@@ -349,6 +383,10 @@ const state = {
     previewSceneId: null,
     dragging: null,
     panning: null,
+    fullscreen: false,
+    minimapVisible: true,
+    minimapBounds: null,
+    spacePressed: false,
   },
   tour: {
     active: false,
@@ -647,15 +685,60 @@ function renderSceneList() {
   if (ui.targetDuration) ui.targetDuration.textContent = target ? formatDurationMs(target) : 'Not set';
 }
 
-function selectScene(sceneId) {
+function triggerPreviewTransition(transition) {
+  if (!ui.previewStage) return;
+  const reduced = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const style = transition?.style ?? 'crossfade';
+  const durationMs = clamp(Number(transition?.durationMs) || 420, 0, 2000);
+  if (state.playbackTransitionTimer) {
+    clearTimeout(state.playbackTransitionTimer);
+    state.playbackTransitionTimer = null;
+  }
+  ui.previewStage.classList.remove('is-transitioning');
+  if (reduced || style === 'none' || durationMs <= 0) {
+    delete ui.previewStage.dataset.transition;
+    return;
+  }
+  ui.previewStage.dataset.transition = style;
+  ui.previewStage.style.setProperty('--studio-transition-ms', `${durationMs}ms`);
+  // Force style flush so successive scene switches re-trigger the CSS animation.
+  void ui.previewStage.offsetWidth;
+  ui.previewStage.classList.add('is-transitioning');
+  state.playbackTransitionTimer = setTimeout(() => {
+    ui.previewStage?.classList.remove('is-transitioning');
+    state.playbackTransitionTimer = null;
+  }, durationMs + 40);
+}
+
+function selectScene(sceneId, options = {}) {
   if (!sceneId) return;
+  const changed = sceneId !== state.selectedSceneId;
   state.selectedSceneId = sceneId;
   state.selectedClipId = null;
+  if (options.syncClock !== false) {
+    const span = (state.timeline?.scenes ?? []).find((entry) => entry.sceneId === sceneId);
+    if (span) {
+      clock.seek(span.startMs);
+      state.playbackLastElapsedMs = span.startMs;
+      state.playbackHoldSceneId = null;
+      resetFiredCuesFrom(span.startMs);
+    }
+  }
   renderSceneList();
   renderPreview();
+  if (changed && options.transition !== false) {
+    const settings = state.manifest?.studio?.scenes?.[sceneId] ?? {};
+    triggerPreviewTransition(settings.transition ?? { style: 'crossfade', durationMs: 420 });
+  }
   renderInspector();
   hydrateWaveforms();
   updatePlayhead(clock.position());
+  if (clock.isPlaying() && options.syncAudio !== false) {
+    syncStudioSceneAudio(sceneId);
+    const pos = clock.position();
+    triggerDueAudioCues(pos - 1, pos);
+  }
+  updatePlaybackStatus();
 }
 
 function setPreviewBackground(scene) {
@@ -1321,7 +1404,8 @@ function applyOwnershipLock() {
     const sceneControls = document.querySelectorAll('#studio-inspector-scene input, #studio-inspector-scene select, #studio-inspector-scene textarea, #studio-inspector-scene button');
     for (const control of sceneControls) control.disabled = locked;
   }
-  if (ui.cartridgeWorkspace) ui.cartridgeWorkspace.classList.toggle('studio-graph-locked', locked);
+  if (ui.tabScene) ui.tabScene.classList.toggle('studio-graph-locked', locked);
+  if (ui.cartridgeWorkspace) ui.cartridgeWorkspace.classList.remove('studio-graph-locked');
 }
 
 function setWorkspace(workspace) {
@@ -1367,10 +1451,109 @@ function composerPortAnchor(node, direction, portId) {
   };
 }
 
+function composerGraphBounds(graph) {
+  const nodes = graph?.nodes ?? [];
+  if (nodes.length === 0) return { minX: 0, minY: 0, maxX: 800, maxY: 500, width: 800, height: 500 };
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const node of nodes) {
+    const box = composerNodeBox(node);
+    minX = Math.min(minX, node.position.x);
+    minY = Math.min(minY, node.position.y);
+    maxX = Math.max(maxX, node.position.x + box.width);
+    maxY = Math.max(maxY, node.position.y + box.height);
+  }
+  const pad = 80;
+  minX -= pad;
+  minY -= pad;
+  maxX += pad;
+  maxY += pad;
+  return { minX, minY, maxX, maxY, width: Math.max(1, maxX - minX), height: Math.max(1, maxY - minY) };
+}
+
+function renderComposerMinimap() {
+  if (!ui.composerMinimap || !ui.composerMinimapSvg || !ui.composerCanvas) return;
+  const graph = currentGraph();
+  const visible = Boolean(graph && (graph.nodes ?? []).length > 0 && state.composer.minimapVisible);
+  ui.composerMinimap.hidden = !visible;
+  if (ui.composerMinimapToggle) ui.composerMinimapToggle.setAttribute('aria-pressed', String(state.composer.minimapVisible));
+  if (!visible) return;
+
+  const mapW = 180;
+  const mapH = 112;
+  const bounds = composerGraphBounds(graph);
+  const scale = Math.min((mapW - 12) / bounds.width, (mapH - 12) / bounds.height);
+  const offsetX = (mapW - bounds.width * scale) / 2;
+  const offsetY = (mapH - bounds.height * scale) / 2;
+  state.composer.minimapBounds = { bounds, scale, offsetX, offsetY, mapW, mapH };
+
+  const svgNs = 'http://www.w3.org/2000/svg';
+  ui.composerMinimapSvg.replaceChildren();
+  const colors = {
+    start: '#f2a93b',
+    scene: '#e07b1a',
+    visual: '#7fd6e8',
+    world: '#b9a0f5',
+    audio: '#60c896',
+    end: '#d6c5a7',
+  };
+  for (const node of graph.nodes) {
+    const box = composerNodeBox(node);
+    const rect = document.createElementNS(svgNs, 'rect');
+    rect.setAttribute('x', String(offsetX + (node.position.x - bounds.minX) * scale));
+    rect.setAttribute('y', String(offsetY + (node.position.y - bounds.minY) * scale));
+    rect.setAttribute('width', String(Math.max(3.5, box.width * scale)));
+    rect.setAttribute('height', String(Math.max(2.5, box.height * scale)));
+    rect.setAttribute('rx', '1.5');
+    rect.setAttribute('fill', colors[node.type] ?? '#f2a93b');
+    rect.setAttribute('opacity', node.id === state.selectedNodeId ? '1' : '0.82');
+    ui.composerMinimapSvg.appendChild(rect);
+  }
+  const canvasW = ui.composerCanvas.clientWidth || 720;
+  const canvasH = ui.composerCanvas.clientHeight || 540;
+  const viewWorldX = -state.composer.panX / state.composer.zoom;
+  const viewWorldY = -state.composer.panY / state.composer.zoom;
+  const viewWorldW = canvasW / state.composer.zoom;
+  const viewWorldH = canvasH / state.composer.zoom;
+  const vx = offsetX + (viewWorldX - bounds.minX) * scale;
+  const vy = offsetY + (viewWorldY - bounds.minY) * scale;
+  const vw = Math.max(8, viewWorldW * scale);
+  const vh = Math.max(6, viewWorldH * scale);
+  const vp = document.createElementNS(svgNs, 'rect');
+  vp.setAttribute('class', 'composer-minimap-viewport');
+  vp.setAttribute('x', String(clamp(vx, 1, mapW - 9)));
+  vp.setAttribute('y', String(clamp(vy, 1, mapH - 7)));
+  vp.setAttribute('width', String(Math.min(mapW - 2, vw)));
+  vp.setAttribute('height', String(Math.min(mapH - 2, vh)));
+  vp.setAttribute('rx', '2');
+  ui.composerMinimapSvg.appendChild(vp);
+}
+
+function jumpComposerFromMinimap(clientX, clientY) {
+  if (!ui.composerMinimapSvg || !ui.composerCanvas || !state.composer.minimapBounds) return;
+  const { bounds, scale, offsetX, offsetY, mapW, mapH } = state.composer.minimapBounds;
+  const rect = ui.composerMinimapSvg.getBoundingClientRect();
+  if (!(rect.width > 0 && rect.height > 0 && scale > 0)) return;
+  const mx = ((clientX - rect.left) / rect.width) * mapW;
+  const my = ((clientY - rect.top) / rect.height) * mapH;
+  const worldX = bounds.minX + (mx - offsetX) / scale;
+  const worldY = bounds.minY + (my - offsetY) / scale;
+  const canvasW = ui.composerCanvas.clientWidth || 720;
+  const canvasH = ui.composerCanvas.clientHeight || 540;
+  state.composer.panX = Math.round(canvasW / 2 - worldX * state.composer.zoom);
+  state.composer.panY = Math.round(canvasH / 2 - worldY * state.composer.zoom);
+  applyComposerViewport();
+}
+
 function applyComposerViewport() {
   const { panX, panY, zoom } = state.composer;
   if (ui.composerViewport) ui.composerViewport.style.transform = `translate(${panX}px, ${panY}px) scale(${zoom})`;
-  if (ui.composerZoomLabel) ui.composerZoomLabel.textContent = `${Math.round(zoom * 100)}%`;
+  const label = `${Math.round(zoom * 100)}%`;
+  if (ui.composerZoomLabel) ui.composerZoomLabel.textContent = label;
+  if (ui.composerFsZoomLabel) ui.composerFsZoomLabel.textContent = label;
+  renderComposerMinimap();
 }
 
 function zoomComposerBy(factor, clientX = null, clientY = null) {
@@ -1389,6 +1572,45 @@ function zoomComposerBy(factor, clientX = null, clientY = null) {
   applyComposerViewport();
 }
 
+function resetComposerZoom() {
+  if (!ui.composerCanvas) return;
+  const oldZoom = state.composer.zoom;
+  const rect = ui.composerCanvas.getBoundingClientRect();
+  const cx = (rect.width || 720) / 2;
+  const cy = (rect.height || 540) / 2;
+  const worldX = (cx - state.composer.panX) / oldZoom;
+  const worldY = (cy - state.composer.panY) / oldZoom;
+  state.composer.zoom = 1;
+  state.composer.panX = Math.round(cx - worldX);
+  state.composer.panY = Math.round(cy - worldY);
+  if (state.selectedNodeId) focusComposerNode(state.selectedNodeId, { force: true, exactZoom: 1 });
+  else applyComposerViewport();
+}
+
+function toggleComposerFullscreen(force = null) {
+  const next = force === null ? !state.composer.fullscreen : Boolean(force);
+  state.composer.fullscreen = next;
+  document.body.dataset.composerFullscreen = String(next);
+  if (ui.composerCenter) ui.composerCenter.dataset.fullscreen = String(next);
+  if (ui.composerFsControls) ui.composerFsControls.hidden = !next;
+  if (ui.composerFullscreen) {
+    ui.composerFullscreen.setAttribute('aria-pressed', String(next));
+    ui.composerFullscreen.textContent = next ? 'Exit fullscreen' : 'Fullscreen';
+  }
+  if (next) ui.composerCanvas?.focus?.();
+  applyComposerViewport();
+}
+
+function tidyComposerGrid() {
+  const graph = currentGraph();
+  if (!graph) return;
+  clearPendingWire();
+  commitGraph(autoLayoutGraph(graph, { mode: 'grid' }));
+  fitComposerView();
+  say('Arranged graph in a multi-row grid (editor positions only; scene order is unchanged).');
+  showComposerHudToast('Arranged nodes in compact multi-row grid and fit to view.');
+}
+
 function focusComposerNode(nodeId, options = {}) {
   const graph = currentGraph();
   if (!graph || !ui.composerCanvas) return;
@@ -1404,7 +1626,11 @@ function focusComposerNode(nodeId, options = {}) {
   const isOutOfView = screenX < 60 || screenX > canvasWidth - 60 || screenY < 60 || screenY > canvasHeight - 60;
   const isTooTiny = state.composer.zoom < 0.55;
   if (!options.force && !isOutOfView && !isTooTiny) return;
-  const targetZoom = options.force ? clamp(Math.max(state.composer.zoom, 0.9), 0.75, 1.25) : clamp(Math.max(state.composer.zoom, 0.85), 0.75, 1.2);
+  const targetZoom = typeof options.exactZoom === 'number'
+    ? clamp(options.exactZoom, 0.08, 2.5)
+    : options.force
+      ? clamp(Math.max(state.composer.zoom, 0.9), 0.75, 1.25)
+      : clamp(Math.max(state.composer.zoom, 0.85), 0.75, 1.2);
   state.composer.zoom = targetZoom;
   state.composer.panX = Math.round(canvasWidth / 2 - cx * targetZoom);
   state.composer.panY = Math.round(canvasHeight / 2 - cy * targetZoom);
@@ -1690,7 +1916,9 @@ function renderComposerEdgesSvg() {
     hit.setAttribute('d', d);
     hit.setAttribute('class', 'composer-edge-hit');
     hit.dataset.edgeId = edge.id;
-    hit.addEventListener('pointerdown', (event) => event.stopPropagation());
+    hit.addEventListener('pointerdown', (event) => {
+      if (event.button !== 1 && !state.composer.spacePressed) event.stopPropagation();
+    });
     hit.addEventListener('click', (event) => {
       event.stopPropagation();
       clearPendingWire();
@@ -1925,6 +2153,7 @@ function renderComposerNodesAndEdges() {
     nodeEl.appendChild(portsGrid);
 
     nodeEl.addEventListener('pointerdown', (event) => {
+      if (state.composer.spacePressed) return;
       if (event.button !== undefined && event.button !== 0) return;
       if (event.target?.closest?.('.composer-port')) return;
       event.stopPropagation();
@@ -2390,11 +2619,14 @@ function renderComposer(options = {}) {
   if (ui.composerValidate) ui.composerValidate.disabled = !graph;
   if (ui.composerCompile) ui.composerCompile.disabled = !graph || state.compiling || state.compileQueued;
   if (ui.composerTidy) ui.composerTidy.disabled = !graph;
+  if (ui.composerTidyGrid) ui.composerTidyGrid.disabled = !graph;
   if (ui.composerFit) ui.composerFit.disabled = !graph;
   if (ui.composerFocusSelected) ui.composerFocusSelected.disabled = !graph;
   if (ui.composerZoomIn) ui.composerZoomIn.disabled = !graph;
   if (ui.composerZoomReset) ui.composerZoomReset.disabled = !graph;
   if (ui.composerZoomOut) ui.composerZoomOut.disabled = !graph;
+  if (ui.composerMinimapToggle) ui.composerMinimapToggle.disabled = !graph;
+  if (ui.composerFullscreen) ui.composerFullscreen.disabled = !graph;
   if (ui.composerConnect) ui.composerConnect.disabled = !graph;
   if (ui.composerNotice) {
     ui.composerNotice.textContent = graph
@@ -2403,6 +2635,8 @@ function renderComposer(options = {}) {
   }
   updateComposerCompileStatus();
   if (!graph) {
+    if (ui.composerMinimap) ui.composerMinimap.hidden = true;
+    if (state.composer.fullscreen) toggleComposerFullscreen(false);
     if (ui.composerNodes) ui.composerNodes.replaceChildren();
     if (ui.composerEdges) ui.composerEdges.replaceChildren();
     if (ui.composerPalette) ui.composerPalette.replaceChildren();
@@ -2678,23 +2912,26 @@ async function compileComposerGraph() {
 
 function beginScrub(event) {
   if (event.button !== undefined && event.button !== 0) return;
-  if (currentGraph()) {
-    say('Node Composer owns scenes and timeline cues; edit the graph instead.', true);
-    return;
-  }
+  if (!ui.timelineContent || !state.timeline) return;
   event.preventDefault();
   const rect = ui.timelineContent.getBoundingClientRect();
   const seek = (clientX) => {
     const ms = clamp((clientX - rect.left - 152) / state.pixelsPerMs, 0, state.timeline?.durationMs ?? 0);
-    clock.seek(state.snapEnabled && !event.shiftKey ? snapMs(ms, { sceneBoundaries: (state.timeline?.scenes ?? []).map((span) => span.startMs), stepMs: state.timeline?.snapToTimeMs ?? 250 }) : ms);
+    const targetMs = state.snapEnabled && !event.shiftKey
+      ? snapMs(ms, { sceneBoundaries: (state.timeline?.scenes ?? []).map((span) => span.startMs), stepMs: state.timeline?.snapToTimeMs ?? 250 })
+      : Math.round(ms);
+    clock.seek(targetMs);
+    state.playbackLastElapsedMs = targetMs;
+    state.playbackHoldSceneId = null;
+    resetFiredCuesFrom(targetMs);
     updatePlayhead(clock.position());
     const span = sceneAtElapsed(clock.position());
     if (span && span.sceneId !== state.selectedSceneId) {
-      state.selectedSceneId = span.sceneId;
-      renderSceneList();
-      renderPreview();
-      renderInspector();
+      selectScene(span.sceneId, { syncClock: false, syncAudio: clock.isPlaying() });
+    } else if (clock.isPlaying() && span) {
+      syncStudioSceneAudio(span.sceneId);
     }
+    updatePlaybackStatus();
   };
   seek(event.clientX);
   const move = (moveEvent) => seek(moveEvent.clientX);
@@ -2709,11 +2946,30 @@ function beginScrub(event) {
 }
 
 function beginClipPointer(event, clip, node) {
+  if (event.button !== undefined && event.button !== 0) return;
   if (currentGraph()) {
-    say('Node Composer owns scenes and timeline cues; edit the graph instead.', true);
+    // Playback selection & seeking remain fully functional on graph-owned cartridges;
+    // only structural clip editing stays owned by Node Composer.
+    event.preventDefault();
+    event.stopPropagation();
+    state.selectedClipId = clip.id;
+    for (const other of ui.timelineTracks.querySelectorAll('.studio-clip')) {
+      other.setAttribute('aria-selected', String(other.dataset.clipId === clip.id));
+    }
+    const seekMs = Math.max(0, Number(clip.startMs) || 0);
+    clock.seek(seekMs);
+    state.playbackLastElapsedMs = seekMs;
+    state.playbackHoldSceneId = null;
+    resetFiredCuesFrom(seekMs);
+    if (clip.sceneId && clip.sceneId !== state.selectedSceneId) {
+      selectScene(clip.sceneId, { syncClock: false, syncAudio: clock.isPlaying() });
+    } else {
+      updatePlayhead(seekMs);
+      updatePlaybackStatus();
+    }
+    say(`Selected "${clip.label}" at ${formatClock(seekMs)} (edit graph structure in Node Composer).`);
     return;
   }
-  if (event.button !== undefined && event.button !== 0) return;
   if (clip.editable === false) return;
   const handle = event.target?.closest?.('.studio-clip-handle');
   event.preventDefault();
@@ -2769,6 +3025,307 @@ function beginClipPointer(event, clip, node) {
   window.addEventListener('pointercancel', up);
 }
 
+// --- local Studio rehearsal audio (isolated to Studio tab; never owns live /stage audio) ---
+
+function resolveStudioAudioFile(assetIdOrPath) {
+  if (!assetIdOrPath || typeof assetIdOrPath !== 'string') return null;
+  const assets = audioAssets();
+  const match = assets.find((entry) => entry?.id === assetIdOrPath || entry?.file === assetIdOrPath);
+  if (match?.file) return { assetId: match.id ?? assetIdOrPath, file: match.file, volume: Number.isFinite(match.volume) ? match.volume : 0.7, loop: match.loop === true };
+  if (assetIdOrPath.includes('/') || /\.(wav|mp3|m4a|ogg|opus|aac|flac)$/i.test(assetIdOrPath)) {
+    return { assetId: assetIdOrPath, file: assetIdOrPath, volume: 0.7, loop: false };
+  }
+  return null;
+}
+
+function resetFiredCuesFrom(ms = 0) {
+  if (ms <= 0) {
+    state.playbackAudio.playedCueIds.clear();
+    return;
+  }
+  for (const track of state.timeline?.tracks ?? []) {
+    for (const clip of track.clips ?? []) {
+      if (clip.startMs >= ms) state.playbackAudio.playedCueIds.delete(clip.id);
+    }
+  }
+}
+
+function stopStudioAudio(options = {}) {
+  const pa = state.playbackAudio;
+  if (pa.bedAudio) {
+    try {
+      pa.bedAudio.pause();
+      pa.bedAudio.currentTime = 0;
+    } catch {
+      // ignore media reset errors
+    }
+    pa.bedAudio = null;
+    pa.bedAssetId = null;
+    pa.bedFile = null;
+    pa.bedPersistent = false;
+  }
+  if (pa.narrationAudio) {
+    try {
+      pa.narrationAudio.pause();
+      pa.narrationAudio.currentTime = 0;
+    } catch {
+      // ignore
+    }
+    pa.narrationAudio = null;
+  }
+  for (const entry of pa.activeSfx) {
+    try {
+      entry.pause();
+      entry.currentTime = 0;
+    } catch {
+      // ignore
+    }
+  }
+  pa.activeSfx = [];
+  if (options.clearError !== false) pa.lastError = null;
+  if (options.resetPlayed) pa.playedCueIds.clear();
+}
+
+function recordStudioAudioEvent(event) {
+  state.playbackAudio.firedHistory.push(event);
+  if (state.playbackAudio.firedHistory.length > 80) {
+    state.playbackAudio.firedHistory.splice(0, state.playbackAudio.firedHistory.length - 80);
+  }
+}
+
+function playLocalStudioAudio({ id, kind, assetIdOrPath, volume = 0.7, loop = false, label = '', atMs = 0 }) {
+  if (!state.draftId) return null;
+  const resolved = resolveStudioAudioFile(assetIdOrPath);
+  if (!resolved) {
+    const err = `Audio asset "${assetIdOrPath}" not found in this draft.`;
+    state.playbackAudio.lastError = err;
+    recordStudioAudioEvent({ id, kind, assetId: assetIdOrPath, file: null, label, status: 'missing', error: err, atMs });
+    updatePlaybackStatus();
+    return null;
+  }
+  const url = assetUrl(state.draftId, resolved.file);
+  const audio = document.createElement('audio');
+  audio.preload = 'auto';
+  audio.src = url;
+  audio.loop = Boolean(loop);
+  audio.volume = clamp(Number.isFinite(volume) ? volume : resolved.volume, 0, 1);
+  audio.muted = state.playbackAudio.muted === true;
+  const record = {
+    id,
+    kind,
+    assetId: resolved.assetId,
+    file: resolved.file,
+    url,
+    label: label || resolved.assetId,
+    loop: Boolean(loop),
+    status: state.playbackAudio.muted ? 'muted' : 'starting',
+    error: null,
+    atMs: Math.round(atMs),
+  };
+  recordStudioAudioEvent(record);
+  if (kind === 'sfx') {
+    state.playbackAudio.activeSfx.push(audio);
+    audio.addEventListener('ended', () => {
+      state.playbackAudio.activeSfx = state.playbackAudio.activeSfx.filter((item) => item !== audio);
+    });
+  }
+  audio.addEventListener('error', () => {
+    const err = `Could not decode local audio ${resolved.file}.`;
+    record.status = 'error';
+    record.error = err;
+    state.playbackAudio.lastError = err;
+    updatePlaybackStatus();
+  });
+  try {
+    const promise = audio.play();
+    if (promise && typeof promise.then === 'function') {
+      promise.then(
+        () => {
+          record.status = state.playbackAudio.muted ? 'muted' : 'playing';
+          state.playbackAudio.lastError = null;
+          updatePlaybackStatus();
+        },
+        (error) => {
+          const errMsg = error?.name === 'NotAllowedError'
+            ? `Browser blocked autoplay for ${resolved.file} — click Play to allow local audio.`
+            : `Audio playback failed for ${resolved.file}: ${error?.message ?? error}`;
+          record.status = error?.name === 'NotAllowedError' ? 'blocked' : 'error';
+          record.error = errMsg;
+          state.playbackAudio.lastError = errMsg;
+          updatePlaybackStatus();
+        },
+      );
+    } else {
+      record.status = state.playbackAudio.muted ? 'muted' : 'playing';
+    }
+  } catch (error) {
+    const errMsg = `Audio playback unavailable: ${error?.message ?? error}`;
+    record.status = 'error';
+    record.error = errMsg;
+    state.playbackAudio.lastError = errMsg;
+    updatePlaybackStatus();
+  }
+  return audio;
+}
+
+function syncStudioSceneAudio(sceneId) {
+  if (!sceneId || !state.manifest) return;
+  const pa = state.playbackAudio;
+  const scene = scenes().find((entry) => entry.id === sceneId);
+  const sceneAudio = scene?.audio ?? state.manifest?.audio?.scenes?.[sceneId] ?? null;
+  const musicAsset = typeof sceneAudio?.music === 'string' && sceneAudio.music.trim() ? sceneAudio.music.trim() : null;
+  const persistent = sceneAudio?.persistent === true;
+  if (musicAsset) {
+    const resolved = resolveStudioAudioFile(musicAsset);
+    if (!pa.bedAudio || pa.bedAssetId !== (resolved?.assetId ?? musicAsset)) {
+      if (pa.bedAudio) {
+        try { pa.bedAudio.pause(); } catch { /* ignore */ }
+      }
+      pa.bedAudio = playLocalStudioAudio({
+        id: `bed:${sceneId}:${musicAsset}`,
+        kind: 'music',
+        assetIdOrPath: musicAsset,
+        volume: Number.isFinite(sceneAudio?.volume) ? sceneAudio.volume : 0.45,
+        loop: sceneAudio?.loop !== false,
+        label: `Music bed · ${musicAsset}`,
+        atMs: clock.position(),
+      });
+      pa.bedAssetId = resolved?.assetId ?? musicAsset;
+      pa.bedFile = resolved?.file ?? null;
+      pa.bedPersistent = persistent;
+    } else if (pa.bedAudio.paused) {
+      pa.bedAudio.muted = pa.muted === true;
+      void pa.bedAudio.play().catch(() => undefined);
+    }
+  } else if (pa.bedAudio && !pa.bedPersistent) {
+    try {
+      pa.bedAudio.pause();
+      pa.bedAudio.currentTime = 0;
+    } catch { /* ignore */ }
+    pa.bedAudio = null;
+    pa.bedAssetId = null;
+    pa.bedFile = null;
+    pa.bedPersistent = false;
+  }
+
+  // Prerecorded scene narration clip
+  if (pa.narrationAudio) {
+    try {
+      pa.narrationAudio.pause();
+      pa.narrationAudio.currentTime = 0;
+    } catch { /* ignore */ }
+    pa.narrationAudio = null;
+  }
+  const narrationFile = typeof scene?.narration?.audio === 'string' && scene.narration.audio.trim()
+    ? scene.narration.audio.trim()
+    : null;
+  if (narrationFile) {
+    pa.narrationAudio = playLocalStudioAudio({
+      id: `narration:${sceneId}`,
+      kind: 'narration',
+      assetIdOrPath: narrationFile,
+      volume: 0.9,
+      loop: false,
+      label: `Narration · ${scene.title ?? sceneId}`,
+      atMs: clock.position(),
+    });
+  }
+}
+
+function triggerDueAudioCues(prevMs, nextMs) {
+  const tracks = state.timeline?.tracks ?? [];
+  const manifestCues = Array.isArray(state.manifest?.audio?.cues) ? state.manifest.audio.cues : [];
+  for (const track of tracks) {
+    if (track.muted) continue;
+    if (track.kind !== 'sfx' && track.kind !== 'music' && track.kind !== 'narration') continue;
+    for (const clip of track.clips ?? []) {
+      if (clip.source === 'scene' || clip.source === 'narration') continue;
+      if (state.playbackAudio.playedCueIds.has(clip.id)) continue;
+      const due = clip.startMs <= nextMs && (clip.startMs > prevMs || (prevMs < 0 && clip.startMs === 0));
+      if (!due) continue;
+      state.playbackAudio.playedCueIds.add(clip.id);
+      if (!clip.assetId) continue;
+      const rawCue = clip.audioCueId ? manifestCues.find((entry) => entry?.id === clip.audioCueId) : null;
+      if (rawCue?.action === 'stop') {
+        stopStudioAudio({ clearError: false });
+        continue;
+      }
+      playLocalStudioAudio({
+        id: clip.id,
+        kind: track.kind,
+        assetIdOrPath: clip.assetId,
+        volume: Number.isFinite(rawCue?.volume) ? rawCue.volume : 0.7,
+        loop: rawCue?.loop === true || clip.loop === true,
+        label: clip.label ?? clip.id,
+        atMs: nextMs,
+      });
+    }
+  }
+}
+
+function toggleStudioAudioMute() {
+  state.playbackAudio.muted = !state.playbackAudio.muted;
+  const muted = state.playbackAudio.muted;
+  if (state.playbackAudio.bedAudio) state.playbackAudio.bedAudio.muted = muted;
+  if (state.playbackAudio.narrationAudio) state.playbackAudio.narrationAudio.muted = muted;
+  for (const sfx of state.playbackAudio.activeSfx) sfx.muted = muted;
+  if (ui.audioMute) {
+    ui.audioMute.setAttribute('aria-pressed', String(muted));
+    ui.audioMute.textContent = muted ? 'Sound: Muted' : 'Sound: On';
+  }
+  updatePlaybackStatus();
+}
+
+function updatePlaybackStatus() {
+  if (!ui.playbackStatus) return;
+  const pa = state.playbackAudio;
+  const reh = state.rehearsal.snapshot;
+  if (reh && state.rehearsal.sessionId) {
+    const modeLabel = reh.mode === 'timed' ? 'timed' : 'manual';
+    const audioSuffix = pa.lastError
+      ? ` · ${pa.lastError}`
+      : pa.muted
+        ? ' · muted'
+        : pa.bedAssetId
+          ? ` · bed ${pa.bedAssetId}`
+          : '';
+    ui.playbackStatus.dataset.state = pa.lastError ? 'error' : reh.playing ? 'playing' : 'paused';
+    ui.playbackStatus.textContent = `Rehearsal (${modeLabel}) · ${reh.playing ? 'Playing' : 'Paused'}${audioSuffix}`;
+    return;
+  }
+  if (pa.lastError) {
+    ui.playbackStatus.dataset.state = 'error';
+    ui.playbackStatus.textContent = pa.lastError;
+    return;
+  }
+  if (state.playbackHoldSceneId) {
+    const span = (state.timeline?.scenes ?? []).find((entry) => entry.sceneId === state.playbackHoldSceneId);
+    ui.playbackStatus.dataset.state = 'hold';
+    ui.playbackStatus.textContent = `Manual hold · end of ${span?.title ?? state.playbackHoldSceneId} (click Next scene or Play)`;
+    return;
+  }
+  const pos = clock.position();
+  const span = sceneAtElapsed(pos);
+  const advanceTag = span ? span.advance : 'manual';
+  const audioInfo = pa.muted
+    ? ' · muted'
+    : pa.bedAssetId
+      ? ` · bed: ${pa.bedAssetId}`
+      : pa.firedHistory.length > 0 && clock.isPlaying()
+        ? ` · cue: ${pa.firedHistory[pa.firedHistory.length - 1].label}`
+        : '';
+  if (clock.isPlaying()) {
+    ui.playbackStatus.dataset.state = 'playing';
+    ui.playbackStatus.textContent = `Playing · ${advanceTag}${audioInfo}`;
+  } else if (pos > 0) {
+    ui.playbackStatus.dataset.state = 'paused';
+    ui.playbackStatus.textContent = `Paused · ${formatClock(pos)} (${advanceTag})`;
+  } else {
+    ui.playbackStatus.dataset.state = 'idle';
+    ui.playbackStatus.textContent = `Stopped (${advanceTag})`;
+  }
+}
+
 // --- transport -------------------------------------------------------------
 
 function stopTicker() {
@@ -2781,57 +3338,153 @@ function stopTicker() {
 function startTicker() {
   if (state.transportTicker) return;
   state.transportTicker = setInterval(() => {
+    const prevElapsed = state.playbackLastElapsedMs;
     const elapsed = clock.position();
+    const spans = state.timeline?.scenes ?? [];
+    const currentSpan = spans.find((entry) => entry.sceneId === state.selectedSceneId) ?? sceneAtElapsed(prevElapsed);
+
+    // Honor manual vs timed scene advancement: a manual scene holds at its end
+    // boundary until the operator clicks Next scene or Play again; a timed scene
+    // advances automatically into the next scene with its visual transition.
+    if (
+      currentSpan &&
+      currentSpan.advance === 'manual' &&
+      elapsed >= currentSpan.endMs &&
+      currentSpan.index < spans.length - 1 &&
+      !state.timeline?.loopRegion
+    ) {
+      triggerDueAudioCues(prevElapsed, currentSpan.endMs);
+      clock.seek(currentSpan.endMs);
+      clock.pause();
+      stopTicker();
+      state.playbackLastElapsedMs = currentSpan.endMs;
+      state.playbackHoldSceneId = currentSpan.sceneId;
+      updatePlayhead(currentSpan.endMs);
+      if (ui.transportPlay) {
+        ui.transportPlay.textContent = 'Play';
+        ui.transportPlay.setAttribute('aria-pressed', 'false');
+      }
+      updatePlaybackStatus();
+      say(`Paused at manual scene hold (${currentSpan.title}). Click Next scene or Play to continue.`);
+      return;
+    }
+
+    // Handle loop wrap resetting played cues cleanly
+    if (elapsed < prevElapsed) {
+      resetFiredCuesFrom(elapsed);
+      triggerDueAudioCues(elapsed - 1, elapsed);
+    } else {
+      triggerDueAudioCues(prevElapsed, elapsed);
+    }
+    state.playbackLastElapsedMs = elapsed;
     updatePlayhead(elapsed);
+
     const span = sceneAtElapsed(elapsed);
     if (span && span.sceneId !== state.selectedSceneId) {
-      state.selectedSceneId = span.sceneId;
-      renderSceneList();
-      renderPreview();
-      renderInspector();
-      hydrateWaveforms();
+      selectScene(span.sceneId, { syncClock: false, syncAudio: true });
     }
     if (!clock.isPlaying()) {
       stopTicker();
-      if (ui.transportPlay) ui.transportPlay.textContent = 'Play';
+      stopStudioAudio({ clearError: false });
+      if (ui.transportPlay) {
+        ui.transportPlay.textContent = 'Play';
+        ui.transportPlay.setAttribute('aria-pressed', 'false');
+      }
+      updatePlaybackStatus();
+    } else {
+      updatePlaybackStatus();
     }
-  }, 80);
+  }, 50);
 }
 
 function transportPlay() {
   if (!state.timeline) return;
-  if (clock.position() >= (state.timeline.durationMs || 0) && state.timeline.durationMs > 0) clock.seek(0);
+  const spans = state.timeline.scenes ?? [];
+  // If paused at a manual scene hold, Play advances into the next scene cleanly.
+  if (state.playbackHoldSceneId) {
+    const heldIdx = spans.findIndex((entry) => entry.sceneId === state.playbackHoldSceneId);
+    state.playbackHoldSceneId = null;
+    const nextSpan = heldIdx >= 0 ? spans[heldIdx + 1] : null;
+    if (nextSpan) {
+      clock.seek(nextSpan.startMs);
+      state.playbackLastElapsedMs = nextSpan.startMs;
+      resetFiredCuesFrom(nextSpan.startMs);
+      selectScene(nextSpan.sceneId, { syncClock: false, syncAudio: false });
+    }
+  }
+  if (clock.position() >= (state.timeline.durationMs || 0) && state.timeline.durationMs > 0) {
+    clock.seek(0);
+    state.playbackLastElapsedMs = 0;
+    resetFiredCuesFrom(0);
+    if (spans[0]) selectScene(spans[0].sceneId, { syncClock: false, syncAudio: false });
+  }
+  const startPos = clock.position();
+  const activeSpan = sceneAtElapsed(startPos);
+  if (activeSpan && activeSpan.sceneId !== state.selectedSceneId) {
+    selectScene(activeSpan.sceneId, { syncClock: false, syncAudio: false });
+  } else if (activeSpan && Math.abs(startPos - activeSpan.startMs) < 120) {
+    // Re-trigger declarative visual animation when starting playback from scene start.
+    renderPreview();
+    triggerPreviewTransition(activeSpan.transition);
+  }
+  state.playbackAudio.lastError = null;
   clock.play();
-  if (ui.transportPlay) ui.transportPlay.textContent = 'Playing…';
+  state.playbackLastElapsedMs = startPos;
+  if (activeSpan) syncStudioSceneAudio(activeSpan.sceneId);
+  triggerDueAudioCues(startPos - 1, startPos);
+  if (ui.transportPlay) {
+    ui.transportPlay.textContent = 'Playing…';
+    ui.transportPlay.setAttribute('aria-pressed', 'true');
+  }
+  updatePlaybackStatus();
   startTicker();
 }
 
 function transportPause() {
   clock.pause();
   stopTicker();
+  stopStudioAudio({ clearError: false });
+  state.playbackLastElapsedMs = clock.position();
   updatePlayhead(clock.position());
-  if (ui.transportPlay) ui.transportPlay.textContent = 'Play';
+  if (ui.transportPlay) {
+    ui.transportPlay.textContent = 'Play';
+    ui.transportPlay.setAttribute('aria-pressed', 'false');
+  }
+  updatePlaybackStatus();
 }
 
 function transportStop() {
   clock.stop();
   stopTicker();
+  stopStudioAudio({ resetPlayed: true });
+  state.playbackLastElapsedMs = 0;
+  state.playbackHoldSceneId = null;
   updatePlayhead(0);
-  if (ui.transportPlay) ui.transportPlay.textContent = 'Play';
+  if (ui.transportPlay) {
+    ui.transportPlay.textContent = 'Play';
+    ui.transportPlay.setAttribute('aria-pressed', 'false');
+  }
   const first = (state.timeline?.scenes ?? [])[0];
-  if (first && first.sceneId !== state.selectedSceneId) selectScene(first.sceneId);
+  if (first && first.sceneId !== state.selectedSceneId) {
+    selectScene(first.sceneId, { syncClock: false, syncAudio: false });
+  }
+  updatePlaybackStatus();
 }
 
 function transportStepScene(direction) {
   const spans = state.timeline?.scenes ?? [];
   if (spans.length === 0) return;
-  const current = sceneAtElapsed(clock.position());
-  const index = spans.findIndex((span) => span.sceneId === current?.sceneId);
+  const currentId = state.selectedSceneId ?? sceneAtElapsed(clock.position())?.sceneId;
+  const index = Math.max(0, spans.findIndex((span) => span.sceneId === currentId));
   const target = spans[clamp(index + direction, 0, spans.length - 1)];
   if (!target) return;
+  state.playbackHoldSceneId = null;
   clock.seek(target.startMs);
+  state.playbackLastElapsedMs = target.startMs;
+  resetFiredCuesFrom(target.startMs);
   updatePlayhead(target.startMs);
-  if (target.sceneId !== state.selectedSceneId) selectScene(target.sceneId);
+  selectScene(target.sceneId, { syncClock: false, syncAudio: clock.isPlaying() });
+  if (clock.isPlaying()) triggerDueAudioCues(target.startMs - 1, target.startMs);
 }
 
 // --- draft lifecycle -------------------------------------------------------
@@ -2877,6 +3530,15 @@ function mergeEffectsLabLooks() {
 
 function loadView(view) {
   if (!view) return;
+  stopTicker();
+  stopStudioAudio({ resetPlayed: true });
+  clock.stop();
+  state.playbackLastElapsedMs = 0;
+  state.playbackHoldSceneId = null;
+  if (ui.transportPlay) {
+    ui.transportPlay.textContent = 'Play';
+    ui.transportPlay.setAttribute('aria-pressed', 'false');
+  }
   if (state.autosaveTimer) {
     clearTimeout(state.autosaveTimer);
     state.autosaveTimer = null;
@@ -2947,6 +3609,7 @@ function renderAll() {
   applyWorkspaceVisibility();
   applyOwnershipLock();
   renderComposer();
+  updatePlaybackStatus();
   if (ui.manifestTitle && document.activeElement !== ui.manifestTitle) {
     ui.manifestTitle.value = state.manifest?.title ?? '';
   }
@@ -3651,9 +4314,65 @@ async function refreshRehearsalSnapshot() {
   renderRehearsal();
 }
 
+function syncRehearsalPreviewAndAudio(snapshot) {
+  if (!snapshot) return;
+  const pa = state.playbackAudio;
+  const sceneId = snapshot.sceneId;
+  if (sceneId && sceneId !== state.selectedSceneId) {
+    selectScene(sceneId, { syncClock: false, syncAudio: false, transition: true });
+  }
+  updatePlayhead(snapshot.elapsedMs ?? 0);
+
+  if (!snapshot.playing) {
+    if (pa.bedAudio && !pa.bedAudio.paused) {
+      try { pa.bedAudio.pause(); } catch { /* ignore */ }
+    }
+    if (pa.narrationAudio && !pa.narrationAudio.paused) {
+      try { pa.narrationAudio.pause(); } catch { /* ignore */ }
+    }
+    updatePlaybackStatus();
+    return;
+  }
+
+  if (sceneId && pa.rehearsalSceneId !== sceneId) {
+    pa.rehearsalSceneId = sceneId;
+    syncStudioSceneAudio(sceneId);
+  } else if (pa.bedAudio && pa.bedAudio.paused) {
+    pa.bedAudio.muted = pa.muted === true;
+    void pa.bedAudio.play().catch(() => undefined);
+  }
+
+  const manifestCues = Array.isArray(state.manifest?.audio?.cues) ? state.manifest.audio.cues : [];
+  const timelineClips = (state.timeline?.tracks ?? []).flatMap((track) => track.clips ?? []);
+  for (const entry of snapshot.log ?? []) {
+    if (entry.seq <= pa.rehearsalPlayedSeq) continue;
+    pa.rehearsalPlayedSeq = entry.seq;
+    if (entry.type !== 'cue' || !entry.cueId) continue;
+    const clip = timelineClips.find((c) => c.id === entry.cueId);
+    if (!clip || !clip.assetId) continue;
+    if (clip.kind !== 'sfx' && clip.kind !== 'music' && clip.kind !== 'narration') continue;
+    const rawCue = clip.audioCueId ? manifestCues.find((c) => c?.id === clip.audioCueId) : null;
+    if (rawCue?.action === 'stop') {
+      stopStudioAudio({ clearError: false });
+      continue;
+    }
+    playLocalStudioAudio({
+      id: `rehearsal:${entry.seq}:${clip.id}`,
+      kind: clip.kind,
+      assetIdOrPath: clip.assetId,
+      volume: Number.isFinite(rawCue?.volume) ? rawCue.volume : 0.7,
+      loop: rawCue?.loop === true || clip.loop === true,
+      label: clip.label ?? entry.label ?? clip.id,
+      atMs: entry.elapsedMs ?? snapshot.elapsedMs ?? 0,
+    });
+  }
+  updatePlaybackStatus();
+}
+
 function renderRehearsal() {
   const snapshot = state.rehearsal.snapshot;
   if (!snapshot) return;
+  syncRehearsalPreviewAndAudio(snapshot);
   if (ui.rehearsalClock) ui.rehearsalClock.textContent = formatClock(snapshot.elapsedMs);
   if (ui.rehearsalDuration) ui.rehearsalDuration.textContent = `/ ${formatClock(snapshot.durationMs)}`;
   if (ui.rehearsalProgress) ui.rehearsalProgress.style.width = `${Math.round((snapshot.sceneProgress ?? 0) * 100)}%`;
@@ -3717,9 +4436,12 @@ async function startRehearsal() {
   }
   state.rehearsal.sessionId = response.body.sessionId;
   state.rehearsal.snapshot = response.body.snapshot;
+  stopStudioAudio({ resetPlayed: true });
+  state.playbackAudio.rehearsalPlayedSeq = 0;
+  state.playbackAudio.rehearsalSceneId = null;
   renderRehearsal();
   stopRehearsalPolling();
-  state.rehearsal.pollTimer = setInterval(() => void refreshRehearsalSnapshot(), 200);
+  state.rehearsal.pollTimer = setInterval(() => void refreshRehearsalSnapshot(), 150);
   say('Rehearsal started in isolation. The live audience stage is untouched.');
 }
 
@@ -3736,6 +4458,12 @@ async function controlRehearsal(action, extra = {}) {
     say(response.body?.error ?? 'Rehearsal control failed.', true);
     return;
   }
+  if (action === 'pause' || action === 'stop') {
+    stopStudioAudio({ clearError: false });
+  } else if (action === 'seek' || action === 'reset') {
+    stopStudioAudio({ clearError: false });
+    state.playbackAudio.rehearsalSceneId = null;
+  }
   state.rehearsal.snapshot = response.body.snapshot;
   renderRehearsal();
 }
@@ -3745,8 +4473,12 @@ async function stopRehearsal() {
     await api('/api/studio/rehearsal/stop', { method: 'POST', body: { sessionId: state.rehearsal.sessionId } });
   }
   stopRehearsalPolling();
+  stopStudioAudio({ resetPlayed: true });
+  state.playbackAudio.rehearsalPlayedSeq = 0;
+  state.playbackAudio.rehearsalSceneId = null;
   state.rehearsal.sessionId = null;
   state.rehearsal.snapshot = null;
+  updatePlaybackStatus();
   say('Rehearsal ended. Live stage was never touched.');
 }
 
@@ -4036,21 +4768,47 @@ function bindComposerControls() {
     const graph = currentGraph();
     if (!graph) return;
     clearPendingWire();
-    commitGraph(autoLayoutGraph(graph));
+    commitGraph(autoLayoutGraph(graph, { mode: 'row' }));
     fitComposerView();
     say('Tidied graph layout (editor positions only; scene order is unchanged).');
     showComposerHudToast('Tidied node layout and fit graph to view.');
   });
+  ui.composerTidyGrid?.addEventListener('click', tidyComposerGrid);
   ui.composerFit?.addEventListener('click', () => fitComposerView());
   ui.composerFocusSelected?.addEventListener('click', () => {
     if (state.selectedNodeId) focusComposerNode(state.selectedNodeId, { force: true });
   });
   ui.composerZoomIn?.addEventListener('click', () => zoomComposerBy(1.18));
   ui.composerZoomOut?.addEventListener('click', () => zoomComposerBy(1 / 1.18));
-  ui.composerZoomReset?.addEventListener('click', () => {
-    state.composer.zoom = 1;
+  ui.composerZoomReset?.addEventListener('click', resetComposerZoom);
+  ui.composerMinimapToggle?.addEventListener('click', () => {
+    state.composer.minimapVisible = !state.composer.minimapVisible;
+    renderComposerMinimap();
+  });
+  ui.composerFullscreen?.addEventListener('click', () => toggleComposerFullscreen());
+  ui.composerFsTidyGrid?.addEventListener('click', tidyComposerGrid);
+  ui.composerFsFit?.addEventListener('click', () => fitComposerView());
+  ui.composerFsCenter?.addEventListener('click', () => {
     if (state.selectedNodeId) focusComposerNode(state.selectedNodeId, { force: true });
-    else applyComposerViewport();
+  });
+  ui.composerFsZoomIn?.addEventListener('click', () => zoomComposerBy(1.18));
+  ui.composerFsZoomOut?.addEventListener('click', () => zoomComposerBy(1 / 1.18));
+  ui.composerFsZoomReset?.addEventListener('click', resetComposerZoom);
+  ui.composerFsExit?.addEventListener('click', () => toggleComposerFullscreen(false));
+  ui.composerMinimap?.addEventListener('pointerdown', (event) => {
+    if (event.button !== undefined && event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    jumpComposerFromMinimap(event.clientX, event.clientY);
+    const move = (moveEvent) => jumpComposerFromMinimap(moveEvent.clientX, moveEvent.clientY);
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
   });
   ui.composerNodeFilter?.addEventListener('input', () => {
     state.composer.nodeFilter = ui.composerNodeFilter.value;
@@ -4126,11 +4884,21 @@ function bindComposerControls() {
     };
     renderComposerEdgesSvg();
   });
+  ui.composerCanvas?.addEventListener('mousedown', (event) => {
+    // Suppress browser middle-click autoscroll so middle-mouse drag pans cleanly.
+    if (event.button === 1) event.preventDefault();
+  });
   ui.composerCanvas?.addEventListener('pointerdown', (event) => {
-    if (event.button !== undefined && event.button !== 0) return;
-    if (event.target?.closest?.('.composer-node') || event.target?.closest?.('.composer-edge-hit') || event.target?.closest?.('.composer-canvas-hud')) return;
+    const isMiddle = event.button === 1;
+    const isLeft = event.button === undefined || event.button === 0;
+    if (!isMiddle && !isLeft) return;
     if (!currentGraph()) return;
-    if (state.selectedEdgeId || state.composer.pendingPort) {
+    if (event.target?.closest?.('.composer-minimap')) return;
+    if (!isMiddle && !state.composer.spacePressed) {
+      if (event.target?.closest?.('.composer-node') || event.target?.closest?.('.composer-edge-hit') || event.target?.closest?.('.composer-canvas-hud')) return;
+    }
+    if (isMiddle || state.composer.spacePressed) event.preventDefault();
+    if (!isMiddle && (state.selectedEdgeId || state.composer.pendingPort)) {
       state.selectedEdgeId = null;
       clearPendingWire();
       renderComposer({ preserveInspector: true });
@@ -4162,11 +4930,36 @@ function bindComposerControls() {
   });
   ui.composerCanvas?.addEventListener('wheel', (event) => {
     if (!currentGraph()) return;
-    if (!event.ctrlKey && !event.metaKey) return;
     event.preventDefault();
-    const factor = event.deltaY < 0 ? 1.12 : 1 / 1.12;
-    zoomComposerBy(factor, event.clientX, event.clientY);
+    const dx = Number(event.deltaX) || 0;
+    const dy = Number(event.deltaY) || 0;
+    if (event.ctrlKey || event.metaKey) {
+      // Trackpad pinch-to-zoom (smooth exponential scaling anchored at pointer)
+      const factor = clamp(Math.exp(-dy * 0.01), 0.72, 1.38);
+      zoomComposerBy(factor, event.clientX, event.clientY);
+      return;
+    }
+    if (event.shiftKey) {
+      state.composer.panX -= (dx || dy);
+      applyComposerViewport();
+      return;
+    }
+    // Trackpad two-finger horizontal/diagonal scroll pans cleanly without stealing vertical wheel zoom
+    if (Math.abs(dx) > 0 && Math.abs(dx) >= Math.abs(dy) * 0.4) {
+      state.composer.panX -= dx;
+      state.composer.panY -= dy;
+      applyComposerViewport();
+      return;
+    }
+    if (dy !== 0) {
+      // Normal mouse wheel zooms directly toward the pointer.
+      const stepFactor = Math.abs(dy) < 40 ? clamp(Math.exp(-dy * 0.008), 0.82, 1.22) : (dy < 0 ? 1.14 : 1 / 1.14);
+      zoomComposerBy(stepFactor, event.clientX, event.clientY);
+    }
   }, { passive: false });
+  ui.composerCanvas?.addEventListener('keyup', (event) => {
+    if (event.code === 'Space') state.composer.spacePressed = false;
+  });
   ui.composerCanvas?.addEventListener('keydown', (event) => {
     const target = event.target;
     const tag = String(target?.tagName ?? '').toLowerCase();
@@ -4174,7 +4967,16 @@ function bindComposerControls() {
     const graph = currentGraph();
     if (!graph) return;
     const node = selectedGraphNode();
+    if (event.code === 'Space') {
+      event.preventDefault();
+      state.composer.spacePressed = true;
+      return;
+    }
     if (event.key === 'Escape') {
+      if (state.composer.fullscreen) {
+        toggleComposerFullscreen(false);
+        return;
+      }
       clearPendingWire();
       state.selectedEdgeId = null;
       renderComposer({ preserveInspector: true });
@@ -4213,8 +5015,7 @@ function bindComposerControls() {
     }
     if (event.key === '0') {
       event.preventDefault();
-      state.composer.zoom = 1;
-      applyComposerViewport();
+      resetComposerZoom();
       return;
     }
     if (event.key.toLowerCase() === 'f') {
@@ -4477,6 +5278,7 @@ function bindGlobalControls() {
   ui.transportStop?.addEventListener('click', transportStop);
   ui.transportPrev?.addEventListener('click', () => transportStepScene(-1));
   ui.transportNext?.addEventListener('click', () => transportStepScene(1));
+  ui.audioMute?.addEventListener('click', toggleStudioAudioMute);
   ui.timelineZoom?.addEventListener('input', () => {
     state.zoom = clamp(Number(ui.timelineZoom.value) || 1, 0.35, 3);
     renderTimeline();
@@ -4506,7 +5308,13 @@ function bindGlobalControls() {
     say('Loop region cleared.');
   });
   ui.timelineRuler?.addEventListener('pointerdown', (event) => {
-    if (event.target === ui.timelineRuler || event.target.classList?.contains('studio-ruler-tick')) beginScrub(event);
+    if (
+      event.target === ui.timelineRuler ||
+      event.target.classList?.contains('studio-ruler-tick') ||
+      event.target.classList?.contains('studio-ruler-marker')
+    ) {
+      beginScrub(event);
+    }
   });
   ui.timelineAddCue?.addEventListener('click', () => {
     const next = cloneManifest(state.manifest);
@@ -4605,6 +5413,10 @@ function bindGlobalControls() {
     const tag = String(target?.tagName ?? '').toLowerCase();
     const editing = tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable;
     const mod = event.metaKey || event.ctrlKey;
+    if (event.key === 'Escape' && state.composer.fullscreen) {
+      toggleComposerFullscreen(false);
+      return;
+    }
     if (event.key === 'Escape' && state.tour.active) {
       endTour();
       return;
@@ -4637,7 +5449,12 @@ function bindGlobalControls() {
     }
   });
 
+  window.addEventListener('resize', () => {
+    if (state.workspace === 'composer' && currentGraph()) renderComposerMinimap();
+  });
+
   window.addEventListener('beforeunload', (event) => {
+    stopStudioAudio({ resetPlayed: true });
     if (!state.dirty) return;
     event.preventDefault();
     event.returnValue = '';
@@ -4696,6 +5513,13 @@ async function boot() {
     fitComposerView,
     focusComposerNode,
     selectComposerNode,
+    zoomComposerBy,
+    resetComposerZoom,
+    toggleComposerFullscreen,
+    tidyComposerGrid,
+    jumpComposerFromMinimap,
+    toggleStudioAudioMute,
+    stopStudioAudio,
     currentGraph,
     startTour,
     endTour,

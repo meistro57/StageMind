@@ -149,12 +149,15 @@
             <button id="composer-validate" type="button">Validate &amp; preview</button>
             <button id="composer-compile" type="button" class="primary">Compile &amp; save</button>
             <span class="composer-divider" aria-hidden="true"></span>
-            <button id="composer-tidy" type="button" title="Arrange flow chain and attachments cleanly">Tidy</button>
+            <button id="composer-tidy" type="button" title="Arrange flow chain in a single row">Tidy</button>
+            <button id="composer-tidy-grid" type="button" title="Arrange large graphs in compact multi-row grid">Multi-row</button>
             <button id="composer-fit" type="button" title="Fit entire graph in view (F)">Fit</button>
             <button id="composer-focus-selected" type="button" title="Center view on selected node">Center</button>
             <button id="composer-zoom-out" type="button" aria-label="Zoom out" title="Zoom out (-)">−</button>
-            <button id="composer-zoom-reset" type="button" class="composer-zoom-btn" title="Reset zoom to 100%"><span id="composer-zoom-label">100%</span></button>
+            <button id="composer-zoom-reset" type="button" class="composer-zoom-btn" title="Reset zoom to 100% (0)"><span id="composer-zoom-label">100%</span></button>
             <button id="composer-zoom-in" type="button" aria-label="Zoom in" title="Zoom in (+)">+</button>
+            <button id="composer-minimap-toggle" type="button" aria-pressed="true" title="Toggle navigable minimap">Map</button>
+            <button id="composer-fullscreen" type="button" aria-pressed="false" title="Toggle fullscreen graph canvas">Fullscreen</button>
           </div>
         </header>
 
@@ -184,13 +187,22 @@
             <ul id="composer-edge-list" class="studio-list composer-edge-list"></ul>
           </aside>
 
-          <div class="composer-center">
+          <div id="composer-center" class="composer-center">
             <div class="composer-legend" aria-label="Port color legend">
               <span class="composer-legend-item"><span class="composer-dot" data-type="flow"></span>Flow chain</span>
               <span class="composer-legend-item"><span class="composer-dot" data-type="visual"></span>Visual</span>
               <span class="composer-legend-item"><span class="composer-dot" data-type="world"></span>Living World</span>
               <span class="composer-legend-item"><span class="composer-dot" data-type="audio"></span>Audio cue</span>
-              <span class="composer-legend-tip">Inputs on left · Outputs on right · Click a wire to disconnect</span>
+              <span class="composer-legend-tip">Wheel to zoom · Middle-drag or canvas-drag to pan</span>
+              <div id="composer-fs-controls" class="composer-fs-controls" hidden>
+                <button id="composer-fs-tidy-grid" type="button">Multi-row</button>
+                <button id="composer-fs-fit" type="button">Fit</button>
+                <button id="composer-fs-center" type="button">Center</button>
+                <button id="composer-fs-zoom-out" type="button" aria-label="Zoom out">−</button>
+                <button id="composer-fs-zoom-reset" type="button" class="composer-zoom-btn"><span id="composer-fs-zoom-label">100%</span></button>
+                <button id="composer-fs-zoom-in" type="button" aria-label="Zoom in">+</button>
+                <button id="composer-fs-exit" type="button" class="primary">Exit fullscreen</button>
+              </div>
             </div>
             <div id="composer-canvas" class="composer-canvas" tabindex="0" role="application" aria-label="Node graph canvas">
               <div id="composer-empty-state" class="composer-empty-state" hidden>
@@ -202,13 +214,16 @@
                 <svg id="composer-edges" class="composer-edges" aria-hidden="true"></svg>
                 <div id="composer-nodes" class="composer-nodes"></div>
               </div>
+              <div id="composer-minimap" class="composer-minimap" role="region" aria-label="Navigable graph minimap" hidden>
+                <svg id="composer-minimap-svg" class="composer-minimap-svg" viewBox="0 0 180 112" preserveAspectRatio="xMidYMid meet"></svg>
+              </div>
               <div id="composer-canvas-hud" class="composer-canvas-hud" role="status" aria-live="polite" hidden>
                 <span id="composer-canvas-hud-text"></span>
                 <button id="composer-disconnect-selected-edge" type="button" class="danger" hidden>Disconnect wire</button>
                 <button id="composer-cancel-wire" type="button" hidden>Cancel (Esc)</button>
               </div>
             </div>
-            <p class="studio-hint">Drag nodes to organize · Drag empty canvas to pan · Click or drag matching ports to wire · Click any wire + Delete to disconnect · <kbd>F</kbd> Fit · <kbd>Arrows</kbd> Nudge.</p>
+            <p class="studio-hint">Scroll wheel zooms toward pointer · Middle-drag, Space+drag, or empty-canvas drag pans · Trackpad pinch/two-finger supported · Click minimap to jump · <kbd>F</kbd> Fit · <kbd>0</kbd> 100% · <kbd>Arrows</kbd> Nudge.</p>
           </div>
 
           <aside class="composer-side">
@@ -294,11 +309,13 @@
 
           <div class="studio-transport" role="group" aria-label="Transport controls">
             <div class="studio-toolbar-group">
-              <button id="studio-transport-play" type="button" class="primary">Play</button>
+              <button id="studio-transport-play" type="button" class="primary" aria-pressed="false">Play</button>
               <button id="studio-transport-pause" type="button">Pause</button>
               <button id="studio-transport-stop" type="button">Stop</button>
               <button id="studio-transport-prev" type="button">Prev scene</button>
               <button id="studio-transport-next" type="button">Next scene</button>
+              <button id="studio-audio-mute" type="button" aria-pressed="false" title="Mute or unmute local Studio rehearsal audio (never affects live stage)">Sound: On</button>
+              <span id="studio-playback-status" class="studio-chip studio-playback-status" role="status" aria-live="polite">Stopped</span>
             </div>
             <div class="studio-toolbar-group">
               <label class="studio-field-inline" for="studio-timeline-zoom">Zoom</label>

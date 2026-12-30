@@ -157,8 +157,14 @@ save.
 Open `/studio` and choose **Node Composer** in the toolbar.
 
 - **Clear typed ports & connections**: node cards place inputs on the left and outputs on the right with color-coded sockets (**Flow** amber, **Visual** cyan, **Living World** violet, **Audio** green) plus an always-visible port legend. Click or drag between any matching ports; selecting a port highlights compatible targets, dims incompatible/busy ports, draws a live rubber-band wire, and shows refusal messages right inside the canvas HUD. Accessible keyboard connection dropdowns filter to nodes with matching outputs/inputs.
-- **Better node selection, placement & wire visibility**: newly added nodes use collision-free placement relative to the active scene. Clicking a node highlights its connected wires; clicking any wire selects it and offers an inline **Disconnect wire** button (or press `Delete`). **Tidy** arranges the Start → Scene → End chain cleanly with attachments beneath each scene.
-- **Comfortable zoom, pan, fit & search**: pan by dragging empty canvas; zoom toward the cursor with Ctrl/Cmd+wheel or `+`/`-`/buttons and reset with `100%`; **Fit** (`F`) scales down to 8% so 19-scene (43-node) graphs fit completely; **Center** focuses the selected node; a node search filter navigates large graphs quickly.
+- **Better node selection, placement & wire visibility**: newly added nodes use collision-free placement relative to the active scene. Clicking a node highlights its connected wires; clicking any wire selects it and offers an inline **Disconnect wire** button (or press `Delete`). **Tidy** arranges the Start → Scene → End chain cleanly in a single row with attachments beneath each scene; **Multi-row** arranges large graphs (such as the 43-node, 19-lesson Workshop) into a compact landscape grid with zero node overlap for higher legibility.
+- **Comfortable zoom, pan, minimap, fullscreen & search**:
+  - **Mouse wheel & trackpad**: normal mouse wheel zooms smoothly toward the pointer; trackpad pinch (`Ctrl/Cmd+wheel`) zooms toward the pointer; two-finger horizontal scroll and `Shift+wheel` pan smoothly.
+  - **Panning**: drag empty canvas, middle-mouse drag (`button === 1`) anywhere over canvas, nodes, or wires (with browser autoscroll suppressed), or hold `Space` + drag.
+  - **Viewport buttons & shortcuts**: `+` / `-` zoom around the canvas center, `100%` resets zoom, **Center** focuses the selected node, and **Fit** (`F`) scales down to 8% so large graphs fit completely.
+  - **Navigable minimap**: toggleable **Map** overview in the top-right corner of the canvas renders all nodes and the live viewport rectangle; click or drag inside the minimap to jump the viewport immediately.
+  - **Fullscreen canvas mode**: **Fullscreen** expands the Node Composer canvas cleanly across the viewport with a floating toolbar (`+`, `-`, `100%`, `Center`, `Fit`, `Multi-row`, `Map`, `Exit fullscreen`, or press `Escape`).
+  - **Independent scrolling & tour safety**: the node palette, inspector panel, node list, and edge list each scroll independently with bounded heights and `overscroll-behavior: contain` so long edge lists (42+ edges) never stretch the workspace; the optional guided tour never blocks or intercepts canvas controls.
 - **Obvious compilation & save status**: an always-visible status pill (`No graph yet`, `Uncompiled graph edits`, `Valid · click Compile & save`, `Compiled & saved · rN`, or `N issue(s) to fix`) sits beside **Validate & preview** and **Compile & save**. Validation findings include actionable **Fix:** hints, badge invalid nodes on the canvas, and center the failing node on click.
 - **Empty-state onboarding & asset safety**: legacy drafts show an explicit empty-state starter card; importing an audio asset via the Assets tab preserves unsaved in-memory node-graph edits instead of discarding them.
 - **Create node graph** is an explicit action for a legacy draft and shows a starter Start→Scene→End chain with a progressive-text visual already wired.
@@ -246,8 +252,7 @@ The roadmap remains the parent epic #77 slices 2–7.
 - `node --test tests/node-composer.test.ts tests/node-composer-http.test.ts tests/node-composer-client.test.ts`
 - `npm run check`
 - Existing Studio, cartridge, soundstage, web-stage and browser regression tests.
-- Browser interaction script: `scripts/node-composer-browser-check.ts`
-  (`PLAYWRIGHT_MODULE=...`). This environment did not have Chromium/Playwright
-  installed, so `docs/node-composer-browser-evidence.json` records the honest
-  not-run status and expected owner-run scenarios; server-only tests do not
-  claim observed browser visuals or speaker output.
+- Browser interaction scripts:
+  - `scripts/node-composer-browser-check.ts` (`PLAYWRIGHT_MODULE=...`, evidence in `docs/node-composer-browser-evidence.json`)
+  - `scripts/studio-playback-and-nav-browser-check.ts` (`PLAYWRIGHT_MODULE=...`, evidence in `docs/studio-playback-nav-browser-evidence.json`)
+  Automated headless checks do not observe physical speaker or HDMI output.

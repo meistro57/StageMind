@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import {
   NODE_COMPOSER_PORT_META,
   addNode,
@@ -120,4 +122,40 @@ test('bidirectional port wiring, compatibility states and actionable validation 
   assert.match(missingAudio.fixHint, /Assets tab/i);
   const cycle = describeGraphFinding({ code: 'graph.cycle', message: 'Graph contains a cycle.' });
   assert.match(cycle.fixHint, /linear/i);
+});
+
+test('autoLayoutGraph supports optional multi-row grid layout without overlapping nodes on 43-node workshop graph', () => {
+  const workshop = JSON.parse(readFileSync(resolve('examples/productions/stagemind-workshop/production.json'), 'utf8'));
+  const singleRow = autoLayoutGraph(workshop.nodeGraph, { mode: 'row' });
+  const multiRow = autoLayoutGraph(workshop.nodeGraph, { mode: 'grid', columnsPerRow: 5 });
+
+  assert.equal(multiRow.nodes.length, 43);
+  assert.equal(multiRow.edges.length, workshop.nodeGraph.edges.length);
+
+  const spanOf = (g: any) => {
+    const xs = g.nodes.map((n: any) => n.position.x);
+    const ys = g.nodes.map((n: any) => n.position.y);
+    return { width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys) };
+  };
+  const rowSpan = spanOf(singleRow);
+  const gridSpan = spanOf(multiRow);
+  assert.ok(gridSpan.width < rowSpan.width * 0.35, `multi-row grid width (${gridSpan.width}) should be far narrower than single row (${rowSpan.width})`);
+  assert.ok(gridSpan.height > rowSpan.height * 2, `multi-row grid height (${gridSpan.height}) should span multiple rows`);
+
+  // Verify zero node bounding-box overlaps in multi-row grid layout.
+  for (let i = 0; i < multiRow.nodes.length; i += 1) {
+    const a = multiRow.nodes[i];
+    const sa = estimateNodeSize(a.type);
+    for (let j = i + 1; j < multiRow.nodes.length; j += 1) {
+      const b = multiRow.nodes[j];
+      const sb = estimateNodeSize(b.type);
+      const overlaps = !(
+        a.position.x + sa.width <= b.position.x ||
+        b.position.x + sb.width <= a.position.x ||
+        a.position.y + sa.height <= b.position.y ||
+        b.position.y + sb.height <= a.position.y
+      );
+      assert.equal(overlaps, false, `multi-row nodes ${a.id} and ${b.id} must not overlap`);
+    }
+  }
 });
