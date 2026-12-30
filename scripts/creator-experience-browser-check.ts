@@ -660,6 +660,239 @@ await runScenario('concurrency-save-asset-compile-integrity', { width: 1440, hei
   };
 });
 
+await runScenario('atomic-mutation-queue-and-manifest-preservation', { width: 1440, height: 900 }, async ({ app, page, context }) => {
+  // Activate stagemind-workshop on /stage so we verify audience isolation + safety throughout.
+  const audience = await context.newPage();
+  await audience.goto(`${app.base}/stage`, { waitUntil: 'domcontentloaded' });
+  const actRes = await fetch(`${app.base}/api/production/activate`, {
+    method: 'POST',
+    headers: { origin: app.base, 'content-type': 'application/json' },
+    body: JSON.stringify({ id: 'stagemind-workshop' }),
+  });
+  assert.equal(actRes.status, 200);
+  const stageBefore = await (await fetch(`${app.base}/api/stage/state`)).json();
+
+  await page.goto(`${app.base}/studio`, { waitUntil: 'domcontentloaded' });
+  await waitFor(page, () => Boolean((window as any).__studio?.state?.manifest), null, 'Studio boot');
+  await page.click('#studio-first-run-dismiss');
+
+  const chimeWav = await readFile(resolve('examples/productions/awakening-minds-practice/media/audio/awakening-chime.wav'));
+  const pulseWav = await readFile(resolve('examples/productions/awakening-minds-practice/media/audio/awakening-pulse.wav'));
+  const clickWav = await readFile(resolve('examples/productions/stagemind-workshop/media/audio/workshop-click.wav'));
+  const demoChimeWav = await readFile(resolve('examples/productions/node-composer-demo/media/audio/node-composer-chime.wav'));
+
+  // --- 1. Deadlock regression: delayed save -> overlapping compile + asset import ---
+  await page.click('#studio-workspace-composer');
+  await page.click('#composer-create-graph-cta');
+  await waitFor(page, () => Boolean((window as any).__studio.state.manifest.nodeGraph), null, 'starter graph');
+  await page.click('#studio-workspace-cartridge');
+  await page.click('#studio-tab-assets');
+  await page.selectOption('#studio-asset-audio-kind', 'sfx');
+  await page.setInputFiles('#studio-asset-file', { name: 'fifo-chime.wav', mimeType: 'audio/wav', buffer: chimeWav });
+
+  const order: string[] = [];
+  let releaseDelayedSave: (() => void) | null = null;
+  await page.route('**/api/studio/drafts/*/save', async (route: any) => {
+    order.push('save:start');
+    if (!releaseDelayedSave) {
+      await new Promise<void>((r) => { releaseDelayedSave = r; });
+    }
+    await route.continue();
+    order.push('save:end');
+  });
+  await page.route('**/api/studio/drafts/*/graph/compile', async (route: any) => {
+    order.push('compile:start');
+    await route.continue();
+    order.push('compile:end');
+  });
+  await page.route('**/api/studio/drafts/*/assets?*', async (route: any) => {
+    if (route.request().method() === 'POST') order.push('asset:start');
+    await route.continue();
+    if (route.request().method() === 'POST') order.push('asset:end');
+  });
+
+  await page.fill('#studio-manifest-title', 'FIFO Serialized Show');
+  const pSave = page.evaluate(() => (window as any).__studio.saveDraft());
+  await waitFor(page, () => (window as any).__studio.state.saving === true, null, 'save in flight');
+  const pCompile = page.evaluate(() => (window as any).__studio.compileComposerGraph());
+  const pImport = page.evaluate(() => (window as any).__studio.importSelectedAsset());
+  await waitFor(page, () => (window as any).__studio.state.pendingMutations >= 3, null, 'all 3 mutations queued');
+
+  releaseDelayedSave!();
+  const deadlockCheck = await Promise.race([
+    Promise.all([pSave, pCompile, pImport]).then((vals) => ({ ok: true, vals })),
+    new Promise<{ ok: false }>((r) => setTimeout(() => r({ ok: false }), 5000)),
+  ]);
+  assert.equal(deadlockCheck.ok, true, 'delayed save -> compile + asset import must never deadlock');
+  assert.ok(order.indexOf('save:end') < order.indexOf('compile:start'), `compile must run after save: ${order.join(' -> ')}`);
+  assert.ok(order.indexOf('compile:end') < order.indexOf('asset:start'), `asset import must run after compile: ${order.join(' -> ')}`);
+  const postFifo = await page.evaluate(() => ({
+    compiling: (window as any).__studio.state.compiling,
+    importingAssets: (window as any).__studio.state.importingAssets,
+    pendingMutations: (window as any).__studio.state.pendingMutations,
+    assets: (window as any).__studio.state.manifest.audio?.assets?.map((a: any) => a.file) ?? [],
+  }));
+  assert.equal(postFifo.compiling, false);
+  assert.equal(postFifo.importingAssets, 0);
+  assert.equal(postFifo.pendingMutations, 0);
+  assert.ok(postFifo.assets.some((f: string) => f.includes('fifo-chime.wav')));
+  await page.unroute('**/api/studio/drafts/*/save');
+  await page.unroute('**/api/studio/drafts/*/graph/compile');
+  await page.unroute('**/api/studio/drafts/*/assets?*');
+
+  // --- 2. Multiple queued asset operations ---
+  let releaseFirstAsset: (() => void) | null = null;
+  let uploadSeq = 0;
+  await page.route('**/api/studio/drafts/*/assets?*', async (route: any) => {
+    if (route.request().method() === 'POST') {
+      uploadSeq += 1;
+      if (uploadSeq === 1) await new Promise<void>((r) => { releaseFirstAsset = r; });
+    }
+    await route.continue();
+  });
+  await page.setInputFiles('#studio-asset-file', { name: 'queued-one.wav', mimeType: 'audio/wav', buffer: clickWav });
+  const up1 = page.evaluate(() => (window as any).__studio.importSelectedAsset());
+  await waitFor(page, () => (window as any).__studio.state.importingAssets === 1, null, 'first upload queued');
+  await page.selectOption('#studio-asset-audio-kind', 'music');
+  await page.setInputFiles('#studio-asset-file', { name: 'queued-two.wav', mimeType: 'audio/wav', buffer: pulseWav });
+  const up2 = page.evaluate(() => (window as any).__studio.importSelectedAsset());
+  await waitFor(page, () => (window as any).__studio.state.importingAssets === 2, null, 'second upload queued');
+  releaseFirstAsset!();
+  await Promise.all([up1, up2]);
+  const bothAssets = await page.evaluate(() => (window as any).__studio.state.manifest.audio?.assets?.map((a: any) => a.file) ?? []);
+  assert.ok(bothAssets.some((f: string) => f.includes('queued-one.wav')), 'first queued asset persisted');
+  assert.ok(bothAssets.some((f: string) => f.includes('queued-two.wav')), 'second queued asset persisted');
+  await page.unroute('**/api/studio/drafts/*/assets?*');
+
+  // --- 3. Queue recovery after HTTP 409, 422, and network failures ---
+  await page.route('**/api/studio/drafts/*/save', async (route: any) => {
+    await route.abort('failed');
+  });
+  await page.fill('#studio-manifest-title', 'After Network Abort');
+  const netFail = await page.evaluate(() => (window as any).__studio.saveDraft());
+  assert.equal(netFail, false, 'network abort fails cleanly without throwing');
+  await page.unroute('**/api/studio/drafts/*/save');
+
+  await page.route('**/api/studio/drafts/*/graph/compile', async (route: any) => {
+    await route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ ok: false, conflict: true, error: 'Simulated 409' }) });
+  });
+  assert.equal(await page.evaluate(() => (window as any).__studio.compileComposerGraph()), false);
+  await page.unroute('**/api/studio/drafts/*/graph/compile');
+
+  await page.route('**/api/studio/drafts/*/graph/compile', async (route: any) => {
+    await route.fulfill({ status: 422, contentType: 'application/json', body: JSON.stringify({ ok: false, error: 'Simulated 422', findings: [{ code: 'graph.invalid', message: 'Bad' }] }) });
+  });
+  assert.equal(await page.evaluate(() => (window as any).__studio.compileComposerGraph()), false);
+  await page.unroute('**/api/studio/drafts/*/graph/compile');
+
+  // Queue must recover completely and allow subsequent valid compile!
+  assert.equal(await page.evaluate(() => (window as any).__studio.compileComposerGraph()), true, 'queue recovers cleanly after network, 409, and 422 failures');
+  assert.equal(await page.evaluate(() => (window as any).__studio.state.pendingMutations), 0);
+
+  // --- 4. Compilation with pending non-graph-owned edits ---
+  await page.click('#studio-tab-ai');
+  await page.fill('#studio-ai-instructions', 'Explain Awakening Minds warmly and concisely.');
+  await page.fill('#studio-ai-knowledge', 'Three scenes: Spark, Connection, Awakening.');
+  await page.evaluate(() => {
+    const s = (window as any).__studio;
+    s.state.manifest.briefing = 'Private briefing preserved across compile';
+    s.state.manifest.directorNotes = 'Private director notes preserved across compile';
+    s.state.manifest.customMeta = { session: 'mission-030.2' };
+    s.state.manifest.studio = s.state.manifest.studio || {};
+    s.state.manifest.studio.presentation = { ...(s.state.manifest.studio.presentation || {}), targetDurationMs: 210000 };
+  });
+  await page.click('#studio-workspace-composer');
+  await page.click('#composer-compile');
+  await waitFor(page, () => document.querySelector('#composer-compile-status')?.getAttribute('data-state') === 'compiled', null, 'compiled with non-graph edits');
+  const draftIdA = await page.evaluate(() => (window as any).__studio.state.draftId);
+  const rereadA = await page.evaluate(async (id: string) => (await fetch(`/api/studio/drafts/${id}`)).json(), draftIdA);
+  assert.equal(rereadA.view.manifest.studio.ai.presenterInstructions, 'Explain Awakening Minds warmly and concisely.');
+  assert.equal(rereadA.view.manifest.studio.ai.presentationKnowledge, 'Three scenes: Spark, Connection, Awakening.');
+  assert.equal(rereadA.view.manifest.briefing, 'Private briefing preserved across compile');
+  assert.equal(rereadA.view.manifest.directorNotes, 'Private director notes preserved across compile');
+  assert.equal(rereadA.view.manifest.studio.presentation.targetDurationMs, 210000);
+  assert.deepEqual(rereadA.view.manifest.customMeta, { session: 'mission-030.2' });
+
+  // --- 5. Switch away (A -> B) and return (B -> A) while an upload on A is pending ---
+  await page.click('#studio-draft-new');
+  await waitFor(page, (prev: string) => (window as any).__studio.state.draftId !== prev, draftIdA, 'created Draft B');
+  const draftIdB = await page.evaluate(() => (window as any).__studio.state.draftId);
+  await page.evaluate((id: string) => (window as any).__studio.loadDraft(id), draftIdA);
+  await waitFor(page, (id: string) => (window as any).__studio.state.draftId === id, draftIdA, 'returned to Draft A');
+
+  let releaseReturnUpload: (() => void) | null = null;
+  await page.route('**/api/studio/drafts/*/assets?*', async (route: any) => {
+    if (route.request().method() === 'POST') {
+      await new Promise<void>((r) => { releaseReturnUpload = r; });
+    }
+    await route.continue();
+  });
+  await page.click('#studio-workspace-cartridge');
+  await page.click('#studio-tab-assets');
+  await page.selectOption('#studio-asset-audio-kind', 'sfx');
+  await page.setInputFiles('#studio-asset-file', { name: 'roundtrip-return.wav', mimeType: 'audio/wav', buffer: demoChimeWav });
+  const returnUploadPromise = page.evaluate(() => (window as any).__studio.importSelectedAsset());
+  await waitFor(page, () => (window as any).__studio.state.importingAssets > 0, null, 'return upload in flight');
+
+  // Switch away to Draft B, confirm B is untouched, then switch BACK to Draft A before upload resolves!
+  await page.evaluate((id: string) => (window as any).__studio.loadDraft(id), draftIdB);
+  await waitFor(page, (id: string) => (window as any).__studio.state.draftId === id, draftIdB, 'on Draft B');
+  await page.evaluate((id: string) => (window as any).__studio.loadDraft(id), draftIdA);
+  await waitFor(page, (id: string) => (window as any).__studio.state.draftId === id, draftIdA, 'back on Draft A before upload resolves');
+  releaseReturnUpload!();
+  await returnUploadPromise;
+  const draftAAssets = await page.evaluate(() => (window as any).__studio.state.manifest.audio?.assets?.map((a: any) => a.file) ?? []);
+  assert.ok(draftAAssets.some((f: string) => f.includes('roundtrip-return.wav')), 'returning to Draft A before upload resolves cleanly shows the uploaded asset');
+  await page.unroute('**/api/studio/drafts/*/assets?*');
+
+  // --- 6. Export and publish while a compile mutation is queued ---
+  let releasePreExportCompile: (() => void) | null = null;
+  await page.route('**/api/studio/drafts/*/graph/compile', async (route: any) => {
+    await new Promise<void>((r) => { releasePreExportCompile = r; });
+    await route.continue();
+  });
+  await page.click('#studio-workspace-composer');
+  await page.fill('#studio-manifest-title', 'Queued Before Export And Publish');
+  await page.fill('#studio-manifest-id', 'queued-export-publish-show');
+  await page.dispatchEvent('#studio-manifest-id', 'change');
+
+  const queuedCompile = page.evaluate(() => (window as any).__studio.compileComposerGraph());
+  await waitFor(page, () => (window as any).__studio.state.compiling === true, null, 'pre-export compile in flight');
+  // Queue export + publish while compile is still in flight!
+  const downloadPromise = page.waitForEvent('download');
+  const queuedExport = page.evaluate(() => (window as any).__studio.exportDraft());
+  const queuedPublish = page.evaluate(() => (window as any).__studio.publishDraft());
+  releasePreExportCompile!();
+  const [compileOk, exportOk, publishOk, download] = await Promise.all([queuedCompile, queuedExport, queuedPublish, downloadPromise]);
+  assert.equal(compileOk, true);
+  assert.equal(exportOk, true);
+  assert.equal(publishOk, true);
+  assert.match(download.suggestedFilename(), /queued-export-publish-show/);
+
+  // Verify published production exists AND active audience /stage stayed untouched!
+  const prodList = await (await fetch(`${app.base}/api/production/list`)).json();
+  assert.ok(prodList.productions.some((p: any) => p.id === 'queued-export-publish-show'), 'queued publish installed the compiled production');
+  const stageAfter = await (await fetch(`${app.base}/api/stage/state`)).json();
+  assert.deepEqual(stageAfter, stageBefore, 'queued mutations, export, and publish must never alter the active stage');
+
+  // Verify emergency STOP remains authoritative over activation.
+  await fetch(`${app.base}/api/stage/command`, {
+    method: 'POST',
+    headers: { origin: app.base, 'content-type': 'application/json' },
+    body: JSON.stringify({ type: 'emergency-stop' }),
+  });
+  const blocked = await fetch(`${app.base}/api/production/activate`, {
+    method: 'POST',
+    headers: { origin: app.base, 'content-type': 'application/json' },
+    body: JSON.stringify({ id: 'queued-export-publish-show' }),
+  });
+  assert.equal(blocked.status, 409, 'STOP must refuse activating newly published production');
+
+  return {
+    detail: 'Verified deadlock-free FIFO draft mutation queue across delayed save -> compile + asset import, multiple queued uploads, 409/422/network recovery, full non-graph manifest preservation across compile, A->B->A draft switching, queued export/publish ordering, and live stage + STOP isolation',
+  };
+});
+
 await browser.close();
 const passed = results.filter((entry) => entry.status === 'passed').length;
 const evidence = {

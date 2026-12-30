@@ -2,9 +2,9 @@
   "schema": "stagemind.creator-experience-browser-evidence",
   "schemaVersion": 1,
   "mission": "Mission 030: StageMind Creator Experience",
-  "recordedAt": "2026-12-30T15:56:28.551Z",
+  "recordedAt": "2026-12-30T16:07:04.117Z",
   "environment": "loopback Chromium/Playwright; offline; no paid API calls, microphone, network calls, physical HDMI/PipeWire or speaker verification",
-  "passed": 3,
+  "passed": 4,
   "failed": 0,
   "constraints": [
     "Browser DOM, layouts (1440x900 and 1280x760), interactions, and safety boundaries were checked; physical projector and speaker output remain owner-run."
@@ -26,6 +26,11 @@
       "name": "concurrency-save-asset-compile-integrity",
       "status": "passed",
       "detail": "Verified async save generation tracking & rescheduling, draft-switch isolation during delayed saves & uploads, mid-upload incomplete-graph + title preservation, autosave->compile serialization, mid-compile edit preservation, concurrent compile lock, atomic compile+identity persistence, 409 conflict recovery, and honest failure status when persistence fails"
+    },
+    {
+      "name": "atomic-mutation-queue-and-manifest-preservation",
+      "status": "passed",
+      "detail": "Verified deadlock-free FIFO draft mutation queue across delayed save -> compile + asset import, multiple queued uploads, 409/422/network recovery, full non-graph manifest preservation across compile, A->B->A draft switching, queued export/publish ordering, and live stage + STOP isolation"
     }
   ]
 }

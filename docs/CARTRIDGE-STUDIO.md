@@ -184,17 +184,19 @@ enhances first-time creator usability across both workspaces:
   wires, collision-free node spawning, **Tidy** auto-layout, **Center** selected
   node, full-graph **Fit**, node search filter, actionable **Fix:** validation
   hints, and an always-visible compilation/save status pill.
-- **Data-loss, concurrency & layout fixes**: asynchronous saves track exact edit
-  generations and originating draft IDs so delayed responses never overwrite
-  newer local edits or clear `dirty` prematurely; local asset imports bind to
-  their originating draft, serialize with in-flight saves/compiles, and merge
-  asset declarations without clobbering incomplete graphs or other unsaved edits
-  made before or during upload; Node Composer compilation persists `title` and
-  `id` atomically with compiled output and never claims `Compiled & saved` if
-  persistence fails; long multitrack timelines scroll cleanly without horizontal
-  page overflow on desktop (`1440×900`) and laptop (`1280×760`) displays;
-  progressive-text visuals render step text reliably in both motion and
-  reduced-motion modes.
+- **Data-loss, concurrency & layout fixes**: all draft mutations (save, compile,
+  asset import/delete, undo/redo/restore, validate, export, publish) run through
+  a single deadlock-free FIFO per-draft mutation queue bound to the originating
+  draft ID and monotonic edit generation so delayed responses never overwrite
+  newer local edits, clear `dirty` prematurely, hijack another draft, or wedge
+  the queue after 409/422/network errors; Node Composer compilation atomically
+  preserves all permitted non-graph-owned manifest edits (`studio.ai`,
+  `briefing`, `directorNotes`, presentation settings, looks, custom metadata,
+  `title`, `id`) while keeping graph-owned fields strictly authoritative and
+  never claiming `Compiled & saved` if persistence fails; long multitrack
+  timelines scroll cleanly without horizontal page overflow on desktop
+  (`1440×900`) and laptop (`1280×760`) displays; progressive-text visuals render
+  step text reliably in both motion and reduced-motion modes.
 
 Graph-enabled drafts use the graph as the single source of truth for compiled
 fields; scene/timeline editors are locked in Cartridge workspace and generic

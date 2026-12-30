@@ -174,7 +174,7 @@ family:
 ```text
 GET  /api/studio/drafts/<id>/graph
 POST /api/studio/drafts/<id>/graph/validate   { graph? }
-POST /api/studio/drafts/<id>/graph/compile    { graph, expectedRevision, title?, id? }
+POST /api/studio/drafts/<id>/graph/compile    { graph, expectedRevision, manifest?, title?, id? }
 ```
 
 - `GET .../graph` returns the editable graph, validation findings and a compiled
@@ -182,12 +182,16 @@ POST /api/studio/drafts/<id>/graph/compile    { graph, expectedRevision, title?,
 - `POST .../graph/validate` returns graph findings, preflight findings and
   compiled manifest preview without changing the draft.
 - `POST .../graph/compile` validates/compiles/preflights and atomically persists
-  (including optional validated `title` and `id` show identity updates) with
-  expected-revision fencing in one revision bump. A stale revision returns 409;
-  invalid graph, invalid identity or failed preflight returns 422 and leaves the
-  draft unchanged. The browser client serializes compilation with in-flight
-  saves/asset imports, preserves newer local edits made while a request is in
-  flight, and never displays a `Compiled & saved` badge if persistence fails.
+  all permitted non-graph-owned manifest edits (AI config, briefing, director
+  notes, presentation settings, looks, mixer/presets, custom metadata, `title`,
+  `id`) with expected-revision fencing in one revision bump while keeping
+  graph-owned fields and server-managed asset lists strictly authoritative. A
+  stale revision returns 409; invalid graph, invalid identity, invalid studio AI
+  or failed preflight returns 422 and leaves the draft unchanged. The browser
+  client routes all draft mutations (save, compile, asset import/delete, undo,
+  redo, restore, export, publish) through a single deadlock-free FIFO per-draft
+  mutation queue, preserves newer local edits made while a request is in flight,
+  and never displays a `Compiled & saved` badge if persistence fails.
 
 ## 6. Cartridge export/import
 

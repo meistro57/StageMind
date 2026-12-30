@@ -442,6 +442,9 @@ export async function handleStudioRoute(
           ...(expectedRevision !== undefined ? { expectedRevision } : {}),
           ...(typeof record.title === 'string' ? { title: record.title } : {}),
           ...(typeof record.id === 'string' ? { id: record.id } : {}),
+          ...(record.manifest && typeof record.manifest === 'object' && !Array.isArray(record.manifest)
+            ? { manifest: record.manifest as Record<string, unknown> }
+            : {}),
         });
         if (!result.ok) {
           json(res, result.status ?? 422, result);
