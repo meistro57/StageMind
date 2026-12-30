@@ -792,6 +792,8 @@ The unchecked items are planned capabilities, not shipped features. The modular 
 - [Living Soundstage evidence (JSON)](docs/soundstage-evidence.json)
 - [Cartridge Studio](docs/CARTRIDGE-STUDIO.md)
 - [Cartridge Studio evidence (JSON)](docs/studio-evidence.json)
+- [Stage visibility and projection readability](docs/STAGE-VISIBILITY.md)
+- [Stage visibility browser evidence (JSON)](docs/stage-visibility-browser-evidence.json)
 - [Browser verification evidence (JSON)](docs/soundstage-browser-evidence.json)
 - [Changelog](CHANGELOG.md)
 - [Development handoff](docs/DEVELOPMENT-HANDOFF.md)

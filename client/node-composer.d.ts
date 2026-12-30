@@ -41,7 +41,7 @@ export function disconnectEdge(graph: any, edgeId: string): any;
 export function disconnectNodeEdges(graph: any, nodeId: string): any;
 export function findEdgeIntoPort(graph: any, nodeId: string, portId: string): any;
 export function findEdgeFromPort(graph: any, nodeId: string, portId: string): any;
-export function autoLayoutGraph(graph: any): any;
+export function autoLayoutGraph(graph: any, options?: { mode?: 'row' | 'grid'; columnsPerRow?: number }): any;
 export function describeGraphFinding(entry: { code?: string; message?: string; nodeId?: string; edgeId?: string }): { code: string; message: string; nodeId?: string; edgeId?: string; fixHint: string };
 export function starterGraph(): any;
 export function graphNodeLabel(node: any): string;

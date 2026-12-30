@@ -1,0 +1,295 @@
+{
+  "mission": "031.1-playback-lifecycle-hardening",
+  "recordedAt": "2026-12-30T17:17:34.634Z",
+  "environment": "loopback Chromium/Playwright; offline; no paid API calls, microphone, or physical speakers",
+  "passed": 10,
+  "failed": 0,
+  "results": [
+    {
+      "name": "1a-audio-tracking-mute-pause-stop-and-assetless-stop-cue",
+      "status": "passed",
+      "detail": {
+        "duringPlay": {
+          "totalCreated": 5,
+          "playingCount": 3,
+          "unmutedPlayingCount": 3,
+          "mutedPlayingCount": 0,
+          "trackedActiveSize": 3,
+          "playingSrcs": [
+            "http://127.0.0.1:39664/api/studio/asset?draftId=1212c27c9094d669&path=media%2Faudio%2Fglass-orbit.wav",
+            "http://127.0.0.1:39664/api/studio/asset?draftId=1212c27c9094d669&path=media%2Faudio%2Fglass-orbit.wav",
+            "http://127.0.0.1:39664/api/studio/asset?draftId=1212c27c9094d669&path=media%2Faudio%2Fcuriosity-chime.wav"
+          ],
+          "lastError": null
+        },
+        "afterMute": {
+          "totalCreated": 5,
+          "playingCount": 3,
+          "unmutedPlayingCount": 0,
+          "mutedPlayingCount": 3,
+          "trackedActiveSize": 3,
+          "playingSrcs": [
+            "http://127.0.0.1:39664/api/studio/asset?draftId=1212c27c9094d669&path=media%2Faudio%2Fglass-orbit.wav",
+            "http://127.0.0.1:39664/api/studio/asset?draftId=1212c27c9094d669&path=media%2Faudio%2Fglass-orbit.wav",
+            "http://127.0.0.1:39664/api/studio/asset?draftId=1212c27c9094d669&path=media%2Faudio%2Fcuriosity-chime.wav"
+          ],
+          "lastError": null
+        },
+        "afterPause": {
+          "totalCreated": 5,
+          "playingCount": 0,
+          "unmutedPlayingCount": 0,
+          "mutedPlayingCount": 0,
+          "trackedActiveSize": 0,
+          "playingSrcs": [],
+          "lastError": null
+        },
+        "afterAssetlessStop": {
+          "totalCreated": 7,
+          "playingCount": 0,
+          "unmutedPlayingCount": 0,
+          "mutedPlayingCount": 0,
+          "trackedActiveSize": 0,
+          "playingSrcs": [],
+          "lastError": null
+        },
+        "stopEvent": {
+          "id": "lc-assetless-stop",
+          "kind": "music",
+          "assetId": null,
+          "file": null,
+          "label": "LC Assetless Stop",
+          "loop": false,
+          "status": "stopped",
+          "error": null,
+          "atMs": 529
+        }
+      }
+    },
+    {
+      "name": "1b-assetless-stop-cue-in-timed-rehearsal-and-rehearsal-termination",
+      "status": "passed",
+      "detail": {
+        "midRehearsal": {
+          "totalCreated": 6,
+          "playingCount": 3,
+          "unmutedPlayingCount": 3,
+          "mutedPlayingCount": 0,
+          "trackedActiveSize": 3,
+          "playingSrcs": [
+            "http://127.0.0.1:39664/api/studio/asset?draftId=1212c27c9094d669&path=media%2Faudio%2Fglass-orbit.wav",
+            "http://127.0.0.1:39664/api/studio/asset?draftId=1212c27c9094d669&path=media%2Faudio%2Fglass-orbit.wav",
+            "http://127.0.0.1:39664/api/studio/asset?draftId=1212c27c9094d669&path=media%2Faudio%2Fcuriosity-chime.wav"
+          ],
+          "lastError": null
+        },
+        "afterRehearsalStopCue": {
+          "totalCreated": 6,
+          "playingCount": 0,
+          "unmutedPlayingCount": 0,
+          "mutedPlayingCount": 0,
+          "trackedActiveSize": 0,
+          "playingSrcs": [],
+          "lastError": null
+        },
+        "afterTerminate": {
+          "totalCreated": 7,
+          "playingCount": 0,
+          "unmutedPlayingCount": 0,
+          "mutedPlayingCount": 0,
+          "trackedActiveSize": 0,
+          "playingSrcs": [],
+          "lastError": null
+        },
+        "serverStatus": 404
+      }
+    },
+    {
+      "name": "1c-playback-completion-stops-all-audio-in-transport-and-rehearsal",
+      "status": "passed",
+      "detail": {
+        "midTransport": {
+          "totalCreated": 3,
+          "playingCount": 3,
+          "unmutedPlayingCount": 3,
+          "mutedPlayingCount": 0,
+          "trackedActiveSize": 3,
+          "playingSrcs": [
+            "http://127.0.0.1:39664/api/studio/asset?draftId=38178ea97104e3f7&path=media%2Faudio%2Fcuriosity-pulse.wav",
+            "http://127.0.0.1:39664/api/studio/asset?draftId=38178ea97104e3f7&path=media%2Faudio%2Fnarration-welcome.wav",
+            "http://127.0.0.1:39664/api/studio/asset?draftId=38178ea97104e3f7&path=media%2Faudio%2Fcuriosity-chime.wav"
+          ],
+          "lastError": null
+        },
+        "audioAfterTransportComplete": {
+          "totalCreated": 3,
+          "playingCount": 0,
+          "unmutedPlayingCount": 0,
+          "mutedPlayingCount": 0,
+          "trackedActiveSize": 0,
+          "playingSrcs": [],
+          "lastError": null
+        },
+        "midReh": {
+          "totalCreated": 4,
+          "playingCount": 3,
+          "unmutedPlayingCount": 3,
+          "mutedPlayingCount": 0,
+          "trackedActiveSize": 3,
+          "playingSrcs": [
+            "http://127.0.0.1:39664/api/studio/asset?draftId=38178ea97104e3f7&path=media%2Faudio%2Fcuriosity-pulse.wav",
+            "http://127.0.0.1:39664/api/studio/asset?draftId=38178ea97104e3f7&path=media%2Faudio%2Fnarration-welcome.wav",
+            "http://127.0.0.1:39664/api/studio/asset?draftId=38178ea97104e3f7&path=media%2Faudio%2Fcuriosity-chime.wav"
+          ],
+          "lastError": null
+        },
+        "audioAfterRehComplete": {
+          "totalCreated": 4,
+          "playingCount": 0,
+          "unmutedPlayingCount": 0,
+          "mutedPlayingCount": 0,
+          "trackedActiveSize": 0,
+          "playingSrcs": [],
+          "lastError": null
+        }
+      }
+    },
+    {
+      "name": "2-rehearsal-session-isolation-across-draft-switch",
+      "status": "passed",
+      "detail": {
+        "afterSwitch": {
+          "draftId": "cd0a749fcda6ebfe",
+          "selectedSceneId": "spark",
+          "sessionId": null,
+          "pollTimer": false,
+          "snapshot": null,
+          "owner": "none",
+          "rehearsalSceneText": "No active rehearsal."
+        },
+        "audiosAfterSwitch": {
+          "totalCreated": 8,
+          "playingCount": 0,
+          "unmutedPlayingCount": 0,
+          "mutedPlayingCount": 0,
+          "trackedActiveSize": 0,
+          "playingSrcs": [],
+          "lastError": null
+        },
+        "serverOldSessionStatus": 404
+      }
+    },
+    {
+      "name": "3a-delayed-rehearsal-start-across-A-to-B-and-A-B-A-switches",
+      "status": "passed",
+      "detail": {
+        "afterAB": {
+          "draftId": "cd0a749fcda6ebfe",
+          "sessionId": null,
+          "selectedSceneId": "spark",
+          "owner": "none"
+        },
+        "afterABA": {
+          "draftId": "1212c27c9094d669",
+          "sessionId": null,
+          "owner": "none"
+        },
+        "orphanedCleaned": 2
+      }
+    },
+    {
+      "name": "3b-rapid-mode-switching-out-of-order-polls-and-delayed-stop",
+      "status": "passed",
+      "detail": {
+        "delayedOnePoll": true,
+        "delayedStop": true,
+        "afterDelayedStop": {
+          "sessionId": "f0fc92f136d09f9e",
+          "pollTimer": true,
+          "owner": "rehearsal"
+        }
+      }
+    },
+    {
+      "name": "3c-stale-audio-play-and-error-callbacks-bound-to-originating-session",
+      "status": "passed",
+      "detail": {
+        "totalCreated": 4,
+        "playingCount": 0,
+        "unmutedPlayingCount": 0,
+        "mutedPlayingCount": 0,
+        "trackedActiveSize": 0,
+        "playingSrcs": [],
+        "lastError": null
+      }
+    },
+    {
+      "name": "4-exclusive-playback-ownership-transport-vs-rehearsal",
+      "status": "passed",
+      "detail": {
+        "transportOnly": {
+          "owner": "transport",
+          "clockPlaying": true,
+          "ticker": true,
+          "rehSession": null,
+          "rehPoll": false
+        },
+        "rehOnly": {
+          "owner": "rehearsal",
+          "clockPlaying": false,
+          "ticker": false,
+          "rehSession": "8b36dfeb5d2a5c93",
+          "rehPoll": true
+        },
+        "afterSpace": {
+          "owner": "rehearsal",
+          "clockPlaying": false,
+          "ticker": false,
+          "rehPlaying": false
+        },
+        "backToTransport": {
+          "owner": "transport",
+          "clockPlaying": true,
+          "ticker": true,
+          "rehSession": null,
+          "rehPoll": false
+        },
+        "prevRehServerStatus": 404,
+        "afterScrub": {
+          "owner": "none",
+          "rehSession": null,
+          "rehPoll": false
+        }
+      }
+    },
+    {
+      "name": "5-page-teardown-stops-audio-and-terminates-rehearsal",
+      "status": "passed",
+      "detail": {
+        "afterTeardownAudio": {
+          "totalCreated": 6,
+          "playingCount": 0,
+          "unmutedPlayingCount": 0,
+          "mutedPlayingCount": 0,
+          "trackedActiveSize": 0,
+          "playingSrcs": [],
+          "lastError": null
+        },
+        "afterTeardownState": {
+          "owner": "none",
+          "sessionId": null,
+          "pollTimer": false
+        },
+        "serverStatus": 404
+      }
+    },
+    {
+      "name": "6-live-stage-completely-untouched",
+      "status": "passed",
+      "detail": {
+        "stageRevision": 0,
+        "mode": "slides"
+      }
+    }
+  ]
+}

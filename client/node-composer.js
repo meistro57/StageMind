@@ -443,7 +443,7 @@ export function findEdgeFromPort(graph, nodeId, portId) {
   return (graph?.edges ?? []).find((edge) => edge.from.nodeId === nodeId && edge.from.portId === portId) ?? null;
 }
 
-export function autoLayoutGraph(graph) {
+export function autoLayoutGraph(graph, options = {}) {
   const next = cloneGraph(graph);
   const nodes = next.nodes ?? [];
   const edges = next.edges ?? [];
@@ -469,33 +469,63 @@ export function autoLayoutGraph(graph) {
   const flowRow = [...chain.filter((n) => n.type !== 'end'), ...extraScenes, ...chain.filter((n) => n.type === 'end'), ...ends];
 
   const colGap = 310;
-  const topY = 90;
-  const attachmentBaseY = 340;
   const attachmentRowGap = 175;
   const attachmentOrder = ['visual', 'world', 'audio'];
 
-  flowRow.forEach((node, index) => {
-    const x = 40 + index * colGap;
-    const y = node.type === 'start' || node.type === 'end' ? topY + 42 : topY;
-    node.position = { x, y };
-    placed.add(node.id);
-    if (node.type === 'scene') {
-      let rowOffset = 0;
-      for (const portId of attachmentOrder) {
-        const edge = edges.find((e) => e.to.nodeId === node.id && e.to.portId === portId);
-        const source = edge ? nodeById.get(edge.from.nodeId) : null;
-        if (source && !placed.has(source.id)) {
-          source.position = { x, y: attachmentBaseY + rowOffset * attachmentRowGap };
-          placed.add(source.id);
-          rowOffset += 1;
-        }
-      }
+  const attachmentsFor = (sceneNode) => {
+    if (sceneNode.type !== 'scene') return [];
+    const list = [];
+    for (const portId of attachmentOrder) {
+      const edge = edges.find((e) => e.to.nodeId === sceneNode.id && e.to.portId === portId);
+      const source = edge ? nodeById.get(edge.from.nodeId) : null;
+      if (source && !placed.has(source.id) && !list.includes(source)) list.push(source);
     }
-  });
+    return list;
+  };
+
+  if (options.mode === 'grid') {
+    const requestedCols = Number(options.columnsPerRow);
+    const colsPerRow = Number.isInteger(requestedCols) && requestedCols >= 2
+      ? requestedCols
+      : Math.min(8, Math.max(4, Math.ceil(Math.sqrt(flowRow.length * 2.1))));
+    let rowTopY = 70;
+    for (let startIdx = 0; startIdx < flowRow.length; startIdx += colsPerRow) {
+      const rowSlice = flowRow.slice(startIdx, startIdx + colsPerRow);
+      let maxAttachments = 0;
+      rowSlice.forEach((node, colIndex) => {
+        const x = 40 + colIndex * colGap;
+        const y = node.type === 'start' || node.type === 'end' ? rowTopY + 42 : rowTopY;
+        node.position = { x, y };
+        placed.add(node.id);
+        const attached = attachmentsFor(node);
+        maxAttachments = Math.max(maxAttachments, attached.length);
+        attached.forEach((source, attachIndex) => {
+          source.position = { x, y: rowTopY + 230 + attachIndex * 160 };
+          placed.add(source.id);
+        });
+      });
+      rowTopY += 235 + maxAttachments * 160 + 55;
+    }
+  } else {
+    const topY = 90;
+    const attachmentBaseY = 340;
+    flowRow.forEach((node, index) => {
+      const x = 40 + index * colGap;
+      const y = node.type === 'start' || node.type === 'end' ? topY + 42 : topY;
+      node.position = { x, y };
+      placed.add(node.id);
+      const attached = attachmentsFor(node);
+      attached.forEach((source, rowOffset) => {
+        source.position = { x, y: attachmentBaseY + rowOffset * attachmentRowGap };
+        placed.add(source.id);
+      });
+    });
+  }
 
   // Place remaining unattached nodes in a tidy shelf underneath
   const unplaced = nodes.filter((node) => !placed.has(node.id));
-  const shelfY = Math.max(attachmentBaseY + 200, ...nodes.filter((n) => placed.has(n.id)).map((n) => n.position.y + 210));
+  const placedNodes = nodes.filter((n) => placed.has(n.id));
+  const shelfY = Math.max(540, ...(placedNodes.length ? placedNodes.map((n) => n.position.y + 210) : [540]));
   unplaced.forEach((node, index) => {
     node.position = { x: 40 + (index % 5) * colGap, y: shelfY + Math.floor(index / 5) * 190 };
     placed.add(node.id);

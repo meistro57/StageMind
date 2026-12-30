@@ -126,10 +126,20 @@ test('scene navigation is stable by scene id, and switching productions resets t
     const { stage, bus } = makeStage();
     const runtime = createProductionRuntime({ directory: library.dir, stage, bus, defaultDeck });
     await runtime.activate('alpha');
+    assert.equal(stage.state().canvas?.documentId, 'chart');
     const moved = stage.apply({ type: 'goto-scene', sceneId: 'problem' }, { privileged: true });
     assert.equal(moved.ok, true);
     assert.equal(stage.state().sceneId, 'problem');
     assert.equal(stage.state().visualId, undefined);
+    assert.equal(stage.state().canvas, null, 'moving to a scene without a visual must clear the previous scene visual');
+    const back = stage.apply({ type: 'goto-scene', sceneId: 'opening' }, { privileged: true });
+    assert.equal(back.ok, true);
+    assert.equal(stage.state().canvas?.documentId, 'chart', 'returning to a scene with a visual restores its scene visual');
+    assert.equal(stage.state().canvas?.step, 2);
+    // Live-sketch remains preserved across slide navigation until explicitly cleared.
+    stage.apply({ type: 'canvas', command: { type: 'set-document', documentId: 'live-sketch', steps: 1 } }, { privileged: true });
+    stage.apply({ type: 'goto-scene', sceneId: 'problem' }, { privileged: true });
+    assert.equal(stage.state().canvas?.documentId, 'live-sketch', 'active live-sketch must survive scene navigation');
     const switched = await runtime.activate('bravo');
     assert.equal(switched.ok, true);
     assert.equal(runtime.summary()?.id, 'bravo');

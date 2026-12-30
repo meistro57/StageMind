@@ -53,6 +53,8 @@ export interface Slide {
   sceneId?: string;
   /** Visual document id for this scene, from the active production. */
   visual?: string;
+  /** Total reveal steps for the scene's visual document, when known. */
+  visualSteps?: number;
 }
 
 export interface Deck {
@@ -136,9 +138,20 @@ export function audienceView(state: StageState): {
 
 function materialise(base: StageState, deck: Deck, slideIndex: number): StageState {
   const slide = deck.slides[slideIndex];
+  const preserveLiveSketch = base.canvas?.documentId === 'live-sketch';
+  const nextCanvas: CanvasState | null = preserveLiveSketch
+    ? base.canvas
+    : typeof slide.visual === 'string'
+      ? {
+          documentId: slide.visual,
+          step: typeof slide.visualSteps === 'number' && slide.visualSteps >= 1 ? slide.visualSteps : 1,
+          steps: typeof slide.visualSteps === 'number' && slide.visualSteps >= 1 ? slide.visualSteps : 1,
+        }
+      : null;
   return {
     ...base,
     slide: slideIndex,
+    canvas: nextCanvas,
     ...(typeof slide.sceneId === 'string' ? { sceneId: slide.sceneId } : { sceneId: undefined }),
     ...(typeof slide.visual === 'string' ? { visualId: slide.visual } : { visualId: undefined }),
     title: slide.title ?? '',

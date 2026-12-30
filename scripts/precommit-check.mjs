@@ -152,6 +152,7 @@ const LANES = {
     'tests/production-conversation.test.ts',
     'tests/production-portability.test.ts',
     'tests/visual.test.ts',
+    'tests/visual-contrast.test.ts',
     'tests/canvas.test.ts',
     'tests/rehearsal.test.ts',
     'tests/rehearsal-http.test.ts',

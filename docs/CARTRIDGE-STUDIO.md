@@ -35,7 +35,10 @@ Director console also links to it from the top bar.
 The preview uses `client/visual.js` (`mountVisual`) for declarative visuals and
 the trusted Living Worlds / Effects Lab renderers (`client/living-scenes.js`,
 `client/living-lab.js`) for particle worlds; it does not create simplified
-duplicates.
+duplicates. Declarative visuals inherit theme-aware high-contrast foreground
+tokens from `client/hive.css`, display non-overlapping scene titles above the
+visual canvas (matching `/stage` contextual layout), and honor
+`prefers-reduced-motion` (see [STAGE-VISIBILITY.md](STAGE-VISIBILITY.md)).
 
 ## 2. Scene and visual editing
 
@@ -72,6 +75,36 @@ a stage command.
 
 The browser transport is a wall-clock module (`client/studio-core.js`), not an
 animation-frame counter. Rehearsal uses the server's wall-clock session clock.
+
+Interactive playback in Cartridge Studio supports both conventional and
+graph-owned cartridges:
+
+- **Play / Pause / Resume / Stop / Seek / Prev / Next**: pressing Play starts
+  the wall-clock transport and moves the timeline playhead continuously (even
+  across autosave/duration updates); clicking the timeline ruler or a scene in
+  the scene list seeks the playhead and preview cleanly; graph-owned cartridges
+  keep full playback, scrubbing, and clip inspection unlocked while keeping
+  structural edits locked to Node Composer.
+- **Manual vs timed advancement**: scenes with `advance: "manual"` hold cleanly
+  at the end of their span with an explicit `#studio-playback-status` badge
+  until the operator clicks **Next** or presses **Play** to continue; scenes
+  with `advance: "timed"` advance automatically across boundaries.
+- **Visual transitions & animations**: navigating or advancing between scenes
+  replays SVG/CSS transitions and visual reveal animations from the start of
+  the scene (suppressed cleanly under `prefers-reduced-motion: reduce`).
+- **Local rehearsal audio cues & lifecycle guarantees**: Studio plays authored
+  scene music beds, scene narration, and timed music/narration/SFX cues locally
+  from `/api/studio/asset?...` using isolated browser `<audio>` elements
+  tracked in a unified active set with a Studio-only mute toggle
+  (`#studio-audio-mute`) and truthful status/error reporting (`playing`,
+  `muted`, `blocked`, `missing`, `error`). Every playing audio element obeys
+  Pause, Stop, Mute, authored `action: "stop"` cues (including cues without
+  `assetId`), draft switching, rehearsal termination, playback completion, and
+  page teardown (`pagehide`/`beforeunload`), and stale async `play()`/`error`
+  callbacks are ignored. Local transport and server-backed Rehearsal maintain
+  strictly exclusive playback ownership (`playbackOwner`) with generation/session
+  fencing across async start/poll/control/stop/AI calls and draft switches,
+  while never touching `/stage` or live show-audio ownership.
 
 ## 4. AI presentation configuration
 
@@ -208,9 +241,16 @@ and [STAGEMIND-WORKSHOP.md](STAGEMIND-WORKSHOP.md).
 
 ## 9. Limits and deferred functionality
 
-- Studio preview does not play show audio or claim show-audio ownership; audio
-  semantics are edited, timeline/waveforms previewed and rehearsal displays the
-  mixer configuration. Physical speaker acceptance remains owner-run.
+- Studio local rehearsal audio plays authored cues and scene beds privately in
+  the Studio browser via isolated `HTMLAudioElement` instances (simple volume,
+  loop, and mute) and never claims live `/stage` show-audio ownership. Full
+  4-channel Web Audio mixing, live speech ducking, and equal-power crossfade
+  ramps run on the live `/stage` Living Soundstage engine; Rehearsal displays
+  the mixer configuration rather than running a second live mixer. Headless
+  browser tests verify `<audio>` playback state and resolved WAV URLs, while
+  physical speaker / HDMI / PipeWire output remains owner-verified on hardware.
+- Interactive AI cues during Studio/Rehearsal playback run through the offline
+  deterministic simulator (no paid GPT-Live API calls).
 - The timeline is the authoritative cue position editor for `studio.cues` and
   saved overrides for derived audio cues; production `audio.cues` themselves
   remain the Stage runtime source and are edited through scene audio fields.
@@ -220,9 +260,11 @@ and [STAGEMIND-WORKSHOP.md](STAGEMIND-WORKSHOP.md).
   physical projector/HDMI/PipeWire test was run.
 - Drafts are local to the server machine; no multi-user collaboration lock is
   implemented beyond draft revision fencing.
-- `docs/studio-browser-evidence.json` records the offline machine evidence;
-  run `PLAYWRIGHT_MODULE=... node scripts/studio-browser-check.ts` on an
-  environment with Chromium/Playwright to refresh browser screenshots and
+- `docs/studio-browser-evidence.json` and
+  `docs/studio-playback-nav-browser-evidence.json` record the offline machine
+  evidence; run `PLAYWRIGHT_MODULE=... node scripts/studio-browser-check.ts`
+  and `PLAYWRIGHT_MODULE=... node scripts/studio-playback-and-nav-browser-check.ts`
+  on an environment with Chromium/Playwright to refresh browser screenshots and
   interaction evidence.
 
 ## 10. Verification

@@ -240,9 +240,13 @@ test('client editor helpers mutate scenes, durations, cues, looks and transport 
   clock.play();
   t += 2250;
   assert.equal(clock.position(), 2750);
+  // Calling setDuration while playing (e.g. during autosave) must preserve elapsed progress.
+  clock.setDuration(12000);
+  t += 250;
+  assert.equal(clock.position(), 3000);
   clock.pause();
   t += 5000;
-  assert.equal(clock.position(), 2750);
+  assert.equal(clock.position(), 3000);
   clock.setLoopRegion({ startMs: 1000, endMs: 2000 });
   clock.seek(1900);
   clock.play();

@@ -133,6 +133,7 @@ export function createTransportClock(options = {}) {
     isPlaying: () => playing,
     duration: () => durationMs,
     setDuration(ms) {
+      if (playing) baseMs = position();
       durationMs = Math.max(0, Number(ms) || 0);
       if (baseMs > durationMs) baseMs = durationMs;
       if (playing) startedAt = now();
