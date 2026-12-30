@@ -1,0 +1,609 @@
+{
+  "id": "awakening-minds-practice",
+  "revision": 1,
+  "title": "Awakening Minds — Three-Scene Practice Project",
+  "scenes": [
+    {
+      "id": "spark",
+      "title": "01 · The Spark of Curiosity",
+      "body": "Every discovery begins with one clear question and a private space to explore it.",
+      "notes": "PRIVATE NOTE (Scene 1): Pause after each progressive-text step. Point out how the chime cue attaches via the green audio port and the visual via the cyan visual port.",
+      "visual": "spark-visual"
+    },
+    {
+      "id": "connection",
+      "title": "02 · Connected Thinking",
+      "body": "Ideas become insights when separate threads weave into a living network.",
+      "notes": "PRIVATE NOTE (Scene 2): Let the emergent-network Living World breathe for a moment while the ambient pulse bed loops underneath."
+    },
+    {
+      "id": "awakening",
+      "title": "03 · Awakening Together",
+      "body": "Compile deterministically, export portably, and perform with safety controls intact.",
+      "notes": "PRIVATE NOTE (Scene 3): Show how the node-link diagram closes the story arc. Remind learners that STOP, blackout and mute always remain authoritative in Director.",
+      "visual": "awakening-visual"
+    }
+  ],
+  "visuals": [
+    {
+      "version": 1,
+      "id": "spark-visual",
+      "width": 1280,
+      "components": [
+        {
+          "id": "visual-spark",
+          "title": "Three Sparks of Awakening",
+          "illustrative": true,
+          "source": "StageMind Workshop · Awakening Minds practice project",
+          "kind": "progressive-text",
+          "steps": [
+            "Ask a question worth exploring together.",
+            "Author privately in Studio without touching the live Stage.",
+            "Connect visuals, worlds and sound through typed ports."
+          ]
+        }
+      ]
+    },
+    {
+      "version": 1,
+      "id": "awakening-visual",
+      "width": 1280,
+      "components": [
+        {
+          "id": "visual-awakening",
+          "title": "The Awakening Cycle",
+          "illustrative": true,
+          "source": "StageMind Workshop · Awakening Minds practice project",
+          "kind": "node-link",
+          "nodes": [
+            {
+              "id": "curiosity",
+              "label": "Curiosity"
+            },
+            {
+              "id": "connection",
+              "label": "Connection"
+            },
+            {
+              "id": "awakening",
+              "label": "Awakening"
+            }
+          ],
+          "links": [
+            {
+              "from": "curiosity",
+              "to": "connection"
+            },
+            {
+              "from": "connection",
+              "to": "awakening"
+            },
+            {
+              "from": "awakening",
+              "to": "curiosity"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "media": [
+    "media/audio/awakening-chime.wav",
+    "media/audio/awakening-pulse.wav"
+  ],
+  "references": [],
+  "briefing": "PRIVATE BRIEFING: Three-scene Node Composer practice cartridge for the StageMind Workshop capstone.",
+  "directorNotes": "PRIVATE DIRECTOR NOTES: Advance manually through Spark, Connected Thinking, and Awakening Together. Unlock audience audio before performing.",
+  "audio": {
+    "assets": [
+      {
+        "id": "awakening-chime",
+        "file": "media/audio/awakening-chime.wav",
+        "label": "Awakening chime",
+        "kind": "sfx",
+        "loop": false,
+        "volume": 0.65,
+        "license": "Original offline procedural synthesis"
+      },
+      {
+        "id": "awakening-pulse",
+        "file": "media/audio/awakening-pulse.wav",
+        "label": "Awakening ambient pulse",
+        "kind": "music",
+        "loop": true,
+        "volume": 0.45,
+        "license": "Original offline procedural synthesis"
+      }
+    ],
+    "presets": [],
+    "scenes": {
+      "spark": {
+        "sfx": [
+          "awakening-chime"
+        ]
+      },
+      "connection": {
+        "music": "awakening-pulse",
+        "loop": true,
+        "persistent": true,
+        "volume": 0.45
+      },
+      "awakening": {
+        "sfx": [
+          "awakening-chime"
+        ]
+      }
+    },
+    "cues": [
+      {
+        "id": "graph-audio-spark-chime",
+        "name": "Opening chime",
+        "asset": "awakening-chime",
+        "channel": "sfx",
+        "sceneId": "spark",
+        "offsetMs": 150,
+        "trigger": "scene-enter",
+        "action": "play",
+        "volume": 0.65,
+        "fadeMs": 25
+      },
+      {
+        "id": "graph-audio-awakening-chime",
+        "name": "Closing chime",
+        "asset": "awakening-chime",
+        "channel": "sfx",
+        "sceneId": "awakening",
+        "offsetMs": 150,
+        "trigger": "scene-enter",
+        "action": "play",
+        "volume": 0.65,
+        "fadeMs": 25
+      }
+    ]
+  },
+  "studio": {
+    "ai": {
+      "presenterInstructions": "Explain the Awakening Minds three-scene show clearly, warmly, and concisely.",
+      "presentationKnowledge": "This three-scene presentation moves from Curiosity (Spark) through Connection (Living World network) to Awakening Together (node-link synthesis).",
+      "allowedActions": [
+        "next",
+        "previous",
+        "goto",
+        "canvas-reveal"
+      ],
+      "voice": {
+        "model": "gpt-live-1.2",
+        "voice": "honey",
+        "speed": 1,
+        "language": "en"
+      },
+      "discussionPrompts": [
+        "What sparks curiosity in a group?",
+        "How do connected ideas amplify insight?"
+      ],
+      "rehearsalInstructions": [
+        "Pause briefly between scenes to let visuals and worlds settle."
+      ]
+    },
+    "scenes": {
+      "spark": {
+        "durationMs": 25000,
+        "advance": "manual"
+      },
+      "connection": {
+        "durationMs": 30000,
+        "advance": "manual",
+        "world": {
+          "sceneId": "emergent-network",
+          "preset": "constellation",
+          "params": {
+            "density": 68,
+            "intensity": 76
+          }
+        }
+      },
+      "awakening": {
+        "durationMs": 25000,
+        "advance": "manual"
+      }
+    }
+  },
+  "cues": [
+    {
+      "name": "01 · The Spark of Curiosity",
+      "action": {
+        "verb": "goto",
+        "sceneId": "spark"
+      }
+    },
+    {
+      "name": "02 · Connected Thinking",
+      "action": {
+        "verb": "goto",
+        "sceneId": "connection"
+      }
+    },
+    {
+      "name": "03 · Awakening Together",
+      "action": {
+        "verb": "goto",
+        "sceneId": "awakening"
+      }
+    }
+  ],
+  "remoteLayout": {
+    "buttons": [
+      {
+        "label": "01 · The Spark of Curiosity",
+        "action": {
+          "verb": "goto",
+          "sceneId": "spark"
+        },
+        "order": 0,
+        "group": "scenes"
+      },
+      {
+        "label": "02 · Connected Thinking",
+        "action": {
+          "verb": "goto",
+          "sceneId": "connection"
+        },
+        "order": 1,
+        "group": "scenes"
+      },
+      {
+        "label": "03 · Awakening Together",
+        "action": {
+          "verb": "goto",
+          "sceneId": "awakening"
+        },
+        "order": 2,
+        "group": "scenes"
+      },
+      {
+        "label": "Previous",
+        "action": {
+          "verb": "previous"
+        },
+        "order": 3,
+        "group": "nav"
+      },
+      {
+        "label": "Next",
+        "action": {
+          "verb": "next"
+        },
+        "order": 4,
+        "group": "nav"
+      }
+    ]
+  },
+  "nodeGraph": {
+    "schemaVersion": 1,
+    "nodes": [
+      {
+        "id": "start-1",
+        "type": "start",
+        "position": {
+          "x": 40,
+          "y": 132
+        },
+        "properties": {}
+      },
+      {
+        "id": "scene-spark",
+        "type": "scene",
+        "position": {
+          "x": 350,
+          "y": 90
+        },
+        "properties": {
+          "sceneId": "spark",
+          "title": "01 · The Spark of Curiosity",
+          "body": "Every discovery begins with one clear question and a private space to explore it.",
+          "notes": "PRIVATE NOTE (Scene 1): Pause after each progressive-text step. Point out how the chime cue attaches via the green audio port and the visual via the cyan visual port.",
+          "durationMs": 25000,
+          "advance": "manual"
+        },
+        "privateNotes": "PRIVATE NODE NOTE: Opening scene of the Awakening Minds practice project."
+      },
+      {
+        "id": "visual-spark",
+        "type": "visual",
+        "position": {
+          "x": 350,
+          "y": 340
+        },
+        "properties": {
+          "visualId": "spark-visual",
+          "template": "progressive-text",
+          "title": "Three Sparks of Awakening",
+          "illustrative": true,
+          "source": "StageMind Workshop · Awakening Minds practice project",
+          "steps": [
+            "Ask a question worth exploring together.",
+            "Author privately in Studio without touching the live Stage.",
+            "Connect visuals, worlds and sound through typed ports."
+          ]
+        }
+      },
+      {
+        "id": "audio-spark-chime",
+        "type": "audio",
+        "position": {
+          "x": 350,
+          "y": 520
+        },
+        "properties": {
+          "assetId": "awakening-chime",
+          "channel": "sfx",
+          "label": "Opening chime",
+          "trigger": "scene-enter",
+          "offsetMs": 150,
+          "volume": 0.65,
+          "fadeMs": 25,
+          "action": "play"
+        }
+      },
+      {
+        "id": "scene-connection",
+        "type": "scene",
+        "position": {
+          "x": 660,
+          "y": 90
+        },
+        "properties": {
+          "sceneId": "connection",
+          "title": "02 · Connected Thinking",
+          "body": "Ideas become insights when separate threads weave into a living network.",
+          "notes": "PRIVATE NOTE (Scene 2): Let the emergent-network Living World breathe for a moment while the ambient pulse bed loops underneath.",
+          "durationMs": 30000,
+          "advance": "manual"
+        }
+      },
+      {
+        "id": "world-connection",
+        "type": "world",
+        "position": {
+          "x": 660,
+          "y": 340
+        },
+        "properties": {
+          "sceneId": "emergent-network",
+          "preset": "constellation",
+          "params": {
+            "density": 68,
+            "intensity": 76
+          }
+        }
+      },
+      {
+        "id": "audio-connection-bed",
+        "type": "audio",
+        "position": {
+          "x": 660,
+          "y": 520
+        },
+        "properties": {
+          "assetId": "awakening-pulse",
+          "channel": "music",
+          "label": "Awakening ambient bed",
+          "loop": true,
+          "persistent": true,
+          "trigger": "scene-enter",
+          "offsetMs": 0,
+          "volume": 0.45,
+          "fadeMs": 900,
+          "action": "play"
+        }
+      },
+      {
+        "id": "scene-awakening",
+        "type": "scene",
+        "position": {
+          "x": 970,
+          "y": 90
+        },
+        "properties": {
+          "sceneId": "awakening",
+          "title": "03 · Awakening Together",
+          "body": "Compile deterministically, export portably, and perform with safety controls intact.",
+          "notes": "PRIVATE NOTE (Scene 3): Show how the node-link diagram closes the story arc. Remind learners that STOP, blackout and mute always remain authoritative in Director.",
+          "durationMs": 25000,
+          "advance": "manual"
+        }
+      },
+      {
+        "id": "visual-awakening",
+        "type": "visual",
+        "position": {
+          "x": 970,
+          "y": 340
+        },
+        "properties": {
+          "visualId": "awakening-visual",
+          "template": "node-link",
+          "title": "The Awakening Cycle",
+          "illustrative": true,
+          "source": "StageMind Workshop · Awakening Minds practice project",
+          "nodes": [
+            {
+              "id": "curiosity",
+              "label": "Curiosity"
+            },
+            {
+              "id": "connection",
+              "label": "Connection"
+            },
+            {
+              "id": "awakening",
+              "label": "Awakening"
+            }
+          ],
+          "links": [
+            {
+              "from": "curiosity",
+              "to": "connection",
+              "label": "explore"
+            },
+            {
+              "from": "connection",
+              "to": "awakening",
+              "label": "synthesize"
+            },
+            {
+              "from": "awakening",
+              "to": "curiosity",
+              "label": "inspire"
+            }
+          ]
+        }
+      },
+      {
+        "id": "audio-awakening-chime",
+        "type": "audio",
+        "position": {
+          "x": 970,
+          "y": 520
+        },
+        "properties": {
+          "assetId": "awakening-chime",
+          "channel": "sfx",
+          "label": "Closing chime",
+          "trigger": "scene-enter",
+          "offsetMs": 150,
+          "volume": 0.65,
+          "fadeMs": 25,
+          "action": "play"
+        }
+      },
+      {
+        "id": "end-1",
+        "type": "end",
+        "position": {
+          "x": 1280,
+          "y": 132
+        },
+        "properties": {}
+      }
+    ],
+    "edges": [
+      {
+        "id": "edge-start-1-out-scene-spark-in",
+        "from": {
+          "nodeId": "start-1",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "scene-spark",
+          "portId": "in"
+        }
+      },
+      {
+        "id": "edge-visual-spark-out-scene-spark-visual",
+        "from": {
+          "nodeId": "visual-spark",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "scene-spark",
+          "portId": "visual"
+        }
+      },
+      {
+        "id": "edge-audio-spark-chime-out-scene-spark-audio",
+        "from": {
+          "nodeId": "audio-spark-chime",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "scene-spark",
+          "portId": "audio"
+        }
+      },
+      {
+        "id": "edge-scene-spark-out-scene-connection-in",
+        "from": {
+          "nodeId": "scene-spark",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "scene-connection",
+          "portId": "in"
+        }
+      },
+      {
+        "id": "edge-world-connection-out-scene-connection-world",
+        "from": {
+          "nodeId": "world-connection",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "scene-connection",
+          "portId": "world"
+        }
+      },
+      {
+        "id": "edge-audio-connection-bed-out-scene-connection-audio",
+        "from": {
+          "nodeId": "audio-connection-bed",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "scene-connection",
+          "portId": "audio"
+        }
+      },
+      {
+        "id": "edge-scene-connection-out-scene-awakening-in",
+        "from": {
+          "nodeId": "scene-connection",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "scene-awakening",
+          "portId": "in"
+        }
+      },
+      {
+        "id": "edge-visual-awakening-out-scene-awakening-visual",
+        "from": {
+          "nodeId": "visual-awakening",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "scene-awakening",
+          "portId": "visual"
+        }
+      },
+      {
+        "id": "edge-audio-awakening-chime-out-scene-awakening-audio",
+        "from": {
+          "nodeId": "audio-awakening-chime",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "scene-awakening",
+          "portId": "audio"
+        }
+      },
+      {
+        "id": "edge-scene-awakening-out-end-1-in",
+        "from": {
+          "nodeId": "scene-awakening",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "end-1",
+          "portId": "in"
+        }
+      }
+    ],
+    "viewport": {
+      "x": 24,
+      "y": 24,
+      "zoom": 1
+    },
+    "privateNotes": "DIRECTOR-ONLY PRIVATE PRACTICE NOTE: Use this three-scene Awakening Minds reference graph to verify typed wiring, Living Worlds, audio cues, and sanitized vs private cartridge export."
+  }
+}

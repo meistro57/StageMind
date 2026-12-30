@@ -439,3 +439,109 @@ test('compiled demo production activates only explicitly, renders deck/visual/au
     await app.close();
   }
 });
+
+test('expanded stagemind-workshop and Awakening Minds 3-scene practice project compile, round-trip and preserve live-stage isolation', async () => {
+  const workshopDir = resolve(root, 'examples/productions/stagemind-workshop');
+  const practiceDir = resolve(root, 'examples/productions/awakening-minds-practice');
+  const workshopManifest = JSON.parse(await readFile(join(workshopDir, 'production.json'), 'utf8')) as Record<string, any>;
+  const practiceManifest = JSON.parse(await readFile(join(practiceDir, 'production.json'), 'utf8')) as Record<string, any>;
+
+  // Expanded workshop preserves all 16 original lessons plus the 3 Awakening Minds practice lessons (19 total).
+  assert.equal(workshopManifest.scenes.length, 19);
+  assert.equal(workshopManifest.nodeGraph.nodes.length, 43);
+  assert.equal(workshopManifest.nodeGraph.edges.length, 42);
+  assert.deepEqual(
+    workshopManifest.scenes.slice(-3).map((s: any) => s.id),
+    ['am-spark', 'am-connection', 'am-awakening'],
+  );
+  assert.deepEqual(validateNodeGraphCompilation(workshopManifest, workshopManifest.nodeGraph), []);
+  const workshopPreflight = await preflightProduction(workshopManifest, workshopDir, {
+    exists: async (file) => {
+      try {
+        await readFile(join(workshopDir, file));
+        return true;
+      } catch {
+        return false;
+      }
+    },
+  });
+  assert.equal(workshopPreflight.ok, true, JSON.stringify(workshopPreflight.findings));
+
+  // Awakening Minds 3-scene practice project validates, compiles deterministically, and passes preflight.
+  assert.equal(practiceManifest.scenes.length, 3);
+  assert.deepEqual(practiceManifest.scenes.map((s: any) => s.id), ['spark', 'connection', 'awakening']);
+  assert.equal(practiceManifest.nodeGraph.nodes.length, 11);
+  assert.equal(practiceManifest.nodeGraph.edges.length, 10);
+  assert.equal(practiceManifest.studio.scenes.connection.world.sceneId, 'emergent-network');
+  assert.deepEqual(validateNodeGraphCompilation(practiceManifest, practiceManifest.nodeGraph), []);
+  const practicePreflight = await preflightProduction(practiceManifest, practiceDir, {
+    exists: async (file) => {
+      try {
+        await readFile(join(practiceDir, file));
+        return true;
+      } catch {
+        return false;
+      }
+    },
+  });
+  assert.equal(practicePreflight.ok, true, JSON.stringify(practicePreflight.findings));
+
+  // Full export/import round-trip (sanitized & private) while an active presentation stays completely untouched.
+  const app = await setupStudio();
+  try {
+    await cp(practiceDir, join(app.productionsDir, 'awakening-minds-practice'), { recursive: true });
+    await cp(workshopDir, join(app.productionsDir, 'stagemind-workshop'), { recursive: true });
+
+    // Activate stagemind-workshop on the live stage before doing any Studio authoring.
+    const activated = await app.runtime.activate('stagemind-workshop');
+    assert.equal(activated.ok, true);
+    const activeBefore = { ...app.stage.state(), activeId: app.runtime.active()?.id };
+
+    const opened = await app.service.createFromProduction('awakening-minds-practice');
+    assert.equal(opened.ok, true);
+    if (!opened.ok) return;
+    const draftId = opened.draft.draftId;
+
+    // Modify a node position & title, compile & save into the isolated draft.
+    const editedGraph = structuredClone((opened.draft.manifest as any).nodeGraph);
+    const sparkNode = editedGraph.nodes.find((n: any) => n.id === 'scene-spark');
+    sparkNode.position.x += 45;
+    sparkNode.properties.title = '01 · Spark Rehearsed';
+    const compiled = await app.service.compileGraph(draftId, editedGraph, { expectedRevision: opened.draft.revision });
+    assert.equal(compiled.ok, true);
+    if (!compiled.ok) return;
+
+    // Sanitized export strips PRIVATE notes while preserving the full editable graph and edited positions.
+    const sanitized = await app.service.exportDraft(draftId, false);
+    assert.equal(sanitized.ok, true);
+    if (!sanitized.ok) return;
+    const sanitizedBuffer = await readFile(sanitized.path);
+    await sanitized.cleanup();
+    const reimported = await app.service.importCartridge(sanitizedBuffer);
+    assert.equal(reimported.ok, true);
+    if (!reimported.ok) return;
+    const reManifest = reimported.draft.manifest as any;
+    assert.equal(reManifest.scenes.length, 3);
+    assert.equal(reManifest.scenes[0].title, '01 · Spark Rehearsed');
+    assert.equal(reManifest.nodeGraph.nodes.length, 11);
+    assert.equal(reManifest.nodeGraph.edges.length, 10);
+    assert.equal(reManifest.nodeGraph.nodes.find((n: any) => n.id === 'scene-spark').position.x, sparkNode.position.x);
+    assert.equal(JSON.stringify(reManifest).includes('PRIVATE'), false, 'sanitized round-trip must not retain PRIVATE notes');
+
+    // Private export retains graph and scene private notes.
+    const fullExport = await app.service.exportDraft(draftId, true);
+    assert.equal(fullExport.ok, true);
+    if (!fullExport.ok) return;
+    const fullBuffer = await readFile(fullExport.path);
+    await fullExport.cleanup();
+    const reimportedFull = await app.service.importCartridge(fullBuffer);
+    assert.equal(reimportedFull.ok, true);
+    if (!reimportedFull.ok) return;
+    assert.match((reimportedFull.draft.manifest as any).nodeGraph.privateNotes ?? '', /PRIVATE/);
+
+    // Active audience presentation must be byte-for-byte unchanged throughout authoring, compiling and round-trip.
+    assert.deepEqual({ ...app.stage.state(), activeId: app.runtime.active()?.id }, activeBefore);
+  } finally {
+    await app.close();
+  }
+});

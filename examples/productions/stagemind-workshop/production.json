@@ -114,6 +114,27 @@
       "body": "You can now build, inspect and export a show.",
       "notes": "Open this tutorial cartridge in Studio as an editable draft; duplicate as new before experimenting. Select Node Composer and Fit, inspect the actual nodes and wires, change a lesson title and compile your copy. The current graph schema supports a linear Start-to-End chain, not live branching, loops or arbitrary code. See docs/NODE-COMPOSER.md and docs/CARTRIDGE-STUDIO.md.",
       "visual": "visual-challenge"
+    },
+    {
+      "id": "am-spark",
+      "title": "17 — Practice: Awakening Minds · Scene 1",
+      "body": "Build Scene 1 (The Spark of Curiosity) in a fresh graph draft.",
+      "notes": "Start a new draft in Studio, set Show title to Awakening Minds Practice and Production ID to awakening-minds-my-copy. Open Node Composer, click Create starter node graph, rename Scene 1 to 01 · The Spark of Curiosity (sceneId spark), edit its Visual node with three progressive-text steps, and optionally attach a local chime SFX cue via the Assets tab.",
+      "visual": "visual-am-spark"
+    },
+    {
+      "id": "am-connection",
+      "title": "18 — Practice: Awakening Minds · Scene 2",
+      "body": "Wire Scene 2 (Connected Thinking) with a trusted Living World.",
+      "notes": "Add a second Scene node (title 02 · Connected Thinking, sceneId connection). Click the wire from Scene 1 to End and press Delete to disconnect it, then wire Scene 1 → Scene 2 → End through amber Flow ports. Add a Living World node, pick emergent-network (preset constellation, params {\"density\":68,\"intensity\":76}), and wire its violet World output to Scene 2’s World input. This lesson renders the real emergent-network world live.",
+      "visual": "visual-am-connection"
+    },
+    {
+      "id": "am-awakening",
+      "title": "19 — Practice: Awakening Minds · Scene 3",
+      "body": "Complete Scene 3 (Awakening Together), compile, export and verify round-trip.",
+      "notes": "Add Scene 3 (title 03 · Awakening Together, sceneId awakening) before End. Attach a Visual node using the node-link template connecting Curiosity → Connection → Awakening. Click Tidy and Fit, run Validate & preview, then Compile & save. Export a sanitized .stagemind cartridge, re-import it into Studio to confirm all nodes and wires survive round-trip, and compare with examples/productions/awakening-minds-practice/. Confirm your active Stage presentation stayed untouched.",
+      "visual": "visual-am-awakening"
     }
   ],
   "visuals": [
@@ -420,6 +441,88 @@
           ]
         }
       ]
+    },
+    {
+      "version": 1,
+      "id": "visual-am-spark",
+      "width": 1280,
+      "components": [
+        {
+          "id": "v-am-spark",
+          "title": "17 — Awakening Minds · Scene 1",
+          "illustrative": true,
+          "source": "StageMind workshop, Awakening Minds practice project",
+          "kind": "progressive-text",
+          "steps": [
+            "New draft → set Show title and Production ID in the header.",
+            "Node Composer → Create starter node graph.",
+            "Edit Scene 1 (\"The Spark of Curiosity\") + 3 progressive-text steps.",
+            "Optional: import a local SFX wav in Assets and wire Audio → Scene 1."
+          ]
+        }
+      ]
+    },
+    {
+      "version": 1,
+      "id": "visual-am-connection",
+      "width": 1280,
+      "components": [
+        {
+          "id": "v-am-connection",
+          "title": "18 — Awakening Minds · Scene 2",
+          "illustrative": true,
+          "source": "StageMind workshop, Awakening Minds practice project",
+          "kind": "progressive-text",
+          "steps": [
+            "Add Scene 2 (\"Connected Thinking\") and wire Scene 1 → Scene 2 → End.",
+            "Add a Living World node → choose emergent-network.",
+            "Wire the violet World port into Scene 2’s World input.",
+            "Optional: attach a looping ambient music bed to Scene 2’s Audio input."
+          ]
+        }
+      ]
+    },
+    {
+      "version": 1,
+      "id": "visual-am-awakening",
+      "width": 1280,
+      "components": [
+        {
+          "id": "v-am-awakening",
+          "title": "19 — Awakening Minds · Complete & Verify",
+          "illustrative": true,
+          "source": "StageMind workshop, Awakening Minds practice project",
+          "kind": "node-link",
+          "nodes": [
+            {
+              "id": "curiosity",
+              "label": "01 Curiosity"
+            },
+            {
+              "id": "connection",
+              "label": "02 Connection"
+            },
+            {
+              "id": "awakening",
+              "label": "03 Awakening"
+            }
+          ],
+          "links": [
+            {
+              "from": "curiosity",
+              "to": "connection"
+            },
+            {
+              "from": "connection",
+              "to": "awakening"
+            },
+            {
+              "from": "awakening",
+              "to": "curiosity"
+            }
+          ]
+        }
+      ]
     }
   ],
   "media": [
@@ -505,6 +608,26 @@
         "advance": "manual"
       },
       "challenge": {
+        "durationMs": 45000,
+        "advance": "manual"
+      },
+      "am-spark": {
+        "durationMs": 45000,
+        "advance": "manual"
+      },
+      "am-connection": {
+        "durationMs": 45000,
+        "advance": "manual",
+        "world": {
+          "sceneId": "emergent-network",
+          "preset": "constellation",
+          "params": {
+            "density": 68,
+            "intensity": 76
+          }
+        }
+      },
+      "am-awakening": {
         "durationMs": 45000,
         "advance": "manual"
       }
@@ -681,6 +804,27 @@
         "verb": "goto",
         "sceneId": "challenge"
       }
+    },
+    {
+      "name": "17 — Practice: Awakening Minds · Scene 1",
+      "action": {
+        "verb": "goto",
+        "sceneId": "am-spark"
+      }
+    },
+    {
+      "name": "18 — Practice: Awakening Minds · Scene 2",
+      "action": {
+        "verb": "goto",
+        "sceneId": "am-connection"
+      }
+    },
+    {
+      "name": "19 — Practice: Awakening Minds · Scene 3",
+      "action": {
+        "verb": "goto",
+        "sceneId": "am-awakening"
+      }
     }
   ],
   "remoteLayout": {
@@ -830,11 +974,38 @@
         "group": "scenes"
       },
       {
+        "label": "17 — Practice: Awakening Minds · Scene 1",
+        "action": {
+          "verb": "goto",
+          "sceneId": "am-spark"
+        },
+        "order": 16,
+        "group": "scenes"
+      },
+      {
+        "label": "18 — Practice: Awakening Minds · Scene 2",
+        "action": {
+          "verb": "goto",
+          "sceneId": "am-connection"
+        },
+        "order": 17,
+        "group": "scenes"
+      },
+      {
+        "label": "19 — Practice: Awakening Minds · Scene 3",
+        "action": {
+          "verb": "goto",
+          "sceneId": "am-awakening"
+        },
+        "order": 18,
+        "group": "scenes"
+      },
+      {
         "label": "Previous",
         "action": {
           "verb": "previous"
         },
-        "order": 16,
+        "order": 19,
         "group": "nav"
       },
       {
@@ -842,7 +1013,7 @@
         "action": {
           "verb": "next"
         },
-        "order": 17,
+        "order": 20,
         "group": "nav"
       }
     ]
@@ -1439,7 +1610,7 @@
         "id": "end",
         "type": "end",
         "position": {
-          "x": 5590,
+          "x": 6580,
           "y": 100
         },
         "properties": {}
@@ -1475,6 +1646,158 @@
           "offsetMs": 200,
           "volume": 0.5,
           "fadeMs": 10
+        }
+      },
+      {
+        "id": "s-am-spark",
+        "type": "scene",
+        "position": {
+          "x": 5590,
+          "y": 100
+        },
+        "properties": {
+          "sceneId": "am-spark",
+          "title": "17 — Practice: Awakening Minds · Scene 1",
+          "body": "Build Scene 1 (The Spark of Curiosity) in a fresh graph draft.",
+          "notes": "Start a new draft in Studio, set Show title to Awakening Minds Practice and Production ID to awakening-minds-my-copy. Open Node Composer, click Create starter node graph, rename Scene 1 to 01 · The Spark of Curiosity (sceneId spark), edit its Visual node with three progressive-text steps, and optionally attach a local chime SFX cue via the Assets tab.",
+          "durationMs": 45000,
+          "advance": "manual"
+        }
+      },
+      {
+        "id": "v-am-spark",
+        "type": "visual",
+        "position": {
+          "x": 5590,
+          "y": 380
+        },
+        "properties": {
+          "visualId": "visual-am-spark",
+          "template": "progressive-text",
+          "title": "17 — Awakening Minds · Scene 1",
+          "illustrative": true,
+          "source": "StageMind workshop, Awakening Minds practice project",
+          "steps": [
+            "New draft → set Show title and Production ID in the header.",
+            "Node Composer → Create starter node graph.",
+            "Edit Scene 1 (\"The Spark of Curiosity\") + 3 progressive-text steps.",
+            "Optional: import a local SFX wav in Assets and wire Audio → Scene 1."
+          ]
+        }
+      },
+      {
+        "id": "s-am-connection",
+        "type": "scene",
+        "position": {
+          "x": 5920,
+          "y": 100
+        },
+        "properties": {
+          "sceneId": "am-connection",
+          "title": "18 — Practice: Awakening Minds · Scene 2",
+          "body": "Wire Scene 2 (Connected Thinking) with a trusted Living World.",
+          "notes": "Add a second Scene node (title 02 · Connected Thinking, sceneId connection). Click the wire from Scene 1 to End and press Delete to disconnect it, then wire Scene 1 → Scene 2 → End through amber Flow ports. Add a Living World node, pick emergent-network (preset constellation, params {\"density\":68,\"intensity\":76}), and wire its violet World output to Scene 2’s World input. This lesson renders the real emergent-network world live.",
+          "durationMs": 45000,
+          "advance": "manual"
+        }
+      },
+      {
+        "id": "v-am-connection",
+        "type": "visual",
+        "position": {
+          "x": 5920,
+          "y": 380
+        },
+        "properties": {
+          "visualId": "visual-am-connection",
+          "template": "progressive-text",
+          "title": "18 — Awakening Minds · Scene 2",
+          "illustrative": true,
+          "source": "StageMind workshop, Awakening Minds practice project",
+          "steps": [
+            "Add Scene 2 (\"Connected Thinking\") and wire Scene 1 → Scene 2 → End.",
+            "Add a Living World node → choose emergent-network.",
+            "Wire the violet World port into Scene 2’s World input.",
+            "Optional: attach a looping ambient music bed to Scene 2’s Audio input."
+          ]
+        }
+      },
+      {
+        "id": "world-am-practice",
+        "type": "world",
+        "position": {
+          "x": 5920,
+          "y": 650
+        },
+        "properties": {
+          "sceneId": "emergent-network",
+          "preset": "constellation",
+          "params": {
+            "density": 68,
+            "intensity": 76
+          }
+        }
+      },
+      {
+        "id": "s-am-awakening",
+        "type": "scene",
+        "position": {
+          "x": 6250,
+          "y": 100
+        },
+        "properties": {
+          "sceneId": "am-awakening",
+          "title": "19 — Practice: Awakening Minds · Scene 3",
+          "body": "Complete Scene 3 (Awakening Together), compile, export and verify round-trip.",
+          "notes": "Add Scene 3 (title 03 · Awakening Together, sceneId awakening) before End. Attach a Visual node using the node-link template connecting Curiosity → Connection → Awakening. Click Tidy and Fit, run Validate & preview, then Compile & save. Export a sanitized .stagemind cartridge, re-import it into Studio to confirm all nodes and wires survive round-trip, and compare with examples/productions/awakening-minds-practice/. Confirm your active Stage presentation stayed untouched.",
+          "durationMs": 45000,
+          "advance": "manual"
+        }
+      },
+      {
+        "id": "v-am-awakening",
+        "type": "visual",
+        "position": {
+          "x": 6250,
+          "y": 380
+        },
+        "properties": {
+          "visualId": "visual-am-awakening",
+          "template": "node-link",
+          "title": "19 — Awakening Minds · Complete & Verify",
+          "illustrative": true,
+          "source": "StageMind workshop, Awakening Minds practice project",
+          "nodes": [
+            {
+              "id": "curiosity",
+              "label": "01 Curiosity"
+            },
+            {
+              "id": "connection",
+              "label": "02 Connection"
+            },
+            {
+              "id": "awakening",
+              "label": "03 Awakening"
+            }
+          ],
+          "links": [
+            {
+              "from": "curiosity",
+              "to": "connection",
+              "label": "wire"
+            },
+            {
+              "from": "connection",
+              "to": "awakening",
+              "label": "compile"
+            },
+            {
+              "from": "awakening",
+              "to": "curiosity",
+              "label": "export & share"
+            }
+          ]
         }
       }
     ],
@@ -1832,17 +2155,6 @@
         }
       },
       {
-        "id": "e-s-challenge-end-in",
-        "from": {
-          "nodeId": "s-challenge",
-          "portId": "out"
-        },
-        "to": {
-          "nodeId": "end",
-          "portId": "in"
-        }
-      },
-      {
         "id": "e-world-demo-s-world-world",
         "from": {
           "nodeId": "world-demo",
@@ -1862,6 +2174,94 @@
         "to": {
           "nodeId": "s-audio",
           "portId": "audio"
+        }
+      },
+      {
+        "id": "e-s-challenge-s-am-spark-in",
+        "from": {
+          "nodeId": "s-challenge",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "s-am-spark",
+          "portId": "in"
+        }
+      },
+      {
+        "id": "e-v-am-spark-s-am-spark-visual",
+        "from": {
+          "nodeId": "v-am-spark",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "s-am-spark",
+          "portId": "visual"
+        }
+      },
+      {
+        "id": "e-s-am-spark-s-am-connection-in",
+        "from": {
+          "nodeId": "s-am-spark",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "s-am-connection",
+          "portId": "in"
+        }
+      },
+      {
+        "id": "e-v-am-connection-s-am-connection-visual",
+        "from": {
+          "nodeId": "v-am-connection",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "s-am-connection",
+          "portId": "visual"
+        }
+      },
+      {
+        "id": "e-world-am-practice-s-am-connection-world",
+        "from": {
+          "nodeId": "world-am-practice",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "s-am-connection",
+          "portId": "world"
+        }
+      },
+      {
+        "id": "e-s-am-connection-s-am-awakening-in",
+        "from": {
+          "nodeId": "s-am-connection",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "s-am-awakening",
+          "portId": "in"
+        }
+      },
+      {
+        "id": "e-v-am-awakening-s-am-awakening-visual",
+        "from": {
+          "nodeId": "v-am-awakening",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "s-am-awakening",
+          "portId": "visual"
+        }
+      },
+      {
+        "id": "e-s-am-awakening-end-in",
+        "from": {
+          "nodeId": "s-am-awakening",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "end",
+          "portId": "in"
         }
       }
     ],

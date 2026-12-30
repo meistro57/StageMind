@@ -782,7 +782,7 @@ export interface StudioService {
   simulateAi(draftId: string, input: { prompt?: string; sceneId?: string; action?: string; actionArgs?: Record<string, unknown> }): Promise<{ ok: true; result: StudioAiSimulationResult } | { ok: false; error: string }>;
   readGraph(draftId: string): Promise<{ ok: true; view: StudioGraphView } | { ok: false; error: string }>;
   validateGraph(draftId: string, input?: { graph?: unknown }): Promise<{ ok: true; result: StudioGraphValidationResult } | { ok: false; error: string }>;
-  compileGraph(draftId: string, graph: unknown, options?: { expectedRevision?: number }): Promise<{ ok: true; view: StudioDraftView; graph: NodeGraphV1; findings: [] } | { ok: false; error: string; findings: Array<{ code: string; message: string }>; conflict?: boolean; status?: number }>;
+  compileGraph(draftId: string, graph: unknown, options?: { expectedRevision?: number; title?: string; id?: string; manifest?: Record<string, unknown> }): Promise<{ ok: true; view: StudioDraftView; graph: NodeGraphV1; findings: [] } | { ok: false; error: string; findings: Array<{ code: string; message: string }>; conflict?: boolean; status?: number }>;
 }
 
 function safeAssetPath(path: string): string | null {
@@ -1523,7 +1523,94 @@ export function createStudioService(options: {
         status: 400,
       };
     }
-    const context = audioContextFromManifest(draft.manifest);
+    // Merge permitted non-graph-owned edits from an optional client manifest snapshot
+    // onto the authoritative disk manifest while keeping graph-owned fields and
+    // server-managed asset lists strictly controlled by the server and graph compiler.
+    const mergeNonGraphManifest = (
+      diskManifest: Record<string, unknown>,
+      incomingManifest: Record<string, unknown>,
+    ): Record<string, unknown> => {
+      const merged = cloneJson(incomingManifest);
+      // Always restore graph-owned and disk-asset-owned fields from disk before compiling
+      // so a client cannot override compiled scenes, cues, remoteLayout, graph visuals,
+      // graph audio cues/assignments, or forge disk asset lists through compile.
+      const graphOwnedTopKeys = ['scenes', 'cues', 'remoteLayout', 'nodeGraph', 'visuals', 'media', 'references', 'revision'] as const;
+      for (const key of graphOwnedTopKeys) {
+        if (diskManifest[key] !== undefined) merged[key] = cloneJson(diskManifest[key]);
+        else delete merged[key];
+      }
+      if (isPlainObject(diskManifest.audio) || isPlainObject(incomingManifest.audio)) {
+        const diskAudio = isPlainObject(diskManifest.audio) ? cloneJson(diskManifest.audio) : {};
+        const incomingAudio = isPlainObject(incomingManifest.audio) ? cloneJson(incomingManifest.audio) : {};
+        // Preserve non-graph audio settings (mixer, presets, transitions) while keeping
+        // disk assets and graph-owned scene/cue definitions authoritative from disk.
+        const nextAudio: Record<string, unknown> = { ...incomingAudio, ...diskAudio };
+        if (incomingAudio.mixer !== undefined) nextAudio.mixer = incomingAudio.mixer;
+        if (incomingAudio.presets !== undefined) nextAudio.presets = incomingAudio.presets;
+        if (incomingAudio.transitions !== undefined) nextAudio.transitions = incomingAudio.transitions;
+        merged.audio = nextAudio;
+      }
+      if (isPlainObject(diskManifest.studio) || isPlainObject(incomingManifest.studio)) {
+        const diskStudio = isPlainObject(diskManifest.studio) ? cloneJson(diskManifest.studio) : {};
+        const incomingStudio = isPlainObject(incomingManifest.studio) ? cloneJson(incomingManifest.studio) : {};
+        const nextStudio: Record<string, unknown> = { ...diskStudio, ...incomingStudio };
+        // Keep studio.scenes (graph-owned world/duration/advance settings) from disk so
+        // compileNodeGraph remains the sole authority over compiled scene settings.
+        if (diskStudio.scenes !== undefined) nextStudio.scenes = diskStudio.scenes;
+        else delete nextStudio.scenes;
+        merged.studio = nextStudio;
+      }
+      return merged;
+    };
+
+    let baseManifest = cloneJson(draft.manifest);
+    if (graphOptions.manifest !== undefined) {
+      if (!isPlainObject(graphOptions.manifest)) {
+        return {
+          ok: false,
+          error: 'Manifest snapshot must be a JSON object.',
+          findings: [{ code: 'manifest.invalid', message: 'Manifest snapshot must be a JSON object.' }],
+          status: 400,
+        };
+      }
+      if (Buffer.byteLength(JSON.stringify(graphOptions.manifest), 'utf8') > STUDIO_MAX_MANIFEST_BYTES) {
+        return {
+          ok: false,
+          error: 'Manifest exceeds the 1 MiB Studio limit; nothing was saved.',
+          findings: [{ code: 'manifest.too_large', message: 'Manifest exceeds the Studio manifest limit.' }],
+          status: 413,
+        };
+      }
+      baseManifest = mergeNonGraphManifest(draft.manifest, graphOptions.manifest);
+    }
+
+    const effectiveId = graphOptions.id !== undefined ? graphOptions.id : (graphOptions.manifest !== undefined ? baseManifest.id : undefined);
+    if (effectiveId !== undefined) {
+      const nextId = typeof effectiveId === 'string' ? effectiveId.trim() : '';
+      if (!ID_PATTERN.test(nextId)) {
+        return {
+          ok: false,
+          error: 'Production ID is invalid; nothing was saved.',
+          findings: [{ code: 'manifest.invalid_id', message: `Production ID "${nextId}" must match ${ID_PATTERN.source}.` }],
+          status: 422,
+        };
+      }
+      baseManifest.id = nextId;
+    }
+    const effectiveTitle = graphOptions.title !== undefined ? graphOptions.title : (graphOptions.manifest !== undefined ? baseManifest.title : undefined);
+    if (effectiveTitle !== undefined) {
+      const nextTitle = typeof effectiveTitle === 'string' ? effectiveTitle.trim() : '';
+      if (!nextTitle || nextTitle.includes('\0') || nextTitle.length > 160) {
+        return {
+          ok: false,
+          error: 'Show title must be a non-empty string up to 160 characters; nothing was saved.',
+          findings: [{ code: 'manifest.invalid_title', message: 'Show title must be 1–160 characters with no null bytes.' }],
+          status: 422,
+        };
+      }
+      baseManifest.title = nextTitle;
+    }
+    const context = audioContextFromManifest(baseManifest);
     const checked = validateNodeGraph(graph, context);
     if (!checked.ok || !checked.graph) {
       return {
@@ -1533,7 +1620,7 @@ export function createStudioService(options: {
         status: 422,
       };
     }
-    const compiledResult = compileNodeGraph(checked.graph, draft.manifest, {
+    const compiledResult = compileNodeGraph(checked.graph, baseManifest, {
       context,
       previousGraph: draft.manifest.nodeGraph,
     });

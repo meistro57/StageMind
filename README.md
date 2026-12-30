@@ -117,7 +117,7 @@ Then open [Cartridge Studio](http://127.0.0.1:3000/studio), choose **Edit cartri
 
 ### Learn Studio and Node Composer interactively
 
-Try the self-paced **StageMind Workshop — Build a Cartridge**: 16 manual lessons covering conventional drafts, assets/timeline, offline rehearsal, typed graph wiring, compilation, export/import and activation. The tutorial is itself an editable node-graph cartridge. See [the workshop guide](docs/STAGEMIND-WORKSHOP.md).
+Try the self-paced **StageMind Workshop — Build a Cartridge**: 19 manual lessons covering conventional drafts, assets/timeline, offline rehearsal, typed graph wiring, compilation, export/import, activation, and the three-scene **Awakening Minds** practice project (`examples/productions/awakening-minds-practice/`). Both the tutorial and the practice project are compiled, editable node-graph cartridges. Cartridge Studio also includes contextual **Help & shortcuts** and an optional 5-step **Guided tour**. See [the workshop guide](docs/STAGEMIND-WORKSHOP.md).
 
 ## Living Hive visual system (#52)
 
@@ -688,6 +688,7 @@ Stop the server before updating, then start it again using your usual launch com
 - [x] Audio integrity investigation, AudioWorklet ring-buffer PCM playback, Voice Diagnostics Lab and classified WebSocket error reporting (offline evidence and tests)
 - [x] Living Soundstage: four-channel mixer, intelligent ducking, cinematic scene transitions/cues, cartridge audio schema, Director Soundstage workspace, offline demonstration cartridge and emergency master mute (offline evidence and tests)
 - [x] Cartridge Studio: unified authoring workspace, visual scene editor, multitrack timeline, AI configuration with offline simulation, asset management, isolated versioned drafts, rehearsal mode, validated packaging and **The Curiosity Engine: Studio Edition** demo cartridge (offline tests and evidence)
+- [x] Node Composer foundation (#78) & Creator Experience (Mission 030): two-column color-coded typed ports, click/drag wiring with live preview and clickable wire disconnect, collision-free node spawning, Tidy/Fit/Center/search navigation, compilation status pill, actionable validation fix hints, contextual Quick Guide, optional 5-step Guided tour, expanded 19-lesson StageMind Workshop and **Awakening Minds** three-scene practice cartridge (offline tests and desktop/laptop browser evidence)
 - [ ] Verify physical PipeWire/HDMI speaker output, Living Soundstage mix on physical speakers and live GPT-Live 1.2 audio in the Voice Diagnostics Lab
 - [x] GPT-Live 1.2 audio configuration and explicit 1.1 rollback (offline tests, [#59](https://github.com/meistro57/StageMind/issues/59))
 - [ ] Verify live 1.2 access, microphone audio, speech timing and session rollover

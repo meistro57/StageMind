@@ -231,3 +231,129 @@ test('Node Composer HTTP workspace validates, compiles, guards ownership, export
     await app.close();
   }
 });
+
+test('POST /graph/compile persists title and production id atomically and rejects invalid identity without writing', async () => {
+  const app = await startServer();
+  try {
+    const opened = await post(app, '/api/studio/drafts/from-production', { productionId: 'node-composer-demo' });
+    assert.equal(opened.status, 200);
+    const openedBody = await opened.json();
+    const draftId = openedBody.draft.draftId as string;
+    const initialRevision = openedBody.draft.revision as number;
+    const graph = structuredClone(openedBody.view.manifest.nodeGraph);
+
+    // Invalid production ID is rejected atomically (422) without bumping revision or writing to disk.
+    const badId = await post(app, `/api/studio/drafts/${draftId}/graph/compile`, {
+      graph,
+      expectedRevision: initialRevision,
+      id: '../INVALID ID!',
+      title: 'Should Not Persist',
+    });
+    assert.equal(badId.status, 422);
+    const afterBadId = await (await fetch(`${app.base}/api/studio/drafts/${draftId}`)).json();
+    assert.equal(afterBadId.view.draft.revision, initialRevision);
+    assert.equal(afterBadId.view.manifest.id, 'node-composer-demo');
+
+    // Empty title is rejected atomically (422) without writing.
+    const badTitle = await post(app, `/api/studio/drafts/${draftId}/graph/compile`, {
+      graph,
+      expectedRevision: initialRevision,
+      title: '   ',
+    });
+    assert.equal(badTitle.status, 422);
+    const afterBadTitle = await (await fetch(`${app.base}/api/studio/drafts/${draftId}`)).json();
+    assert.equal(afterBadTitle.view.draft.revision, initialRevision);
+
+    // Valid graph + title + id persist together in ONE single atomic revision bump.
+    const welcomeNode = graph.nodes.find((node: any) => node.id === 'scene-welcome');
+    welcomeNode.properties.title = 'Atomic Compile Welcome';
+    const compiled = await post(app, `/api/studio/drafts/${draftId}/graph/compile`, {
+      graph,
+      expectedRevision: initialRevision,
+      title: 'Atomic Show Title',
+      id: 'atomic-show-id',
+    });
+    assert.equal(compiled.status, 200, JSON.stringify(await compiled.clone().json()));
+    const compiledBody = await compiled.json();
+    assert.equal(compiledBody.view.draft.revision, initialRevision + 1, 'single atomic revision bump');
+    assert.equal(compiledBody.view.manifest.title, 'Atomic Show Title');
+    assert.equal(compiledBody.view.manifest.id, 'atomic-show-id');
+    assert.equal(compiledBody.view.manifest.scenes[0].title, 'Atomic Compile Welcome');
+
+    // Verify persisted on disk via fresh GET.
+    const reread = await (await fetch(`${app.base}/api/studio/drafts/${draftId}`)).json();
+    assert.equal(reread.view.draft.revision, initialRevision + 1);
+    assert.equal(reread.view.manifest.title, 'Atomic Show Title');
+    assert.equal(reread.view.manifest.id, 'atomic-show-id');
+
+    // Stale revision conflict (409) leaves persisted manifest untouched.
+    const stale = await post(app, `/api/studio/drafts/${draftId}/graph/compile`, {
+      graph,
+      expectedRevision: initialRevision,
+      title: 'Stale Overwrite',
+    });
+    assert.equal(stale.status, 409);
+    const afterStale = await (await fetch(`${app.base}/api/studio/drafts/${draftId}`)).json();
+    assert.equal(afterStale.view.manifest.title, 'Atomic Show Title');
+
+    // Non-graph-owned manifest edits (AI config, briefing, directorNotes, presentation settings,
+    // looks, custom metadata) persist atomically alongside compile, while tampered graph-owned
+    // fields (scenes, cues, remoteLayout, forged media) are ignored/regenerated strictly from graph.
+    const revBeforeMeta = afterStale.view.draft.revision as number;
+    const incomingManifest = structuredClone(afterStale.view.manifest);
+    incomingManifest.briefing = 'Updated private briefing during compile';
+    incomingManifest.directorNotes = 'Updated director notes during compile';
+    incomingManifest.customMetadata = { presenter: 'Mark', track: 'Awakening Minds' };
+    incomingManifest.studio = {
+      ...(incomingManifest.studio ?? {}),
+      presentation: { ...(incomingManifest.studio?.presentation ?? {}), targetDurationMs: 240000 },
+      looks: [{ name: 'Warm Orbit', sceneId: 'cosmic-gravity', params: { density: 55 } }],
+      ai: {
+        presenterInstructions: 'Explain Awakening Minds clearly.',
+        presentationKnowledge: 'Three-scene graph presentation.',
+        allowedActions: ['next', 'previous', 'goto'],
+        voice: { model: 'gpt-live-1.2', voice: 'honey', speed: 1, language: 'en' },
+      },
+      // Attempt to tamper with graph-owned scene world settings:
+      scenes: { welcome: { durationMs: 999999, world: { sceneId: 'mycelium' } } },
+    };
+    // Attempt to tamper with graph-owned scenes & forged media:
+    incomingManifest.scenes = [{ id: 'tampered', title: 'TAMPERED SCENE', body: 'Should be ignored' }];
+    incomingManifest.cues = [{ name: 'Tampered cue', action: { verb: 'goto', sceneId: 'tampered' } }];
+    incomingManifest.media = ['media/forged-does-not-exist.png'];
+
+    const compiledWithMeta = await post(app, `/api/studio/drafts/${draftId}/graph/compile`, {
+      graph,
+      expectedRevision: revBeforeMeta,
+      manifest: incomingManifest,
+    });
+    assert.equal(compiledWithMeta.status, 200, JSON.stringify(await compiledWithMeta.clone().json()));
+    const metaBody = await compiledWithMeta.json();
+    assert.equal(metaBody.view.draft.revision, revBeforeMeta + 1);
+    assert.equal(metaBody.view.manifest.briefing, 'Updated private briefing during compile');
+    assert.equal(metaBody.view.manifest.directorNotes, 'Updated director notes during compile');
+    assert.deepEqual(metaBody.view.manifest.customMetadata, { presenter: 'Mark', track: 'Awakening Minds' });
+    assert.equal(metaBody.view.manifest.studio.presentation.targetDurationMs, 240000);
+    assert.equal(metaBody.view.manifest.studio.looks[0].name, 'Warm Orbit');
+    assert.equal(metaBody.view.manifest.studio.ai.presenterInstructions, 'Explain Awakening Minds clearly.');
+    // Graph-owned fields stayed strictly compiled from graph, NOT from tampered manifest!
+    assert.equal(metaBody.view.manifest.scenes[0].id, 'welcome');
+    assert.equal(metaBody.view.manifest.scenes[0].title, 'Atomic Compile Welcome');
+    assert.equal(metaBody.view.manifest.media.includes('media/forged-does-not-exist.png'), false);
+
+    // Invalid studio.ai (forbidden safety action) in manifest is rejected atomically (422) without writing.
+    const revBeforeBadAi = metaBody.view.draft.revision as number;
+    const badAiManifest = structuredClone(metaBody.view.manifest);
+    badAiManifest.studio.ai.allowedActions = ['emergency-stop'];
+    const badAi = await post(app, `/api/studio/drafts/${draftId}/graph/compile`, {
+      graph,
+      expectedRevision: revBeforeBadAi,
+      manifest: badAiManifest,
+    });
+    assert.equal(badAi.status, 422);
+    const afterBadAi = await (await fetch(`${app.base}/api/studio/drafts/${draftId}`)).json();
+    assert.equal(afterBadAi.view.draft.revision, revBeforeBadAi, 'rejected AI manifest must not bump revision');
+  } finally {
+    await app.close();
+  }
+});

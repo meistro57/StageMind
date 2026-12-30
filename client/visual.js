@@ -169,7 +169,7 @@ function renderProgressiveText(c, reducedMotion, _width, step) {
     if (reducedMotion || step !== undefined) {
       out += `<text x="${GUTTER}" y="${y}" font-size="18" class="visual-step">${escapeXml(text)}</text>`;
     } else {
-      out += `<text x="${GUTTER}" y="${y}" font-size="18" class="visual-step" opacity="0"><animate attributeName="opacity" from="0" to="1" dur="0.4s" begin="${formatNumber(i * 0.4)}s" fill="freeze"/></text>`;
+      out += `<text x="${GUTTER}" y="${y}" font-size="18" class="visual-step" opacity="0">${escapeXml(text)}<animate attributeName="opacity" from="0" to="1" dur="0.4s" begin="${formatNumber(i * 0.4)}s" fill="freeze"/></text>`;
     }
   });
   return { content: out, height };

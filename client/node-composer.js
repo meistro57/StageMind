@@ -1,21 +1,55 @@
-// StageMind Node Composer — pure client-side graph helpers (Mission 029).
+// StageMind Node Composer — pure client-side graph helpers (Mission 029 & 030).
 //
 // Mirrors the closed server registry for editor ergonomics (typed connection
-// checks, stable IDs and default node properties). The server remains the
+// checks, stable IDs, collision-free placement, tidy auto-layout, actionable
+// validation hints and default node properties). The server remains the
 // authority for validation, compilation, ownership and persistence.
 
 export const NODE_COMPOSER_SCHEMA_VERSION = 1;
+
+export const NODE_COMPOSER_PORT_META = {
+  flow: {
+    type: 'flow',
+    label: 'Show chain',
+    shortLabel: 'Flow',
+    color: '#f2a93b',
+    description: 'Orders scenes from Start through each Scene to End.',
+  },
+  visual: {
+    type: 'visual',
+    label: 'Visual',
+    shortLabel: 'Visual',
+    color: '#7fd6e8',
+    description: 'Attaches a declarative chart, diagram or progressive-text visual.',
+  },
+  world: {
+    type: 'world',
+    label: 'Living World',
+    shortLabel: 'World',
+    color: '#b9a0f5',
+    description: 'Attaches a trusted interactive particle world to a scene.',
+  },
+  audio: {
+    type: 'audio',
+    label: 'Audio cue',
+    shortLabel: 'Audio',
+    color: '#60c896',
+    description: 'Attaches a local music bed or sound-effect cue to a scene.',
+  },
+};
 
 export const NODE_COMPOSER_REGISTRY = {
   start: {
     type: 'start',
     label: 'Start',
+    description: 'Begins the linear show chain. Connect its Flow output to your first Scene.',
     inputs: [],
     outputs: [{ id: 'out', type: 'flow', direction: 'output', required: true, label: 'Show chain' }],
   },
   scene: {
     type: 'scene',
     label: 'Scene',
+    description: 'One presentation scene with optional Visual, Living World and Audio attachments.',
     inputs: [
       { id: 'in', type: 'flow', direction: 'input', required: true, label: 'Show chain' },
       { id: 'visual', type: 'visual', direction: 'input', required: false, label: 'Visual' },
@@ -27,24 +61,28 @@ export const NODE_COMPOSER_REGISTRY = {
   visual: {
     type: 'visual',
     label: 'Visual',
+    description: 'Declarative SVG visual (progressive text, chart, timeline or node-link).',
     inputs: [],
     outputs: [{ id: 'out', type: 'visual', direction: 'output', required: true, label: 'Visual' }],
   },
   world: {
     type: 'world',
     label: 'Living World',
+    description: 'Trusted particle world background rendered on Stage.',
     inputs: [],
     outputs: [{ id: 'out', type: 'world', direction: 'output', required: true, label: 'World' }],
   },
   audio: {
     type: 'audio',
     label: 'Audio cue',
+    description: 'Local music bed or sound-effect cue imported into the draft Assets tab.',
     inputs: [],
     outputs: [{ id: 'out', type: 'audio', direction: 'output', required: true, label: 'Audio' }],
   },
   end: {
     type: 'end',
     label: 'End',
+    description: 'Closes the linear show chain after your final Scene.',
     inputs: [{ id: 'in', type: 'flow', direction: 'input', required: true, label: 'Show chain' }],
     outputs: [],
   },
@@ -59,6 +97,14 @@ export const NODE_COMPOSER_VISUAL_TEMPLATES = [
   'timeline',
   'node-link',
 ];
+
+export const NODE_CARD_WIDTH = 248;
+
+export function estimateNodeSize(type) {
+  const def = NODE_COMPOSER_REGISTRY[type] ?? { inputs: [], outputs: [] };
+  const rows = Math.max(def.inputs.length, def.outputs.length, 1);
+  return { width: NODE_CARD_WIDTH, height: 78 + rows * 28 };
+}
 
 export function cloneGraph(graph) {
   return JSON.parse(JSON.stringify(graph ?? { schemaVersion: NODE_COMPOSER_SCHEMA_VERSION, nodes: [], edges: [] }));
@@ -128,15 +174,17 @@ export function defaultNodeProperties(type, graph, manifest, indexHint) {
   const hint = indexHint ?? count;
   switch (type) {
     case 'scene': {
-      const sceneId = uniqueSceneIdInGraph(graph, `scene-${hint}`, manifest);
-      return { sceneId, title: `Scene ${hint}`, body: '', durationMs: 8000, advance: 'manual' };
+      const sceneCount = (graph?.nodes ?? []).filter((n) => n?.type === 'scene').length + 1;
+      const sceneId = uniqueSceneIdInGraph(graph, `scene-${sceneCount}`, manifest);
+      return { sceneId, title: `Scene ${sceneCount}`, body: '', durationMs: 8000, advance: 'manual' };
     }
     case 'visual': {
-      const visualId = uniqueVisualIdInGraph(graph, `visual-${hint}`, manifest);
+      const visualCount = (graph?.nodes ?? []).filter((n) => n?.type === 'visual').length + 1;
+      const visualId = uniqueVisualIdInGraph(graph, `visual-${visualCount}`, manifest);
       return {
         visualId,
         template: 'progressive-text',
-        title: `Visual ${hint}`,
+        title: `Visual ${visualCount}`,
         illustrative: true,
         source: 'StageMind Node Composer',
         steps: ['First idea', 'Second idea'],
@@ -162,17 +210,92 @@ export function defaultNodeProperties(type, graph, manifest, indexHint) {
   }
 }
 
+function rectsOverlap(a, b, pad = 28) {
+  return !(
+    a.x + a.width + pad <= b.x ||
+    b.x + b.width + pad <= a.x ||
+    a.y + a.height + pad <= b.y ||
+    b.y + b.height + pad <= a.y
+  );
+}
+
+export function findFreeNodePosition(graph, type, options = {}) {
+  const nodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
+  const size = estimateNodeSize(type);
+  const existingBoxes = nodes.map((node) => {
+    const nodeSize = estimateNodeSize(node.type);
+    return { x: node.position?.x ?? 0, y: node.position?.y ?? 0, width: nodeSize.width, height: nodeSize.height };
+  });
+  const isClear = (x, y) => {
+    const candidate = { x, y, width: size.width, height: size.height };
+    return !existingBoxes.some((box) => rectsOverlap(candidate, box, 26));
+  };
+
+  const selected = options.selectedNodeId ? nodes.find((n) => n.id === options.selectedNodeId) : null;
+  const scenes = nodes.filter((n) => n.type === 'scene');
+  const anchorScene = selected?.type === 'scene'
+    ? selected
+    : scenes.length > 0
+      ? scenes.reduce((rightmost, item) => ((item.position?.x ?? 0) >= (rightmost.position?.x ?? 0) ? item : rightmost), scenes[0])
+      : null;
+
+  const candidates = [];
+  if (type === 'start') {
+    const minX = nodes.length ? Math.min(...nodes.map((n) => n.position?.x ?? 40)) : 320;
+    candidates.push({ x: Math.max(40, minX - 300), y: 120 });
+  } else if (type === 'end') {
+    const maxX = nodes.length ? Math.max(...nodes.map((n) => n.position?.x ?? 40)) : 40;
+    candidates.push({ x: maxX + 310, y: 120 });
+  } else if (type === 'scene') {
+    const baseX = anchorScene ? anchorScene.position.x + 310 : 320;
+    const baseY = anchorScene ? anchorScene.position.y : 110;
+    for (let step = 0; step < 8; step += 1) {
+      candidates.push({ x: baseX + step * 310, y: baseY });
+      candidates.push({ x: baseX + step * 310, y: baseY + 230 });
+    }
+  } else {
+    // Attachment nodes (visual, world, audio): place cleanly beneath the anchor scene
+    const baseX = anchorScene ? anchorScene.position.x : 320;
+    const baseY = anchorScene ? anchorScene.position.y + 230 : 340;
+    const offsets = [
+      [0, 0],
+      [0, 180],
+      [280, 0],
+      [-280, 0],
+      [280, 180],
+      [-280, 180],
+      [0, 360],
+      [560, 0],
+    ];
+    for (const [dx, dy] of offsets) {
+      candidates.push({ x: Math.max(40, baseX + dx), y: Math.max(40, baseY + dy) });
+    }
+  }
+
+  for (const point of candidates) {
+    const rx = Math.round(point.x);
+    const ry = Math.round(point.y);
+    if (isClear(rx, ry)) return { x: rx, y: ry };
+  }
+
+  // Fallback grid scan guaranteed free of overlap
+  for (let row = 0; row < 12; row += 1) {
+    for (let col = 0; col < 12; col += 1) {
+      const rx = 40 + col * 300;
+      const ry = 80 + row * 210;
+      if (isClear(rx, ry)) return { x: rx, y: ry };
+    }
+  }
+  return { x: 40 + nodes.length * 40, y: 80 + nodes.length * 30 };
+}
+
 export function addNode(graph, type, options = {}) {
   if (!NODE_COMPOSER_REGISTRY[type]) return { graph, nodeId: null };
   const next = cloneGraph(graph);
   const nodeId = options.id ?? uniqueNodeId(next, `${type}-${next.nodes.length + 1}`);
-  const index = next.nodes.length;
-  const position = options.position ?? {
-    x: 60 + (index % 4) * 240,
-    y: 80 + Math.floor(index / 4) * 180,
-  };
+  const position = options.position ?? findFreeNodePosition(next, type, { selectedNodeId: options.selectedNodeId });
   const properties = options.properties ?? defaultNodeProperties(type, next, options.manifest);
-  next.nodes.push({ id: nodeId, type, position: { x: position.x, y: position.y }, properties });
+  next.nodes.push({ id: nodeId, type, position: { x: Math.round(position.x), y: Math.round(position.y) }, properties });
   return { graph: next, nodeId };
 }
 
@@ -229,20 +352,61 @@ export function canConnectPorts(graph, from, to) {
   const source = graph?.nodes?.find((node) => node.id === from.nodeId);
   const target = graph?.nodes?.find((node) => node.id === to.nodeId);
   if (!source || !target) return { ok: false, error: 'Both endpoint nodes must exist.' };
+  if (source.id === target.id) return { ok: false, error: 'A node cannot connect to itself.' };
   const output = portDefinition(source.type, 'output', from.portId);
   const input = portDefinition(target.type, 'input', to.portId);
   if (!output) return { ok: false, error: `Unknown output port ${from.nodeId}.${from.portId}.` };
   if (!input) return { ok: false, error: `Unknown input port ${to.nodeId}.${to.portId}.` };
   if (output.type !== input.type) {
-    return { ok: false, error: `Type mismatch: ${output.type} output cannot connect to ${input.type} input.` };
+    const outLabel = NODE_COMPOSER_PORT_META[output.type]?.shortLabel ?? output.type;
+    const inLabel = NODE_COMPOSER_PORT_META[input.type]?.shortLabel ?? input.type;
+    return {
+      ok: false,
+      error: `Type mismatch: ${output.type} output (${outLabel}) cannot connect to ${input.type} input (${inLabel}).`,
+    };
   }
   if (graph.edges.some((edge) => edge.from.nodeId === from.nodeId && edge.from.portId === from.portId)) {
-    return { ok: false, error: `Output ${from.nodeId}.${from.portId} is already connected.` };
+    return { ok: false, error: `Output ${from.nodeId}.${from.portId} is already connected. Disconnect its existing wire first.` };
   }
   if (graph.edges.some((edge) => edge.to.nodeId === to.nodeId && edge.to.portId === to.portId)) {
-    return { ok: false, error: `Input ${to.nodeId}.${to.portId} is already connected.` };
+    return { ok: false, error: `Input ${to.nodeId}.${to.portId} is already connected. Disconnect its existing wire first.` };
   }
   return { ok: true };
+}
+
+export function resolvePortConnection(graph, firstPort, secondPort) {
+  if (!firstPort || !secondPort) return { ok: false, error: 'Choose two ports to connect.' };
+  if (firstPort.direction === secondPort.direction) {
+    return {
+      ok: false,
+      error: firstPort.direction === 'output'
+        ? 'Cannot connect two outputs. Choose a matching input port.'
+        : 'Cannot connect two inputs. Choose a matching output port.',
+    };
+  }
+  const from = firstPort.direction === 'output' ? firstPort : secondPort;
+  const to = firstPort.direction === 'input' ? firstPort : secondPort;
+  return connectPorts(graph, { nodeId: from.nodeId, portId: from.portId }, { nodeId: to.nodeId, portId: to.portId });
+}
+
+export function portCompatibility(graph, pendingPort, targetPort) {
+  if (!pendingPort) return 'idle';
+  if (
+    pendingPort.nodeId === targetPort.nodeId &&
+    pendingPort.portId === targetPort.portId &&
+    pendingPort.direction === targetPort.direction
+  ) {
+    return 'selected';
+  }
+  if (pendingPort.direction === targetPort.direction || pendingPort.nodeId === targetPort.nodeId) {
+    return 'incompatible';
+  }
+  const from = pendingPort.direction === 'output' ? pendingPort : targetPort;
+  const to = pendingPort.direction === 'input' ? pendingPort : targetPort;
+  const check = canConnectPorts(graph, { nodeId: from.nodeId, portId: from.portId }, { nodeId: to.nodeId, portId: to.portId });
+  if (check.ok) return 'compatible';
+  if (check.error && /already connected/i.test(check.error)) return 'busy';
+  return 'incompatible';
 }
 
 export function connectPorts(graph, from, to) {
@@ -275,16 +439,126 @@ export function findEdgeIntoPort(graph, nodeId, portId) {
   return (graph?.edges ?? []).find((edge) => edge.to.nodeId === nodeId && edge.to.portId === portId) ?? null;
 }
 
+export function findEdgeFromPort(graph, nodeId, portId) {
+  return (graph?.edges ?? []).find((edge) => edge.from.nodeId === nodeId && edge.from.portId === portId) ?? null;
+}
+
+export function autoLayoutGraph(graph) {
+  const next = cloneGraph(graph);
+  const nodes = next.nodes ?? [];
+  const edges = next.edges ?? [];
+  const nodeById = new Map(nodes.map((node) => [node.id, node]));
+  const placed = new Set();
+
+  // Traverse linear flow chain from start node(s)
+  const starts = nodes.filter((node) => node.type === 'start');
+  const chain = [];
+  const visited = new Set();
+  for (const start of starts) {
+    let cursor = start;
+    while (cursor && !visited.has(cursor.id)) {
+      visited.add(cursor.id);
+      chain.push(cursor);
+      const outEdge = edges.find((edge) => edge.from.nodeId === cursor.id && edge.from.portId === 'out');
+      cursor = outEdge ? nodeById.get(outEdge.to.nodeId) : null;
+    }
+  }
+  // Append any unchained scenes before end nodes
+  const extraScenes = nodes.filter((node) => node.type === 'scene' && !visited.has(node.id));
+  const ends = nodes.filter((node) => node.type === 'end' && !visited.has(node.id));
+  const flowRow = [...chain.filter((n) => n.type !== 'end'), ...extraScenes, ...chain.filter((n) => n.type === 'end'), ...ends];
+
+  const colGap = 310;
+  const topY = 90;
+  const attachmentBaseY = 340;
+  const attachmentRowGap = 175;
+  const attachmentOrder = ['visual', 'world', 'audio'];
+
+  flowRow.forEach((node, index) => {
+    const x = 40 + index * colGap;
+    const y = node.type === 'start' || node.type === 'end' ? topY + 42 : topY;
+    node.position = { x, y };
+    placed.add(node.id);
+    if (node.type === 'scene') {
+      let rowOffset = 0;
+      for (const portId of attachmentOrder) {
+        const edge = edges.find((e) => e.to.nodeId === node.id && e.to.portId === portId);
+        const source = edge ? nodeById.get(edge.from.nodeId) : null;
+        if (source && !placed.has(source.id)) {
+          source.position = { x, y: attachmentBaseY + rowOffset * attachmentRowGap };
+          placed.add(source.id);
+          rowOffset += 1;
+        }
+      }
+    }
+  });
+
+  // Place remaining unattached nodes in a tidy shelf underneath
+  const unplaced = nodes.filter((node) => !placed.has(node.id));
+  const shelfY = Math.max(attachmentBaseY + 200, ...nodes.filter((n) => placed.has(n.id)).map((n) => n.position.y + 210));
+  unplaced.forEach((node, index) => {
+    node.position = { x: 40 + (index % 5) * colGap, y: shelfY + Math.floor(index / 5) * 190 };
+    placed.add(node.id);
+  });
+
+  return next;
+}
+
+export function describeGraphFinding(entry) {
+  const code = String(entry?.code ?? '');
+  const message = String(entry?.message ?? 'Validation issue.');
+  const nodeId = entry?.nodeId;
+  let fixHint = '';
+  if (code === 'graph.disconnected_output') {
+    fixHint = 'Connect this node’s output port to a matching colored input port on a Scene or End node, or delete the unused node.';
+  } else if (code === 'graph.missing_required_input') {
+    fixHint = 'Connect an upstream Flow output (from Start or a previous Scene) into this node’s required "in" port.';
+  } else if (code === 'graph.unreachable') {
+    fixHint = 'Wire this node into the Start → Scene → End chain (or attach it to a Scene in that chain) so it compiles into the show.';
+  } else if (code === 'graph.port_mismatch') {
+    fixHint = 'Disconnect the mismatched wire and reconnect matching port colors (Flow→Flow, Visual→Visual, World→World, Audio→Audio).';
+  } else if (code === 'graph.port_busy') {
+    fixHint = 'Each port accepts one wire. Disconnect the extra wire on this port first.';
+  } else if (code === 'graph.missing_start') {
+    fixHint = 'Add a Start node from the palette and connect its Flow output to your first Scene.';
+  } else if (code === 'graph.missing_end') {
+    fixHint = 'Add an End node from the palette and connect your final Scene’s Flow output into End.';
+  } else if (code === 'graph.no_scenes') {
+    fixHint = 'Add at least one Scene node and wire Start → Scene → End.';
+  } else if (code === 'graph.cycle') {
+    fixHint = 'Node Composer graphs must be linear (no loops). Disconnect the edge that loops back to an earlier Scene.';
+  } else if (code.includes('audio') && (code.includes('asset') || code.includes('unknown'))) {
+    fixHint = 'Import a local audio file in the Assets tab (Cartridge workspace), then select it in this Audio cue node’s inspector.';
+  } else if (code.includes('scene') && code.includes('title')) {
+    fixHint = 'Select this Scene node and enter a non-empty Title in the inspector.';
+  } else if (code.includes('visual') && code.includes('step')) {
+    fixHint = 'Select this Visual node and add at least one line in Steps.';
+  } else if (code.includes('visual') && code.includes('source')) {
+    fixHint = 'Either check "Illustrative" or provide a Source attribution in this Visual node’s inspector.';
+  } else if (code.includes('world')) {
+    fixHint = 'Choose one of the built-in Living World scenes from the dropdown in this node’s inspector.';
+  } else if (code.startsWith('asset.missing')) {
+    fixHint = 'Re-import the missing local file in the Assets tab or detach the broken reference.';
+  }
+  return {
+    code,
+    message,
+    ...(nodeId ? { nodeId } : {}),
+    ...(entry?.edgeId ? { edgeId: entry.edgeId } : {}),
+    fixHint,
+  };
+}
+
 export function starterGraph() {
   return {
     schemaVersion: NODE_COMPOSER_SCHEMA_VERSION,
     viewport: { x: 24, y: 24, zoom: 1 },
     nodes: [
-      { id: 'start-1', type: 'start', position: { x: 40, y: 180 }, properties: {} },
+      { id: 'start-1', type: 'start', position: { x: 40, y: 132 }, properties: {} },
       {
         id: 'scene-1',
         type: 'scene',
-        position: { x: 300, y: 150 },
+        position: { x: 350, y: 90 },
         properties: {
           sceneId: 'scene-one',
           title: 'Scene One',
@@ -296,7 +570,7 @@ export function starterGraph() {
       {
         id: 'visual-1',
         type: 'visual',
-        position: { x: 300, y: 380 },
+        position: { x: 350, y: 340 },
         properties: {
           visualId: 'scene-one-visual',
           template: 'progressive-text',
@@ -306,7 +580,7 @@ export function starterGraph() {
           steps: ['First idea', 'Second idea'],
         },
       },
-      { id: 'end-1', type: 'end', position: { x: 560, y: 180 }, properties: {} },
+      { id: 'end-1', type: 'end', position: { x: 660, y: 132 }, properties: {} },
     ],
     edges: [
       { id: 'edge-start-1-out-scene-1-in', from: { nodeId: 'start-1', portId: 'out' }, to: { nodeId: 'scene-1', portId: 'in' } },
