@@ -816,6 +816,108 @@ test('a canvas state loads the active production visual and renders deterministi
   assert.equal(canvas!.hidden, true, 'blackout/private must hide the canvas');
 });
 
+test('contextual slide visuals keep scene context while full-canvas sketches stay unobstructed and clear on STOP/blackout', async () => {
+  const slideDoc = {
+    version: 1,
+    id: 'lesson-1',
+    width: 1280,
+    components: [
+      {
+        kind: 'progressive-text',
+        id: 'steps',
+        title: '01 — Your first cartridge',
+        illustrative: true,
+        source: 'workshop',
+        steps: ['First bullet', 'Second bullet'],
+      },
+    ],
+  };
+  const sketchDoc = {
+    version: 1,
+    id: 'full-sketch',
+    width: 1280,
+    components: [
+      {
+        kind: 'sketch',
+        id: 'sk',
+        title: 'Full sketch',
+        illustrative: true,
+        source: 'live',
+        height: 400,
+        elements: [{ id: 'box', kind: 'rect', x: 20, y: 20, w: 120, h: 80, fill: 'accent' }],
+      },
+    ],
+  };
+  const { sources, ctx } = bootStage({
+    fetch: async (url) => {
+      if (url.includes('/api/stage/visual/lesson-1')) return { ok: true, status: 200, json: async () => ({ document: slideDoc }) };
+      if (url.includes('/api/stage/visual/full-sketch')) return { ok: true, status: 200, json: async () => ({ document: sketchDoc }) };
+      return { ok: false, status: 404, json: async () => ({}) };
+    },
+  });
+  const docObj = (ctx as unknown as { document: { body: { dataset: Record<string, string> }; getElementById: (id: string) => { innerHTML: string; hidden: boolean } | null } }).document;
+  const canvas = docObj.getElementById('canvas')!;
+
+  sources[0]!.emit('state', JSON.stringify({
+    type: 'state',
+    revision: 1,
+    payload: {
+      mode: 'slides',
+      slide: 0,
+      total: 19,
+      title: '01 — Your first cartridge',
+      body: 'Build a tiny show, then build it again as a graph.',
+      stopped: false,
+      muted: false,
+      canvas: { documentId: 'lesson-1', step: 2, steps: 2 },
+    },
+  }));
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.equal(canvas.hidden, false);
+  assert.equal(docObj.body.dataset.canvas, 'true');
+  assert.equal(docObj.body.dataset.canvasLayout, 'contextual', 'slide-attached declarative visual must keep slide title/context visible');
+  assert.doesNotMatch(canvas.innerHTML, /class="visual-heading"/, 'identical visual heading should not duplicate the visible stage title');
+  assert.match(canvas.innerHTML, /fill="var\(--visual-ink, #f6e9d2\)"/, 'SVG text must use theme-aware high-contrast fill');
+
+  // Pure sketch document uses unobstructed full-canvas layout.
+  sources[0]!.emit('state', JSON.stringify({
+    type: 'state',
+    revision: 2,
+    payload: {
+      mode: 'slides',
+      slide: 1,
+      total: 19,
+      title: 'Sketch slide',
+      body: 'Should not cover the sketch.',
+      stopped: false,
+      muted: false,
+      canvas: { documentId: 'full-sketch', step: 1, steps: 1 },
+    },
+  }));
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.equal(docObj.body.dataset.canvasLayout, 'full', 'full-canvas sketch must not be obstructed by slide header');
+
+  // STOP clears canvas layout and hides the canvas immediately.
+  sources[0]!.emit('state', JSON.stringify({
+    type: 'state',
+    revision: 3,
+    payload: {
+      mode: 'blackout',
+      slide: 1,
+      total: 19,
+      title: 'Sketch slide',
+      body: '',
+      stopped: true,
+      muted: true,
+      canvas: { documentId: 'full-sketch', step: 1, steps: 1 },
+    },
+  }));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(canvas.hidden, true);
+  assert.equal(docObj.body.dataset.canvas, 'false');
+  assert.equal(docObj.body.dataset.canvasLayout, undefined);
+});
+
 test('a visual-update frame refetches the live canvas and re-renders it', async () => {
   let visualCalls = 0;
   const document = (value: number) => ({

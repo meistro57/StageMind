@@ -35,7 +35,10 @@ Director console also links to it from the top bar.
 The preview uses `client/visual.js` (`mountVisual`) for declarative visuals and
 the trusted Living Worlds / Effects Lab renderers (`client/living-scenes.js`,
 `client/living-lab.js`) for particle worlds; it does not create simplified
-duplicates.
+duplicates. Declarative visuals inherit theme-aware high-contrast foreground
+tokens from `client/hive.css`, display non-overlapping scene titles above the
+visual canvas (matching `/stage` contextual layout), and honor
+`prefers-reduced-motion` (see [STAGE-VISIBILITY.md](STAGE-VISIBILITY.md)).
 
 ## 2. Scene and visual editing
 

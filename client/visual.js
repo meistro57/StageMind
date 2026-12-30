@@ -48,183 +48,248 @@ const GUTTER = 80; // horizontal padding inside the artboard
 const SKETCH_HEADER = 40; // title/provenance band above sketch content
 const SKETCH_FOOTER = 40; // frame padding below sketch content for visible strokes
 
+// Theme-aware foreground/surface defaults. CSS custom properties let Living
+// Hive, Projector Contrast, Web Stage, Studio and Director style visuals
+// consistently, while high-contrast dark-stage fallbacks ensure standalone
+// SVGs never fall back to SVG's default black (#000) on dark canvases.
+const COLOR_INK = 'var(--visual-ink, #f6e9d2)';
+const COLOR_INK_SOFT = 'var(--visual-ink-soft, #dbc6a6)';
+const COLOR_INK_DIM = 'var(--visual-ink-dim, #c7b08e)';
+const COLOR_AXIS = 'var(--visual-axis, #b59a77)';
+const COLOR_ACCENT = 'var(--visual-accent, #6aa2ec)';
+const COLOR_ACCENT_WARM = 'var(--visual-accent-warm, #f2a93b)';
+const COLOR_LINE = 'var(--visual-line-stroke, #f07c74)';
+const COLOR_NODE_FILL = 'var(--visual-node-fill, #275498)';
+const COLOR_NODE_STROKE = 'var(--visual-node-stroke, #9bc0f5)';
+const COLOR_NODE_INK = 'var(--visual-node-ink, #fff8ec)';
+const COLOR_EDGE = 'var(--visual-edge-stroke, #9bc0f5)';
+const VISUAL_FONT_BODY = "var(--visual-font-body, 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif)";
+const VISUAL_FONT_DISPLAY = "var(--visual-font-display, 'Fraunces', Georgia, 'Times New Roman', serif)";
+const VISUAL_FONT_MONO = "var(--visual-font-mono, 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace)";
+
 /** A component resolve step produces inner SVG markup plus the height it needs. */
 function renderTitle(id, title) {
   return `<title id="title-${escapeXml(id)}">${escapeXml(title)}</title>`;
 }
 
-function renderProvenance(source, units, illustrative) {
+function renderProvenance(source, units, illustrative, y = 22) {
   const parts = [];
-  if (units) parts.push(`units: ${escapeXml(units)}`);
+  if (units) parts.push(`units: ${units}`);
   parts.push(illustrative ? 'illustrative' : 'measured');
-  if (source) parts.push(`source: ${escapeXml(source)}`);
-  return `<text x="${GUTTER}" y="20" font-size="12" fill="#666">${escapeXml(parts.join('  |  '))}</text>`;
+  if (source) parts.push(`source: ${source}`);
+  return `<text x="${GUTTER}" y="${formatNumber(y)}" font-size="13" font-family="${VISUAL_FONT_MONO}" fill="${COLOR_INK_DIM}" class="visual-provenance">${escapeXml(parts.join('  |  '))}</text>`;
+}
+
+function shouldRenderHeading(title, options) {
+  if (!title) return false;
+  const duplicate = typeof options?.omitDuplicateTitle === 'string' ? options.omitDuplicateTitle.trim() : '';
+  return !(duplicate && String(title).trim() === duplicate);
+}
+
+function renderHeading(title, y = 54) {
+  return `<text x="${GUTTER}" y="${formatNumber(y)}" font-size="24" font-weight="600" font-family="${VISUAL_FONT_DISPLAY}" fill="${COLOR_INK}" class="visual-heading">${escapeXml(title)}</text>`;
 }
 
 /** A component's inner markup with chart geometry annotations removed fits the
  *  full content width. */
 const CONTENT_WIDTH = 1120;
-const LABEL_OFFSET = 24;
 
 // Each renderer returns { content: string, height: number } where `content` is
 // SVG markup laid out in the component's own coordinate space starting at y=0.
 
-function renderBar(c, reducedMotion) {
+function renderBar(c, reducedMotion, _width, _step, options) {
   const data = c.data;
-  const chartTop = 44;
-  const chartHeight = 200;
-  const height = chartTop + chartHeight + 56;
+  const showHeading = shouldRenderHeading(c.title, options);
+  const headerOffset = showHeading ? 36 : 0;
+  const chartTop = 52 + headerOffset;
+  const chartHeight = 220;
+  const height = chartTop + chartHeight + 60;
   const max = Math.max(...data.map((d) => d.value), 1);
   const slotWidth = CONTENT_WIDTH / data.length;
-  const barWidth = Math.max(8, slotWidth * 0.6);
+  const barWidth = Math.max(12, slotWidth * 0.58);
 
   let out = renderTitle(c.id, c.title);
   out += renderProvenance(c.source, c.units, c.illustrative);
-  out += `<line x1="${GUTTER}" y1="${chartTop + chartHeight}" x2="${GUTTER + CONTENT_WIDTH}" y2="${chartTop + chartHeight}" stroke="#999" stroke-width="1" class="visual-axis"/>`;
+  if (showHeading) out += renderHeading(c.title, 54);
+  out += `<line x1="${GUTTER}" y1="${chartTop + chartHeight}" x2="${GUTTER + CONTENT_WIDTH}" y2="${chartTop + chartHeight}" stroke="${COLOR_AXIS}" stroke-width="1.5" class="visual-axis"/>`;
   data.forEach((d, i) => {
     const h = (d.value / max) * chartHeight;
     const x = GUTTER + i * slotWidth + (slotWidth - barWidth) / 2;
     const y = chartTop + chartHeight - h;
     const labelX = GUTTER + i * slotWidth + slotWidth / 2;
     if (reducedMotion) {
-      out += `<rect x="${formatNumber(x)}" y="${formatNumber(y)}" width="${formatNumber(barWidth)}" height="${formatNumber(h)}" fill="#4f83cc" class="visual-bar" data-value="${formatNumber(d.value)}"/>`;
+      out += `<rect x="${formatNumber(x)}" y="${formatNumber(y)}" width="${formatNumber(barWidth)}" height="${formatNumber(h)}" rx="4" fill="${COLOR_ACCENT}" class="visual-bar" data-value="${formatNumber(d.value)}"/>`;
     } else {
-      out += `<rect x="${formatNumber(x)}" y="${formatNumber(chartTop + chartHeight)}" width="${formatNumber(barWidth)}" height="0" fill="#4f83cc" class="visual-bar" data-value="${formatNumber(d.value)}"><animate attributeName="height" from="0" to="${formatNumber(h)}" dur="0.5s" fill="freeze"/><animate attributeName="y" from="${formatNumber(chartTop + chartHeight)}" to="${formatNumber(y)}" dur="0.5s" fill="freeze"/></rect>`;
+      out += `<rect x="${formatNumber(x)}" y="${formatNumber(chartTop + chartHeight)}" width="${formatNumber(barWidth)}" height="0" rx="4" fill="${COLOR_ACCENT}" class="visual-bar" data-value="${formatNumber(d.value)}"><animate attributeName="height" from="0" to="${formatNumber(h)}" dur="0.5s" fill="freeze"/><animate attributeName="y" from="${formatNumber(chartTop + chartHeight)}" to="${formatNumber(y)}" dur="0.5s" fill="freeze"/></rect>`;
     }
-    out += `<text x="${formatNumber(labelX)}" y="${formatNumber(chartTop + chartHeight + 20)}" text-anchor="middle" font-size="12" class="visual-label">${escapeXml(d.label)}</text>`;
-    out += `<text x="${formatNumber(labelX)}" y="${formatNumber(y - 8)}" text-anchor="middle" font-size="12" class="visual-value">${escapeXml(c.units ? `${formatNumber(d.value)}${c.units}` : formatNumber(d.value))}</text>`;
+    out += `<text x="${formatNumber(labelX)}" y="${formatNumber(chartTop + chartHeight + 28)}" text-anchor="middle" font-size="16" font-weight="500" fill="${COLOR_INK}" class="visual-label">${escapeXml(d.label)}</text>`;
+    out += `<text x="${formatNumber(labelX)}" y="${formatNumber(y - 10)}" text-anchor="middle" font-size="15" font-weight="600" fill="${COLOR_INK_SOFT}" class="visual-value">${escapeXml(c.units ? `${formatNumber(d.value)}${c.units}` : formatNumber(d.value))}</text>`;
   });
   return { content: out, height };
 }
 
-function renderLine(c, reducedMotion) {
+function renderLine(c, reducedMotion, _width, _step, options) {
   const data = c.data;
-  const chartTop = 44;
-  const chartHeight = 200;
-  const height = chartTop + chartHeight + 30;
+  const showHeading = shouldRenderHeading(c.title, options);
+  const headerOffset = showHeading ? 36 : 0;
+  const chartTop = 58 + headerOffset;
+  const chartHeight = 220;
+  const height = chartTop + chartHeight + 44;
   const xs = data.map((d) => d.x);
   const ys = data.map((d) => d.y);
   const minX = Math.min(...xs);
   const maxX = Math.max(...xs) === minX ? minX + 1 : Math.max(...xs);
   const minY = Math.min(...ys);
   const maxY = Math.max(...ys) === minY ? minY + 1 : Math.max(...ys);
-  const px = (x) => GUTTER + ((x - minX) / (maxX - minX)) * CONTENT_WIDTH;
+  const xPad = 24;
+  const px = (x) => GUTTER + xPad + ((x - minX) / (maxX - minX)) * (CONTENT_WIDTH - xPad * 2);
   const py = (y) => chartTop + chartHeight - ((y - minY) / (maxY - minY)) * chartHeight;
   const points = data.map((d) => `${formatNumber(px(d.x))},${formatNumber(py(d.y))}`).join(' ');
 
   let out = renderTitle(c.id, c.title);
   out += renderProvenance(c.source, c.units, c.illustrative);
-  out += `<line x1="${GUTTER}" y1="${chartTop + chartHeight}" x2="${GUTTER + CONTENT_WIDTH}" y2="${chartTop + chartHeight}" stroke="#999" stroke-width="1" class="visual-axis"/>`;
-  out += `<polyline points="${points}" fill="none" stroke="#c0504d" stroke-width="2" class="visual-line"/>`;
+  if (showHeading) out += renderHeading(c.title, 54);
+  out += `<line x1="${GUTTER}" y1="${chartTop + chartHeight}" x2="${GUTTER + CONTENT_WIDTH}" y2="${chartTop + chartHeight}" stroke="${COLOR_AXIS}" stroke-width="1.5" class="visual-axis"/>`;
+  out += `<polyline points="${points}" fill="none" stroke="${COLOR_LINE}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" class="visual-line"/>`;
   data.forEach((d) => {
-    out += `<circle cx="${formatNumber(px(d.x))}" cy="${formatNumber(py(d.y))}" r="4" fill="#c0504d" class="visual-point"/>`;
-    if (d.label) out += `<text x="${formatNumber(px(d.x))}" y="${formatNumber(py(d.y) - 10)}" text-anchor="middle" font-size="11" class="visual-label">${escapeXml(d.label)}</text>`;
+    out += `<circle cx="${formatNumber(px(d.x))}" cy="${formatNumber(py(d.y))}" r="5" fill="${COLOR_LINE}" stroke="${COLOR_INK}" stroke-width="1.5" class="visual-point"/>`;
+    if (d.label) out += `<text x="${formatNumber(px(d.x))}" y="${formatNumber(py(d.y) - 14)}" text-anchor="middle" font-size="14" font-weight="500" fill="${COLOR_INK}" class="visual-label">${escapeXml(d.label)}</text>`;
   });
   return { content: out, height };
 }
 
-function renderCounter(c, reducedMotion) {
+function renderCounter(c, _reducedMotion) {
   const height = 190;
   let out = renderTitle(c.id, c.title);
   out += renderProvenance(c.source, c.units, c.illustrative);
-  out += `<text x="${GUTTER}" y="70" font-size="14" fill="#666" class="visual-label">${escapeXml(c.title)}</text>`;
-  out += `<text x="${GUTTER}" y="128" font-size="64" font-weight="700" class="visual-counter-value">${escapeXml(formatNumber(c.value))}${escapeXml(c.units || '')}</text>`;
+  out += `<text x="${GUTTER}" y="66" font-size="18" font-weight="600" fill="${COLOR_INK_SOFT}" class="visual-label">${escapeXml(c.title)}</text>`;
+  out += `<text x="${GUTTER}" y="136" font-size="68" font-weight="700" font-family="${VISUAL_FONT_DISPLAY}" fill="${COLOR_INK}" class="visual-counter-value">${escapeXml(formatNumber(c.value))}${escapeXml(c.units || '')}</text>`;
   if (c.target !== undefined) {
-    out += `<text x="${GUTTER}" y="160" font-size="12" fill="#666" class="visual-label">target ${escapeXml(`${formatNumber(c.target)}${c.units || ''}`)}</text>`;
+    out += `<text x="${GUTTER}" y="172" font-size="16" font-family="${VISUAL_FONT_MONO}" fill="${COLOR_INK_DIM}" class="visual-label">target ${escapeXml(`${formatNumber(c.target)}${c.units || ''}`)}</text>`;
   }
   return { content: out, height };
 }
 
-function renderTimeline(c, reducedMotion, _width, step) {
-  const height = 140;
-  const axisY = 58;
+function renderTimeline(c, reducedMotion, _width, step, options) {
+  const showHeading = shouldRenderHeading(c.title, options);
+  const headerOffset = showHeading ? 36 : 0;
+  const axisY = 82 + headerOffset;
+  const height = axisY + 72;
   const from = c.from !== undefined ? c.from : Math.min(...c.events.map((e) => e.at));
   const to = c.to !== undefined ? c.to : Math.max(...c.events.map((e) => e.at));
   const span = to === from ? 1 : to - from;
-  const pos = (at) => GUTTER + ((at - from) / span) * CONTENT_WIDTH;
+  const pad = 64;
+  const pos = (at) => GUTTER + pad + ((at - from) / span) * (CONTENT_WIDTH - pad * 2);
 
   let out = renderTitle(c.id, c.title);
   out += renderProvenance(c.source, c.units, c.illustrative);
-  out += `<line x1="${GUTTER}" y1="${axisY}" x2="${GUTTER + CONTENT_WIDTH}" y2="${axisY}" stroke="#999" stroke-width="2" class="visual-axis"/>`;
+  if (showHeading) out += renderHeading(c.title, 54);
+  out += `<line x1="${GUTTER}" y1="${axisY}" x2="${GUTTER + CONTENT_WIDTH}" y2="${axisY}" stroke="${COLOR_AXIS}" stroke-width="2.5" stroke-linecap="round" class="visual-axis"/>`;
   const sortedAll = [...c.events].sort((a, b) => a.at - b.at);
   const sorted = step === undefined ? sortedAll : sortedAll.slice(0, Math.max(0, Math.min(sortedAll.length, step)));
   sorted.forEach((e) => {
     const x = pos(e.at);
-    out += `<circle cx="${formatNumber(x)}" cy="${axisY}" r="6" fill="#e8a33d" class="visual-point"/>`;
-    out += `<text x="${formatNumber(x)}" y="${axisY - 14}" text-anchor="middle" font-size="12" class="visual-label">${escapeXml(e.label)}</text>`;
-    if (e.note) out += `<text x="${formatNumber(x)}" y="${axisY + 22}" text-anchor="middle" font-size="11" fill="#555" class="visual-note">${escapeXml(e.note)}</text>`;
+    out += `<circle cx="${formatNumber(x)}" cy="${axisY}" r="7" fill="${COLOR_ACCENT_WARM}" stroke="${COLOR_INK}" stroke-width="1.5" class="visual-point"/>`;
+    out += `<text x="${formatNumber(x)}" y="${axisY - 18}" text-anchor="middle" font-size="16" font-weight="600" fill="${COLOR_INK}" class="visual-label">${escapeXml(e.label)}</text>`;
+    if (e.note) out += `<text x="${formatNumber(x)}" y="${axisY + 28}" text-anchor="middle" font-size="14" fill="${COLOR_INK_SOFT}" class="visual-note">${escapeXml(e.note)}</text>`;
   });
   return { content: out, height };
 }
 
-function renderProgressiveText(c, reducedMotion, _width, step) {
+function renderProgressiveText(c, reducedMotion, _width, step, options) {
   const steps = step === undefined ? c.steps : c.steps.slice(0, Math.max(0, Math.min(c.steps.length, step)));
-  const lineHeight = 30;
-  const top = 40;
-  const height = top + steps.length * lineHeight + 12;
+  const showHeading = shouldRenderHeading(c.title, options);
+  const headerOffset = showHeading ? 42 : 0;
+  const maxLen = c.steps.reduce((longest, text) => Math.max(longest, String(text).length), 0);
+  const fontSize = maxLen > 85 ? 21 : maxLen > 68 ? 24 : 28;
+  const lineHeight = Math.round(fontSize * 1.9);
+  const top = 72 + headerOffset;
+  const height = top + Math.max(1, steps.length) * lineHeight + 16;
   let out = renderTitle(c.id, c.title);
   out += renderProvenance(c.source, c.units, c.illustrative);
+  if (showHeading) out += renderHeading(c.title, 56);
   steps.forEach((text, i) => {
     const y = top + i * lineHeight;
+    const dotY = y - Math.round(fontSize * 0.34);
     if (reducedMotion || step !== undefined) {
-      out += `<text x="${GUTTER}" y="${y}" font-size="18" class="visual-step">${escapeXml(text)}</text>`;
+      out += `<circle cx="${formatNumber(GUTTER + 8)}" cy="${formatNumber(dotY)}" r="5" fill="${COLOR_ACCENT_WARM}" class="visual-step-bullet"/>`;
+      out += `<text x="${formatNumber(GUTTER + 28)}" y="${formatNumber(y)}" font-size="${fontSize}" font-weight="500" fill="${COLOR_INK}" class="visual-step">${escapeXml(text)}</text>`;
     } else {
-      out += `<text x="${GUTTER}" y="${y}" font-size="18" class="visual-step" opacity="0">${escapeXml(text)}<animate attributeName="opacity" from="0" to="1" dur="0.4s" begin="${formatNumber(i * 0.4)}s" fill="freeze"/></text>`;
+      const begin = formatNumber(i * 0.4);
+      out += `<circle cx="${formatNumber(GUTTER + 8)}" cy="${formatNumber(dotY)}" r="5" fill="${COLOR_ACCENT_WARM}" class="visual-step-bullet" opacity="0"><animate attributeName="opacity" from="0" to="1" dur="0.4s" begin="${begin}s" fill="freeze"/></circle>`;
+      out += `<text x="${formatNumber(GUTTER + 28)}" y="${formatNumber(y)}" font-size="${fontSize}" font-weight="500" fill="${COLOR_INK}" class="visual-step" opacity="0">${escapeXml(text)}<animate attributeName="opacity" from="0" to="1" dur="0.4s" begin="${begin}s" fill="freeze"/></text>`;
     }
   });
   return { content: out, height };
 }
 
-function renderNodeLink(c, reducedMotion) {
+function renderNodeLink(c, reducedMotion, _width, _step, options) {
   const nodes = c.nodes;
   const links = c.links;
-  const top = 40;
-  const graphHeight = 300;
-  const height = top + graphHeight + 20;
+  const showHeading = shouldRenderHeading(c.title, options);
+  const headerOffset = showHeading ? 42 : 0;
+  const top = 56 + headerOffset;
+  const graphHeight = 320;
+  const height = top + graphHeight + 28;
   const cols = Math.ceil(Math.sqrt(nodes.length));
   const rows = Math.ceil(nodes.length / cols) || 1;
-  const cellW = CONTENT_WIDTH / cols;
   const cellH = graphHeight / rows;
   const posOf = new Map();
+  const rowCellWidthOf = new Map();
   nodes.forEach((n, i) => {
-    const col = i % cols;
     const row = Math.floor(i / cols);
+    const col = i % cols;
+    const rowCount = row === rows - 1 ? nodes.length - row * cols : cols;
+    const rowCellW = CONTENT_WIDTH / Math.max(1, rowCount);
     posOf.set(n.id, {
-      x: GUTTER + col * cellW + cellW / 2,
+      x: GUTTER + col * rowCellW + rowCellW / 2,
       y: top + row * cellH + cellH / 2,
     });
+    rowCellWidthOf.set(n.id, rowCellW);
   });
 
   let out = renderTitle(c.id, c.title);
   out += renderProvenance(c.source, c.units, c.illustrative);
+  if (showHeading) out += renderHeading(c.title, 56);
   links.forEach((l) => {
     const a = posOf.get(l.from);
     const b = posOf.get(l.to);
     if (!a || !b) return;
-    out += `<line x1="${formatNumber(a.x)}" y1="${formatNumber(a.y)}" x2="${formatNumber(b.x)}" y2="${formatNumber(b.y)}" stroke="#8aa4c8" stroke-width="1.5" class="visual-edge"/>`;
+    out += `<line x1="${formatNumber(a.x)}" y1="${formatNumber(a.y)}" x2="${formatNumber(b.x)}" y2="${formatNumber(b.y)}" stroke="${COLOR_EDGE}" stroke-width="2.5" class="visual-edge"/>`;
   });
+  const nodeH = Math.min(56, Math.max(40, Math.floor(cellH * 0.44)));
+  const fontSize = nodeH >= 50 ? 18 : 15;
+  const charW = fontSize * 0.62;
+  const rx = Math.round(nodeH / 2);
   nodes.forEach((n) => {
     const p = posOf.get(n.id);
-    out += `<circle cx="${formatNumber(p.x)}" cy="${formatNumber(p.y)}" r="18" fill="#4f83cc" class="visual-node"/>`;
-    out += `<text x="${formatNumber(p.x)}" y="${formatNumber(p.y + 4)}" text-anchor="middle" font-size="11" fill="#fff" class="visual-node-label">${escapeXml(n.label)}</text>`;
+    const maxW = Math.max(120, Math.floor((rowCellWidthOf.get(n.id) ?? 240) - 32));
+    const nodeW = Math.min(maxW, Math.max(148, Math.round(String(n.label).length * charW + 48)));
+    out += `<rect x="${formatNumber(p.x - nodeW / 2)}" y="${formatNumber(p.y - nodeH / 2)}" width="${formatNumber(nodeW)}" height="${formatNumber(nodeH)}" rx="${rx}" fill="${COLOR_NODE_FILL}" stroke="${COLOR_NODE_STROKE}" stroke-width="2" class="visual-node"/>`;
+    out += `<text x="${formatNumber(p.x)}" y="${formatNumber(p.y)}" dominant-baseline="central" text-anchor="middle" font-size="${fontSize}" font-weight="600" fill="${COLOR_NODE_INK}" class="visual-node-label">${escapeXml(n.label)}</text>`;
   });
   return { content: out, height };
 }
 
-function renderImage(c, reducedMotion) {
-  const height = 360;
+function renderImage(c, reducedMotion, _width, _step, options) {
+  const showHeading = shouldRenderHeading(c.title, options);
+  const headerOffset = showHeading ? 36 : 0;
+  const imgTop = 40 + headerOffset;
+  const imgHeight = 320;
+  const height = imgTop + imgHeight + (c.alt ? 36 : 16);
   let out = renderTitle(c.id, c.title);
   out += renderProvenance(c.source, c.units, c.illustrative);
+  if (showHeading) out += renderHeading(c.title, 54);
   // src comes from a validated safe relative path. It is still escaped for
   // defence in depth: an attribute is not a place to relax the invariant.
-  out += `<image href="${escapeXml(c.src)}" x="${GUTTER}" y="${36}" width="${CONTENT_WIDTH}" height="${height - 44}" preserveAspectRatio="xMidYMid meet" class="visual-image"/>`;
-  if (c.alt) out += `<text x="${GUTTER}" y="${height - 6}" font-size="12" fill="#666" class="visual-alt">${escapeXml(c.alt)}</text>`;
+  out += `<image href="${escapeXml(c.src)}" x="${GUTTER}" y="${formatNumber(imgTop)}" width="${CONTENT_WIDTH}" height="${formatNumber(imgHeight)}" preserveAspectRatio="xMidYMid meet" class="visual-image"/>`;
+  if (c.alt) out += `<text x="${GUTTER}" y="${formatNumber(imgTop + imgHeight + 24)}" font-size="15" fill="${COLOR_INK_SOFT}" class="visual-alt">${escapeXml(c.alt)}</text>`;
   return { content: out, height };
 }
 
 
 const SKETCH_PALETTE = {
-  ink: '#f4f4f6', dim: '#9aa0ab', muted: '#666666', accent: '#5b8cff',
+  ink: '#f4f4f6', dim: '#9aa0ab', muted: '#8f97a6', accent: '#5b8cff',
   danger: '#e5484d', ok: '#2f9e44', paper: '#0b0d12', transparent: 'none',
   sun: '#ffb347', amber: '#f59e0b', gold: '#ffd166',
 };
@@ -423,7 +488,8 @@ function sketchGeometry(element, reducedMotion) {
   }
   if (element.kind === 'text') {
     const align = element.align ? ` text-anchor="${element.align}"` : '';
-    return `<text x="${formatNumber(element.x)}" y="${formatNumber(element.y)}" font-size="${formatNumber(element.size ?? 20)}" fill="${sketchColor(color, 'ink')}"${align}>${escapeXml(element.text)}</text>`;
+    const fill = typeof color === 'string' ? sketchColor(color, 'ink') : 'var(--visual-ink, #f4f4f6)';
+    return `<text x="${formatNumber(element.x)}" y="${formatNumber(element.y)}" font-size="${formatNumber(element.size ?? 20)}" fill="${fill}"${align}>${escapeXml(element.text)}</text>`;
   }
   return '';
 }
@@ -521,7 +587,7 @@ export function renderVisual(document, options = {}) {
   for (const component of document.components) {
     const renderer = RENDERERS[component.kind];
     if (!renderer) continue; // refused at validation; never guessed here
-    const rendered = renderer(component, reducedMotion, layoutWidth, options.step);
+    const rendered = renderer(component, reducedMotion, layoutWidth, options.step, options);
     const { content, height } = rendered;
     if (typeof rendered.requiredWidth === 'number' && Number.isFinite(rendered.requiredWidth)) {
       renderedWidth = Math.max(renderedWidth, rendered.requiredWidth);
@@ -533,7 +599,8 @@ export function renderVisual(document, options = {}) {
   const widthText = formatNumber(renderedWidth);
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" width="${widthText}" height="${formatNumber(y)}" ` +
-    `viewBox="0 0 ${widthText} ${formatNumber(y)}" role="img" class="visual-scene">` +
+    `viewBox="0 0 ${widthText} ${formatNumber(y)}" role="img" class="visual-scene" ` +
+    `fill="${COLOR_INK}" font-family="${VISUAL_FONT_BODY}">` +
     groups.join('') +
     `</svg>`
   );

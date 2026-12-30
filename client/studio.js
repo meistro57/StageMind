@@ -709,6 +709,14 @@ function renderPreview(explicitScene = null) {
   const world = settings.world;
   const visualDoc = scene.visual ? manifestVisuals().find((visual) => visual?.id === scene.visual) : null;
   const hasWorld = world && typeof world.sceneId === 'string' && STUDIO_LIVING_WORLDS.includes(world.sceneId);
+  const reducedMotion = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const isSketchOnly = Boolean(
+    visualDoc && Array.isArray(visualDoc.components) && visualDoc.components.length > 0 &&
+    visualDoc.components.every((component) => component?.kind === 'sketch'),
+  );
+  if (ui.previewStage) {
+    ui.previewStage.dataset.hasVisual = !hasWorld && visualDoc && !isSketchOnly ? 'true' : 'false';
+  }
   if (hasWorld) {
     unmountLiving();
     const key = JSON.stringify({ sceneId: world.sceneId, preset: world.preset, params: world.params, look: world.look });
@@ -731,9 +739,9 @@ function renderPreview(explicitScene = null) {
           const block = { id: `studio-preview-${scene.id}`, kind: 'living-scene', region: 'main', props };
           const doc = document;
           if (isLivingLabSceneId(world.sceneId)) {
-            state.livingInstance = mountLivingLabBlock(doc, block, { reducedMotion: false });
+            state.livingInstance = mountLivingLabBlock(doc, block, { reducedMotion });
           } else if (typeof mountLivingSceneBlock === 'function') {
-            state.livingInstance = mountLivingSceneBlock(doc, block, { reducedMotion: false });
+            state.livingInstance = mountLivingSceneBlock(doc, block, { reducedMotion });
           }
           if (state.livingInstance?.element) ui.previewLiving.appendChild(state.livingInstance.element);
           else if (state.livingInstance?.root) ui.previewLiving.appendChild(state.livingInstance.root);
@@ -754,7 +762,11 @@ function renderPreview(explicitScene = null) {
       ui.previewVisual.replaceChildren();
       if (visualDoc) {
         try {
-          mountVisual(ui.previewVisual, visualDoc, { reducedMotion: false });
+          const renderOptions = {
+            reducedMotion,
+            ...(!isSketchOnly && typeof scene.title === 'string' && scene.title.trim() ? { omitDuplicateTitle: scene.title } : {}),
+          };
+          mountVisual(ui.previewVisual, visualDoc, renderOptions);
         } catch (error) {
           ui.previewVisual.textContent = `Visual preview unavailable: ${error?.message ?? error}`;
         }
@@ -4275,7 +4287,7 @@ function dismissFirstRunBanner() {
 
 function initFirstRunWelcome() {
   if (!ui.firstRunBanner) return;
-  let seen = false;
+  let seen;
   try {
     seen = Boolean(localStorage.getItem(STUDIO_TOUR_STORAGE_KEY));
   } catch {

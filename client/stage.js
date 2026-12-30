@@ -325,6 +325,18 @@ function prefersReducedMotion() {
   return typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
+function isFullCanvasVisual(document, id) {
+  if (id === 'live-sketch') return true;
+  const components = Array.isArray(document?.components) ? document.components : [];
+  if (components.length === 0) return true;
+  return components.every((component) => component?.kind === 'sketch');
+}
+
+function clearCanvasLayout() {
+  delete body.dataset.canvasLayout;
+  if (canvasEl) canvasEl.setAttribute('aria-hidden', 'true');
+}
+
 function clearLiveSketchTimer() {
   if (liveSketchTimer !== null) {
     clearTimeout(liveSketchTimer);
@@ -365,12 +377,15 @@ function renderLiveSketchDocument(document, options = {}) {
     canvasEl.hidden = true;
     canvasEl.textContent = '';
     body.dataset.canvas = 'false';
+    clearCanvasLayout();
     return;
   }
   const reducedMotion = options.final === true ? prefersReducedMotion() : true;
   canvasEl.innerHTML = renderVisual(document, { reducedMotion });
   canvasEl.hidden = false;
+  canvasEl.setAttribute('aria-hidden', 'false');
   body.dataset.canvas = 'true';
+  body.dataset.canvasLayout = 'full';
   syncHiveActivity();
 }
 
@@ -440,6 +455,7 @@ function hideStageCanvas() {
   const embedded = webStageRenderer?.activeLiveCanvasTarget?.();
   if (embedded) embedded.clearVisual();
   body.dataset.canvas = 'false';
+  clearCanvasLayout();
   syncHiveActivity();
 }
 
@@ -485,6 +501,7 @@ async function renderCanvas(state) {
       if (embedded) embedded.clearVisual();
     }
     body.dataset.canvas = 'false';
+    clearCanvasLayout();
     syncHiveActivity();
     return;
   }
@@ -551,12 +568,23 @@ async function renderCanvas(state) {
     }
     const step = canvas ? canvas.step : undefined;
     const reducedMotion = prefersReducedMotion();
-    canvasEl.innerHTML = renderVisual(document, { reducedMotion, ...(step === undefined ? {} : { step }) });
+    const fullCanvas = isFullCanvasVisual(document, id);
+    const hasSlideContext = Boolean(String(state.title ?? '').trim() || String(state.body ?? '').trim());
+    const contextual = !fullCanvas && mode === 'slides' && hasSlideContext;
+    body.dataset.canvasLayout = contextual ? 'contextual' : 'full';
+    const renderOptions = {
+      reducedMotion,
+      ...(step === undefined ? {} : { step }),
+      ...(contextual && typeof state.title === 'string' && state.title.trim() ? { omitDuplicateTitle: state.title } : {}),
+    };
+    canvasEl.innerHTML = renderVisual(document, renderOptions);
     canvasEl.hidden = false;
+    canvasEl.setAttribute('aria-hidden', 'false');
   } catch {
     if (seq !== canvasRenderSeq) return;
     canvasEl.hidden = true;
     canvasEl.textContent = '';
+    clearCanvasLayout();
   }
 }
 

@@ -102,14 +102,19 @@ function activeSummaryOf(production: Production): ActiveProductionSummary {
 }
 
 export function deckFromProduction(production: Production): Deck {
+  const stepsById = new Map(production.visuals.map((visual) => [visual.id, canvasStepsFor(visual)]));
   return {
-    slides: production.scenes.map((scene) => ({
-      title: scene.title,
-      body: scene.body,
-      ...(scene.notes ? { notes: scene.notes } : {}),
-      sceneId: scene.id,
-      ...(scene.visual ? { visual: scene.visual } : {}),
-    })),
+    slides: production.scenes.map((scene) => {
+      const visualSteps = scene.visual ? stepsById.get(scene.visual) : undefined;
+      return {
+        title: scene.title,
+        body: scene.body,
+        ...(scene.notes ? { notes: scene.notes } : {}),
+        sceneId: scene.id,
+        ...(scene.visual ? { visual: scene.visual } : {}),
+        ...(typeof visualSteps === 'number' ? { visualSteps } : {}),
+      };
+    }),
   };
 }
 

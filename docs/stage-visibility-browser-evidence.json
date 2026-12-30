@@ -1,0 +1,281 @@
+{
+  "checkedAt": "2026-12-30T16:48:58.926Z",
+  "workshopLessons": [
+    {
+      "lesson": 1,
+      "sceneId": "welcome",
+      "title": "01 — Your first cartridge",
+      "canvasLayout": "contextual",
+      "minContrast": 7.26,
+      "minPrimaryContrast": 16.19,
+      "textCount": 4
+    },
+    {
+      "lesson": 2,
+      "sceneId": "launch",
+      "title": "02 — Open the workspaces",
+      "canvasLayout": "contextual",
+      "minContrast": 7.26,
+      "minPrimaryContrast": 16.19,
+      "textCount": 4
+    },
+    {
+      "lesson": 3,
+      "sceneId": "draft",
+      "title": "03 — Create a practice draft",
+      "canvasLayout": "contextual",
+      "minContrast": 7.26,
+      "minPrimaryContrast": 16.19,
+      "textCount": 4
+    },
+    {
+      "lesson": 4,
+      "sceneId": "scenes",
+      "title": "04 — Make two scenes",
+      "canvasLayout": "contextual",
+      "minContrast": 7.26,
+      "minPrimaryContrast": 16.19,
+      "textCount": 4
+    },
+    {
+      "lesson": 5,
+      "sceneId": "timeline",
+      "title": "05 — Assets and timeline",
+      "canvasLayout": "contextual",
+      "minContrast": 7.26,
+      "minPrimaryContrast": 16.19,
+      "textCount": 4
+    },
+    {
+      "lesson": 6,
+      "sceneId": "ai",
+      "title": "06 — Configure AI offline",
+      "canvasLayout": "contextual",
+      "minContrast": 7.26,
+      "minPrimaryContrast": 16.19,
+      "textCount": 4
+    },
+    {
+      "lesson": 7,
+      "sceneId": "rehearse",
+      "title": "07 — Rehearse privately",
+      "canvasLayout": "contextual",
+      "minContrast": 7.26,
+      "minPrimaryContrast": 16.19,
+      "textCount": 4
+    },
+    {
+      "lesson": 8,
+      "sceneId": "graph",
+      "title": "08 — Create a node graph",
+      "canvasLayout": "contextual",
+      "minContrast": 7.26,
+      "minPrimaryContrast": 16.19,
+      "textCount": 4
+    },
+    {
+      "lesson": 9,
+      "sceneId": "chain",
+      "title": "09 — Wire a second scene",
+      "canvasLayout": "contextual",
+      "minContrast": 7.26,
+      "minPrimaryContrast": 16.19,
+      "textCount": 4
+    },
+    {
+      "lesson": 10,
+      "sceneId": "visual",
+      "title": "10 — Attach a visual",
+      "canvasLayout": "contextual",
+      "minContrast": 7.26,
+      "minPrimaryContrast": 16.19,
+      "textCount": 4
+    },
+    {
+      "lesson": 11,
+      "sceneId": "world",
+      "title": "11 — Attach a Living World",
+      "canvasLayout": "contextual",
+      "minContrast": 7.26,
+      "minPrimaryContrast": 16.19,
+      "textCount": 4
+    },
+    {
+      "lesson": 12,
+      "sceneId": "audio",
+      "title": "12 — Attach an audio cue",
+      "canvasLayout": "contextual",
+      "minContrast": 7.26,
+      "minPrimaryContrast": 16.19,
+      "textCount": 4
+    },
+    {
+      "lesson": 13,
+      "sceneId": "compile",
+      "title": "13 — Validate and compile",
+      "canvasLayout": "contextual",
+      "minContrast": 7.26,
+      "minPrimaryContrast": 16.19,
+      "textCount": 4
+    },
+    {
+      "lesson": 14,
+      "sceneId": "export",
+      "title": "14 — Export and import",
+      "canvasLayout": "contextual",
+      "minContrast": 7.26,
+      "minPrimaryContrast": 16.19,
+      "textCount": 4
+    },
+    {
+      "lesson": 15,
+      "sceneId": "perform",
+      "title": "15 — Perform your first show",
+      "canvasLayout": "contextual",
+      "minContrast": 7.26,
+      "minPrimaryContrast": 16.19,
+      "textCount": 4
+    },
+    {
+      "lesson": 16,
+      "sceneId": "challenge",
+      "title": "16 — Make it yours",
+      "canvasLayout": "contextual",
+      "minContrast": 7.26,
+      "minPrimaryContrast": 16.19,
+      "textCount": 4
+    },
+    {
+      "lesson": 17,
+      "sceneId": "am-spark",
+      "title": "17 — Practice: Awakening Minds · Scene 1",
+      "canvasLayout": "contextual",
+      "minContrast": 7.26,
+      "minPrimaryContrast": 16.19,
+      "textCount": 6
+    },
+    {
+      "lesson": 18,
+      "sceneId": "am-connection",
+      "title": "18 — Practice: Awakening Minds · Scene 2",
+      "canvasLayout": "contextual",
+      "minContrast": 7.26,
+      "minPrimaryContrast": 16.19,
+      "textCount": 6
+    },
+    {
+      "lesson": 19,
+      "sceneId": "am-awakening",
+      "title": "19 — Practice: Awakening Minds · Scene 3",
+      "canvasLayout": "contextual",
+      "minContrast": 7.08,
+      "minPrimaryContrast": 7.08,
+      "textCount": 5
+    }
+  ],
+  "awakeningMindsScenes": [
+    {
+      "scene": 1,
+      "id": "spark",
+      "title": "01 · The Spark of Curiosity",
+      "minContrast": 7.26,
+      "minPrimaryContrast": 16.19
+    },
+    {
+      "scene": 2,
+      "id": "connection",
+      "title": "02 · Connected Thinking",
+      "mode": "text-slide",
+      "titleColor": "rgb(246, 233, 210)"
+    },
+    {
+      "scene": 3,
+      "id": "awakening",
+      "title": "03 · Awakening Together",
+      "minContrast": 7.08,
+      "minPrimaryContrast": 7.08
+    }
+  ],
+  "allVisualComponents": [
+    {
+      "sceneId": "s-bar",
+      "canvasLayout": "contextual",
+      "minContrast": 7.26,
+      "minPrimaryContrast": 11.69
+    },
+    {
+      "sceneId": "s-line",
+      "canvasLayout": "contextual",
+      "minContrast": 7.26,
+      "minPrimaryContrast": 16.19
+    },
+    {
+      "sceneId": "s-counter",
+      "canvasLayout": "contextual",
+      "minContrast": 7.26,
+      "minPrimaryContrast": 7.26
+    },
+    {
+      "sceneId": "s-timeline",
+      "canvasLayout": "contextual",
+      "minContrast": 7.26,
+      "minPrimaryContrast": 11.69
+    },
+    {
+      "sceneId": "s-text",
+      "canvasLayout": "contextual",
+      "minContrast": 7.26,
+      "minPrimaryContrast": 16.19
+    },
+    {
+      "sceneId": "s-graph",
+      "canvasLayout": "contextual",
+      "minContrast": 7.08,
+      "minPrimaryContrast": 7.08
+    },
+    {
+      "sceneId": "s-image",
+      "canvasLayout": "contextual",
+      "minContrast": 7.26,
+      "minPrimaryContrast": 11.69
+    },
+    {
+      "sceneId": "s-sketch",
+      "canvasLayout": "full",
+      "minContrast": 6.61,
+      "minPrimaryContrast": 13.47
+    }
+  ],
+  "studioAndComposer": {
+    "composerWorkshopMinContrast": 7.47,
+    "studioWorkshopMinContrast": 7.47,
+    "studioAwakening1MinContrast": 7.47,
+    "studioAwakening3MinContrast": 7.08,
+    "studioNoHeaderOverlap": true
+  },
+  "safetyAndIsolation": {
+    "demoOverlayVerified": true,
+    "muteBadgeVerified": true,
+    "blankHiddenVerified": true,
+    "stopLatchedAndHidden": true,
+    "privateNotesNotLeaked": true,
+    "studioIsolatedFromLiveStage": true
+  },
+  "screenshots": [
+    "docs/assets/stage-visibility/workshop-lesson-01-slides-1280.png",
+    "docs/assets/stage-visibility/workshop-lesson-11-world-1280.png",
+    "docs/assets/stage-visibility/workshop-lesson-19-nodelink-1280.png",
+    "docs/assets/stage-visibility/workshop-lesson-01-projector-1920-reduced.png",
+    "docs/assets/stage-visibility/awakening-scene-01-spark.png",
+    "docs/assets/stage-visibility/awakening-scene-02-connection.png",
+    "docs/assets/stage-visibility/awakening-scene-03-awakening.png",
+    "docs/assets/stage-visibility/component-s-bar.png",
+    "docs/assets/stage-visibility/component-s-counter.png",
+    "docs/assets/stage-visibility/component-s-timeline.png",
+    "docs/assets/stage-visibility/component-sketch-full-canvas.png",
+    "docs/assets/stage-visibility/studio-composer-preview-workshop.png",
+    "docs/assets/stage-visibility/studio-live-preview-workshop.png",
+    "docs/assets/stage-visibility/studio-awakening-scene-02-world.png",
+    "docs/assets/stage-visibility/studio-awakening-scene-03-nodelink.png"
+  ]
+}
