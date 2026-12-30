@@ -18,6 +18,13 @@
   - Verified `+`, `-`, `100%`, `Center`, and `Fit` viewport transformations, and added an optional landscape **Multi-row** automatic layout (`autoLayoutGraph(graph, { mode: 'grid' })`), **Fullscreen** canvas mode (`Escape` to exit) with a floating viewport toolbar, and a navigable top-right **Minimap** (`Map` toggle, click/drag to jump viewport).
   - Bounded `.composer-edge-list` and `.composer-node-list` with independent scrolling and `overscroll-behavior: contain` so 43-node / 42-edge graphs never stretch the workspace; verified guided tour does not intercept canvas controls.
 - Added unit tests (`tests/studio-timeline.test.ts`, `tests/node-composer-client.test.ts`) and interactive Playwright Chromium verification (`scripts/studio-playback-and-nav-browser-check.ts`, `docs/studio-playback-nav-browser-evidence.json`) covering both Awakening Minds (11 nodes, 3 scenes) and the 19-lesson StageMind Workshop (43 nodes, 19 scenes).
+- Hardened Studio playback and rehearsal lifecycles (Mission 031.1, `client/studio.js`):
+  - Tracked every created local `HTMLAudioElement` (bed, narration, SFX, timed music cues, timed narration cues) in a unified active set (`playbackAudio.activeElements`) with monotonic audio epochs so Pause, Stop, Mute, draft switches, rehearsal termination, playback completion, and page teardown (`pagehide` + `beforeunload`) silence every element with zero leaks, and stale `play()`/`error` callbacks never clobber new sessions or keep playing late.
+  - Handled authored `action: "stop"` cues (including cues without `assetId` in `studio.cues` or `audio.cues`) consistently across both local transport and rehearsal playback.
+  - Isolated rehearsal sessions across draft loads/switches (`loadView`, `loadDraft`, `createDraftFromServer`): switching drafts synchronously clears polling/state/UI, stops all local audio, and terminates the previous server-side rehearsal session.
+  - Bound rehearsal `start`, `poll`, `control`, `stop`, and `ai` async responses to originating `(draftId, draftSessionId, sessionId, generation)` plus monotonic poll/control sequence numbers so delayed or out-of-order responses, rapid mode switches, and A → B → A draft round-trips are discarded cleanly (and orphaned server sessions are stopped).
+  - Enforced exclusive playback ownership (`playbackOwner: 'none' | 'transport' | 'rehearsal'`) so local transport, timeline scrubbing, keyboard shortcuts, and server-backed rehearsal never run or compete simultaneously.
+  - Added deterministic Chromium audio-element & async-race regression suite (`scripts/studio-playback-lifecycle-browser-check.ts`, `docs/studio-playback-lifecycle-browser-evidence.json`).
 
 ## Unreleased — StageMind Creator Experience (Mission 030)
 

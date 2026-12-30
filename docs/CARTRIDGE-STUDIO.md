@@ -92,13 +92,19 @@ graph-owned cartridges:
 - **Visual transitions & animations**: navigating or advancing between scenes
   replays SVG/CSS transitions and visual reveal animations from the start of
   the scene (suppressed cleanly under `prefers-reduced-motion: reduce`).
-- **Local rehearsal audio cues**: Studio plays authored scene music beds and
-  timed SFX cues locally from `/api/studio/asset?...` using isolated browser
-  `<audio>` playback with a Studio-only mute toggle (`#studio-audio-mute`) and
-  truthful status/error reporting (`playing`, `muted`, `blocked`, `missing`,
-  `error`). Rehearsal mode synchronizes the live preview, playhead, visual
-  transitions, and local audio cues while never sending commands to `/stage` or
-  claiming live show-audio ownership.
+- **Local rehearsal audio cues & lifecycle guarantees**: Studio plays authored
+  scene music beds, scene narration, and timed music/narration/SFX cues locally
+  from `/api/studio/asset?...` using isolated browser `<audio>` elements
+  tracked in a unified active set with a Studio-only mute toggle
+  (`#studio-audio-mute`) and truthful status/error reporting (`playing`,
+  `muted`, `blocked`, `missing`, `error`). Every playing audio element obeys
+  Pause, Stop, Mute, authored `action: "stop"` cues (including cues without
+  `assetId`), draft switching, rehearsal termination, playback completion, and
+  page teardown (`pagehide`/`beforeunload`), and stale async `play()`/`error`
+  callbacks are ignored. Local transport and server-backed Rehearsal maintain
+  strictly exclusive playback ownership (`playbackOwner`) with generation/session
+  fencing across async start/poll/control/stop/AI calls and draft switches,
+  while never touching `/stage` or live show-audio ownership.
 
 ## 4. AI presentation configuration
 

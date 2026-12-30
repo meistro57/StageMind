@@ -38,9 +38,11 @@ Status: implemented and verified offline in headless Chromium (`scripts/stage-vi
 npm run check
 PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/stage-visibility-browser-check.ts
 PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/studio-playback-and-nav-browser-check.ts
+PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node scripts/studio-playback-lifecycle-browser-check.ts
 ```
 
 Offline machine evidence and Chromium screenshots are recorded in:
 - [docs/stage-visibility-browser-evidence.json](stage-visibility-browser-evidence.json)
 - [docs/studio-playback-nav-browser-evidence.json](studio-playback-nav-browser-evidence.json)
+- [docs/studio-playback-lifecycle-browser-evidence.json](studio-playback-lifecycle-browser-evidence.json)
 - `docs/assets/stage-visibility/` (Workshop lessons 01/11/19 at 1280×720, Lesson 01 at 1920×1080 Projector High-Contrast + reduced motion, Awakening Minds scenes 1–3, Bar/Counter/Timeline/Full-Canvas Sketch component audits, Cartridge Studio live previews, Node Composer compiled preview, Workshop 43-node multi-row grid layout, and Node Composer fullscreen + minimap view).

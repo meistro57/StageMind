@@ -337,21 +337,38 @@ const state = {
   playbackLastElapsedMs: 0,
   playbackHoldSceneId: null,
   playbackTransitionTimer: null,
+  mode: 'author',
+  playbackOwner: 'none', // 'none' | 'transport' | 'rehearsal'
   playbackAudio: {
     muted: false,
+    epoch: 0,
     bedAudio: null,
     bedAssetId: null,
     bedFile: null,
     bedPersistent: false,
     narrationAudio: null,
     activeSfx: [],
+    activeElements: new Set(),
     playedCueIds: new Set(),
     rehearsalPlayedSeq: 0,
     rehearsalSceneId: null,
     firedHistory: [],
     lastError: null,
   },
-  rehearsal: { sessionId: null, snapshot: null, pollTimer: null, isolated: true },
+  rehearsal: {
+    sessionId: null,
+    draftId: null,
+    draftSessionId: 0,
+    generation: 0,
+    starting: false,
+    controlSeq: 0,
+    appliedControlSeq: 0,
+    pollSeq: 0,
+    appliedSeq: 0,
+    snapshot: null,
+    pollTimer: null,
+    isolated: true,
+  },
   saving: false,
   compiling: false,
   compileQueued: false,
@@ -712,10 +729,14 @@ function triggerPreviewTransition(transition) {
 
 function selectScene(sceneId, options = {}) {
   if (!sceneId) return;
+  if (!options.fromRehearsal && state.playbackOwner === 'rehearsal' && state.rehearsal.sessionId) {
+    void controlRehearsal('goto', { sceneId });
+    return;
+  }
   const changed = sceneId !== state.selectedSceneId;
   state.selectedSceneId = sceneId;
   state.selectedClipId = null;
-  if (options.syncClock !== false) {
+  if (options.syncClock !== false && state.playbackOwner !== 'rehearsal') {
     const span = (state.timeline?.scenes ?? []).find((entry) => entry.sceneId === sceneId);
     if (span) {
       clock.seek(span.startMs);
@@ -732,8 +753,8 @@ function selectScene(sceneId, options = {}) {
   }
   renderInspector();
   hydrateWaveforms();
-  updatePlayhead(clock.position());
-  if (clock.isPlaying() && options.syncAudio !== false) {
+  if (!options.fromRehearsal) updatePlayhead(clock.position());
+  if (state.playbackOwner === 'transport' && clock.isPlaying() && options.syncAudio !== false) {
     syncStudioSceneAudio(sceneId);
     const pos = clock.position();
     triggerDueAudioCues(pos - 1, pos);
@@ -2913,6 +2934,9 @@ async function compileComposerGraph() {
 function beginScrub(event) {
   if (event.button !== undefined && event.button !== 0) return;
   if (!ui.timelineContent || !state.timeline) return;
+  if (state.playbackOwner === 'rehearsal' || state.rehearsal.sessionId || state.rehearsal.starting) {
+    void terminateRehearsal({ notifyServer: true, clearOwner: true });
+  }
   event.preventDefault();
   const rect = ui.timelineContent.getBoundingClientRect();
   const seek = (clientX) => {
@@ -2947,6 +2971,9 @@ function beginScrub(event) {
 
 function beginClipPointer(event, clip, node) {
   if (event.button !== undefined && event.button !== 0) return;
+  if (state.playbackOwner === 'rehearsal' || state.rehearsal.sessionId || state.rehearsal.starting) {
+    void terminateRehearsal({ notifyServer: true, clearOwner: true });
+  }
   if (currentGraph()) {
     // Playback selection & seeking remain fully functional on graph-owned cartridges;
     // only structural clip editing stays owned by Node Composer.
@@ -3050,38 +3077,52 @@ function resetFiredCuesFrom(ms = 0) {
   }
 }
 
-function stopStudioAudio(options = {}) {
+function disposeStudioAudioElement(audio) {
+  if (!audio) return;
   const pa = state.playbackAudio;
-  if (pa.bedAudio) {
-    try {
-      pa.bedAudio.pause();
-      pa.bedAudio.currentTime = 0;
-    } catch {
-      // ignore media reset errors
-    }
+  pa.activeElements.delete(audio);
+  pa.activeSfx = pa.activeSfx.filter((item) => item !== audio);
+  if (pa.bedAudio === audio) {
     pa.bedAudio = null;
     pa.bedAssetId = null;
     pa.bedFile = null;
     pa.bedPersistent = false;
   }
-  if (pa.narrationAudio) {
-    try {
-      pa.narrationAudio.pause();
-      pa.narrationAudio.currentTime = 0;
-    } catch {
-      // ignore
-    }
+  if (pa.narrationAudio === audio) {
     pa.narrationAudio = null;
   }
-  for (const entry of pa.activeSfx) {
+  try {
+    audio.pause();
+    audio.currentTime = 0;
+  } catch {
+    // ignore media reset errors
+  }
+}
+
+function stopStudioAudio(options = {}) {
+  const pa = state.playbackAudio;
+  pa.epoch += 1;
+  const toStop = new Set(pa.activeElements);
+  if (pa.bedAudio) toStop.add(pa.bedAudio);
+  if (pa.narrationAudio) toStop.add(pa.narrationAudio);
+  for (const entry of pa.activeSfx) toStop.add(entry);
+
+  pa.activeElements.clear();
+  pa.activeSfx = [];
+  pa.bedAudio = null;
+  pa.bedAssetId = null;
+  pa.bedFile = null;
+  pa.bedPersistent = false;
+  pa.narrationAudio = null;
+
+  for (const audio of toStop) {
     try {
-      entry.pause();
-      entry.currentTime = 0;
+      audio.pause();
+      audio.currentTime = 0;
     } catch {
-      // ignore
+      // ignore media reset errors
     }
   }
-  pa.activeSfx = [];
   if (options.clearError !== false) pa.lastError = null;
   if (options.resetPlayed) pa.playedCueIds.clear();
 }
@@ -3093,23 +3134,36 @@ function recordStudioAudioEvent(event) {
   }
 }
 
-function playLocalStudioAudio({ id, kind, assetIdOrPath, volume = 0.7, loop = false, label = '', atMs = 0 }) {
+function playLocalStudioAudio({ id, kind, assetIdOrPath, volume = 0.7, loop = false, label = '', atMs = 0, replaceChannel = false }) {
   if (!state.draftId) return null;
+  const pa = state.playbackAudio;
+  const draftIdAtPlay = state.draftId;
+  const draftSessionAtPlay = state.draftSessionId;
+  const audioEpochAtPlay = pa.epoch;
+  const ownerAtPlay = state.playbackOwner;
+
   const resolved = resolveStudioAudioFile(assetIdOrPath);
   if (!resolved) {
     const err = `Audio asset "${assetIdOrPath}" not found in this draft.`;
-    state.playbackAudio.lastError = err;
+    pa.lastError = err;
     recordStudioAudioEvent({ id, kind, assetId: assetIdOrPath, file: null, label, status: 'missing', error: err, atMs });
     updatePlaybackStatus();
     return null;
   }
-  const url = assetUrl(state.draftId, resolved.file);
+
+  if (replaceChannel && kind === 'music' && pa.bedAudio) {
+    disposeStudioAudioElement(pa.bedAudio);
+  } else if (replaceChannel && kind === 'narration' && pa.narrationAudio) {
+    disposeStudioAudioElement(pa.narrationAudio);
+  }
+
+  const url = assetUrl(draftIdAtPlay, resolved.file);
   const audio = document.createElement('audio');
   audio.preload = 'auto';
   audio.src = url;
   audio.loop = Boolean(loop);
   audio.volume = clamp(Number.isFinite(volume) ? volume : resolved.volume, 0, 1);
-  audio.muted = state.playbackAudio.muted === true;
+  audio.muted = pa.muted === true;
   const record = {
     id,
     kind,
@@ -3118,54 +3172,156 @@ function playLocalStudioAudio({ id, kind, assetIdOrPath, volume = 0.7, loop = fa
     url,
     label: label || resolved.assetId,
     loop: Boolean(loop),
-    status: state.playbackAudio.muted ? 'muted' : 'starting',
+    status: pa.muted ? 'muted' : 'starting',
     error: null,
     atMs: Math.round(atMs),
   };
   recordStudioAudioEvent(record);
+
+  // Track EVERY created audio element regardless of kind so Pause, Stop, Mute,
+  // Draft switch, Rehearsal termination, Playback completion, and Teardown
+  // can never leave an orphaned element playing.
+  pa.activeElements.add(audio);
   if (kind === 'sfx') {
-    state.playbackAudio.activeSfx.push(audio);
-    audio.addEventListener('ended', () => {
-      state.playbackAudio.activeSfx = state.playbackAudio.activeSfx.filter((item) => item !== audio);
-    });
+    pa.activeSfx.push(audio);
+  } else if (replaceChannel && kind === 'music') {
+    pa.bedAudio = audio;
+    pa.bedAssetId = resolved.assetId;
+    pa.bedFile = resolved.file;
+  } else if (replaceChannel && kind === 'narration') {
+    pa.narrationAudio = audio;
   }
+
+  const isAudioCurrent = () =>
+    state.draftId === draftIdAtPlay &&
+    state.draftSessionId === draftSessionAtPlay &&
+    state.playbackAudio.epoch === audioEpochAtPlay &&
+    state.playbackOwner === ownerAtPlay &&
+    state.playbackAudio.activeElements.has(audio);
+
+  audio.addEventListener('ended', () => {
+    const stillCurrent = isAudioCurrent();
+    pa.activeElements.delete(audio);
+    pa.activeSfx = pa.activeSfx.filter((item) => item !== audio);
+    if (pa.narrationAudio === audio) pa.narrationAudio = null;
+    if (pa.bedAudio === audio && !audio.loop) {
+      pa.bedAudio = null;
+      pa.bedAssetId = null;
+      pa.bedFile = null;
+      pa.bedPersistent = false;
+    }
+    if (stillCurrent) updatePlaybackStatus();
+  });
+
   audio.addEventListener('error', () => {
+    const stillCurrent = isAudioCurrent();
+    pa.activeElements.delete(audio);
+    pa.activeSfx = pa.activeSfx.filter((item) => item !== audio);
+    if (pa.bedAudio === audio) {
+      pa.bedAudio = null;
+      pa.bedAssetId = null;
+      pa.bedFile = null;
+      pa.bedPersistent = false;
+    }
+    if (pa.narrationAudio === audio) pa.narrationAudio = null;
+    if (!stillCurrent) return;
     const err = `Could not decode local audio ${resolved.file}.`;
     record.status = 'error';
     record.error = err;
-    state.playbackAudio.lastError = err;
+    pa.lastError = err;
     updatePlaybackStatus();
   });
+
   try {
     const promise = audio.play();
     if (promise && typeof promise.then === 'function') {
       promise.then(
         () => {
-          record.status = state.playbackAudio.muted ? 'muted' : 'playing';
-          state.playbackAudio.lastError = null;
+          if (!isAudioCurrent()) {
+            try {
+              audio.pause();
+              audio.currentTime = 0;
+            } catch {
+              // ignore
+            }
+            pa.activeElements.delete(audio);
+            pa.activeSfx = pa.activeSfx.filter((item) => item !== audio);
+            return;
+          }
+          record.status = pa.muted ? 'muted' : 'playing';
+          pa.lastError = null;
           updatePlaybackStatus();
         },
         (error) => {
+          const stillCurrent = isAudioCurrent();
+          pa.activeElements.delete(audio);
+          pa.activeSfx = pa.activeSfx.filter((item) => item !== audio);
+          if (pa.bedAudio === audio) {
+            pa.bedAudio = null;
+            pa.bedAssetId = null;
+            pa.bedFile = null;
+            pa.bedPersistent = false;
+          }
+          if (pa.narrationAudio === audio) pa.narrationAudio = null;
+          if (!stillCurrent || error?.name === 'AbortError') return;
           const errMsg = error?.name === 'NotAllowedError'
             ? `Browser blocked autoplay for ${resolved.file} — click Play to allow local audio.`
             : `Audio playback failed for ${resolved.file}: ${error?.message ?? error}`;
           record.status = error?.name === 'NotAllowedError' ? 'blocked' : 'error';
           record.error = errMsg;
-          state.playbackAudio.lastError = errMsg;
+          pa.lastError = errMsg;
           updatePlaybackStatus();
         },
       );
     } else {
-      record.status = state.playbackAudio.muted ? 'muted' : 'playing';
+      record.status = pa.muted ? 'muted' : 'playing';
     }
   } catch (error) {
+    disposeStudioAudioElement(audio);
+    if (!isAudioCurrent()) return null;
     const errMsg = `Audio playback unavailable: ${error?.message ?? error}`;
     record.status = 'error';
     record.error = errMsg;
-    state.playbackAudio.lastError = errMsg;
+    pa.lastError = errMsg;
     updatePlaybackStatus();
   }
   return audio;
+}
+
+function resumeStudioAudioElement(audio) {
+  if (!audio) return;
+  const pa = state.playbackAudio;
+  const draftIdAtPlay = state.draftId;
+  const draftSessionAtPlay = state.draftSessionId;
+  const audioEpochAtPlay = pa.epoch;
+  const ownerAtPlay = state.playbackOwner;
+  audio.muted = pa.muted === true;
+  try {
+    const promise = audio.play();
+    if (promise && typeof promise.then === 'function') {
+      promise.then(
+        () => {
+          const stillCurrent =
+            state.draftId === draftIdAtPlay &&
+            state.draftSessionId === draftSessionAtPlay &&
+            state.playbackAudio.epoch === audioEpochAtPlay &&
+            state.playbackOwner === ownerAtPlay &&
+            state.playbackAudio.activeElements.has(audio);
+          if (!stillCurrent) {
+            try {
+              audio.pause();
+              audio.currentTime = 0;
+            } catch {
+              // ignore
+            }
+          }
+        },
+        () => undefined,
+      );
+    }
+  } catch {
+    // ignore
+  }
 }
 
 function syncStudioSceneAudio(sceneId) {
@@ -3178,9 +3334,7 @@ function syncStudioSceneAudio(sceneId) {
   if (musicAsset) {
     const resolved = resolveStudioAudioFile(musicAsset);
     if (!pa.bedAudio || pa.bedAssetId !== (resolved?.assetId ?? musicAsset)) {
-      if (pa.bedAudio) {
-        try { pa.bedAudio.pause(); } catch { /* ignore */ }
-      }
+      if (pa.bedAudio) disposeStudioAudioElement(pa.bedAudio);
       pa.bedAudio = playLocalStudioAudio({
         id: `bed:${sceneId}:${musicAsset}`,
         kind: 'music',
@@ -3189,32 +3343,21 @@ function syncStudioSceneAudio(sceneId) {
         loop: sceneAudio?.loop !== false,
         label: `Music bed · ${musicAsset}`,
         atMs: clock.position(),
+        replaceChannel: true,
       });
       pa.bedAssetId = resolved?.assetId ?? musicAsset;
       pa.bedFile = resolved?.file ?? null;
       pa.bedPersistent = persistent;
     } else if (pa.bedAudio.paused) {
-      pa.bedAudio.muted = pa.muted === true;
-      void pa.bedAudio.play().catch(() => undefined);
+      resumeStudioAudioElement(pa.bedAudio);
     }
   } else if (pa.bedAudio && !pa.bedPersistent) {
-    try {
-      pa.bedAudio.pause();
-      pa.bedAudio.currentTime = 0;
-    } catch { /* ignore */ }
-    pa.bedAudio = null;
-    pa.bedAssetId = null;
-    pa.bedFile = null;
-    pa.bedPersistent = false;
+    disposeStudioAudioElement(pa.bedAudio);
   }
 
   // Prerecorded scene narration clip
   if (pa.narrationAudio) {
-    try {
-      pa.narrationAudio.pause();
-      pa.narrationAudio.currentTime = 0;
-    } catch { /* ignore */ }
-    pa.narrationAudio = null;
+    disposeStudioAudioElement(pa.narrationAudio);
   }
   const narrationFile = typeof scene?.narration?.audio === 'string' && scene.narration.audio.trim()
     ? scene.narration.audio.trim()
@@ -3228,13 +3371,83 @@ function syncStudioSceneAudio(sceneId) {
       loop: false,
       label: `Narration · ${scene.title ?? sceneId}`,
       atMs: clock.position(),
+      replaceChannel: true,
     });
   }
 }
 
-function triggerDueAudioCues(prevMs, nextMs) {
-  const tracks = state.timeline?.tracks ?? [];
+function resolveCueActionAndOptions(clip) {
   const manifestCues = Array.isArray(state.manifest?.audio?.cues) ? state.manifest.audio.cues : [];
+  const studioCues = Array.isArray(state.manifest?.studio?.cues) ? state.manifest.studio.cues : [];
+  const rawAudioCue = clip.audioCueId ? manifestCues.find((entry) => entry?.id === clip.audioCueId) : null;
+  const rawStudioCue = studioCues.find((entry) => entry?.id === clip.id);
+  const action = (typeof clip.action === 'string' && clip.action)
+    || (typeof rawAudioCue?.action === 'string' && rawAudioCue.action)
+    || (typeof rawStudioCue?.action === 'string' && rawStudioCue.action)
+    || 'play';
+  const volume = Number.isFinite(rawAudioCue?.volume)
+    ? rawAudioCue.volume
+    : Number.isFinite(rawStudioCue?.volume)
+      ? rawStudioCue.volume
+      : 0.7;
+  const loop = rawAudioCue?.loop === true || rawStudioCue?.loop === true || clip.loop === true;
+  return { action, volume, loop };
+}
+
+function executeAudioCue(clip, { id = clip.id, kind = clip.kind, label = clip.label ?? clip.id, atMs = 0 } = {}) {
+  const { action, volume, loop } = resolveCueActionAndOptions(clip);
+  if (action === 'stop') {
+    // Authored stop cues stop all playing Studio audio even when no assetId is specified
+    // (matching Living Soundstage's playShowCue stop semantics).
+    stopStudioAudio({ clearError: false });
+    recordStudioAudioEvent({
+      id,
+      kind,
+      assetId: clip.assetId ?? null,
+      file: null,
+      label,
+      loop: false,
+      status: 'stopped',
+      error: null,
+      atMs: Math.round(atMs),
+    });
+    updatePlaybackStatus();
+    return;
+  }
+  if (action === 'duck') {
+    if (state.playbackAudio.bedAudio) {
+      state.playbackAudio.bedAudio.volume = clamp(volume * 0.35, 0, 1);
+    }
+    recordStudioAudioEvent({
+      id,
+      kind,
+      assetId: clip.assetId ?? null,
+      file: null,
+      label,
+      loop: false,
+      status: 'duck',
+      error: null,
+      atMs: Math.round(atMs),
+    });
+    updatePlaybackStatus();
+    return;
+  }
+  if (!clip.assetId) return;
+  playLocalStudioAudio({
+    id,
+    kind,
+    assetIdOrPath: clip.assetId,
+    volume,
+    loop,
+    label,
+    atMs,
+    replaceChannel: kind === 'music' || kind === 'narration',
+  });
+}
+
+function triggerDueAudioCues(prevMs, nextMs) {
+  if (state.playbackOwner !== 'transport') return;
+  const tracks = state.timeline?.tracks ?? [];
   for (const track of tracks) {
     if (track.muted) continue;
     if (track.kind !== 'sfx' && track.kind !== 'music' && track.kind !== 'narration') continue;
@@ -3244,18 +3457,9 @@ function triggerDueAudioCues(prevMs, nextMs) {
       const due = clip.startMs <= nextMs && (clip.startMs > prevMs || (prevMs < 0 && clip.startMs === 0));
       if (!due) continue;
       state.playbackAudio.playedCueIds.add(clip.id);
-      if (!clip.assetId) continue;
-      const rawCue = clip.audioCueId ? manifestCues.find((entry) => entry?.id === clip.audioCueId) : null;
-      if (rawCue?.action === 'stop') {
-        stopStudioAudio({ clearError: false });
-        continue;
-      }
-      playLocalStudioAudio({
+      executeAudioCue(clip, {
         id: clip.id,
         kind: track.kind,
-        assetIdOrPath: clip.assetId,
-        volume: Number.isFinite(rawCue?.volume) ? rawCue.volume : 0.7,
-        loop: rawCue?.loop === true || clip.loop === true,
         label: clip.label ?? clip.id,
         atMs: nextMs,
       });
@@ -3266,6 +3470,7 @@ function triggerDueAudioCues(prevMs, nextMs) {
 function toggleStudioAudioMute() {
   state.playbackAudio.muted = !state.playbackAudio.muted;
   const muted = state.playbackAudio.muted;
+  for (const el of state.playbackAudio.activeElements) el.muted = muted;
   if (state.playbackAudio.bedAudio) state.playbackAudio.bedAudio.muted = muted;
   if (state.playbackAudio.narrationAudio) state.playbackAudio.narrationAudio.muted = muted;
   for (const sfx of state.playbackAudio.activeSfx) sfx.muted = muted;
@@ -3335,9 +3540,36 @@ function stopTicker() {
   }
 }
 
+function stopLocalTransport({ resetClock = false, clearOwner = true } = {}) {
+  stopTicker();
+  if (resetClock) {
+    clock.stop();
+    state.playbackLastElapsedMs = 0;
+    state.playbackHoldSceneId = null;
+  } else {
+    clock.pause();
+    state.playbackLastElapsedMs = clock.position();
+  }
+  stopStudioAudio({ resetPlayed: resetClock, clearError: resetClock });
+  updatePlayhead(clock.position());
+  if (ui.transportPlay) {
+    ui.transportPlay.textContent = 'Play';
+    ui.transportPlay.setAttribute('aria-pressed', 'false');
+  }
+  if (clearOwner && state.playbackOwner === 'transport') {
+    state.playbackOwner = 'none';
+  }
+  updatePlaybackStatus();
+}
+
 function startTicker() {
   if (state.transportTicker) return;
+  if (state.playbackOwner !== 'transport') return;
   state.transportTicker = setInterval(() => {
+    if (state.playbackOwner !== 'transport') {
+      stopTicker();
+      return;
+    }
     const prevElapsed = state.playbackLastElapsedMs;
     const elapsed = clock.position();
     const spans = state.timeline?.scenes ?? [];
@@ -3357,8 +3589,10 @@ function startTicker() {
       clock.seek(currentSpan.endMs);
       clock.pause();
       stopTicker();
+      stopStudioAudio({ clearError: false });
       state.playbackLastElapsedMs = currentSpan.endMs;
       state.playbackHoldSceneId = currentSpan.sceneId;
+      state.playbackOwner = 'none';
       updatePlayhead(currentSpan.endMs);
       if (ui.transportPlay) {
         ui.transportPlay.textContent = 'Play';
@@ -3386,6 +3620,7 @@ function startTicker() {
     if (!clock.isPlaying()) {
       stopTicker();
       stopStudioAudio({ clearError: false });
+      if (state.playbackOwner === 'transport') state.playbackOwner = 'none';
       if (ui.transportPlay) {
         ui.transportPlay.textContent = 'Play';
         ui.transportPlay.setAttribute('aria-pressed', 'false');
@@ -3399,6 +3634,12 @@ function startTicker() {
 
 function transportPlay() {
   if (!state.timeline) return;
+  // Exclusive playback ownership: starting local transport terminates any active or
+  // starting server rehearsal immediately so they can never compete for preview/audio.
+  if (state.playbackOwner === 'rehearsal' || state.rehearsal.sessionId || state.rehearsal.starting) {
+    void terminateRehearsal({ notifyServer: true, clearOwner: true });
+  }
+  state.playbackOwner = 'transport';
   const spans = state.timeline.scenes ?? [];
   // If paused at a manual scene hold, Play advances into the next scene cleanly.
   if (state.playbackHoldSceneId) {
@@ -3441,29 +3682,18 @@ function transportPlay() {
 }
 
 function transportPause() {
-  clock.pause();
-  stopTicker();
-  stopStudioAudio({ clearError: false });
-  state.playbackLastElapsedMs = clock.position();
-  updatePlayhead(clock.position());
-  if (ui.transportPlay) {
-    ui.transportPlay.textContent = 'Play';
-    ui.transportPlay.setAttribute('aria-pressed', 'false');
+  if (state.playbackOwner === 'rehearsal' && state.rehearsal.sessionId) {
+    void controlRehearsal('pause');
+    return;
   }
-  updatePlaybackStatus();
+  stopLocalTransport({ resetClock: false, clearOwner: true });
 }
 
 function transportStop() {
-  clock.stop();
-  stopTicker();
-  stopStudioAudio({ resetPlayed: true });
-  state.playbackLastElapsedMs = 0;
-  state.playbackHoldSceneId = null;
-  updatePlayhead(0);
-  if (ui.transportPlay) {
-    ui.transportPlay.textContent = 'Play';
-    ui.transportPlay.setAttribute('aria-pressed', 'false');
+  if (state.playbackOwner === 'rehearsal' || state.rehearsal.sessionId || state.rehearsal.starting) {
+    void terminateRehearsal({ notifyServer: true, clearOwner: true });
   }
+  stopLocalTransport({ resetClock: true, clearOwner: true });
   const first = (state.timeline?.scenes ?? [])[0];
   if (first && first.sceneId !== state.selectedSceneId) {
     selectScene(first.sceneId, { syncClock: false, syncAudio: false });
@@ -3472,6 +3702,10 @@ function transportStop() {
 }
 
 function transportStepScene(direction) {
+  if (state.playbackOwner === 'rehearsal' && state.rehearsal.sessionId) {
+    void controlRehearsal(direction > 0 ? 'next' : 'previous');
+    return;
+  }
   const spans = state.timeline?.scenes ?? [];
   if (spans.length === 0) return;
   const currentId = state.selectedSceneId ?? sceneAtElapsed(clock.position())?.sceneId;
@@ -3483,8 +3717,9 @@ function transportStepScene(direction) {
   state.playbackLastElapsedMs = target.startMs;
   resetFiredCuesFrom(target.startMs);
   updatePlayhead(target.startMs);
-  selectScene(target.sceneId, { syncClock: false, syncAudio: clock.isPlaying() });
-  if (clock.isPlaying()) triggerDueAudioCues(target.startMs - 1, target.startMs);
+  const playing = state.playbackOwner === 'transport' && clock.isPlaying();
+  selectScene(target.sceneId, { syncClock: false, syncAudio: playing });
+  if (playing) triggerDueAudioCues(target.startMs - 1, target.startMs);
 }
 
 // --- draft lifecycle -------------------------------------------------------
@@ -3530,15 +3765,12 @@ function mergeEffectsLabLooks() {
 
 function loadView(view) {
   if (!view) return;
-  stopTicker();
-  stopStudioAudio({ resetPlayed: true });
-  clock.stop();
-  state.playbackLastElapsedMs = 0;
-  state.playbackHoldSceneId = null;
-  if (ui.transportPlay) {
-    ui.transportPlay.textContent = 'Play';
-    ui.transportPlay.setAttribute('aria-pressed', 'false');
-  }
+  // Isolate every loaded draft/revision: terminate any active or in-flight
+  // rehearsal session and stop local transport & audio synchronously before
+  // swapping manifest state.
+  void terminateRehearsal({ notifyServer: true, clearOwner: true });
+  stopLocalTransport({ resetClock: true, clearOwner: true });
+  state.playbackOwner = 'none';
   if (state.autosaveTimer) {
     clearTimeout(state.autosaveTimer);
     state.autosaveTimer = null;
@@ -3621,6 +3853,10 @@ function renderAll() {
 }
 
 async function loadDraft(draftId) {
+  if (draftId !== state.draftId) {
+    void terminateRehearsal({ notifyServer: true, clearOwner: true });
+    stopLocalTransport({ resetClock: false, clearOwner: true });
+  }
   const seq = state.loadSequence + 1;
   state.loadSequence = seq;
   say('Loading draft…');
@@ -3638,6 +3874,8 @@ async function loadDraft(draftId) {
 }
 
 async function createDraftFromServer(payload, message) {
+  void terminateRehearsal({ notifyServer: true, clearOwner: true });
+  stopLocalTransport({ resetClock: false, clearOwner: true });
   const seq = state.loadSequence + 1;
   state.loadSequence = seq;
   const response = await api('/api/studio/drafts/create', { method: 'POST', body: payload });
@@ -4306,29 +4544,117 @@ function stopRehearsalPolling() {
   }
 }
 
+function resetRehearsalUi() {
+  if (ui.rehearsalClock) ui.rehearsalClock.textContent = formatClock(0);
+  if (ui.rehearsalDuration) ui.rehearsalDuration.textContent = `/ ${formatClock(state.timeline?.durationMs ?? 0)}`;
+  if (ui.rehearsalProgress) ui.rehearsalProgress.style.width = '0%';
+  if (ui.rehearsalScene) ui.rehearsalScene.textContent = 'No active rehearsal.';
+  if (ui.rehearsalNotes) ui.rehearsalNotes.textContent = 'Start a rehearsal to view presenter notes.';
+  if (ui.rehearsalUpcoming) {
+    ui.rehearsalUpcoming.replaceChildren(el('li', 'studio-empty', 'No upcoming cues.'));
+  }
+  if (ui.rehearsalLog) ui.rehearsalLog.replaceChildren();
+  if (ui.rehearsalAiOutput) ui.rehearsalAiOutput.textContent = '';
+}
+
+function sendRehearsalStop(sessionId, { keepalive = false } = {}) {
+  if (!sessionId) return Promise.resolve();
+  if (keepalive && typeof fetch === 'function') {
+    return fetch('/api/studio/rehearsal/stop', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ sessionId }),
+      keepalive: true,
+    }).catch(() => undefined);
+  }
+  return api('/api/studio/rehearsal/stop', { method: 'POST', body: { sessionId } }).catch(() => undefined);
+}
+
+function terminateRehearsal({ notifyServer = true, keepalive = false, clearOwner = true } = {}) {
+  const previousSessionId = state.rehearsal.sessionId;
+  // Synchronously invalidate all in-flight start/poll/control/ai requests and
+  // clear local rehearsal state before any async server cleanup.
+  state.rehearsal.generation += 1;
+  stopRehearsalPolling();
+  state.rehearsal.sessionId = null;
+  state.rehearsal.draftId = null;
+  state.rehearsal.draftSessionId = 0;
+  state.rehearsal.starting = false;
+  state.rehearsal.snapshot = null;
+  state.rehearsal.appliedSeq = 0;
+  state.rehearsal.appliedControlSeq = 0;
+  stopStudioAudio({ resetPlayed: true });
+  state.playbackAudio.rehearsalPlayedSeq = 0;
+  state.playbackAudio.rehearsalSceneId = null;
+  if (clearOwner && state.playbackOwner === 'rehearsal') {
+    state.playbackOwner = 'none';
+  }
+  resetRehearsalUi();
+  updatePlaybackStatus();
+  if (notifyServer && previousSessionId) {
+    return sendRehearsalStop(previousSessionId, { keepalive });
+  }
+  return Promise.resolve();
+}
+
+function isRehearsalContextCurrent({ generation, sessionId, draftId, draftSessionId }) {
+  return (
+    state.playbackOwner === 'rehearsal' &&
+    state.rehearsal.generation === generation &&
+    state.rehearsal.sessionId === sessionId &&
+    state.rehearsal.draftId === draftId &&
+    state.rehearsal.draftSessionId === draftSessionId &&
+    state.draftId === draftId &&
+    state.draftSessionId === draftSessionId
+  );
+}
+
+function isSnapshotMatchingContext(snapshot, { sessionId, draftId }) {
+  return Boolean(snapshot && snapshot.id === sessionId && snapshot.draftId === draftId);
+}
+
 async function refreshRehearsalSnapshot() {
-  if (!state.rehearsal.sessionId) return;
-  const response = await api(`/api/studio/rehearsal?sessionId=${encodeURIComponent(state.rehearsal.sessionId)}`);
+  if (!state.rehearsal.sessionId || state.playbackOwner !== 'rehearsal') return;
+  const ctx = {
+    generation: state.rehearsal.generation,
+    sessionId: state.rehearsal.sessionId,
+    draftId: state.rehearsal.draftId,
+    draftSessionId: state.rehearsal.draftSessionId,
+  };
+  const pollId = ++state.rehearsal.pollSeq;
+  const controlSeqAtStart = state.rehearsal.controlSeq;
+  const response = await api(`/api/studio/rehearsal?sessionId=${encodeURIComponent(ctx.sessionId)}`);
   if (!response.ok) return;
-  state.rehearsal.snapshot = response.body.snapshot;
+  if (!isRehearsalContextCurrent(ctx)) return;
+  if (state.rehearsal.controlSeq !== controlSeqAtStart) return;
+  if (pollId < state.rehearsal.appliedSeq) return;
+  const snapshot = response.body?.snapshot;
+  if (!isSnapshotMatchingContext(snapshot, ctx)) return;
+  state.rehearsal.appliedSeq = pollId;
+  state.rehearsal.snapshot = snapshot;
   renderRehearsal();
 }
 
 function syncRehearsalPreviewAndAudio(snapshot) {
-  if (!snapshot) return;
+  if (!snapshot || state.playbackOwner !== 'rehearsal') return;
+  if (snapshot.id !== state.rehearsal.sessionId || snapshot.draftId !== state.draftId) return;
   const pa = state.playbackAudio;
   const sceneId = snapshot.sceneId;
   if (sceneId && sceneId !== state.selectedSceneId) {
-    selectScene(sceneId, { syncClock: false, syncAudio: false, transition: true });
+    selectScene(sceneId, { syncClock: false, syncAudio: false, transition: true, fromRehearsal: true });
   }
   updatePlayhead(snapshot.elapsedMs ?? 0);
 
   if (!snapshot.playing) {
-    if (pa.bedAudio && !pa.bedAudio.paused) {
-      try { pa.bedAudio.pause(); } catch { /* ignore */ }
+    // Pause or rehearsal completion must silence EVERY playing audio element
+    // (bed, narration, sfx, timed music/narration cues) and mark existing log
+    // entries seen so resume does not replay old cues.
+    if (pa.activeElements.size > 0 || pa.bedAudio || pa.narrationAudio || pa.activeSfx.length > 0) {
+      stopStudioAudio({ clearError: false });
     }
-    if (pa.narrationAudio && !pa.narrationAudio.paused) {
-      try { pa.narrationAudio.pause(); } catch { /* ignore */ }
+    pa.rehearsalSceneId = null;
+    for (const entry of snapshot.log ?? []) {
+      if (entry.seq > pa.rehearsalPlayedSeq) pa.rehearsalPlayedSeq = entry.seq;
     }
     updatePlaybackStatus();
     return;
@@ -4338,30 +4664,20 @@ function syncRehearsalPreviewAndAudio(snapshot) {
     pa.rehearsalSceneId = sceneId;
     syncStudioSceneAudio(sceneId);
   } else if (pa.bedAudio && pa.bedAudio.paused) {
-    pa.bedAudio.muted = pa.muted === true;
-    void pa.bedAudio.play().catch(() => undefined);
+    resumeStudioAudioElement(pa.bedAudio);
   }
 
-  const manifestCues = Array.isArray(state.manifest?.audio?.cues) ? state.manifest.audio.cues : [];
   const timelineClips = (state.timeline?.tracks ?? []).flatMap((track) => track.clips ?? []);
   for (const entry of snapshot.log ?? []) {
     if (entry.seq <= pa.rehearsalPlayedSeq) continue;
     pa.rehearsalPlayedSeq = entry.seq;
     if (entry.type !== 'cue' || !entry.cueId) continue;
     const clip = timelineClips.find((c) => c.id === entry.cueId);
-    if (!clip || !clip.assetId) continue;
+    if (!clip) continue;
     if (clip.kind !== 'sfx' && clip.kind !== 'music' && clip.kind !== 'narration') continue;
-    const rawCue = clip.audioCueId ? manifestCues.find((c) => c?.id === clip.audioCueId) : null;
-    if (rawCue?.action === 'stop') {
-      stopStudioAudio({ clearError: false });
-      continue;
-    }
-    playLocalStudioAudio({
+    executeAudioCue(clip, {
       id: `rehearsal:${entry.seq}:${clip.id}`,
       kind: clip.kind,
-      assetIdOrPath: clip.assetId,
-      volume: Number.isFinite(rawCue?.volume) ? rawCue.volume : 0.7,
-      loop: rawCue?.loop === true || clip.loop === true,
       label: clip.label ?? entry.label ?? clip.id,
       atMs: entry.elapsedMs ?? snapshot.elapsedMs ?? 0,
     });
@@ -4371,7 +4687,8 @@ function syncRehearsalPreviewAndAudio(snapshot) {
 
 function renderRehearsal() {
   const snapshot = state.rehearsal.snapshot;
-  if (!snapshot) return;
+  if (!snapshot || !state.rehearsal.sessionId || state.playbackOwner !== 'rehearsal') return;
+  if (snapshot.id !== state.rehearsal.sessionId || snapshot.draftId !== state.draftId) return;
   syncRehearsalPreviewAndAudio(snapshot);
   if (ui.rehearsalClock) ui.rehearsalClock.textContent = formatClock(snapshot.elapsedMs);
   if (ui.rehearsalDuration) ui.rehearsalDuration.textContent = `/ ${formatClock(snapshot.durationMs)}`;
@@ -4421,20 +4738,61 @@ function renderRehearsal() {
 
 async function startRehearsal() {
   if (!state.draftId) return;
-  if (state.dirty) await saveDraft({ autosave: true, quiet: true });
+  // Exclusive playback ownership: synchronously stop local transport AND any
+  // previous/in-flight rehearsal before issuing a new rehearsal start.
+  stopLocalTransport({ resetClock: false, clearOwner: true });
+  void terminateRehearsal({ notifyServer: true, clearOwner: true });
+
+  state.playbackOwner = 'rehearsal';
+  state.rehearsal.starting = true;
+  const startGeneration = state.rehearsal.generation;
+  const startDraftId = state.draftId;
+  const startDraftSessionId = state.draftSessionId;
+
+  const isStartStillValid = () =>
+    state.playbackOwner === 'rehearsal' &&
+    state.rehearsal.generation === startGeneration &&
+    state.draftId === startDraftId &&
+    state.draftSessionId === startDraftSessionId;
+
+  if (state.dirty) {
+    await saveDraft({ autosave: true, quiet: true });
+    if (!isStartStillValid()) return;
+  }
+
   const response = await api('/api/studio/rehearsal/start', {
     method: 'POST',
     body: {
-      draftId: state.draftId,
+      draftId: startDraftId,
       mode: ui.rehearsalMode?.value === 'timed' ? 'timed' : 'manual',
       ...(currentScene() ? { sceneId: currentScene().id } : {}),
     },
   });
-  if (!response.ok) {
+
+  if (!isStartStillValid()) {
+    // Discard stale start response and clean up the orphaned server session.
+    if (response.ok && response.body?.sessionId) {
+      void sendRehearsalStop(response.body.sessionId);
+    }
+    return;
+  }
+
+  state.rehearsal.starting = false;
+  if (!response.ok || response.body?.snapshot?.draftId !== startDraftId) {
+    if (response.ok && response.body?.sessionId) {
+      void sendRehearsalStop(response.body.sessionId);
+    }
+    if (state.playbackOwner === 'rehearsal') state.playbackOwner = 'none';
+    updatePlaybackStatus();
     say(response.body?.error ?? 'Could not start rehearsal.', true);
     return;
   }
+
   state.rehearsal.sessionId = response.body.sessionId;
+  state.rehearsal.draftId = startDraftId;
+  state.rehearsal.draftSessionId = startDraftSessionId;
+  state.rehearsal.appliedSeq = 0;
+  state.rehearsal.appliedControlSeq = 0;
   state.rehearsal.snapshot = response.body.snapshot;
   stopStudioAudio({ resetPlayed: true });
   state.playbackAudio.rehearsalPlayedSeq = 0;
@@ -4446,58 +4804,91 @@ async function startRehearsal() {
 }
 
 async function controlRehearsal(action, extra = {}) {
-  if (!state.rehearsal.sessionId) {
+  if (!state.rehearsal.sessionId || state.playbackOwner !== 'rehearsal') {
     say('Start a rehearsal first.', true);
     return;
   }
-  const response = await api('/api/studio/rehearsal/control', {
-    method: 'POST',
-    body: { sessionId: state.rehearsal.sessionId, action, ...extra },
-  });
-  if (!response.ok) {
-    say(response.body?.error ?? 'Rehearsal control failed.', true);
-    return;
-  }
+  const ctx = {
+    generation: state.rehearsal.generation,
+    sessionId: state.rehearsal.sessionId,
+    draftId: state.rehearsal.draftId,
+    draftSessionId: state.rehearsal.draftSessionId,
+  };
+  const reqSeq = ++state.rehearsal.controlSeq;
+  // Silence local audio immediately on pause/stop/seek/reset so nothing keeps
+  // playing while the server control request is in flight.
   if (action === 'pause' || action === 'stop') {
     stopStudioAudio({ clearError: false });
+    state.playbackAudio.rehearsalSceneId = null;
   } else if (action === 'seek' || action === 'reset') {
     stopStudioAudio({ clearError: false });
     state.playbackAudio.rehearsalSceneId = null;
   }
-  state.rehearsal.snapshot = response.body.snapshot;
+  const response = await api('/api/studio/rehearsal/control', {
+    method: 'POST',
+    body: { sessionId: ctx.sessionId, action, ...extra },
+  });
+  if (!isRehearsalContextCurrent(ctx)) return;
+  if (reqSeq < state.rehearsal.appliedControlSeq) return;
+  if (!response.ok) {
+    say(response.body?.error ?? 'Rehearsal control failed.', true);
+    return;
+  }
+  const snapshot = response.body?.snapshot;
+  if (!isSnapshotMatchingContext(snapshot, ctx)) return;
+  state.rehearsal.appliedControlSeq = reqSeq;
+  state.rehearsal.appliedSeq = Math.max(state.rehearsal.appliedSeq, state.rehearsal.pollSeq);
+  if (action === 'pause' || action === 'stop') {
+    stopStudioAudio({ clearError: false });
+    state.playbackAudio.rehearsalSceneId = null;
+  } else if (action === 'seek' || action === 'reset') {
+    stopStudioAudio({ clearError: false });
+    state.playbackAudio.rehearsalSceneId = null;
+    for (const entry of snapshot.log ?? []) {
+      if (entry.seq > state.playbackAudio.rehearsalPlayedSeq) {
+        state.playbackAudio.rehearsalPlayedSeq = entry.seq;
+      }
+    }
+  }
+  state.rehearsal.snapshot = snapshot;
   renderRehearsal();
 }
 
 async function stopRehearsal() {
-  if (state.rehearsal.sessionId) {
-    await api('/api/studio/rehearsal/stop', { method: 'POST', body: { sessionId: state.rehearsal.sessionId } });
-  }
-  stopRehearsalPolling();
-  stopStudioAudio({ resetPlayed: true });
-  state.playbackAudio.rehearsalPlayedSeq = 0;
-  state.playbackAudio.rehearsalSceneId = null;
-  state.rehearsal.sessionId = null;
-  state.rehearsal.snapshot = null;
-  updatePlaybackStatus();
+  const stopPromise = terminateRehearsal({ notifyServer: true, clearOwner: true });
   say('Rehearsal ended. Live stage was never touched.');
+  await stopPromise;
 }
 
 async function runRehearsalAi() {
-  if (!state.rehearsal.sessionId) {
+  if (!state.rehearsal.sessionId || state.playbackOwner !== 'rehearsal') {
     say('Start a rehearsal first.', true);
     return;
   }
+  const ctx = {
+    generation: state.rehearsal.generation,
+    sessionId: state.rehearsal.sessionId,
+    draftId: state.rehearsal.draftId,
+    draftSessionId: state.rehearsal.draftSessionId,
+  };
+  const reqSeq = ++state.rehearsal.controlSeq;
   const prompt = ui.rehearsalAiPrompt?.value ?? '';
   const response = await api('/api/studio/rehearsal/ai', {
     method: 'POST',
-    body: { sessionId: state.rehearsal.sessionId, ...(prompt ? { prompt } : {}) },
+    body: { sessionId: ctx.sessionId, ...(prompt ? { prompt } : {}) },
   });
+  if (!isRehearsalContextCurrent(ctx)) return;
+  if (reqSeq < state.rehearsal.appliedControlSeq) return;
   if (!response.ok) {
     say(response.body?.error ?? 'Simulated AI interaction failed.', true);
     return;
   }
+  const snapshot = response.body?.snapshot;
+  if (!isSnapshotMatchingContext(snapshot, ctx)) return;
+  state.rehearsal.appliedControlSeq = reqSeq;
+  state.rehearsal.appliedSeq = Math.max(state.rehearsal.appliedSeq, state.rehearsal.pollSeq);
   if (ui.rehearsalAiOutput) ui.rehearsalAiOutput.textContent = JSON.stringify(response.body.result, null, 2);
-  state.rehearsal.snapshot = response.body.snapshot;
+  state.rehearsal.snapshot = snapshot;
   renderRehearsal();
 }
 
@@ -5185,11 +5576,12 @@ function bindTabs() {
 
 function toggleStudioMode(mode) {
   const rehearse = mode === 'rehearse';
+  state.mode = rehearse ? 'rehearse' : 'author';
   if (ui.modeAuthor) ui.modeAuthor.setAttribute('aria-pressed', String(!rehearse));
   if (ui.modeRehearse) ui.modeRehearse.setAttribute('aria-pressed', String(rehearse));
   if (ui.rehearsalPanel) ui.rehearsalPanel.hidden = !rehearse;
   if (rehearse) {
-    transportPause();
+    stopLocalTransport({ resetClock: false, clearOwner: true });
   } else {
     void stopRehearsal();
   }
@@ -5435,8 +5827,13 @@ function bindGlobalControls() {
     if (editing || state.workspace === 'composer') return;
     if (event.key === ' ') {
       event.preventDefault();
-      if (clock.isPlaying()) transportPause();
-      else transportPlay();
+      if (state.playbackOwner === 'rehearsal' && state.rehearsal.sessionId) {
+        void controlRehearsal(state.rehearsal.snapshot?.playing ? 'pause' : 'resume');
+      } else if (clock.isPlaying()) {
+        transportPause();
+      } else {
+        transportPlay();
+      }
     } else if (event.key === 'ArrowLeft') {
       event.preventDefault();
       transportStepScene(-1);
@@ -5453,8 +5850,15 @@ function bindGlobalControls() {
     if (state.workspace === 'composer' && currentGraph()) renderComposerMinimap();
   });
 
+  const teardownPlaybackLifecycle = () => {
+    stopLocalTransport({ resetClock: true, clearOwner: true });
+    void terminateRehearsal({ notifyServer: true, keepalive: true, clearOwner: true });
+  };
+
+  window.addEventListener('pagehide', teardownPlaybackLifecycle);
+
   window.addEventListener('beforeunload', (event) => {
-    stopStudioAudio({ resetPlayed: true });
+    teardownPlaybackLifecycle();
     if (!state.dirty) return;
     event.preventDefault();
     event.returnValue = '';
